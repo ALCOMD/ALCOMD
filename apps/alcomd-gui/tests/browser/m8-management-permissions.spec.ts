@@ -97,10 +97,16 @@ test("permission readback retains disabled rows without moving the next pointer 
     const manage = dialog.getByRole("switch", { name: "Manage MCP clients", exact: true });
     await expect(manage).not.toBeChecked();
     await expect(manage).toBeEnabled();
+    // The switch is actionable before the dialog's opening and initial resize animations finish.
+    await dialog.locator("dialog").evaluate(async (panel) => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        await Promise.allSettled(panel.getAnimations().map((animation) => animation.finished));
+    });
     await page.evaluate(() => window.h4Management.hold("extensions.setGrant", true));
     await manage.click();
     await expect(manage).toBeDisabled();
-    // Measure readback from the accepted, held write after the opening click has settled.
+    // Use the held write as the baseline after the pointer has brought the switch into view.
     const before = await manage.boundingBox();
     expect(before).not.toBeNull();
     await page.evaluate(() => {
