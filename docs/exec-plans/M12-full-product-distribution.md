@@ -105,6 +105,8 @@ Linux 在 Ubuntu 22.04 构建，逐个核对发行 ELF 和本地动态库，最�
 
 macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装、权限、载荷和元数据。不执行 macOS 原生桌面验收。Chromium 权限回读回归等待对话框初始动画和字体布局后再读取基线，保留原有 1 像素位移上限、禁用行和撤销确认断言。正式资产签名、发布和生产更新仍分别审批。
 
+候选 `f5416dc6e26cc5d070c9b9fb6b49c3b8fc86f250` 的 Windows、Ubuntu、macOS Hosted 同源通过，各执行 768 项 Chromium，四项 CodeQL 均通过。macOS 首轮在既有 MCP 扩展 OAuth 流程失败，随后仅重跑 macOS 作业，整仓检查、arm64/11.0 基线、DMG 和 Chromium 均通过。实际编译的七个程序使用开发夹具签名组装镜像，镜像为 56,352,789 字节，SHA-256 为 `5bafa9bd9261a75bf9af0bc6fdf39dd7ce096eb80b25df6960cb09e86fac9cb2`。[三平台 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [macOS 回执](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372/job/141125809803) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
+
 **公开发行暂缓。** A-017 保留三平台四格式放行条件。公开发行完成条件为对应审批已落实，公开下载的制品已验签并与清单一致，已获准生效的频道已验证响应并完成观察。
 
 ## 进度记录
