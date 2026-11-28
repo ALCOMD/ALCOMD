@@ -187,7 +187,7 @@ fn finish_desktop(
             if let Ok((runtime, _)) = own_installed_runtime(data) {
                 let _ = record_desktop_update_failure(true);
                 if let Ok(path) = restartable_previous_image(data, &runtime) {
-                    eprintln!("AppImage update did not complete; reopening the installed release");
+                    eprintln!("Reopening the installed release after the AppImage update failed");
                     return relaunch_image(&path, &[]);
                 }
             }
@@ -232,7 +232,9 @@ pub(super) fn resume_from_image(
         }
         Err(_) if rollback_before_exchange(data, &intent_path, &intent, verified)? => {
             let _ = record_desktop_update_failure(true);
-            eprintln!("AppImage update could not be applied; the previous release was kept");
+            eprintln!(
+                "The AppImage update failed before replacement. The previous release was kept"
+            );
             Ok(false)
         }
         Err(error) => Err(error),
