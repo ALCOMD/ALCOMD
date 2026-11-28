@@ -4,17 +4,17 @@
 
 ## 当前阶段
 
-**M12 阶段 0 已批准，正在实施产品安装和更新。** 永久 Windows AppId、安装和登记布局、v4 更新声明及卸载归属已冻结。`cargo xtask dist` 已接通运行组件构建、清单验签以及 Inno、AppImage、DEB 实包组装。首装、整产品更新和客户端生命周期分项验收。macOS 原生验收按所有者决定延期，公开发版仍按 A-017 的三平台四格式条件审批。[M12 实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md) · [阶段 0 冻结合同](exec-plans/M12-stage-0-release-contract.md)
+**M12 已按批准范围完成工程验收。** Win10 和 macOS 原生测试按决定跳过，Win11 剩余桌面用例延期。永久 Windows AppId、安装和登记布局、v4 更新声明及卸载归属已冻结。`cargo xtask dist` 已接通运行组件构建、清单验签以及 Inno、AppImage、DEB 实包组装。公开发行暂缓，A-017 三平台四格式放行条件继续有效。[M12 实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md) · [阶段 0 冻结合同](exec-plans/M12-stage-0-release-contract.md)
 
 主仓候选 `807b55b6` 通过本地整仓检查、三平台 Hosted CI 和四项 CodeQL，本机和各 Hosted 平台均通过 765 项 Chromium。15 笔提交逐笔验签后普通快进。同源 AppImage 和 DEB 完成冻结 v3.4.0 的提交与回滚交接，AppImage 打包入口也通过文件权限拒绝用例。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46085415285) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46085414983)
 
-同源 Windows Inno 工程包通过载荷验签、Win11 双范围安装、WebView2 和卸载保全。全用户更新在保留签名包、解包暂存、桌面重启和提交意图落盘后均通过磁盘满恢复复验。Win10 首次设置暂缓，标准账号交互式 UAC 和双向安装范围转换仍待原生验收。
+同源 Windows Inno 工程包通过载荷验签、Win11 双范围安装、WebView2 和卸载保全。全用户更新在保留签名包、解包暂存、桌面重启和提交意图落盘后均通过磁盘满恢复复验。Win11 标准账号交互式 UAC、双向安装范围转换、讲述人实际朗读和 125% 缩放按所有者决定延期，结果记为未执行。
 
 `807b55b6` 另通过 Win11 四组同范围 Unicode PATH 升级和九项 Updater 离线检查。同源 AppImage 与 DEB 各通过九项 Ubuntu 22.04 回环 HTTPS 发行演练，覆盖验签、撤回与同摘要恢复。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收)
 
 同源 AppImage 在 Ubuntu 22.04 的原生 WebKit「关于」页通过检查、下载、取消和确认整包替换重启。换位前后两处磁盘满均通过恢复复验，新版 FUSE 和 Core 读回测试工程。
 
-`807b55b6` 的 DEB 已完成一组隔离迁移与等价新建 v4 的对账。两份独立资料经 Core 读回的十组公开设置及项目、仓库、模板和 Unity 列表一致。全系统零残留验收仍需按批准对象和平台取证。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收)
+`807b55b6` 已通过冻结 v3.4.0 的隔离迁移清理对账，覆盖 Windows 当前用户和全用户安装，以及 Ubuntu DEB 和 AppImage。Windows 两种范围均验证旧程序与对应登记的精确卸载，冷启后读回工程和备份目录。Linux 另验证仓库、模板与 Unity 登记。工程、备份和无关第三方入口均按各夹具保存范围核对保全。[Windows 对账](exec-plans/M12-full-product-distribution.md#2026-11-28-windows-807b55b6-同候选迁移清理对账) · [Linux 对账](exec-plans/M12-full-product-distribution.md#2026-11-28-linux-隔离实例迁移与清理对账)
 
 主仓候选 `9eba5b98` 的本地整仓、Chromium、三平台 Hosted CI 和四项 CodeQL 均通过。已从同一签名源码重建 Inno、AppImage 和 DEB。Inno 通过 Win11 两种安装范围、WebView2、卸载保全，以及当前用户磁盘满诊断和同包重试。[Windows 同源实包](exec-plans/M12-full-product-distribution.md#2026-11-27-9eba5b98-windows-同源实包复验) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/45974897471) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/45974897091)
 

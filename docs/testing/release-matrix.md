@@ -1,8 +1,8 @@
 # 4.0.0 发布测试矩阵
 
-状态：产品、打包与平台技术基线已由 A-024/A-025 批准；实现与真实机器证据待完成
+状态：产品、打包与平台技术基线已由 A-024/A-025 批准。M12 本轮工程范围已验收，公开发行待批准。
 
-2026-11-25 按所有者决定延期 macOS 原生验收。Windows 和 Linux 可先走隔离验收，公开 4.0.0 沿用 A-017。实施顺序、签名和生产放行见 [M12 实施计划](../exec-plans/M12-full-product-distribution.md)。
+2026-11-28 按所有者决定，M12 工程收尾使用 Windows 11 与 Ubuntu 22.04 的原生发行件证据。Windows 两种安装范围和 Ubuntu DEB、AppImage 均通过 `807b55b6` 的隔离 v3 迁移清理对账。Win10 和 macOS 原生测试跳过，Win11 剩余桌面用例延期，均记为未执行。公开 4.0.0 暂缓，仍按 A-017 放行。实施顺序、签名和生产放行见 [M12 实施计划](../exec-plans/M12-full-product-distribution.md)。
 
 已用合成签名完成三目标离线验签和 Windows 实际运行文件的暂存核对。四个完整包及对应客户端验收继续按下表追踪。[阶段 1 运行载荷证据](../exec-plans/M12-full-product-distribution.md#阶段-1-运行载荷)
 
