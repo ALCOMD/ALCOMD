@@ -63,7 +63,11 @@ pub fn registered_core_executable(config: &DataConfig) -> io::Result<Option<Path
         crate::PortableOrigin::read(&runtime)?.revalidate()?;
     }
     let candidate = runtime.join(CORE_EXECUTABLE_NAME);
-    validate_core_executable(&candidate).map_err(|error| {
+    #[cfg(not(target_os = "macos"))]
+    let validation = validate_core_executable(&candidate);
+    #[cfg(target_os = "macos")]
+    let validation = macos_registration::validate_registered_executable(&candidate);
+    validation.map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             invalid_registration()
         } else {
@@ -122,6 +126,15 @@ pub use linux_registration::{
     linux_portable_runtime_is_known, linux_portable_update_bootstrap,
     linux_retired_deb_installation_bootstrap, publish_linux_core_registration,
     publish_linux_portable_update_registration, require_unprivileged_linux_installation,
+};
+
+#[cfg(target_os = "macos")]
+#[path = "macos_installation_registration.rs"]
+mod macos_registration;
+#[cfg(target_os = "macos")]
+pub use macos_registration::{
+    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_installation_bootstrap,
+    macos_installation_runtime, publish_macos_core_registration,
 };
 
 fn parse_runtime_directory(data: &[u8]) -> io::Result<PathBuf> {
@@ -195,12 +208,27 @@ pub(crate) fn open_protected_file(
     executable: bool,
     root_owner_allowed: bool,
 ) -> io::Result<rustix::fd::OwnedFd> {
+    open_file_with_protected_parent(
+        path,
+        executable,
+        root_owner_allowed,
+        crate::unix::open_protected_directory_chain,
+    )
+}
+
+#[cfg(unix)]
+fn open_file_with_protected_parent(
+    path: &Path,
+    executable: bool,
+    root_owner_allowed: bool,
+    open_parent: impl FnOnce(&Path) -> io::Result<rustix::fd::OwnedFd>,
+) -> io::Result<rustix::fd::OwnedFd> {
     use rustix::fs::{FileType, Mode, OFlags, fstat, openat};
     use rustix::process::geteuid;
 
     let directory = path.parent().ok_or_else(invalid_registration)?;
     let directory = crate::unix::validate_absolute_runtime_path(directory)?;
-    let directory = crate::unix::open_protected_directory_chain(&directory)?;
+    let directory = open_parent(&directory)?;
     if fstat(&directory).map_err(io::Error::from)?.st_mode & 0o022 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -231,6 +259,98 @@ pub(crate) fn open_protected_file(
         ));
     }
     Ok(file)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_unix_registration(
+    config: &DataConfig,
+    runtime: &Path,
+    rename_flags: impl FnOnce(
+        &rustix::fd::OwnedFd,
+        &std::ffi::OsStr,
+    ) -> io::Result<rustix::fs::RenameFlags>,
+) -> io::Result<()> {
+    use std::fs::File;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use rustix::fs::{AtFlags, Mode, OFlags, fstat, fsync, openat, renameat_with, unlinkat};
+    use rustix::process::geteuid;
+
+    let registration = core_installation_registration(config)?;
+    let parent = registration.parent().ok_or_else(invalid_registration)?;
+    let name = registration.file_name().ok_or_else(invalid_registration)?;
+    let directory = crate::unix::open_protected_directory_chain(parent)?;
+    let stat = fstat(&directory).map_err(io::Error::from)?;
+    if stat.st_uid != geteuid().as_raw() || stat.st_mode & 0o777 != 0o700 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Core registration directory is not private",
+        ));
+    }
+    let line = format!("{}\n", runtime.to_str().ok_or_else(invalid_registration)?);
+    parse_runtime_directory(line.as_bytes())?;
+    static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let temporary = format!(
+        ".core-installation-{}-{stamp}-{}",
+        std::process::id(),
+        NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
+    );
+    let mut file = File::from(
+        openat(
+            &directory,
+            temporary.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        )
+        .map_err(io::Error::from)?,
+    );
+    let result = (|| {
+        file.write_all(line.as_bytes())?;
+        file.sync_all()?;
+        let flags = rename_flags(&directory, name)?;
+        renameat_with(&directory, temporary.as_str(), &directory, name, flags)
+            .map_err(io::Error::from)?;
+        let sync = fsync(&directory);
+        // Darwin does not support fsync on an open directory.
+        #[cfg(target_os = "macos")]
+        if sync == Err(rustix::io::Errno::INVAL) {
+            return Ok(());
+        }
+        sync.map_err(io::Error::from)
+    })();
+    if result.is_err() {
+        let _ = unlinkat(&directory, temporary.as_str(), AtFlags::empty());
+    }
+    result
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn require_same_unix_registration(
+    registration: &Path,
+    directory: &rustix::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    previous: &std::fs::File,
+    previous_runtime: &Path,
+) -> io::Result<()> {
+    use rustix::fs::{AtFlags, fstat, statat};
+
+    let current = open_registration(registration)?;
+    let current_runtime = read_runtime_directory(&current)?;
+    let previous = fstat(previous).map_err(io::Error::from)?;
+    let current = fstat(&current).map_err(io::Error::from)?;
+    let anchored = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+    if previous_runtime != current_runtime
+        || (previous.st_dev, previous.st_ino) != (current.st_dev, current.st_ino)
+        || (current.st_dev, current.st_ino) != (anchored.st_dev, anchored.st_ino)
+    {
+        return Err(invalid_registration());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

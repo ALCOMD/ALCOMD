@@ -1180,6 +1180,15 @@ description = "用 cargo xtask dist --package 在原生平台组装 Inno、AppIm
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/native_package.rs"]
 
 [[test]]
+id = "distribution.macos-arm64-dmg-payload"
+stage = "M12"
+kind = "distribution"
+platforms = ["macos-aarch64"]
+status = "implemented"
+description = "在 macOS Hosted 用真实 arm64 构建产物和开发夹具签名组装 DMG。只读挂载后复验七个程序、运行清单与扩展、GUI 入口副本、执行权限、Info.plist、图标和 Applications 快捷方式。独立核对最低运行版本 11.0。"
+evidence = [".github/workflows/ci.yml", "scripts/check-macos-target.sh", "xtask/src/distribution/dmg.rs", "xtask/src/distribution/native_package.rs"]
+
+[[test]]
 id = "distribution.synthetic-signing-interop"
 stage = "M12"
 kind = "contract"

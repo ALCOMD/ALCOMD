@@ -57,8 +57,9 @@ Windows 11 的完整 Inno 实包 `72a85893` 已通过双范围的 12 项卸载�
 
 - DMG 中的 `ALCOMD.app` 必须包含目标平台所需的完整产品组件，所有 arm64 产物使用
   `MACOSX_DEPLOYMENT_TARGET=11.0`；不增加额外应用级系统版本门槛。
-- 当前允许未做 Developer ID 签名与 notarization，必须在真实 macOS 记录挂载、复制、首次
-  启动、Gatekeeper 警告/用户操作和升级；未来启用签名时再增加嵌套签名、公证和 stapling。
+- 当前允许未做 Developer ID 签名与 notarization。按所有者决定，本轮跳过真实 macOS 的
+  复制、首次启动、Gatekeeper 用户操作和升级等原生验收。Hosted 用只读挂载核对实际 DMG，
+  并保留三平台自动化门禁。
 - 拖入 Applications 不得隐式修改 shell 配置。
 - GUI 提供用户主动触发的“安装命令行集成”，创建稳定的 `alcomd-cli` 入口；重复执行、升级
   与移除必须幂等且可审计。
@@ -94,7 +95,7 @@ Ubuntu 22.04 的签名工程 DEB 已验证缺失依赖时拒绝首装及依赖�
 
 `npm run gui:build` 仍可用于 GUI 构建验证，但不是完整产品发行命令。
 
-Windows Inno、Linux AppImage 和 Linux DEB 的原生输入由 `--package-layout` 导出。使用 `--package` 可以在对应系统上直接组装完整资产。该步骤读取经签名的运行目录，核对当前干净检出的 SHA 和 Git 签名，并在新目录中原子发布资产及工程回执 `asset.json`。
+Windows Inno、macOS DMG、Linux AppImage 和 Linux DEB 的原生输入由 `--package-layout` 导出。使用 `--package` 可以在对应系统上直接组装完整资产。该步骤读取经签名的运行目录，核对当前干净检出的 SHA 和 Git 签名，并在新目录中原子发布资产及工程回执 `asset.json`。
 
 ```text
 cargo xtask dist --target x86_64-unknown-linux-gnu --package --format deb \
@@ -102,7 +103,9 @@ cargo xtask dist --target x86_64-unknown-linux-gnu --package --format deb \
   --packager /usr/bin/dpkg-deb --packager-sha256 <tool-sha256>
 ```
 
-Inno 使用 `--format inno`，提供 ISCC 和既有的 `--webview2-bootstrapper`、`--webview2-bootstrapper-sha256`。AppImage 使用 `--format appimage`，提供 appimagetool 及 `--appimage-runtime`、`--appimage-runtime-sha256`。输出目录的父目录须已存在，源码树内的暂存应位于 Git 忽略目录。工程回执记录格式、目标、源码与版本、实际资产字节和摘要、签名运行清单摘要及打包工具摘要。正式发布清单的签署和公开继续按审批矩阵执行。macOS DMG 仍按原计划延期。
+Inno 使用 `--format inno`，提供 ISCC 和既有的 `--webview2-bootstrapper`、`--webview2-bootstrapper-sha256`。AppImage 使用 `--format appimage`，提供 appimagetool 及 `--appimage-runtime`、`--appimage-runtime-sha256`。macOS arm64 使用 `--target aarch64-apple-darwin --format dmg --packager /usr/bin/hdiutil --packager-sha256 <tool-sha256>`。组装后只读挂载 DMG，复验完整运行载荷、GUI 入口、bundle 元数据及 Applications 快捷方式。
+
+输出目录的父目录须已存在，源码树内的暂存应位于 Git 忽略目录。工程回执记录格式、目标、源码与版本、实际资产字节和摘要、签名运行清单摘要及打包工具摘要。正式发布清单的签署和公开继续按审批矩阵执行。
 
 ## 迁移入口与更新源
 

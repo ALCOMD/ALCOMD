@@ -28,11 +28,27 @@ pub use windows_installation::{
     windows_scope_plan_fingerprint, with_windows_desktop_restart,
 };
 
-/// Verifies and starts the installed Core in the calling Linux account.
-#[cfg(target_os = "linux")]
+/// Verifies and starts the installed Core in the calling Unix account.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn start_installed_core() -> anyhow::Result<()> {
     use std::os::unix::process::CommandExt;
 
+    #[cfg(target_os = "linux")]
+    let runtime = verify_linux_installation()?;
+    #[cfg(target_os = "macos")]
+    let runtime = verify_macos_installation()?;
+    Err(
+        Command::new(runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME))
+            .args(["register-installation", "--serve"])
+            .current_dir(runtime)
+            .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
+            .exec(),
+    )
+    .context("installed Core could not start")
+}
+
+#[cfg(target_os = "linux")]
+fn verify_linux_installation() -> anyhow::Result<PathBuf> {
     let data = alcomd_platform::DataConfig::default();
     linux_bridge::check_startup(&data)?;
     let runtime = alcomd_platform::linux_installation_runtime(&std::env::current_exe()?, &data)?;
@@ -47,14 +63,28 @@ pub fn start_installed_core() -> anyhow::Result<()> {
         )
     }
     .context("Linux installed product payload did not verify")?;
-    Err(
-        Command::new(runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME))
-            .args(["register-installation", "--serve"])
-            .current_dir(runtime)
-            .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
-            .exec(),
+    Ok(runtime)
+}
+
+#[cfg(target_os = "macos")]
+fn verify_macos_installation() -> anyhow::Result<PathBuf> {
+    let runtime = alcomd_platform::macos_installation_runtime(&std::env::current_exe()?)?;
+    let version = env!("CARGO_PKG_VERSION").parse()?;
+    let verified = alcomd_updater::distribution::verify_installed_release(
+        &runtime,
+        alcomd_updater::distribution::Target::MacOs,
+        &version,
     )
-    .context("installed Core could not start")
+    .context("macOS installed product payload did not verify")?;
+    let gui_name = alcomd_platform::MACOS_GUI_EXECUTABLE_NAME;
+    let gui = runtime
+        .ancestors()
+        .nth(3)
+        .context("macOS bundle needs a Contents directory")?
+        .join("MacOS")
+        .join(gui_name);
+    verified.verify_copy(gui_name, &gui)?;
+    Ok(runtime)
 }
 
 use std::collections::{BTreeMap, BTreeSet};

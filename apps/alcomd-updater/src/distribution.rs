@@ -161,7 +161,7 @@ pub fn verify_release(root: &Path, candidate: &Candidate) -> anyhow::Result<Veri
 }
 
 /// Verifies the installed version, taking the source commit from the authenticated manifest.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn verify_installed_release(
     root: &Path,
     target: Target,

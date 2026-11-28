@@ -45,7 +45,7 @@ for binary_path in "$@"; do
 
     deployment_target="$(otool -l "$binary_path" | awk '
         $1 == "cmd" && $2 == "LC_BUILD_VERSION" { in_build_version = 1; next }
-        in_build_version && $1 == "minos" { print $2; exit }
+        in_build_version && $1 == "minos" { print $2; in_build_version = 0 }
     ')"
     if [[ -z "$deployment_target" ]]; then
         echo "Unable to determine LC_BUILD_VERSION minos for '$binary_path'." >&2
@@ -56,5 +56,5 @@ for binary_path in "$@"; do
         exit 1
     fi
 
-    echo "$binary_name: architecture=$architectures; minos=$deployment_target; file=$file_output"
+    echo "${binary_path##*/}: architecture=$architectures; minos=$deployment_target; file=$file_output"
 done

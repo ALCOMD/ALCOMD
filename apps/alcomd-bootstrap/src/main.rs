@@ -168,7 +168,7 @@ enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     ResumeMachineUpdateWorker,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[command(hide = true)]
     StartInstalledCore,
     #[cfg(target_os = "linux")]
@@ -542,7 +542,7 @@ fn main() -> anyhow::Result<()> {
             println!("Windows product update resumed");
             return Ok(());
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         Command::StartInstalledCore => return alcomd_bootstrap::start_installed_core(),
         #[cfg(target_os = "linux")]
         Command::StartPortable { arguments } => {

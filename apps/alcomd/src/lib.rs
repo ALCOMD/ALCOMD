@@ -273,7 +273,7 @@ where
 }
 
 /// Initializes the selected user's store and optionally serves IPC after publishing the install.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub async fn register_installation<F>(
     data: DataConfig,
     serve_until: Option<F>,
@@ -286,6 +286,12 @@ where
         check_linux_core_registration as check_registration,
         publish_linux_core_registration as publish_registration,
     };
+    #[cfg(target_os = "macos")]
+    use alcomd_platform::{
+        check_macos_core_registration as check_registration,
+        macos_installation_runtime as installation_runtime,
+        publish_macos_core_registration as publish_registration,
+    };
     #[cfg(windows)]
     use alcomd_platform::{
         check_windows_core_registration as check_registration,
@@ -296,7 +302,7 @@ where
     let executable = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
     let runtime = alcomd_platform::linux_installation_runtime(&executable, &data)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let runtime = installation_runtime(&executable)?;
     let already_registered = check_registration(&data, &runtime)?;
     if already_registered && serve_until.is_none() {

@@ -42,6 +42,11 @@ pub use core_installation::{
     linux_retired_deb_installation_bootstrap, publish_linux_core_registration,
     publish_linux_portable_update_registration, require_unprivileged_linux_installation,
 };
+#[cfg(target_os = "macos")]
+pub use core_installation::{
+    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_installation_bootstrap,
+    macos_installation_runtime, publish_macos_core_registration,
+};
 #[cfg(windows)]
 pub use core_installation::{
     WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, WINDOWS_CLI_EXECUTABLE_NAME,

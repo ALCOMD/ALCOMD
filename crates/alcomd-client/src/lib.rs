@@ -1576,52 +1576,8 @@ fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
 fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
     let mut command = if let Some(path) = &config.daemon_path {
         Command::new(path)
-    } else if config.data_directory.is_some() && !config.require_installation {
-        // The development data override can live under a shared temporary
-        // ancestor. It selects the sibling Core without trusting that
-        // directory as an installation registration source.
-        Command::new(sibling_daemon_path()?)
     } else {
-        let data = config
-            .data_directory
-            .clone()
-            .map(DataConfig::isolated)
-            .unwrap_or_default();
-        match alcomd_platform::registered_core_executable(&data) {
-            Ok(Some(daemon)) => {
-                let mut command = Command::new(&daemon);
-                command.current_dir(daemon.parent().ok_or(ClientError::DaemonPathUnavailable)?);
-                command
-            }
-            Ok(None) if config.require_installation => {
-                return Err(ClientError::DaemonPathUnavailable);
-            }
-            Ok(None) => default_daemon_command()?,
-            #[cfg(windows)]
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock
-                    && config.data_directory.is_none()
-                    && config.runtime_directory.is_none() =>
-            {
-                let bootstrap =
-                    alcomd_platform::windows_retired_machine_installation_bootstrap(&data)
-                        .map_err(ClientError::StartDaemon)?
-                        .ok_or(ClientError::StartDaemon(error))?;
-                installation_daemon_command(&bootstrap)?
-            }
-            #[cfg(target_os = "linux")]
-            Err(error)
-                if !config.require_installation && error.kind() == io::ErrorKind::InvalidData =>
-            {
-                let entry_point = std::env::current_exe().map_err(ClientError::StartDaemon)?;
-                let bootstrap =
-                    alcomd_platform::linux_retired_deb_installation_bootstrap(&entry_point, &data)
-                        .map_err(ClientError::StartDaemon)?
-                        .ok_or(ClientError::StartDaemon(error))?;
-                installation_daemon_command(&bootstrap)?
-            }
-            Err(error) => return Err(ClientError::StartDaemon(error)),
-        }
+        implicit_daemon_command(config)?
     };
     command.env_remove(MCP_CREDENTIAL_ENVIRONMENT_KEY);
     if let Some(runtime_directory) = &config.runtime_directory {
@@ -1635,6 +1591,63 @@ fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     Ok(command)
+}
+
+fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
+    #[cfg(target_os = "macos")]
+    if !config.require_installation
+        && config.data_directory.is_none()
+        && config.runtime_directory.is_none()
+        && let Some(bootstrap) = alcomd_platform::macos_installation_bootstrap(
+            &std::env::current_exe().map_err(ClientError::StartDaemon)?,
+        )
+        .map_err(ClientError::StartDaemon)?
+    {
+        return installation_daemon_command(&bootstrap);
+    }
+    if config.data_directory.is_some() && !config.require_installation {
+        // The development data override can live under a shared temporary
+        // ancestor. It selects the sibling Core without trusting that
+        // directory as an installation registration source.
+        return Ok(Command::new(sibling_daemon_path()?));
+    }
+    let data = config
+        .data_directory
+        .clone()
+        .map(DataConfig::isolated)
+        .unwrap_or_default();
+    match alcomd_platform::registered_core_executable(&data) {
+        Ok(Some(daemon)) => {
+            let mut command = Command::new(&daemon);
+            command.current_dir(daemon.parent().ok_or(ClientError::DaemonPathUnavailable)?);
+            Ok(command)
+        }
+        Ok(None) if config.require_installation => Err(ClientError::DaemonPathUnavailable),
+        Ok(None) => default_daemon_command(),
+        #[cfg(windows)]
+        Err(error)
+            if error.kind() == io::ErrorKind::WouldBlock
+                && config.data_directory.is_none()
+                && config.runtime_directory.is_none() =>
+        {
+            let bootstrap = alcomd_platform::windows_retired_machine_installation_bootstrap(&data)
+                .map_err(ClientError::StartDaemon)?
+                .ok_or(ClientError::StartDaemon(error))?;
+            installation_daemon_command(&bootstrap)
+        }
+        #[cfg(target_os = "linux")]
+        Err(error)
+            if !config.require_installation && error.kind() == io::ErrorKind::InvalidData =>
+        {
+            let entry_point = std::env::current_exe().map_err(ClientError::StartDaemon)?;
+            let bootstrap =
+                alcomd_platform::linux_retired_deb_installation_bootstrap(&entry_point, &data)
+                    .map_err(ClientError::StartDaemon)?
+                    .ok_or(ClientError::StartDaemon(error))?;
+            installation_daemon_command(&bootstrap)
+        }
+        Err(error) => Err(ClientError::StartDaemon(error)),
+    }
 }
 
 fn default_daemon_command() -> Result<Command, ClientError> {
@@ -1653,7 +1666,7 @@ fn default_daemon_command() -> Result<Command, ClientError> {
     Ok(Command::new(sibling_daemon_path()?))
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn installation_daemon_command(bootstrap: &std::path::Path) -> Result<Command, ClientError> {
     let runtime = bootstrap
         .parent()

@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Read, Seek};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,7 +14,7 @@ use alcomd_updater::{
 use anyhow::{Context, ensure};
 
 use super::{
-    ProductConfig, build,
+    ProductConfig, build, dmg,
     package::{self, Format, Variant},
     publish_file, webview2,
 };
@@ -91,6 +91,7 @@ pub(super) fn assemble(
 
     let suffix = match inputs.format {
         Format::Inno => "windows_x86_64_setup.exe",
+        Format::Dmg => "macos_aarch64.dmg",
         Format::Appimage => "linux_x86_64.AppImage",
         Format::Deb => "linux_amd64.deb",
     };
@@ -132,9 +133,14 @@ pub(super) fn assemble(
                 .args(["--root-owner-group", "--build", "deb-root"])
                 .arg(&asset);
         }
+        Format::Dmg => {
+            dmg::create_image(&packager, &layout, &asset, product)?;
+        }
     }
-    let status = command.status().context("start native packager")?;
-    ensure!(status.success(), "native packager failed with {status}");
+    if inputs.format != Format::Dmg {
+        let status = command.status().context("start native packager")?;
+        ensure!(status.success(), "native packager failed with {status}");
+    }
     let mut files = fs::read_dir(&output)?;
     ensure!(
         files
@@ -145,6 +151,17 @@ pub(super) fn assemble(
         "native packager did not create exactly the expected asset"
     );
     let (bytes, digest) = measure_asset(&asset, inputs.format)?;
+    if inputs.format == Format::Dmg {
+        dmg::verify_image(
+            &packager,
+            &asset,
+            &layout,
+            product,
+            candidate,
+            Variant::Release(inputs.webview2),
+            manifest,
+        )?;
+    }
     let receipt = serde_json::json!({
         "sourceCommit": candidate.source_commit,
         "target": candidate.target,
@@ -189,7 +206,7 @@ fn verify_pin(path: &Path, expected: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64, String)> {
+pub(super) fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64, String)> {
     let (mut file, _) = open_plain_file(asset)?;
     let mut header = [0; 11];
     file.read_exact(&mut header)
@@ -198,10 +215,18 @@ fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64, String)> 
         Format::Inno => header.starts_with(b"MZ"),
         Format::Appimage => header.starts_with(b"\x7fELF") && &header[8..] == b"AI\x02",
         Format::Deb => header.starts_with(b"!<arch>\n"),
+        Format::Dmg => {
+            // Apple's UDIF signature begins the 512-byte trailer.
+            file.seek(SeekFrom::End(-512))
+                .context("incomplete DMG trailer")?;
+            let mut magic = [0; 4];
+            file.read_exact(&mut magic)?;
+            &magic == b"koly"
+        }
     };
     ensure!(
         appropriate,
-        "native package header does not match its format"
+        "native package signature does not match its format"
     );
     OpenOptions::new().write(true).open(asset)?.sync_all()?;
     let size = file.metadata()?.len();

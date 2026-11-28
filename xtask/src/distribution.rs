@@ -16,6 +16,7 @@ use crate::{ProductConfig, read_toml};
 mod appimage_bridge;
 mod bridge;
 mod build;
+mod dmg;
 mod inno;
 mod native_package;
 mod package;
@@ -51,7 +52,7 @@ struct Arguments {
     /// Assemble a complete native product asset and an offline build receipt.
     #[arg(long, requires_all = ["staging", "format", "output", "packager", "packager_sha256"], conflicts_with = "fixture")]
     package: bool,
-    /// The native ISCC, appimagetool or dpkg-deb executable.
+    /// The native ISCC, hdiutil, appimagetool or dpkg-deb executable.
     #[arg(long, requires = "package")]
     packager: Option<PathBuf>,
     /// SHA-256 of the exact native packaging executable.

@@ -1,10 +1,10 @@
 # 项目状态
 
-最后更新：2026-11-28
+最后更新：2026-11-29
 
 ## 当前阶段
 
-**M12 已按批准范围完成工程验收。** Win10 和 macOS 原生测试按决定跳过，Win11 剩余桌面用例延期。永久 Windows AppId、安装和登记布局、v4 更新声明及卸载归属已冻结。`cargo xtask dist` 已接通运行组件构建、清单验签以及 Inno、AppImage、DEB 实包组装。公开发行暂缓，A-017 三平台四格式放行条件继续有效。[M12 实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md) · [阶段 0 冻结合同](exec-plans/M12-stage-0-release-contract.md)
+**M12 的 Windows 和 Linux 工程验收已按批准范围完成。** 首发保留三平台四种格式，macOS arm64 DMG 已接入全产品打包，镜像和 Chromium 待同一候选的 Hosted 复验。Win10 和 macOS 原生测试按决定跳过，Win11 剩余桌面用例延期。永久 Windows AppId、安装和登记布局、v4 更新声明及卸载归属已冻结。公开发行暂缓。[M12 实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md) · [阶段 0 冻结合同](exec-plans/M12-stage-0-release-contract.md)
 
 主仓候选 `807b55b6` 通过本地整仓检查、三平台 Hosted CI 和四项 CodeQL，本机和各 Hosted 平台均通过 765 项 Chromium。15 笔提交逐笔验签后普通快进。同源 AppImage 和 DEB 完成冻结 v3.4.0 的提交与回滚交接，AppImage 打包入口也通过文件权限拒绝用例。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46085415285) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46085414983)
 

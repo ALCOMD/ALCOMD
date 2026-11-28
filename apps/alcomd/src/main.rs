@@ -25,7 +25,7 @@ enum Command {
     #[cfg(any(windows, target_os = "linux"))]
     #[command(hide = true)]
     CheckInstallationData,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[command(hide = true)]
     RegisterInstallation {
         #[arg(long)]
@@ -81,7 +81,7 @@ async fn main() -> anyhow::Result<()> {
                 alcomd::check_installation_data(&alcomd_platform::DataConfig::default())?;
                 return Ok(());
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Command::RegisterInstallation { serve } => {
                 anyhow::ensure!(
                     arguments.runtime_dir.is_none(),

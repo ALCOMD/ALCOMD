@@ -1,21 +1,17 @@
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustix::fd::AsFd;
-use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RenameFlags, fstat, fsync, openat, renameat_with, statat,
-    unlinkat,
-};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, fstat, openat, statat};
 use rustix::io::Errno;
 use rustix::process::geteuid;
 
 use super::{
     CORE_EXECUTABLE_NAME, core_installation_registration, invalid_registration, open_registration,
-    parse_runtime_directory, read_runtime_directory, validate_core_executable,
-    validate_installation_record_parent,
+    read_runtime_directory, require_same_unix_registration, validate_core_executable,
+    validate_installation_record_parent, write_unix_registration,
 };
 use crate::{DataConfig, PortableImage, PortableOrigin};
 
@@ -336,69 +332,23 @@ fn publish_registration(
     previous: Option<(File, PathBuf)>,
 ) -> io::Result<()> {
     let registration = core_installation_registration(config)?;
-    let parent = registration.parent().ok_or_else(invalid_registration)?;
-    let name = registration.file_name().ok_or_else(invalid_registration)?;
-    let directory = crate::unix::open_protected_directory_chain(parent)?;
-    let stat = fstat(&directory).map_err(io::Error::from)?;
-    if stat.st_uid != geteuid().as_raw() || stat.st_mode & 0o777 != 0o700 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Core registration directory is not private",
-        ));
-    }
-
-    let line = format!("{}\n", runtime.to_str().ok_or_else(invalid_registration)?);
-    parse_runtime_directory(line.as_bytes())?;
-    static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let temporary = format!(
-        ".core-installation-{}-{stamp}-{}",
-        std::process::id(),
-        NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
-    );
-    let mut file = File::from(
-        openat(
-            &directory,
-            temporary.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        )
-        .map_err(io::Error::from)?,
-    );
-    let result = (|| {
-        file.write_all(line.as_bytes())?;
-        file.sync_all()?;
-        let flags = if let Some((previous, previous_runtime)) = previous {
+    write_unix_registration(config, runtime, |directory, name| {
+        if let Some((previous, previous_runtime)) = previous {
             if runtime == package_runtime() && !retired_deb_runtime_is_absent(&previous_runtime)? {
                 return Err(invalid_registration());
             }
-            let current = open_registration(&registration)?;
-            let current_runtime = read_runtime_directory(&current)?;
-            let previous = fstat(&previous).map_err(io::Error::from)?;
-            let current = fstat(&current).map_err(io::Error::from)?;
-            let anchored =
-                statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
-            if previous_runtime != current_runtime
-                || (previous.st_dev, previous.st_ino) != (current.st_dev, current.st_ino)
-                || (current.st_dev, current.st_ino) != (anchored.st_dev, anchored.st_ino)
-            {
-                return Err(invalid_registration());
-            }
-            RenameFlags::empty()
+            require_same_unix_registration(
+                &registration,
+                directory,
+                name,
+                &previous,
+                &previous_runtime,
+            )?;
+            Ok(RenameFlags::empty())
         } else {
-            RenameFlags::NOREPLACE
-        };
-        renameat_with(&directory, temporary.as_str(), &directory, name, flags)
-            .map_err(io::Error::from)?;
-        fsync(&directory).map_err(io::Error::from)
-    })();
-    if result.is_err() {
-        let _ = unlinkat(&directory, temporary.as_str(), AtFlags::empty());
-    }
-    result
+            Ok(RenameFlags::NOREPLACE)
+        }
+    })
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ use super::{FIXTURE_KEY, ProductConfig, build::copy_component, publish_file, web
 #[serde(rename_all = "lowercase")]
 pub(super) enum Format {
     Inno,
+    Dmg,
     Appimage,
     Deb,
 }
@@ -25,6 +26,22 @@ pub(super) enum Format {
 pub(super) enum Variant<'a> {
     Fixture,
     Release(Option<&'a webview2::Inputs>),
+}
+
+impl Variant<'_> {
+    pub(super) fn verify(
+        self,
+        runtime: &Path,
+        candidate: &Candidate,
+    ) -> anyhow::Result<VerifiedRuntime> {
+        match self {
+            Self::Fixture => {
+                let key = SigningKey::from_bytes(&FIXTURE_KEY).verifying_key();
+                verify_fixture(runtime, candidate, &key)
+            }
+            Self::Release(_) => verify_release(runtime, candidate),
+        }
+    }
 }
 
 pub(super) fn export(
@@ -49,6 +66,7 @@ pub(super) fn export(
     };
     let target = match format {
         Format::Inno => Target::Windows,
+        Format::Dmg => Target::MacOs,
         Format::Appimage | Format::Deb => Target::Linux,
     };
     ensure!(
@@ -56,21 +74,15 @@ pub(super) fn export(
         "package format does not match target"
     );
     ensure!(
-        for_fixture
-            || format == Format::Inno
-            || (matches!(format, Format::Appimage | Format::Deb) && cfg!(target_os = "linux")),
-        "release layout export supports Inno and native Linux AppImage and DEB packaging"
+        match format {
+            Format::Inno => true,
+            Format::Dmg => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            Format::Appimage | Format::Deb => for_fixture || cfg!(target_os = "linux"),
+        },
+        "export the package layout on its supported platform"
     );
     let (source, _) = resolve_plain_storage_directory(source)?;
-    let verify = |path: &Path| {
-        if for_fixture {
-            let key = SigningKey::from_bytes(&FIXTURE_KEY).verifying_key();
-            verify_fixture(path, candidate, &key)
-        } else {
-            verify_release(path, candidate)
-        }
-    };
-    let verified = verify(&source)?;
+    let verified = variant.verify(&source, candidate)?;
     let name = output
         .file_name()
         .context("package layout must have a name")?;
@@ -102,6 +114,7 @@ pub(super) fn export(
     let linux_root = format!("usr/lib/{package}/runtime/{version}");
     let runtime = match format {
         Format::Inno => layout.join("runtime").join(&version),
+        Format::Dmg => super::dmg::runtime_path(layout, product, &candidate.version),
         Format::Appimage => layout.join("AppDir").join(&linux_root),
         Format::Deb => layout.join("deb-root").join(&linux_root),
     };
@@ -112,13 +125,16 @@ pub(super) fn export(
         copy_component(&source.join(relative), &path)?;
     }
     ensure!(
-        verify(&runtime)?.manifest_sha256 == verified.manifest_sha256,
+        variant.verify(&runtime, candidate)?.manifest_sha256 == verified.manifest_sha256,
         "package copy does not match verified runtime identity"
     );
     let manifest_digest = format_digest(&verified.manifest_sha256);
     if for_fixture {
         match format {
             Format::Inno => export_inno(layout, &fixture, &version)?,
+            Format::Dmg => {
+                super::dmg::export(root, layout, &runtime, product, candidate, &verified)?
+            }
             Format::Appimage => export_fixture_appimage(root, layout, &fixture, &manifest_digest)?,
             Format::Deb => export_fixture_deb(layout, &fixture, &candidate.version)?,
         }
@@ -130,6 +146,15 @@ pub(super) fn export(
                     .context("missing Windows prerequisites")?
                     .stage(layout)?;
                 super::inno::export(layout, product, candidate, &verified, &staged)?;
+            }
+            Format::Dmg => {
+                super::build::check_platform_baseline(
+                    root,
+                    layout,
+                    candidate.target,
+                    super::runtime_binaries(product).map(|binary| runtime.join(binary)),
+                )?;
+                super::dmg::export(root, layout, &runtime, product, candidate, &verified)?;
             }
             Format::Appimage => export_product_appimage(root, layout, product, &linux_root)?,
             Format::Deb => export_product_deb(
@@ -145,6 +170,17 @@ pub(super) fn export(
     #[cfg(unix)]
     match format {
         Format::Inno => {}
+        Format::Dmg => {
+            let tree = super::dmg::bundle_path(layout, product);
+            let entry = super::dmg::gui_entry(&tree, product);
+            set_unix_package_modes(&tree, &runtime, product, Some(&entry))?;
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(
+                tree.parent().context("DMG bundle needs a volume root")?,
+                fs::Permissions::from_mode(0o755),
+            )?;
+            std::os::unix::fs::symlink("/Applications", tree.with_file_name("Applications"))?;
+        }
         Format::Appimage => {
             let tree = layout.join("AppDir");
             set_unix_package_modes(&tree, &runtime, product, Some(&tree.join("AppRun")))?;
@@ -207,7 +243,7 @@ fn set_unix_package_modes(
         if kind.is_dir() {
             set_unix_package_modes(&path, runtime, product, launcher)?;
         } else {
-            ensure!(kind.is_file(), "unexpected entry in Linux package layout");
+            ensure!(kind.is_file(), "unexpected entry in package layout");
             let name = entry.file_name();
             let executable = launcher == Some(path.as_path())
                 || (directory == runtime

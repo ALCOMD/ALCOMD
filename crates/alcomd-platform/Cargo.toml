@@ -26,7 +26,7 @@ security-framework = "=3.7.0"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs", "process"] }
 
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 semver.workspace = true
 
 [target.'cfg(windows)'.dependencies]

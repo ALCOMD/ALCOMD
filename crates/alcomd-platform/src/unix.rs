@@ -412,29 +412,55 @@ fn ensure_private_runtime_directory(path: &Path) -> io::Result<OwnedFd> {
 }
 
 fn open_directory_chain(path: &Path) -> io::Result<OwnedFd> {
-    open_directory_chain_with(path, |_| Ok(()))
+    open_directory_chain_with(path, |_, _| Ok(()))
 }
 
 pub(super) fn open_protected_directory_chain(path: &Path) -> io::Result<OwnedFd> {
-    open_directory_chain_with(path, |directory| {
-        let stat = fstat(directory).map_err(io::Error::from)?;
-        let root_owned_sticky = stat.st_uid == 0 && stat.st_mode & 0o1000 != 0;
-        if (stat.st_uid == 0 || stat.st_uid == geteuid().as_raw())
-            && (stat.st_mode & 0o022 == 0 || root_owned_sticky)
-        {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "untrusted directory permissions",
-            ))
-        }
+    open_directory_chain_with(path, |directory, _| {
+        check_protected_directory(&fstat(directory).map_err(io::Error::from)?)
     })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn open_macos_bundle_directory_chain(path: &Path) -> io::Result<OwnedFd> {
+    let admin_directory = ["/Applications", "/System/Volumes/Data/Applications"]
+        .into_iter()
+        .map(Path::new)
+        .find(|candidate| path.starts_with(candidate))
+        .map(|candidate| candidate.components().skip(1).count());
+    open_directory_chain_with(path, |directory, depth| {
+        let stat = fstat(directory).map_err(io::Error::from)?;
+        // macOS templates specify root:admin 0775 for the system Applications folder.
+        // The application and its children use the standard checks.
+        const ADMIN_GID: u32 = 80;
+        if admin_directory == Some(depth)
+            && stat.st_uid == 0
+            && stat.st_gid == ADMIN_GID
+            && stat.st_mode & 0o002 == 0
+        {
+            return Ok(());
+        }
+        check_protected_directory(&stat)
+    })
+}
+
+fn check_protected_directory(stat: &rustix::fs::Stat) -> io::Result<()> {
+    let root_owned_sticky = stat.st_uid == 0 && stat.st_mode & 0o1000 != 0;
+    if (stat.st_uid == 0 || stat.st_uid == geteuid().as_raw())
+        && (stat.st_mode & 0o022 == 0 || root_owned_sticky)
+    {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "untrusted directory permissions",
+        ))
+    }
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn open_system_directory_chain(path: &Path) -> io::Result<OwnedFd> {
-    open_directory_chain_with(path, |directory| {
+    open_directory_chain_with(path, |directory, _| {
         let stat = fstat(directory).map_err(io::Error::from)?;
         if stat.st_uid != 0 || stat.st_mode & 0o022 != 0 {
             return Err(io::Error::new(
@@ -448,7 +474,7 @@ pub(super) fn open_system_directory_chain(path: &Path) -> io::Result<OwnedFd> {
 
 fn open_directory_chain_with(
     path: &Path,
-    check_directory: impl Fn(&OwnedFd) -> io::Result<()>,
+    check_directory: impl Fn(&OwnedFd, usize) -> io::Result<()>,
 ) -> io::Result<OwnedFd> {
     let mut current = openat(
         CWD,
@@ -457,9 +483,9 @@ fn open_directory_chain_with(
         Mode::empty(),
     )
     .map_err(io::Error::from)?;
-    check_directory(&current)?;
+    check_directory(&current, 0)?;
 
-    for component in path.components() {
+    for (depth, component) in path.components().enumerate() {
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
@@ -470,7 +496,7 @@ fn open_directory_chain_with(
                     Mode::empty(),
                 )
                 .map_err(io::Error::from)?;
-                check_directory(&current)?;
+                check_directory(&current, depth)?;
             }
             _ => {
                 return Err(io::Error::new(
