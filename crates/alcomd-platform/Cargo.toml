@@ -8,6 +8,13 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+installer-preflight = []
+
+[[bin]]
+name = "alcomd-installer-preflight"
+path = "src/bin/alcomd-installer-preflight.rs"
+required-features = ["installer-preflight"]
 
 [dependencies]
 open.workspace = true
@@ -39,12 +46,14 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
+    "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_RemoteDesktop",
     "Win32_System_Registry",
     "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",

@@ -12,10 +12,11 @@ use clap::ValueEnum;
 
 use super::{ProductConfig, publish_manifest, read_toml, runtime_binaries};
 
-pub(super) struct WindowsCrtInputs<'a> {
+pub(super) struct WindowsInputs<'a> {
     pub primary: &'a Path,
     pub companion: &'a Path,
     pub digests: WindowsCrtDigests<'a>,
+    pub msix_family: Option<&'a str>,
 }
 
 pub(super) fn runtime(
@@ -25,11 +26,11 @@ pub(super) fn runtime(
     candidate: &Candidate,
     extension: &Path,
     extension_digest: &str,
-    windows_crt: Option<WindowsCrtInputs<'_>>,
+    windows: Option<WindowsInputs<'_>>,
 ) -> anyhow::Result<()> {
     let triple = native_target(candidate.target)?;
     ensure!(
-        (candidate.target == Target::Windows) == windows_crt.is_some(),
+        (candidate.target == Target::Windows) == windows.is_some(),
         "the Windows build requires both app-local VC runtime files and their SHA-256 pins"
     );
     require_signed_source(root, &candidate.source_commit)?;
@@ -56,7 +57,7 @@ pub(super) fn runtime(
     let packaged = extensions.join("discord.alcomdextension");
     copy_component(extension, &packaged)?;
     verify_discord_package(root, &packaged, extension_digest)?;
-    if let Some(crt) = &windows_crt {
+    if let Some(crt) = &windows {
         crt.digests.validate()?;
         for (name, source, digest) in [
             (WINDOWS_CRT_FILE, crt.primary, crt.digests.primary),
@@ -81,7 +82,14 @@ pub(super) fn runtime(
     alcomd_platform::prepare_storage_directory(&build_cache)?;
     let (build_root, _) = alcomd_platform::resolve_plain_storage_directory(&build_cache)?;
     let binaries = runtime_binaries(product);
-    compile(root, &build_root, &triple, &binaries, &product.binaries.gui)?;
+    compile(
+        root,
+        &build_root,
+        &triple,
+        &binaries,
+        &product.binaries.gui,
+        windows.as_ref().and_then(|inputs| inputs.msix_family),
+    )?;
     let executables = build_root.join(&triple).join("release");
     for binary in binaries {
         let name = format!("{binary}{}", candidate.target.executable_suffix());
@@ -103,7 +111,7 @@ pub(super) fn runtime(
         staged,
         candidate,
         extension_digest,
-        windows_crt.map(|crt| crt.digests),
+        windows.map(|crt| crt.digests),
     )?;
     publish_manifest(staged, &bytes)?;
     check_source_commit(root, &candidate.source_commit)?;
@@ -179,6 +187,7 @@ fn compile(
     target: &str,
     binaries: &[&str],
     gui_binary: &str,
+    msix_family: Option<&str>,
 ) -> anyhow::Result<()> {
     let node = Command::new("node")
         .arg("--version")
@@ -189,6 +198,9 @@ fn compile(
         "Node.js 24 is required for the product build"
     );
     let mut cargo = Command::new("cargo");
+    if let Some(family) = msix_family {
+        cargo.env("ALCOMD_MSIX_PACKAGE_FAMILY", family);
+    }
     cargo.args(["build", "--release", "--locked", "--target", target]);
     for package in binaries.iter().copied().filter(|name| *name != gui_binary) {
         cargo.args(["--package", package]);
@@ -205,6 +217,9 @@ fn compile(
         "locked frontend dependency install",
     )?;
     let mut gui = Command::new(npm);
+    if let Some(family) = msix_family {
+        gui.env("ALCOMD_MSIX_PACKAGE_FAMILY", family);
+    }
     gui.args([
         "run",
         "gui:build",

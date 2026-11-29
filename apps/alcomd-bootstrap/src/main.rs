@@ -43,6 +43,16 @@ enum Command {
     },
     #[cfg(windows)]
     #[command(hide = true)]
+    CheckInstallConflicts {
+        #[arg(long)]
+        channel: alcomd_platform::WindowsInstallChannel,
+        #[arg(long)]
+        machine: bool,
+        #[arg(long)]
+        interactive: bool,
+    },
+    #[cfg(windows)]
+    #[command(hide = true)]
     VerifyInstalledUninstall {
         #[arg(long)]
         source_sha: String,
@@ -299,9 +309,26 @@ impl From<MigrateArguments> for MigrationRequest {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    let managed = alcomd_platform::windows_managed_installation(&std::env::current_exe()?)?;
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_none()
+        && matches!(
+            managed,
+            Some((alcomd_platform::WindowsInstallChannel::Msix, _))
+        )
+    {
+        return alcomd_bootstrap::start_installed_core();
+    }
     #[cfg(target_os = "linux")]
     alcomd_bootstrap::start_portable_cli_if_selected()?;
-    let arguments = match Arguments::parse().command {
+    let command = Arguments::parse().command;
+    #[cfg(windows)]
+    anyhow::ensure!(
+        managed.is_none() || matches!(command, Command::StartInstalledCore),
+        "managed Windows installations support only the installed Core launcher"
+    );
+    let arguments = match command {
         Command::MigrateV3(arguments) => arguments,
         Command::RollbackV3 { work_directory } => {
             rollback_v3(&work_directory)?;
@@ -354,6 +381,28 @@ fn main() -> anyhow::Result<()> {
                 WindowsInstallRootAction::Release => {
                     release_windows_installation_root(machine, &root)?
                 }
+            }
+            return Ok(());
+        }
+        #[cfg(windows)]
+        Command::CheckInstallConflicts {
+            channel,
+            machine,
+            interactive,
+        } => {
+            let result = alcomd_platform::windows_require_clear_installation(
+                channel,
+                Some(machine),
+                interactive,
+            );
+            if let Err(error) = result {
+                eprintln!("{error}");
+                let exit = if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    3
+                } else {
+                    2
+                };
+                std::process::exit(exit);
             }
             return Ok(());
         }

@@ -20,13 +20,13 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::core::{GUID, HRESULT, PWSTR};
 
-struct ComInitializationGuard {
+pub(crate) struct ComInitializationGuard {
     must_uninitialize: bool,
     _thread_bound: std::marker::PhantomData<Rc<()>>,
 }
 
 impl ComInitializationGuard {
-    fn initialize() -> io::Result<Self> {
+    pub(crate) fn initialize() -> io::Result<Self> {
         // SAFETY: the reserved pointer is required to be null. This call affects
         // only the current thread. Every S_OK/S_FALSE success is represented by
         // a guard whose Drop calls CoUninitialize once on this same thread.

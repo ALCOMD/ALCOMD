@@ -20,6 +20,11 @@ use crate::{
     BindError, DaemonInstance, DataConfig, IpcConfig, publish_path_no_replace,
     resolve_plain_storage_directory, sync_directory,
 };
+use crate::{
+    WindowsInstallChannel, windows_current_store_runtime, windows_in_store_package,
+    windows_msi_installs, windows_require_clear_installation, windows_store_package_family,
+    windows_store_registered_package_names,
+};
 
 #[path = "windows_scope_destination.rs"]
 mod scope_destination;
@@ -274,6 +279,10 @@ pub fn create_windows_machine_installation_record(path: &Path) -> io::Result<Fil
 
 fn installation_trust(root: &Path) -> io::Result<InstallationTrust> {
     let (root, _) = resolve_plain_storage_directory(root)?;
+    if let Some(trust) = msi_root_scope(&root)? {
+        active_msi_runtime(&root, trust)?;
+        return Ok(trust);
+    }
     match windows_machine_installation_root() {
         Ok(machine) if root == machine => Ok(InstallationTrust::Machine),
         Ok(_) => Ok(InstallationTrust::User),
@@ -282,8 +291,102 @@ fn installation_trust(root: &Path) -> io::Result<InstallationTrust> {
     }
 }
 
+fn msi_root_scope(path: &Path) -> io::Result<Option<InstallationTrust>> {
+    let directory = concat!(env!("ALCOMD_INSTALL_DIRECTORY"), " MSI");
+    if !has_name(path, directory) {
+        return Ok(None);
+    }
+    for (expected, trust) in [
+        (
+            crate::local_app_data_directory()?
+                .join("Programs")
+                .join(directory),
+            InstallationTrust::User,
+        ),
+        (
+            crate::windows::program_files_64_directory()?.join(directory),
+            InstallationTrust::Machine,
+        ),
+    ] {
+        let expected = crate::external_filesystem_path(&expected);
+        let path = crate::external_filesystem_path(path);
+        if expected
+            .to_str()
+            .zip(path.to_str())
+            .is_some_and(|(expected, path)| expected.eq_ignore_ascii_case(path))
+        {
+            return Ok(Some(trust));
+        }
+    }
+    Ok(None)
+}
+
+fn active_msi_runtime(root: &Path, trust: InstallationTrust) -> io::Result<PathBuf> {
+    let installed = windows_msi_installs()?;
+    let mut related = installed
+        .iter()
+        .filter(|entry| entry.machine == (trust == InstallationTrust::Machine));
+    let installation = related.next().ok_or_else(installation_not_ready)?;
+    if related.next().is_some()
+        || resolve_plain_storage_directory(&installation.install_location)?.0 != root
+    {
+        return Err(invalid_registration());
+    }
+    let version = active_version(root, trust)?;
+    if installation.version != format!("{}.{}.{}", version.major, version.minor, version.patch) {
+        return Err(installation_not_ready());
+    }
+    let runtime = root.join("runtime").join(version.to_string());
+    require_active_runtime(&runtime, trust)?;
+    validate_runtime(&runtime, trust)
+}
+
+fn msi_entry(executable: &Path) -> io::Result<Option<(PathBuf, InstallationTrust)>> {
+    let Some(parent) = executable.parent() else {
+        return Ok(None);
+    };
+    let root = match runtime_root(parent) {
+        Ok(root) => Some(root),
+        Err(_) if has_name(parent, "bin") => parent.parent(),
+        Err(_) => None,
+    };
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let Some(trust) = msi_root_scope(root)? else {
+        return Ok(None);
+    };
+    let (root, _) = resolve_plain_storage_directory(root)?;
+    let runtime = active_msi_runtime(&root, trust)?;
+    trust.check_executable(executable)?;
+    if executable.parent() != Some(runtime.as_path()) && !has_name(parent, "bin") {
+        return Err(installation_not_ready());
+    }
+    Ok(Some((runtime, trust)))
+}
+
+/// Identifies a Windows entry served by a package manager and the MSI scope, when applicable.
+pub fn windows_managed_installation(
+    executable: &Path,
+) -> io::Result<Option<(WindowsInstallChannel, Option<bool>)>> {
+    if windows_current_store_runtime(executable)?.is_some() {
+        return Ok(Some((WindowsInstallChannel::Msix, None)));
+    }
+    let executable = fs::canonicalize(executable)?;
+    Ok(msi_entry(&executable)?.map(|(_, trust)| {
+        (
+            WindowsInstallChannel::Msi,
+            Some(trust == InstallationTrust::Machine),
+        )
+    }))
+}
+
 /// Holds a shared lease for a running installed Core. Scratch and sibling builds have no lease.
 pub fn hold_windows_installation(executable: &Path) -> io::Result<Option<File>> {
+    if windows_current_store_runtime(executable)?.is_some() {
+        // The Windows package owns these immutable files and their update lifetime.
+        return Ok(None);
+    }
     // Windows reports the spelling used at launch, which can include a short name or junction.
     let executable = fs::canonicalize(executable)?;
     if !executable
@@ -310,10 +413,19 @@ fn lease_runtime(runtime: &Path, exclusive: bool, trust: InstallationTrust) -> i
 
 /// Resolves a member of the current versioned Windows runtime through trusted paths.
 pub fn windows_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
+    if let Some(runtime) = windows_current_store_runtime(executable)? {
+        return Ok(runtime);
+    }
     let parent = executable.parent().ok_or_else(invalid_registration)?;
     let (runtime, _) = resolve_plain_storage_directory(parent)?;
     if !is_versioned_runtime(&runtime) {
         return Err(invalid_registration());
+    }
+    if let Some((selected, _)) =
+        msi_entry(&runtime.join(executable.file_name().ok_or_else(invalid_registration)?))?
+        && selected != runtime
+    {
+        return Err(installation_not_ready());
     }
     validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
     Ok(runtime)
@@ -704,13 +816,19 @@ impl WindowsScopeRegistrationTransfer {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let source_runtime = read_runtime_directory(&file)?;
+        let WindowsRegistration::Runtime(source_runtime) = read_windows_core_registration(&file)?
+        else {
+            return Ok(None);
+        };
         if source_runtime == destination_runtime {
             return Ok(None);
         }
         let Ok(source_root) = runtime_root(&source_runtime) else {
             return Ok(None);
         };
+        if msi_root_scope(source_root)?.is_some() {
+            return Ok(None);
+        }
         let destination_root = runtime_root(destination_runtime)?;
         let source_trust = match installation_trust(source_root) {
             Ok(trust) => trust,
@@ -999,20 +1117,182 @@ impl WindowsInstallationUpdate {
 enum RegistrationState {
     Missing,
     Current,
-    SupersededMachine { identity: WindowsFileIdentity },
+    Retired { identity: WindowsFileIdentity },
+}
+
+const STORE_REGISTRATION_PREFIX: &str = "msix:";
+
+pub(super) enum WindowsRegistration {
+    Runtime(PathBuf),
+    Store,
+}
+
+pub(super) fn read_windows_core_registration(file: &File) -> io::Result<WindowsRegistration> {
+    let mut record = Vec::new();
+    file.take((super::MAX_RUNTIME_PATH_BYTES + 2) as u64)
+        .read_to_end(&mut record)?;
+    parse_windows_core_registration(&record, windows_store_package_family())
+}
+
+fn parse_windows_core_registration(
+    record: &[u8],
+    approved_family: Option<&str>,
+) -> io::Result<WindowsRegistration> {
+    if let Some(family) = record.strip_prefix(STORE_REGISTRATION_PREFIX.as_bytes()) {
+        let family = std::str::from_utf8(family).map_err(|_| invalid_registration())?;
+        let approved = approved_family.ok_or_else(invalid_registration)?;
+        if family.strip_suffix('\n') != Some(approved) {
+            return Err(invalid_registration());
+        }
+        return Ok(WindowsRegistration::Store);
+    }
+    parse_runtime_directory(record).map(WindowsRegistration::Runtime)
+}
+
+/// Checks whether the same account has previously initialized its product Store package.
+pub fn windows_store_core_is_registered(config: &DataConfig) -> io::Result<bool> {
+    let file = match open_registration(&core_installation_registration(config)?) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(matches!(
+        read_windows_core_registration(&file)?,
+        WindowsRegistration::Store
+    ))
+}
+
+/// Finds the single unconflicted MSI Bootstrap for an external same-user client.
+pub fn windows_msi_core_bootstrap(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+    let installed = windows_msi_installs()?;
+    let installation = match installed.as_slice() {
+        [] => return Ok(None),
+        [installation] => installation,
+        _ => return Err(other_registration_owner()),
+    };
+    let root = resolve_plain_storage_directory(&installation.install_location)?.0;
+    let trust = scope_trust(installation.machine);
+    if msi_root_scope(&root)? != Some(trust) {
+        return Err(invalid_registration());
+    }
+    windows_require_clear_installation(
+        WindowsInstallChannel::Msi,
+        Some(installation.machine),
+        false,
+    )?;
+    let runtime = active_msi_runtime(&root, trust)?;
+    check_windows_core_registration(config, &runtime)?;
+    if trust == InstallationTrust::Machine {
+        return windows_machine_runtime_bootstrap(&runtime).map(Some);
+    }
+    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
+    trust.check_executable(&bootstrap)?;
+    Ok(Some(bootstrap))
+}
+
+fn confirmed_absent_runtime(path: &Path) -> io::Result<bool> {
+    use std::path::{Component, Prefix};
+
+    if !matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ) {
+        return Err(invalid_registration());
+    }
+    runtime_root(path)?;
+    path_version(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    // Check the nearest surviving ancestor, so a missing runtime below a
+    // reparse point can't be mistaken for a verified retired installation.
+    for ancestor in path.ancestors().skip(1) {
+        match fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                resolve_plain_storage_directory(ancestor)?;
+                InstallationTrust::User
+                    .validate_parent(&ancestor.join(super::REGISTRATION_FILE))?;
+                return Ok(true);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(invalid_registration())
+}
+
+fn selected_channel(runtime: &Path) -> io::Result<Option<(WindowsInstallChannel, Option<bool>)>> {
+    if windows_in_store_package()? {
+        let packaged = windows_current_store_runtime(&std::env::current_exe()?)?;
+        if packaged.as_deref() != Some(runtime) {
+            return Err(invalid_registration());
+        }
+        return Ok(Some((WindowsInstallChannel::Msix, None)));
+    }
+    let Ok(root) = runtime_root(runtime) else {
+        return Ok(None);
+    };
+    if let Some(trust) = msi_root_scope(root)? {
+        if active_msi_runtime(root, trust)? != runtime {
+            return Err(installation_not_ready());
+        }
+        return Ok(Some((
+            WindowsInstallChannel::Msi,
+            Some(trust == InstallationTrust::Machine),
+        )));
+    }
+    let trust = installation_trust(root)?;
+    Ok(Some((
+        WindowsInstallChannel::Inno,
+        Some(trust == InstallationTrust::Machine),
+    )))
 }
 
 fn inspect_registration(config: &DataConfig, runtime: &Path) -> io::Result<RegistrationState> {
     let registration = core_installation_registration(config)?;
+    let selected = selected_channel(runtime)?;
+    if let Some((channel @ (WindowsInstallChannel::Msi | WindowsInstallChannel::Msix), machine)) =
+        selected
+    {
+        windows_require_clear_installation(channel, machine, false)?;
+    }
     match open_registration(&registration) {
         Ok(file) => {
-            let stored = read_runtime_directory(&file)?;
-            let registered = validate_runtime(&stored, InstallationTrust::User)?;
-            if registered == runtime {
-                return Ok(RegistrationState::Current);
-            }
-            if stored == registered && superseded_machine_runtime(&registered, runtime)? {
-                return Ok(RegistrationState::SupersededMachine {
+            let retired = match read_windows_core_registration(&file)? {
+                WindowsRegistration::Store => {
+                    if matches!(selected, Some((WindowsInstallChannel::Msix, _))) {
+                        return Ok(RegistrationState::Current);
+                    }
+                    windows_store_registered_package_names()?.is_empty()
+                }
+                WindowsRegistration::Runtime(stored) => {
+                    match validate_runtime(&stored, InstallationTrust::User) {
+                        Ok(registered) if registered == runtime => {
+                            return Ok(RegistrationState::Current);
+                        }
+                        Ok(registered) if stored == registered => {
+                            superseded_machine_runtime(&registered, runtime)?
+                        }
+                        Ok(_) => false,
+                        Err(_) if selected.is_some() => {
+                            if matches!(selected, Some((WindowsInstallChannel::Msi, _)))
+                                && stored.parent() == runtime.parent()
+                                && path_version(&stored)? >= path_version(runtime)?
+                            {
+                                return Err(other_registration_owner());
+                            }
+                            confirmed_absent_runtime(&stored)?
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            if retired && let Some((channel, machine)) = selected {
+                windows_require_clear_installation(channel, machine, false)?;
+                return Ok(RegistrationState::Retired {
                     identity: file_identity_from_file(&file)?,
                 });
             }
@@ -1066,14 +1346,19 @@ pub fn check_windows_core_registration(config: &DataConfig, runtime: &Path) -> i
 
 /// Publishes a registration after Core has completed startup checks under its instance lock.
 pub fn publish_windows_core_registration(config: &DataConfig, runtime: &Path) -> io::Result<()> {
-    validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
+    let line = if windows_in_store_package()? {
+        let family = windows_store_package_family().ok_or_else(invalid_registration)?;
+        format!("{STORE_REGISTRATION_PREFIX}{family}\n")
+    } else {
+        validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
+        registration_line(runtime)?
+    };
     let registration = core_installation_registration(config)?;
     let previous = match inspect_registration(config, runtime)? {
         RegistrationState::Missing => None,
         RegistrationState::Current => return Ok(()),
-        RegistrationState::SupersededMachine { identity } => Some(identity),
+        RegistrationState::Retired { identity } => Some(identity),
     };
-    let line = registration_line(runtime)?;
     publish_owned_record(
         &registration,
         line.as_bytes(),
@@ -1189,6 +1474,54 @@ fn other_registration_owner() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_registration_needs_the_exact_approved_family() {
+        for (record, family) in [
+            (
+                &b"msix:ALCOMD.Test_0123456789abc"[..],
+                Some("ALCOMD.Test_0123456789abc"),
+            ),
+            (
+                &b"msix:ALCOMD.Test_0123456789abc\nnext\n"[..],
+                Some("ALCOMD.Test_0123456789abc"),
+            ),
+            (
+                &b"msix:ALCOMD.Test_0123456789abc\n"[..],
+                Some("ALCOMD.Other_0123456789abc"),
+            ),
+            (&b"msix:ALCOMD.Test_0123456789abc\n"[..], None),
+        ] {
+            assert!(parse_windows_core_registration(record, family).is_err());
+        }
+        assert!(matches!(
+            parse_windows_core_registration(
+                b"msix:ALCOMD.Test_0123456789abc\n",
+                Some("ALCOMD.Test_0123456789abc")
+            ),
+            Ok(WindowsRegistration::Store)
+        ));
+    }
+
+    #[test]
+    fn registration_rebinding_checks_retired_path_and_keeps_live_runtime() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let installation =
+            crate::local_app_data_directory()?.join(format!("alcomd-rebinding-{stamp}"));
+        let parent = installation.join("runtime");
+        let old = parent.join("4.0.0");
+        fs::create_dir_all(&old)?;
+        assert!(!confirmed_absent_runtime(&old)?);
+        fs::remove_dir(&old)?;
+        assert!(confirmed_absent_runtime(&old)?);
+        assert!(confirmed_absent_runtime(&parent.join("unknown")).is_err());
+        assert!(confirmed_absent_runtime(Path::new(r"\\server\share\runtime\4.0.0")).is_err());
+        fs::remove_dir(&parent)?;
+        fs::remove_dir(&installation)
+    }
 
     #[test]
     fn unicode_root_locator_rejects_a_replaced_directory() -> io::Result<()> {

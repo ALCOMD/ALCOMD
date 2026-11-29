@@ -14,9 +14,9 @@ use alcomd_updater::{
 use anyhow::{Context, ensure};
 
 use super::{
-    ProductConfig, build, dmg,
+    ProductConfig, build, dmg, msi, msix,
     package::{self, Format, Variant},
-    publish_file, webview2,
+    publish_file,
 };
 
 pub(super) struct PinnedFile {
@@ -30,7 +30,8 @@ pub(super) struct Inputs<'a> {
     pub format: Format,
     pub packager: PinnedFile,
     pub appimage_runtime: Option<PinnedFile>,
-    pub webview2: Option<&'a webview2::Inputs>,
+    pub variant: Variant<'a>,
+    pub msi_accept_wix_eula: bool,
 }
 
 pub(super) fn assemble(
@@ -42,6 +43,10 @@ pub(super) fn assemble(
     build::native_target(candidate.target)?;
     build::require_signed_source(root, &candidate.source_commit)?;
     ensure!(
+        !inputs.variant.is_fixture(),
+        "native assets require a release payload"
+    );
+    ensure!(
         (inputs.format == Format::Appimage) == inputs.appimage_runtime.is_some(),
         "the pinned AppImage outer runtime is required for AppImage assembly only"
     );
@@ -52,6 +57,7 @@ pub(super) fn assemble(
             .context("native packager needs a parent")?,
     )?;
     verify_pin(&packager, &inputs.packager.sha256).context("native packager")?;
+    let packager_version = windows_packager_version(&packager, inputs.format)?;
     let (source, _) = resolve_plain_storage_directory(&inputs.runtime)?;
     let name = inputs
         .output
@@ -86,11 +92,13 @@ pub(super) fn assemble(
         product,
         candidate,
         inputs.format,
-        Variant::Release(inputs.webview2),
+        inputs.variant,
     )?;
 
     let suffix = match inputs.format {
         Format::Inno => "windows_x86_64_setup.exe",
+        Format::Msi => "windows_x86_64.msi",
+        Format::Msix => "windows_x86_64.msix",
         Format::Dmg => "macos_aarch64.dmg",
         Format::Appimage => "linux_x86_64.AppImage",
         Format::Deb => "linux_amd64.deb",
@@ -107,6 +115,22 @@ pub(super) fn assemble(
             let mut out_dir = std::ffi::OsString::from("/O");
             out_dir.push(external_filesystem_path(&output).as_ref());
             command.arg("/Qp").arg(out_dir).arg("alcomd.iss");
+        }
+        Format::Msi => {
+            if inputs.msi_accept_wix_eula {
+                command.args(["build", "-acceptEula", "wix7"]);
+            } else {
+                command.arg("build");
+            }
+            command
+                .args(["-arch", "x64", "-pdbtype", "none", "-o"])
+                .arg(external_filesystem_path(&asset).as_ref())
+                .arg(msi::AUTHORING);
+        }
+        Format::Msix => {
+            command
+                .args(["pack", "/d", msix::PACKAGE_DIRECTORY, "/p"])
+                .arg(external_filesystem_path(&asset).as_ref());
         }
         Format::Appimage => {
             let loader = inputs
@@ -158,11 +182,36 @@ pub(super) fn assemble(
             &layout,
             product,
             candidate,
-            Variant::Release(inputs.webview2),
+            inputs.variant,
             manifest,
         )?;
     }
-    let receipt = serde_json::json!({
+    if inputs.format == Format::Msix {
+        msix::verify_asset(
+            &packager,
+            &asset,
+            &scratch.path().join("unpacked-msix"),
+            &layout.join(msix::PACKAGE_DIRECTORY),
+            candidate,
+            inputs.variant,
+            manifest,
+        )?;
+    }
+    if inputs.format == Format::Msi {
+        msi::verify_asset(
+            &packager,
+            &asset,
+            &scratch.path().join("inspected-msi"),
+            &layout,
+            product,
+            candidate,
+            msi::Readback {
+                variant: inputs.variant,
+                accept_wix_eula: inputs.msi_accept_wix_eula,
+            },
+        )?;
+    }
+    let mut receipt = serde_json::json!({
         "sourceCommit": candidate.source_commit,
         "target": candidate.target,
         "version": candidate.version.to_string(),
@@ -175,6 +224,15 @@ pub(super) fn assemble(
         "packagerSha256": inputs.packager.sha256,
         "appimageRuntimeSha256": inputs.appimage_runtime.as_ref().map(|file| &file.sha256),
     });
+    if let Some(version) = packager_version {
+        receipt["packagerVersion"] = serde_json::Value::String(version);
+    }
+    if let Variant::Msi(Some(inputs)) = inputs.variant {
+        receipt["installerPreflightSha256"] = serde_json::json!(inputs.preflight.sha256);
+    }
+    if let Some(identity) = inputs.variant.msix_identity() {
+        receipt["msixPackageFamilyName"] = serde_json::json!(identity.family());
+    }
     let mut receipt = serde_json::to_vec_pretty(&receipt)?;
     receipt.push(b'\n');
     publish_file(&output, "asset.json", &receipt)?;
@@ -189,7 +247,7 @@ pub(super) fn assemble(
     Ok(())
 }
 
-fn verify_pin(path: &Path, expected: &str) -> anyhow::Result<()> {
+pub(super) fn verify_pin(path: &Path, expected: &str) -> anyhow::Result<()> {
     ensure!(
         expected.len() == 64
             && expected
@@ -206,6 +264,49 @@ fn verify_pin(path: &Path, expected: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn windows_packager_version(packager: &Path, format: Format) -> anyhow::Result<Option<String>> {
+    let argument = match format {
+        Format::Msi => "--version",
+        Format::Msix => "/?",
+        _ => return Ok(None),
+    };
+    let output = Command::new(external_filesystem_path(packager).as_ref())
+        .arg(argument)
+        .output()
+        .context("read Windows package tool version")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match format {
+        Format::Msi => {
+            let version = stdout.trim();
+            let semver = version
+                .split_once('+')
+                .map_or(version, |(version, _)| version);
+            ensure!(
+                output.status.success() && semver == msi::WIX_VERSION,
+                "MSI requires the pinned WiX {} tool",
+                msi::WIX_VERSION
+            );
+            Ok(Some(version.to_owned()))
+        }
+        Format::Msix => {
+            let version = stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("Version "))
+                .context("missing MakeAppx version")?;
+            ensure!(
+                version.starts_with("10.0.26100.")
+                    && version.split('.').count() == 4
+                    && version
+                        .bytes()
+                        .all(|byte| byte == b'.' || byte.is_ascii_digit()),
+                "MSIX requires MakeAppx from Windows SDK 10.0.26100.0"
+            );
+            Ok(Some(version.to_owned()))
+        }
+        _ => unreachable!("only Windows package tools have version switches"),
+    }
+}
+
 pub(super) fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64, String)> {
     let (mut file, _) = open_plain_file(asset)?;
     let mut header = [0; 11];
@@ -213,6 +314,8 @@ pub(super) fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64
         .context("incomplete native package")?;
     let appropriate = match format {
         Format::Inno => header.starts_with(b"MZ"),
+        Format::Msi => header.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        Format::Msix => header.starts_with(b"PK\x03\x04"),
         Format::Appimage => header.starts_with(b"\x7fELF") && &header[8..] == b"AI\x02",
         Format::Deb => header.starts_with(b"!<arch>\n"),
         Format::Dmg => {

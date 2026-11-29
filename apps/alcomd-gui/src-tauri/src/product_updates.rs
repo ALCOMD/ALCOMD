@@ -248,10 +248,14 @@ fn installed() -> io::Result<Option<Installation>> {
         open_owned_installation_record, open_windows_machine_installation_record,
         windows_current_user_installation_root, windows_installation_bootstrap,
         windows_installation_runtime, windows_machine_installation_root,
-        windows_machine_runtime_bootstrap,
+        windows_machine_runtime_bootstrap, windows_managed_installation,
     };
 
     let entry = std::env::current_exe()?;
+    if windows_managed_installation(&entry)?.is_some() {
+        // Windows Installer or Microsoft Store owns the installed binaries.
+        return Ok(None);
+    }
     let Ok(runtime) = windows_installation_runtime(&entry) else {
         return Ok(None);
     };

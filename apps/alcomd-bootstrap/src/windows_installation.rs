@@ -6,7 +6,7 @@ use alcomd_platform::{
     CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, check_windows_core_registration,
     open_windows_machine_installation_record, remove_windows_core_registration,
     resolve_plain_storage_directory, start_core_process, windows_installation_runtime,
-    windows_machine_installation_root, windows_process_is_elevated,
+    windows_machine_installation_root, windows_managed_installation, windows_process_is_elevated,
 };
 use alcomd_updater::distribution::{
     Candidate, Target, VerifiedRuntime, verify_installed_release, verify_release,
@@ -87,14 +87,20 @@ pub fn verify_installed_machine_uninstall(source_commit: String) -> anyhow::Resu
 
 /// Starts and registers Core for the current user after verifying the installed runtime.
 pub fn start_installed_core() -> anyhow::Result<()> {
-    let runtime = windows_installation_runtime(&std::env::current_exe()?)?;
+    let executable = std::env::current_exe()?;
+    let runtime = windows_installation_runtime(&executable)?;
     let verified = verify_installed_release(
         &runtime,
         Target::Windows,
         &env!("CARGO_PKG_VERSION").parse()?,
     )
     .context("Windows installed product payload did not verify")?;
-    scope::rebind_scope_registration(&runtime, &verified)?;
+    if let Some((channel, machine)) = windows_managed_installation(&executable)? {
+        alcomd_platform::windows_require_clear_installation(channel, machine, false)?;
+    } else {
+        scope::rebind_scope_registration(&runtime, &verified)?;
+    }
+    check_windows_core_registration(&DataConfig::default(), &runtime)?;
     start_core_process(
         &runtime.join(CORE_EXECUTABLE_NAME),
         [OsStr::new("register-installation"), OsStr::new("--serve")],

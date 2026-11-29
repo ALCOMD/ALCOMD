@@ -1785,8 +1785,29 @@ fn daemon_unavailable() -> RpcError {
 /// Business logic must remain in `alcomd`; this process is only a client and UI host.
 pub fn run() {
     #[cfg(windows)]
-    alcomd_platform::set_current_process_app_user_model_id(env!("ALCOMD_WINDOWS_AUMID"))
-        .expect("failed to initialize Windows application identity");
+    {
+        let packaged = match std::env::current_exe()
+            .and_then(|entry| alcomd_platform::windows_managed_installation(&entry))
+        {
+            Ok(Some((channel, machine))) => {
+                if alcomd_platform::windows_require_clear_installation(channel, machine, true)
+                    .is_err()
+                {
+                    return;
+                }
+                channel == alcomd_platform::WindowsInstallChannel::Msix
+            }
+            Ok(None) => false,
+            Err(_) => {
+                let _ = alcomd_platform::windows_show_install_conflict(&[]);
+                return;
+            }
+        };
+        if !packaged {
+            alcomd_platform::set_current_process_app_user_model_id(env!("ALCOMD_WINDOWS_AUMID"))
+                .expect("failed to initialize Windows application identity");
+        }
+    }
 
     let builder = tauri::Builder::default()
         .manage(desktop_links::DesktopLinks::from_arguments())

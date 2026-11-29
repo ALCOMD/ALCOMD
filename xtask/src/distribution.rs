@@ -18,6 +18,8 @@ mod bridge;
 mod build;
 mod dmg;
 mod inno;
+mod msi;
+pub(super) mod msix;
 mod native_package;
 mod package;
 mod webview2;
@@ -31,6 +33,7 @@ const FIXTURE_KEY: [u8; 32] = [37; 32];
     about = "Prepare and verify an offline v4 runtime candidate",
     group(ArgGroup::new("action").args(["build", "prepare", "check", "package_layout", "package", "prepare_bridge", "package_windows_bridge", "package_appimage_bridge"]).required(true)),
     group(ArgGroup::new("package_action").args(["package_layout", "package"])),
+    group(ArgGroup::new("msix_identity_action").args(["build", "package_layout", "package"])),
     group(ArgGroup::new("bridge_action").args(["prepare_bridge", "package_windows_bridge", "package_appimage_bridge"])),
     group(ArgGroup::new("bridge_package").args(["package_windows_bridge", "package_appimage_bridge"]))
 )]
@@ -52,12 +55,24 @@ struct Arguments {
     /// Assemble a complete native product asset and an offline build receipt.
     #[arg(long, requires_all = ["staging", "format", "output", "packager", "packager_sha256"], conflicts_with = "fixture")]
     package: bool,
-    /// The native ISCC, hdiutil, appimagetool or dpkg-deb executable.
+    /// The native ISCC, WiX, MakeAppx, hdiutil, appimagetool or dpkg-deb executable.
     #[arg(long, requires = "package")]
     packager: Option<PathBuf>,
     /// SHA-256 of the exact native packaging executable.
     #[arg(long, requires = "package")]
     packager_sha256: Option<String>,
+    /// Development MSIX identity JSON containing name, publisher, publisherDisplayName and packageFamilyName.
+    #[arg(long, requires = "msix_identity_action", conflicts_with = "fixture")]
+    msix_identity: Option<PathBuf>,
+    /// Static installer-only MSI preflight executable from the same candidate.
+    #[arg(long, requires_all = ["package_action", "msi_preflight_sha256"], conflicts_with = "fixture")]
+    msi_preflight: Option<PathBuf>,
+    /// SHA-256 of the reviewed MSI preflight executable.
+    #[arg(long, requires = "msi_preflight")]
+    msi_preflight_sha256: Option<String>,
+    /// Pass the owner's explicit WiX v7 EULA acceptance to this MSI build.
+    #[arg(long, requires = "package")]
+    msi_accept_wix_eula: bool,
     /// The pinned AppImage outer runtime used during offline assembly.
     #[arg(long, requires_all = ["package", "appimage_runtime_sha256"])]
     appimage_runtime: Option<PathBuf>,
@@ -158,6 +173,34 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         version: product.product.version.parse()?,
         source_commit: args.source_sha.unwrap_or_else(|| "0".repeat(40)),
     };
+    let development_msix = args
+        .msix_identity
+        .as_deref()
+        .map(std::path::absolute)
+        .transpose()?
+        .as_deref()
+        .map(msix::Identity::read)
+        .transpose()?;
+    let windows_package = matches!(
+        args.format,
+        Some(package::Format::Inno | package::Format::Msi | package::Format::Msix)
+    );
+    if development_msix.is_some() {
+        ensure!(
+            candidate.target == Target::Windows && (args.build || windows_package),
+            "an MSIX identity override requires a Windows build or package"
+        );
+        ensure!(
+            !candidate.version.pre.is_empty(),
+            "stable Windows builds and packages use the frozen Partner Center identity"
+        );
+    }
+    let reviewed_msix =
+        (candidate.target == Target::Windows && !args.fixture && (args.build || windows_package))
+            .then(|| development_msix.as_ref().unwrap_or(&product.windows_msix));
+    if let Some(identity) = reviewed_msix {
+        identity.validate(false)?;
+    }
     if args.fixture && args.staging.is_none() {
         let fixture = tempfile::tempdir()?;
         create_fixture(&fixture.path().canonicalize()?, &product, &candidate)?;
@@ -247,12 +290,62 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
                     .zip(args.webview2_standalone_sha256)
                     .map(|(path, sha256)| webview2::PinnedInstaller { path, sha256 }),
             });
-        let variant = if args.fixture {
-            package::Variant::Fixture
-        } else {
-            package::Variant::Release(webview2.as_ref())
-        };
         let format = args.format.context("package format is required")?;
+        ensure!(
+            args.msi_preflight.is_none() || format == package::Format::Msi,
+            "the preflight executable is only valid for MSI packaging"
+        );
+        ensure!(
+            !args.msi_accept_wix_eula || format == package::Format::Msi,
+            "WiX EULA acceptance is only valid for MSI assembly"
+        );
+        ensure!(
+            webview2.is_none() || format == package::Format::Inno,
+            "pinned WebView2 installers are only valid for Inno packaging"
+        );
+        let msi_preflight = match (args.msi_preflight, args.msi_preflight_sha256) {
+            (Some(path), Some(sha256)) => Some(native_package::PinnedFile {
+                path: std::path::absolute(path)?,
+                sha256,
+            }),
+            _ => None,
+        };
+        #[cfg(windows)]
+        let msix_fixture_identity;
+        let variant = match format {
+            package::Format::Msi if args.fixture => package::Variant::Msi(None),
+            package::Format::Msi => package::Variant::Msi(Some(msi::ReleaseInputs {
+                preflight: msi_preflight
+                    .as_ref()
+                    .context("MSI requires a reviewed static preflight executable and SHA-256")?,
+                identity: reviewed_msix
+                    .context("MSI requires the reviewed MSIX identity for conflict detection")?,
+            })),
+            package::Format::Msix if args.fixture => {
+                #[cfg(windows)]
+                {
+                    msix_fixture_identity = msix::Identity::fixture()?;
+                    package::Variant::Msix {
+                        identity: &msix_fixture_identity,
+                        fixture: true,
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    anyhow::bail!("build the MSIX fixture on Windows")
+                }
+            }
+            package::Format::Msix => package::Variant::Msix {
+                identity: reviewed_msix
+                    .context("MSIX requires a reviewed Partner Center identity")?,
+                fixture: false,
+            },
+            _ if args.fixture => package::Variant::Fixture,
+            _ => package::Variant::Release {
+                webview2: webview2.as_ref(),
+                identity: reviewed_msix,
+            },
+        };
         if args.package {
             let inputs = native_package::Inputs {
                 runtime: path,
@@ -268,7 +361,8 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
                     .appimage_runtime
                     .zip(args.appimage_runtime_sha256)
                     .map(|(path, sha256)| native_package::PinnedFile { path, sha256 }),
-                webview2: webview2.as_ref(),
+                variant,
+                msi_accept_wix_eula: args.msi_accept_wix_eula,
             };
             native_package::assemble(root, &product, &candidate, &inputs)?;
         } else {
@@ -289,10 +383,11 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             crt_companion.as_deref(),
             crt_digests,
         ) {
-            (Some(primary), Some(companion), Some(digests)) => Some(build::WindowsCrtInputs {
+            (Some(primary), Some(companion), Some(digests)) => Some(build::WindowsInputs {
                 primary,
                 companion,
                 digests,
+                msix_family: reviewed_msix.map(msix::Identity::family),
             }),
             (None, None, None) => None,
             _ => anyhow::bail!(
@@ -521,6 +616,181 @@ mod tests {
         };
         create_fixture(root.path(), &product, &candidate)?;
         Ok((root, candidate))
+    }
+
+    #[test]
+    fn msi_layout_has_dual_scope_and_precise_preflight_actions() -> anyhow::Result<()> {
+        let (source, candidate) = fixture(Target::Windows)?;
+        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
+        let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let layout = stage.path().join("msi-layout");
+        let variant = package::Variant::Msi(None);
+        let sha256 = package::export(
+            &crate::workspace_root(),
+            source.path(),
+            &layout,
+            &product,
+            &candidate,
+            package::Format::Msi,
+            variant,
+        )?;
+        let copied = layout.join("runtime").join(candidate.version.to_string());
+        assert_eq!(variant.verify(&copied, &candidate)?.manifest_sha256, sha256);
+        let source = fs::read_to_string(layout.join(msi::AUTHORING))?;
+        assert!(source.contains("Scope=\"perUserOrMachine\""));
+        assert!(source.contains(&product.identity.windows_msi_upgrade_code));
+        assert!(source.contains("Name=\"ALCOMD MSI\""));
+        assert!(source.contains("Schedule=\"afterInstallInitialize\""));
+        assert!(source.contains("WindowsBuild &gt;= 22000"));
+        assert!(source.contains("Value=\"[ALCOMDROOT]\""));
+        assert!(source.contains("check-install-conflicts --channel msi --machine --interactive"));
+        assert!(source.contains("check-install-conflicts --channel msi"));
+        assert!(
+            source.contains("Id=\"MSIINSTALLPERUSER\"")
+                || source.contains("Property=\"MSIINSTALLPERUSER\"")
+        );
+        assert_eq!(
+            fs::read(layout.join("active-runtime-v1"))?,
+            format!("{}\n", candidate.version).into_bytes(),
+        );
+        assert!(!source.contains(&product.binaries.migration_v3));
+        assert!(!source.contains("AppDataFolder"));
+        Ok(())
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the reviewed static MSI preflight and an authorized WiX 7.0.1"]
+    fn windows_wix_assembles_msi_fixture() -> anyhow::Result<()> {
+        let wix = PathBuf::from(std::env::var_os("ALCOMD_MSI_TEST_WIX").context("WiX 7.0.1 path")?);
+        let preflight = PathBuf::from(
+            std::env::var_os("ALCOMD_MSI_TEST_PREFLIGHT").context("static MSI preflight path")?,
+        );
+        ensure!(
+            std::env::var("ALCOMD_MSI_TEST_WIX_EULA").as_deref() == Ok("wix7"),
+            "this test requires authorization to pass WiX v7 EULA acceptance"
+        );
+        let (source, candidate) = fixture(Target::Windows)?;
+        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
+        let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let layout = stage.path().join("msi-layout");
+        package::export(
+            &crate::workspace_root(),
+            source.path(),
+            &layout,
+            &product,
+            &candidate,
+            package::Format::Msi,
+            package::Variant::Msi(None),
+        )?;
+        let fixture_preflight = layout.join("preflight.exe");
+        fs::remove_file(&fixture_preflight)?;
+        build::copy_component(&preflight, &fixture_preflight)?;
+        let asset = stage.path().join("ALCOMD-fixture.msi");
+        let status = std::process::Command::new(&wix)
+            .current_dir(alcomd_platform::external_filesystem_path(&layout).as_ref())
+            .args([
+                "build",
+                "-acceptEula",
+                "wix7",
+                "-arch",
+                "x64",
+                "-pdbtype",
+                "none",
+                "-o",
+            ])
+            .arg(alcomd_platform::external_filesystem_path(&asset).as_ref())
+            .arg(msi::AUTHORING)
+            .status()?;
+        assert!(status.success(), "WiX fixture assembly failed");
+        let (size, digest) = native_package::measure_asset(&asset, package::Format::Msi)?;
+        msi::verify_asset(
+            &wix,
+            &asset,
+            &stage.path().join("inspected-msi"),
+            &layout,
+            &product,
+            &candidate,
+            msi::Readback {
+                variant: package::Variant::Msi(None),
+                accept_wix_eula: true,
+            },
+        )?;
+        save_windows_fixture_asset(&asset)?;
+        println!("Verified WiX MSI fixture ({size} bytes, SHA-256 {digest})");
+        Ok(())
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires MakeAppx from Windows SDK 10.0.26100.0"]
+    fn windows_sdk_roundtrips_full_msix_fixture() -> anyhow::Result<()> {
+        let makeappx = match std::env::var_os("ALCOMD_MAKEAPPX") {
+            Some(value) => PathBuf::from(value),
+            None => PathBuf::from(
+                std::env::var_os("ProgramFiles(x86)").context("Windows SDK programs directory")?,
+            )
+            .join("Windows Kits/10/bin/10.0.26100.0/x64/makeappx.exe"),
+        };
+        let (source, candidate) = fixture(Target::Windows)?;
+        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
+        let identity = msix::Identity::fixture()?;
+        assert!(identity.validate(false).is_err());
+        let variant = package::Variant::Msix {
+            identity: &identity,
+            fixture: true,
+        };
+        let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let layout = stage.path().join("msix-layout");
+        let manifest = package::export(
+            &crate::workspace_root(),
+            source.path(),
+            &layout,
+            &product,
+            &candidate,
+            package::Format::Msix,
+            variant,
+        )?;
+        let package_dir = layout.join(msix::PACKAGE_DIRECTORY);
+        let manifest_text = fs::read_to_string(package_dir.join("AppxManifest.xml"))?;
+        assert!(manifest_text.contains("MinVersion=\"10.0.22000.0\""));
+        assert!(manifest_text.contains("$(KnownFolder:LocalAppData)\\ALCOMD"));
+        assert!(manifest_text.contains("Alias=\"alcomd-cli.exe\""));
+        assert!(manifest_text.contains("Id=\"Core\""));
+        assert!(!manifest_text.contains(&product.binaries.migration_v3));
+        let asset = stage.path().join("ALCOMD-fixture.msix");
+        let status = std::process::Command::new(&makeappx)
+            .args(["pack", "/d"])
+            .arg(alcomd_platform::external_filesystem_path(&package_dir).as_ref())
+            .arg("/p")
+            .arg(alcomd_platform::external_filesystem_path(&asset).as_ref())
+            .status()?;
+        assert!(status.success(), "MakeAppx fixture assembly failed");
+        let (size, digest) = native_package::measure_asset(&asset, package::Format::Msix)?;
+        msix::verify_asset(
+            &makeappx,
+            &asset,
+            &stage.path().join("unpacked"),
+            &package_dir,
+            &candidate,
+            variant,
+            manifest,
+        )?;
+        save_windows_fixture_asset(&asset)?;
+        println!("Verified Windows SDK MSIX fixture ({size} bytes, SHA-256 {digest})");
+        Ok(())
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn save_windows_fixture_asset(asset: &Path) -> anyhow::Result<()> {
+        if let Some(directory) = std::env::var_os("ALCOMD_WINDOWS_PACKAGING_FIXTURE_OUTPUT") {
+            let directory = std::path::absolute(directory)?;
+            let (directory, _) = alcomd_platform::resolve_plain_storage_directory(&directory)?;
+            let output = directory.join(asset.file_name().context("fixture file name")?);
+            build::copy_component(asset, &output)?;
+            println!("Retained isolated packaging fixture: {}", output.display());
+        }
+        Ok(())
     }
 
     #[test]

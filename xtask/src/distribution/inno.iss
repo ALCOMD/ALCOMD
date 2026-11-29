@@ -347,11 +347,51 @@ begin
   Result := RootWorkerMatches(InstallRootWorker);
 end;
 
+function CheckProductChannels(Interactive: Boolean): Boolean;
+var
+  Arguments: String;
+  ExitCode: Integer;
+begin
+  Result := False;
+  if not PrepareRootWorker then begin
+    Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the preflight worker could not be verified.');
+    Exit;
+  end;
+  Arguments := 'check-install-conflicts --channel inno';
+  if IsAdminInstallMode then
+    Arguments := Arguments + ' --machine';
+  if Interactive then
+    Arguments := Arguments + ' --interactive';
+  // Ask for uninstall consent as the initiating account before this installer writes anything.
+  if not ExecAsOriginalUser(InstallRootWorker + '\@BOOTSTRAP_FILE@', Arguments, InstallRootWorker,
+    SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
+    Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the original-account preflight could not start.');
+    Exit;
+  end;
+  case ExitCode of
+    0: Result := True;
+    3: Log('ALCOMD_INSTALL_CONFLICT: remove the incompatible installation first.');
+  else
+    Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the original-account preflight could not complete.');
+  end;
+end;
+
 function MatchesReservedRoot(Root: String): Boolean;
 var
   Registered: String;
 begin
   Result := ReadScopeRoot(IsAdminInstallMode, Registered) and (CompareText(Root, Registered) = 0);
+end;
+
+function InsideMsiInstallRoot(Root: String): Boolean;
+var
+  UserRoot, MachineRoot: String;
+begin
+  Root := AddBackslash(Root);
+  UserRoot := ExpandConstant('{localappdata}\Programs\@INSTALL_DIRECTORY@ MSI\');
+  MachineRoot := ExpandConstant('{commonpf64}\@INSTALL_DIRECTORY@ MSI\');
+  Result := (CompareText(Copy(Root, 1, Length(UserRoot)), UserRoot) = 0) or
+    (CompareText(Copy(Root, 1, Length(MachineRoot)), MachineRoot) = 0);
 end;
 
 function CheckPreparedRoot(Root: String): Boolean;
@@ -446,10 +486,17 @@ var
   Root, PrerequisiteError: String;
   ScopeReserved: Boolean;
 begin
+  Result := 'An incompatible ALCOMD installation was found or could not be ruled out. Check Windows Settings > Apps > Installed apps, then run this installer again.';
+  if not CheckProductChannels(not WizardSilent and not CommittingUpdate and not CompletingBridge) then
+    Exit;
   Result := 'Use an ALCOMD installation folder on a local fixed drive with a protected parent.';
   Root := RemoveBackslashUnlessRoot(WizardDirValue);
   if not PlainDirectoryChain(ExtractFileDir(Root), True) or (Pos('"', Root) <> 0) then
     Exit;
+  if InsideMsiInstallRoot(Root) then begin
+    Result := 'This directory belongs to MSI installations. Choose a different ALCOMD folder.';
+    Exit;
+  end;
   ScopeReserved := not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode));
   if not ScopeReserved and (CompareText(Root, ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) <> 0) and
     not EntryIsMissing(ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) then begin
@@ -591,6 +638,8 @@ begin
   Root := DefaultProductRoot('');
   Parent := ExtractFileDir(Root);
   if (BridgeJournal <> '') or (PreviousVersion <> '') or (PreviousDigest <> '') or UpdateScopeConflicts then
+    Exit;
+  if not CheckProductChannels(False) then
     Exit;
   if FreshDigest <> '' then begin
     // The migration bridge checks the complete installer before requesting an

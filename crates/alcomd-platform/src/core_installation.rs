@@ -55,6 +55,18 @@ pub fn registered_core_executable(config: &DataConfig) -> io::Result<Option<Path
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    #[cfg(windows)]
+    let runtime = match registration::read_windows_core_registration(&file)? {
+        registration::WindowsRegistration::Runtime(runtime) => runtime,
+        registration::WindowsRegistration::Store => {
+            let runtime = crate::windows_store_installation::registered_store_runtime()?
+                .ok_or_else(invalid_registration)?;
+            let executable = runtime.join(CORE_EXECUTABLE_NAME);
+            crate::open_plain_file(&executable)?;
+            return Ok(Some(executable));
+        }
+    };
+    #[cfg(not(windows))]
     let runtime = read_runtime_directory(&file)?;
     #[cfg(unix)]
     let runtime = crate::unix::validate_absolute_runtime_path(&runtime)?;
@@ -102,7 +114,8 @@ pub use registration::{
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
     windows_current_user_installation_root, windows_installation_bootstrap,
     windows_installation_runtime, windows_machine_installation_root,
-    windows_machine_runtime_bootstrap, windows_retired_machine_installation_bootstrap,
+    windows_machine_runtime_bootstrap, windows_managed_installation, windows_msi_core_bootstrap,
+    windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
 };
 #[cfg(windows)]
 pub use registration::{

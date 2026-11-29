@@ -133,6 +133,7 @@ const MEMBERS: &[Member] = &[
 struct ProductConfig {
     product: Product,
     identity: Identity,
+    windows_msix: distribution::msix::Identity,
     binaries: Binaries,
 }
 
@@ -151,6 +152,7 @@ struct Identity {
     bundle_identifier: String,
     windows_aumid: String,
     windows_app_id: String,
+    windows_msi_upgrade_code: String,
     uri_scheme: String,
     data_directory: String,
     install_directory: String,
@@ -313,6 +315,9 @@ fn check_unsafe_boundary(
     const APPROVED: &[&str] = &[
         // App Model: application identity, bounded package presence, registered activation.
         "crates/alcomd-platform/src/windows_app_identity.rs",
+        "crates/alcomd-platform/src/windows_store_installation.rs",
+        // Windows Installer and App Model inventory, verified uninstall and conflict UI.
+        "crates/alcomd-platform/src/windows_install_conflicts.rs",
         "crates/alcomd-platform/src/windows_machine_update_io.rs",
         // Registry: read-only registration lookup and ownership-checked VCC opt-out.
         "crates/alcomd-platform/src/windows_url_handler.rs",
@@ -453,6 +458,11 @@ fn scan_rust_sources(
 }
 
 fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
+    #[cfg(windows)]
+    if let Err(error) = product.windows_msix.validate(false) {
+        errors.push(format!("invalid frozen Microsoft Store identity: {error}"));
+    }
+
     let values = [
         (
             "family_name",
@@ -488,6 +498,11 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
             "windows_app_id",
             product.identity.windows_app_id.as_str(),
             "{D8D9EB1C-93FA-48FD-8D83-3AD9F28028B4}",
+        ),
+        (
+            "windows_msi_upgrade_code",
+            product.identity.windows_msi_upgrade_code.as_str(),
+            "{C0E62520-DFA0-55F9-9EB6-6F60A7D729AC}",
         ),
         ("uri_scheme", product.identity.uri_scheme.as_str(), "alcomd"),
         (

@@ -60,7 +60,8 @@ pub use core_installation::{
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
     windows_current_user_installation_root, windows_installation_bootstrap,
     windows_installation_runtime, windows_machine_installation_root,
-    windows_machine_runtime_bootstrap, windows_retired_machine_installation_bootstrap,
+    windows_machine_runtime_bootstrap, windows_managed_installation, windows_msi_core_bootstrap,
+    windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
 };
 #[cfg(windows)]
 pub use core_installation::{
@@ -133,12 +134,28 @@ mod windows;
 #[cfg(windows)]
 mod windows_app_identity;
 #[cfg(windows)]
+mod windows_store_installation;
+#[cfg(windows)]
+pub use windows_store_installation::{
+    windows_activate_store_core, windows_current_store_runtime, windows_in_store_package,
+    windows_package_family_from_identity, windows_store_package_family,
+    windows_store_registered_package_names,
+};
+#[cfg(windows)]
+mod windows_install_conflicts;
+#[cfg(windows)]
 mod windows_unity_window;
 #[cfg(windows)]
 mod windows_url_handler;
 
 #[cfg(windows)]
 pub use windows_app_identity::set_current_process_app_user_model_id;
+#[cfg(windows)]
+pub use windows_install_conflicts::{
+    WindowsInstallChannel, WindowsInstallConflict, WindowsMsiInstallation,
+    windows_check_install_conflicts, windows_msi_installs, windows_require_clear_installation,
+    windows_show_install_conflict,
+};
 #[cfg(windows)]
 pub use windows_unity_window::{
     UnityWindowFocus, UnityWindowMonitor, UnityWindowReader, UnityWindowSnapshot, UnityWindowState,

@@ -64,8 +64,22 @@ impl NativeStage {
 async fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse();
     #[cfg(windows)]
-    let _installation = alcomd_platform::hold_windows_installation(&std::env::current_exe()?)
-        .context("installed product is unavailable or undergoing maintenance")?;
+    let _installation = {
+        let executable = std::env::current_exe()?;
+        if alcomd_platform::windows_managed_installation(&executable)?.is_some() {
+            anyhow::ensure!(
+                arguments.data_dir.is_none()
+                    && arguments.runtime_dir.is_none()
+                    && matches!(
+                        arguments.command,
+                        Some(Command::RegisterInstallation { .. })
+                    ),
+                "managed installations must start Core through their installed Bootstrap"
+            );
+        }
+        alcomd_platform::hold_windows_installation(&executable)
+            .context("installed product is unavailable or undergoing maintenance")?
+    };
     if let Some(command) = arguments.command {
         let receipt = match command {
             Command::ImportNativeState(stage) => {

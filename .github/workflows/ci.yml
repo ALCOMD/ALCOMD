@@ -58,6 +58,11 @@ jobs:
         run: .\scripts\test-m1-auto-start.ps1 -BinDirectory .\target\release
       - name: Build Tauri GUI without a bundle
         run: npm run gui:build -- --no-bundle
+      - name: Assemble and verify the x86_64 product MSIX fixture
+        run: >-
+          cargo test --locked --package xtask
+          windows_sdk_roundtrips_full_msix_fixture
+          -- --ignored --nocapture
       - name: Verify lock files are unchanged
         shell: pwsh
         run: |

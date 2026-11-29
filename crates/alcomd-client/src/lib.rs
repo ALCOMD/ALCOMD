@@ -1523,6 +1523,24 @@ fn read_deadline(method: &str) -> Option<Duration> {
 }
 
 async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientError> {
+    #[cfg(windows)]
+    if let Some((channel, machine)) = alcomd_platform::windows_managed_installation(
+        &std::env::current_exe().map_err(ClientError::StartDaemon)?,
+    )
+    .map_err(ClientError::StartDaemon)?
+    {
+        if config.data_directory.is_some()
+            || config.runtime_directory.is_some()
+            || config.daemon_path.is_some()
+        {
+            return Err(ClientError::StartDaemon(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "managed installations require the standard ALCOMD account data and endpoint",
+            )));
+        }
+        alcomd_platform::windows_require_clear_installation(channel, machine, false)
+            .map_err(ClientError::StartDaemon)?;
+    }
     let ipc = config.ipc_config();
     let deadline = Instant::now() + START_TIMEOUT;
     let mut started = false;
@@ -1557,6 +1575,14 @@ async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientE
 }
 
 fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
+    #[cfg(windows)]
+    if config.daemon_path.is_none()
+        && config.data_directory.is_none()
+        && config.runtime_directory.is_none()
+        && windows_store_activation_selected().map_err(ClientError::StartDaemon)?
+    {
+        return alcomd_platform::windows_activate_store_core().map_err(ClientError::StartDaemon);
+    }
     let command = daemon_command(config)?;
     #[cfg(windows)]
     let started = alcomd_platform::start_core_process(
@@ -1571,6 +1597,29 @@ fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
         command.spawn().map(drop)
     };
     started.map_err(ClientError::StartDaemon)
+}
+
+#[cfg(windows)]
+fn windows_store_activation_selected() -> io::Result<bool> {
+    use alcomd_platform::{
+        WindowsInstallChannel, windows_check_install_conflicts, windows_in_store_package,
+        windows_store_core_is_registered, windows_store_registered_package_names,
+    };
+
+    if windows_store_registered_package_names()?.len() != 1 {
+        return Ok(false);
+    }
+    let blocked = !windows_check_install_conflicts(WindowsInstallChannel::Msix, None)?.is_empty();
+    if blocked
+        && (windows_in_store_package()?
+            || windows_store_core_is_registered(&DataConfig::default())?)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "uninstall the other ALCOMD version before starting the Store installation",
+        ));
+    }
+    Ok(!blocked)
 }
 
 fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
@@ -1616,6 +1665,26 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
         .clone()
         .map(DataConfig::isolated)
         .unwrap_or_default();
+    #[cfg(windows)]
+    if config.data_directory.is_none()
+        && config.runtime_directory.is_none()
+        && let Some(bootstrap) =
+            alcomd_platform::windows_msi_core_bootstrap(&data).map_err(ClientError::StartDaemon)?
+    {
+        return installation_daemon_command(&bootstrap);
+    }
+    #[cfg(windows)]
+    let official_bootstrap = if !config.require_installation
+        && config.data_directory.is_none()
+        && config.runtime_directory.is_none()
+    {
+        alcomd_platform::windows_installation_bootstrap(
+            &std::env::current_exe().map_err(ClientError::StartDaemon)?,
+        )
+        .map_err(ClientError::StartDaemon)?
+    } else {
+        None
+    };
     match alcomd_platform::registered_core_executable(&data) {
         Ok(Some(daemon)) => {
             let mut command = Command::new(&daemon);
@@ -1623,6 +1692,12 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
             Ok(command)
         }
         Ok(None) if config.require_installation => Err(ClientError::DaemonPathUnavailable),
+        #[cfg(windows)]
+        Ok(None) | Err(_) if official_bootstrap.is_some() => installation_daemon_command(
+            official_bootstrap
+                .as_deref()
+                .ok_or(ClientError::DaemonPathUnavailable)?,
+        ),
         Ok(None) => default_daemon_command(),
         #[cfg(windows)]
         Err(error)
@@ -1653,10 +1728,7 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
 fn default_daemon_command() -> Result<Command, ClientError> {
     #[cfg(target_os = "linux")]
     use alcomd_platform::linux_installation_bootstrap as installation_bootstrap;
-    #[cfg(windows)]
-    use alcomd_platform::windows_installation_bootstrap as installation_bootstrap;
-
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     if let Some(bootstrap) =
         installation_bootstrap(&std::env::current_exe().map_err(ClientError::StartDaemon)?)
             .map_err(ClientError::StartDaemon)?

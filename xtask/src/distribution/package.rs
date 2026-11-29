@@ -11,12 +11,14 @@ use anyhow::{Context, ensure};
 use clap::ValueEnum;
 use ed25519_dalek::SigningKey;
 
-use super::{FIXTURE_KEY, ProductConfig, build::copy_component, publish_file, webview2};
+use super::{FIXTURE_KEY, ProductConfig, build::copy_component, msi, msix, publish_file, webview2};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Format {
     Inno,
+    Msi,
+    Msix,
     Dmg,
     Appimage,
     Deb,
@@ -25,21 +27,45 @@ pub(super) enum Format {
 #[derive(Clone, Copy)]
 pub(super) enum Variant<'a> {
     Fixture,
-    Release(Option<&'a webview2::Inputs>),
+    Release {
+        webview2: Option<&'a webview2::Inputs>,
+        identity: Option<&'a msix::Identity>,
+    },
+    Msi(Option<msi::ReleaseInputs<'a>>),
+    Msix {
+        identity: &'a msix::Identity,
+        fixture: bool,
+    },
 }
 
-impl Variant<'_> {
+impl<'a> Variant<'a> {
+    pub(super) fn is_fixture(self) -> bool {
+        matches!(
+            self,
+            Self::Fixture | Self::Msi(None) | Self::Msix { fixture: true, .. }
+        )
+    }
+
     pub(super) fn verify(
         self,
         runtime: &Path,
         candidate: &Candidate,
     ) -> anyhow::Result<VerifiedRuntime> {
+        if self.is_fixture() {
+            let key = SigningKey::from_bytes(&FIXTURE_KEY).verifying_key();
+            verify_fixture(runtime, candidate, &key)
+        } else {
+            verify_release(runtime, candidate)
+        }
+    }
+
+    pub(super) fn msix_identity(self) -> Option<&'a msix::Identity> {
         match self {
-            Self::Fixture => {
-                let key = SigningKey::from_bytes(&FIXTURE_KEY).verifying_key();
-                verify_fixture(runtime, candidate, &key)
+            Self::Release { identity, .. } => identity,
+            Self::Msi(Some(msi::ReleaseInputs { identity, .. })) | Self::Msix { identity, .. } => {
+                Some(identity)
             }
-            Self::Release(_) => verify_release(runtime, candidate),
+            _ => None,
         }
     }
 }
@@ -53,19 +79,38 @@ pub(super) fn export(
     format: Format,
     variant: Variant<'_>,
 ) -> anyhow::Result<[u8; 32]> {
-    let for_fixture = matches!(variant, Variant::Fixture);
+    let for_fixture = variant.is_fixture();
+    ensure!(
+        (format == Format::Msi) == matches!(variant, Variant::Msi(_))
+            && (format == Format::Msix) == matches!(variant, Variant::Msix { .. }),
+        "MSI/MSIX packaging inputs must match the selected format"
+    );
+    if let Some(identity) = variant.msix_identity() {
+        identity.validate(for_fixture)?;
+    }
     let webview = match (variant, format) {
-        (Variant::Release(Some(inputs)), Format::Inno) => Some(inputs),
-        (Variant::Release(None), Format::Inno) => {
+        (
+            Variant::Release {
+                webview2: Some(inputs),
+                ..
+            },
+            Format::Inno,
+        ) => Some(inputs),
+        (Variant::Release { webview2: None, .. }, Format::Inno) => {
             anyhow::bail!("Windows release packaging requires a pinned Evergreen Bootstrapper")
         }
-        (Variant::Release(Some(_)), _) => {
+        (
+            Variant::Release {
+                webview2: Some(_), ..
+            },
+            _,
+        ) => {
             anyhow::bail!("WebView2 inputs are only valid for Windows release packaging")
         }
         _ => None,
     };
     let target = match format {
-        Format::Inno => Target::Windows,
+        Format::Inno | Format::Msi | Format::Msix => Target::Windows,
         Format::Dmg => Target::MacOs,
         Format::Appimage | Format::Deb => Target::Linux,
     };
@@ -73,9 +118,16 @@ pub(super) fn export(
         candidate.target == target,
         "package format does not match target"
     );
+    if target == Target::Windows && candidate.version.pre.is_empty() && !for_fixture {
+        ensure!(
+            variant.msix_identity().is_some(),
+            "stable Windows packages require a reviewed Partner Center identity"
+        );
+    }
     ensure!(
         match format {
-            Format::Inno => true,
+            Format::Inno | Format::Msi => true,
+            Format::Msix => cfg!(all(target_os = "windows", target_arch = "x86_64")),
             Format::Dmg => cfg!(all(target_os = "macos", target_arch = "aarch64")),
             Format::Appimage | Format::Deb => for_fixture || cfg!(target_os = "linux"),
         },
@@ -113,7 +165,11 @@ pub(super) fn export(
     };
     let linux_root = format!("usr/lib/{package}/runtime/{version}");
     let runtime = match format {
-        Format::Inno => layout.join("runtime").join(&version),
+        Format::Inno | Format::Msi => layout.join("runtime").join(&version),
+        Format::Msix => layout
+            .join(msix::PACKAGE_DIRECTORY)
+            .join("runtime")
+            .join(&version),
         Format::Dmg => super::dmg::runtime_path(layout, product, &candidate.version),
         Format::Appimage => layout.join("AppDir").join(&linux_root),
         Format::Deb => layout.join("deb-root").join(&linux_root),
@@ -128,8 +184,15 @@ pub(super) fn export(
         variant.verify(&runtime, candidate)?.manifest_sha256 == verified.manifest_sha256,
         "package copy does not match verified runtime identity"
     );
+    if !for_fixture && let Some(identity) = variant.msix_identity() {
+        msix::verify_runtime_family(&runtime, product, identity)?;
+    }
     let manifest_digest = format_digest(&verified.manifest_sha256);
-    if for_fixture {
+    if let Variant::Msi(preflight) = variant {
+        msi::export(layout, &runtime, product, candidate, &verified, preflight)?;
+    } else if let Variant::Msix { identity, .. } = variant {
+        msix::export(layout, product, candidate, identity)?;
+    } else if for_fixture {
         match format {
             Format::Inno => export_inno(layout, &fixture, &version)?,
             Format::Dmg => {
@@ -137,6 +200,7 @@ pub(super) fn export(
             }
             Format::Appimage => export_fixture_appimage(root, layout, &fixture, &manifest_digest)?,
             Format::Deb => export_fixture_deb(layout, &fixture, &candidate.version)?,
+            Format::Msi | Format::Msix => unreachable!("validated Windows package variant"),
         }
     } else {
         match format {
@@ -165,11 +229,12 @@ pub(super) fn export(
                 &candidate.version,
                 &verified,
             )?,
+            Format::Msi | Format::Msix => unreachable!("validated Windows package variant"),
         }
     }
     #[cfg(unix)]
     match format {
-        Format::Inno => {}
+        Format::Inno | Format::Msi | Format::Msix => {}
         Format::Dmg => {
             let tree = super::dmg::bundle_path(layout, product);
             let entry = super::dmg::gui_entry(&tree, product);

@@ -12,10 +12,17 @@ version = "4.0.0-alpha.0"
 bundle_identifier = "com.vrclearn.alcomd"
 windows_aumid = "vrclearn.ALCOMD"
 windows_app_id = "{D8D9EB1C-93FA-48FD-8D83-3AD9F28028B4}"
+windows_msi_upgrade_code = "{C0E62520-DFA0-55F9-9EB6-6F60A7D729AC}"
 uri_scheme = "alcomd"
 linux_desktop_id = "com.vrclearn.alcomd"
 data_directory = "ALCOMD"
 install_directory = "ALCOMD"
+
+[windows_msix]
+name = "HopeWriteDream.ALCOMD"
+publisher = "CN=6B26B824-C2C2-454A-9CD5-C5892D29D4AA"
+publisherDisplayName = "Hope Write Dream"
+packageFamilyName = "HopeWriteDream.ALCOMD_mapf4k5704tb2"
 
 [binaries]
 daemon = "alcomd"
