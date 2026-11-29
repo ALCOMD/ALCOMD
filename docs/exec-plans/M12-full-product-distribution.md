@@ -189,7 +189,7 @@ WACK `10.0.26100.9457` 在断网 Win11 完成四个 SDK 组件安装，并对同
 
 对同源开发 MSIX 的隔离对照显示，安装前后包外看到的 `AppData` 和 `AppData\Local` 对象及权限相同。包内诊断看到的是两个不同的文件对象，各有 Windows 为该测试包生成的能力 SID，Bootstrap 报告登记路径权限校验失败。包内向虚拟化豁免目录写入的合成标记在包外可见，卸载后仍是同一个文件。该项只验证豁免目录的文件保全，Core 状态库、设置、凭据、正式商店包仍需实包复验。[微软灵活虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
 
-`6599b572` 的 Ubuntu Chromium 在 Unity 选择后等待确认按钮超时，其他两平台通过。该用例在本机原样五次未复现。后续测试等待 Material 选择菜单的 `opened` 事件，核对实际选中的安装 ID，保留双击、唯一 RPC、路由及焦点断言。本机三个用例变体各十次通过，GUI 类型、Material 控件和语言检查通过。
+`6599b572` 的 Ubuntu Chromium 在 Unity 选择后等待确认按钮超时，其他两平台通过。该用例在本机原样五次未复现。后续测试等待 Material 选择菜单的 `opened` 事件，核对实际选中的安装 ID，保留双击、唯一 RPC、路由及焦点断言。本机三个用例变体各十次通过，GUI 类型、Material 控件和语言检查通过。签名候选 `78e30efd` 的三个 Hosted 平台各通过 768 项 Chromium，三平台 CI 与四项 CodeQL 通过。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46238364498) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46238364458)
 
 #### 2026-11-29 MSIX 包内登记权限复验
 
@@ -204,6 +204,26 @@ WACK `10.0.26100.9457` 在断网 Win11 完成四个 SDK 组件安装，并对同
 Win11 测试通过同源 MSIX 侧载和 `Desktop` 激活。包外 CLI 和别名均未到达 Core。包内直接启动 Bootstrap 确认失败阶段是登记路径校验。文件句柄验证了两级 AppData 映射及对应的有效 ACE，Known Folder API 返回预期的当前用户目录。包内使用 `DeriveAppContainerSidFromAppContainerName` 得到的值无法转换为 SID，包外同调用可返回预期包 SID。后续改用 Windows CNG 按已核实的包家族计算能力 SID，沿用已收窄到两级虚拟祖先的核验。冷启动、更新、WACK 和卸载保全均须由后续实包复验。
 
 同一候选四项 CodeQL 已通过。Windows Hosted 的外部 SDK 作业先观测到直接启动普通 Core 用时 11.042 秒，随后并行 Node 和 Rust 冷启均超过五秒期限。先前 `f3c9f243` 的直接启动为 1.506 秒。五秒协议预算保持有效。[Windows 作业回执](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829292/job/141273879763)
+
+#### 2026-11-29 Windows CNG 同源冷启动复验
+
+签名候选 `daa3aa62b320d138f87eca0962b3995e8051f4e7` 的同源 Windows 载荷清单摘要为 `036aa41ddcb22da70b1d8ebacd193c2e34e41def14714d8bf2bdc77958abbd0a`。本地平台单测 89 项通过，3 项按原条件跳过，定向 Clippy 与仓库检查通过。三平台 Hosted CI 各通过 768 项 Chromium，Windows 外部 Node 和 Rust SDK 五秒冷启动通过，四项 CodeQL 通过。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46243521979) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46243521831)
+
+| 工程包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Inno EXE | 34,113,038 | `c9bb455a2d8d909b473fb19f625c15b1fb58f79961eb8987e4840354bd5a55c5` |
+| MSI | 35,950,592 | `864e2bf88e7bf48dde74c8dc7a9a7388588ae82b381c3110b3f27bccf0abcc5e` |
+| MSIX | 48,541,253 | `1bfb84116a6c00a22117267f101cc475fa14baebd9a8ed8dd1feaa9ae9acc83d` |
+
+在断网 Win11，同源开发 MSIX 通过包外 CLI、安装别名和交互桌面三种冷启动。外层包从 `4.0.0.0` 更新到 `4.0.1.0` 后，包外 CLI 和别名均冷启并通过工程和设置读回。卸载前后状态库、设置、工程内容、外部备份、资料标记五项摘要一致。
+
+同源 Windows 工程包通过 Inno、MSI、MSIX 六个方向的静默冲突拦截与切换。各组均核对旧渠道卸载前后资料摘要，新渠道通过冷启动、工程和设置读回。当前用户和全用户 MSI 均通过同版本修复。Inno 仍安装时，MSIX 别名在标准错误流返回 `daemon_unavailable`，来宾中没有运行 Core。首次自动复验在 Inno 卸载登记已移除、安装范围定位记录仍未删除时发起冷启，按预期被拦截。等待两个退役记录均消失后，包外 CLI 和别名均通过冷启。交互确认与取消、UAC、故障注入、跨版本 MSI 更新和商店签名包尚待完成。
+
+同源 WACK `10.0.26100.9457` 的 XML 总体结果为 `PASS`。24 项检查中 23 项通过，可选的进程启动 API 检查为 `FAIL`。商店私有认证和实际微软签名包验收单独记录。
+
+同源 WinGet 1.29.380 在断网来宾验证三文件开发清单，从来宾回环地址下载并校验同一个 MSI，分别以当前用户和全用户范围静默安装。两组均通过 Windows Installer 上下文、CLI 冷启动、工程和设置验证。全用户按产品代码卸载并保全五项资料。在该来宾的当前用户测试中，Windows Installer 报告 `USERUNMANAGED`，但程序卸载项位于 64 位 HKLM，WinGet 因此列为 `Machine`，按 `--scope user` 查询无匹配。确认对应产品代码只有当前用户实例后，按 WinGet 返回的精确 ID 卸载成功，五项摘要一致。开发验收预置了 WebView2。普通桌面账号下的范围显示、在线依赖解析、正式社区源匹配及跨版本更新仍待验收。
+
+同一 MSI 在隔离 Win11 的本地标准账号通过静默安装和卸载。安装落在该账号的 `LocalAppData` 目录，`MsiGetProductInfoExW` 查询 `USERUNMANAGED` 成功，查询全用户上下文返回 `1605`。64 位 HKLM 仍出现卸载条目。按产品代码卸载后，Windows Installer 和文件均确认产品已移除。此次使用原生 Windows Installer 命令，仍需在完整的标准账号桌面会话验证 WinGet 查询。[Windows Installer 安装上下文](https://learn.microsoft.com/en-us/windows/win32/msi/determining-installation-context)
 
 **公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 

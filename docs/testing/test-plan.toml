@@ -1158,7 +1158,7 @@ stage = "M12"
 kind = "distribution"
 platforms = ["windows-x86_64"]
 status = "planned"
-description = "验证官网 MSI 的 WinGet 社区清单和 Win11 两种范围的安装、升级、卸载及冲突处理，并以正式 Store ID 验证 msstore 入口。"
+description = "Win11 断网本地清单已通过同源 MSI 双范围安装和精确身份卸载，原生 Windows Installer 已验证标准账号的当前用户上下文。继续核验普通桌面账号的 WinGet 范围识别、版本升级、冲突、WebView2 在线依赖和社区源匹配，并以正式 Store ID 验证 msstore 入口。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/testing/release-matrix.md"]
 
 [[test]]
@@ -1167,7 +1167,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64"]
 status = "planned"
-description = "Win11 验证三渠道六个切换方向、MSI 双范围维护、静默拦截、确认及取消旧卸载、无权限、磁盘满与中断。卸载前后核对账号状态、凭据、工程、备份和包外 CLI/SDK。"
+description = "Win11 已通过三渠道六个方向的静默拦截和切换、MSI 双范围修复、开发 MSIX 冷启动及更新。继续核验交互确认及取消、UAC、磁盘满与中断，以及实际商店包的卸载资料保全、凭据和包外 SDK 接入。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/testing/release-matrix.md"]
 
 [[test]]
@@ -1176,7 +1176,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64"]
 status = "blocked"
-description = "Partner Center 已确认正式身份，单应用工程候选的 WACK XML 整体通过。提交和私有分发获批后，用微软签名包复验包身份、内部摘要、Core 和包外激活，以及虚拟化豁免下的卸载数据保全。"
+description = "Partner Center 已确认正式身份，单应用工程候选及 Windows CNG 候选的同源 WACK XML 总体通过。提交和私有分发获批后，用微软签名包复验包身份、内部摘要、Core 和包外激活，以及虚拟化豁免下的卸载数据保全。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md"]
 
 [[test]]
