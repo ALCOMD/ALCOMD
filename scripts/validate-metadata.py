@@ -759,7 +759,6 @@ def main() -> int:
             "Win32_Security_Cryptography",
             "Win32_Security_Cryptography_Catalog",
             "Win32_Security_Cryptography_Sip",
-            "Win32_Security_Isolation",
             "Win32_Security_WinTrust",
             "Win32_Storage_FileSystem",
             "Win32_Storage_Packaging_Appx",

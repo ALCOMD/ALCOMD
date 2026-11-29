@@ -21,12 +21,12 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
     SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
 };
-use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    DACL_SECURITY_INFORMATION, FreeSid, GetAce, GetAclInformation, GetTokenInformation,
-    INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation, INHERIT_ONLY_ACE,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -610,26 +610,44 @@ pub(super) fn validate_installation_dacl(
 }
 
 pub(super) fn package_appdata_capability_sid(family: &str) -> io::Result<String> {
-    let name = wide_process_value(OsStr::new(family))?;
-    let mut sid = null_mut();
-    // SAFETY: Windows receives a terminated name and a writable SID pointer slot.
-    let result = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
-    if result < 0 || sid.is_null() {
+    if family.is_empty() || !family.is_ascii() {
         return Err(untrusted_security_descriptor());
     }
-    // SAFETY: the successful call returned an owned SID. Free it after copying its string.
-    let package_sid = unsafe {
-        let value = sid_to_string(sid);
-        let _ = FreeSid(sid);
-        value
-    }?;
-    let package_rids = package_sid
-        .strip_prefix("S-1-15-2-")
-        .filter(|rids| rids.split('-').count() == 7)
-        .ok_or_else(untrusted_security_descriptor)?;
-    // Windows adds the package capability to the virtual AppData ancestors. It
-    // uses the package's own seven RIDs under SECURITY_CAPABILITY_BASE_RID (3).
-    Ok(format!("S-1-15-3-{package_rids}"))
+    // The Windows package SID uses the first seven little-endian words of the
+    // SHA-256 of the lowercased UTF-16LE family name. Its AppData capability uses
+    // those same words under SECURITY_CAPABILITY_BASE_RID (3). This can be
+    // derived without asking the packaged process to resolve a profile SID.
+    let name: Vec<u8> = family
+        .to_ascii_lowercase()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let name_len = u32::try_from(name.len()).map_err(|_| untrusted_security_descriptor())?;
+    let mut digest = [0_u8; 32];
+    // SAFETY: CNG receives initialized input and writable output buffers with
+    // their exact lengths. The unkeyed algorithm pseudo-handle needs no cleanup.
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            null(),
+            0,
+            name.as_ptr(),
+            name_len,
+            digest.as_mut_ptr(),
+            digest.len() as u32,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::other(
+            "could not derive the Windows package capability SID",
+        ));
+    }
+    let mut sid = String::from("S-1-15-3");
+    for word in digest[..28].as_chunks::<4>().0 {
+        sid.push('-');
+        sid.push_str(&u32::from_le_bytes(*word).to_string());
+    }
+    Ok(sid)
 }
 
 fn trusted_installation_sid(sid: &str, user_sid: Option<&str>) -> bool {
