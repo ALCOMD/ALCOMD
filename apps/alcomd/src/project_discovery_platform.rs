@@ -426,10 +426,7 @@ mod tests {
                 .is_err()
         );
         let observation = reader()
-            .inspect_project(
-                path.to_string_lossy().into_owned(),
-                app::ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(path.to_string_lossy().into_owned())
             .await
             .expect("published project observation");
         let published = store
@@ -523,10 +520,7 @@ mod tests {
             .is_empty()
         );
         let observation = reader()
-            .inspect_project(
-                path.to_string_lossy().into_owned(),
-                app::ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(path.to_string_lossy().into_owned())
             .await
             .expect("recovered project observation");
         let recovered = store
@@ -585,13 +579,12 @@ mod tests {
         async fn inspect_project(
             &self,
             path: String,
-            mode: app::ProjectDiscoveryMode,
         ) -> Result<app::ProjectObservation, app::M3Error> {
             if self.hold.swap(false, Ordering::SeqCst) {
                 self.entered.notify_one();
                 self.release.notified().await;
             }
-            self.reader.inspect_project(path, mode).await
+            self.reader.inspect_project(path).await
         }
 
         async fn inspect_repository(

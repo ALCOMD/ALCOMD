@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use alcomd_application::{
     AccessContext, IdempotencyKey, M3Application, M3Error, M3ErrorCode, M3ReadAdapter,
-    M3RegistryStore, ProjectDiscoveryMode, ProjectObservation, RepositoryId, RepositoryListStore,
-    RepositoryObservation, RepositoryReadOutcome, RepositorySource, RepositoryValidators, Revision,
+    M3RegistryStore, ProjectObservation, RepositoryId, RepositoryListStore, RepositoryObservation,
+    RepositoryReadOutcome, RepositorySource, RepositoryValidators, Revision,
 };
 use alcomd_store::StateStoreHandle;
 use tokio::sync::{Semaphore, mpsc};
@@ -31,11 +31,7 @@ impl M3ReadAdapter for ControlledReader {
         Ok(url.to_owned())
     }
 
-    async fn inspect_project(
-        &self,
-        _: String,
-        _: ProjectDiscoveryMode,
-    ) -> Result<ProjectObservation, M3Error> {
+    async fn inspect_project(&self, _: String) -> Result<ProjectObservation, M3Error> {
         panic!("refresh must not inspect projects")
     }
 

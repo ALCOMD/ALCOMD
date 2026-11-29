@@ -53,7 +53,7 @@ pub(super) async fn dispatch(
                 };
             let parsed = app::PlanId::parse(&params.plan_id)
                 .ok()
-                .zip(Revision::new(params.expected_revision))
+                .zip(super::optional_apply_revision(params.expected_revision).ok())
                 .zip(IdempotencyKey::parse(params.idempotency_key).ok());
             let Some(((plan_id, revision), key)) = parsed else {
                 return invalid(request.id);

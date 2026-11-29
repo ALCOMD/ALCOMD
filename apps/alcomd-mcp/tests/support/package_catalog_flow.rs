@@ -511,7 +511,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     );
     let apply_native = alcomd_protocol::PackageApplyPlanParams {
         plan_id: native_plan.plan_id,
-        expected_revision: revision,
+        expected_revision: Some(revision),
         idempotency_key: "catalog-native-apply".into(),
     };
     let receipt = authenticated

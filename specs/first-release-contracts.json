@@ -34,6 +34,7 @@
         "projects.copy.v1",
         "projects.create.v1",
         "projects.delete.v1",
+        "projects.initialize-vpm.v1",
         "projects.read.v1",
         "projects.registry.v1",
         "projects.unity-migration.v1",

@@ -39,23 +39,6 @@ pub(super) async fn dispatch(
     access: &AccessContext,
 ) -> DispatchAction {
     match request.method.as_str() {
-        rpc::METHOD_PROJECTS_INSPECT => {
-            require!(request, state, rpc::CAPABILITY_PROJECTS_READ_V1);
-            let params: rpc::ProjectsInspectParams = parse!(request);
-            match application
-                .inspect_project(access, params.path, discovery(params.discovery_mode))
-                .await
-            {
-                Ok(value) => success_action(
-                    request.id,
-                    rpc::ProjectResult {
-                        project: project_observation(value),
-                    },
-                    None,
-                ),
-                Err(error) => m3_error(request.id, error),
-            }
-        }
         rpc::METHOD_PROJECTS_LIST => {
             require!(request, state, rpc::CAPABILITY_PROJECTS_READ_V1);
             let params: rpc::ProjectsListParams = parse!(request);
@@ -522,13 +505,6 @@ pub(super) async fn initialize_vpm(
     }
 }
 
-fn discovery(value: rpc::ProjectDiscoveryMode) -> app::ProjectDiscoveryMode {
-    match value {
-        rpc::ProjectDiscoveryMode::ExactRoot => app::ProjectDiscoveryMode::ExactRoot,
-        rpc::ProjectDiscoveryMode::SearchParents => app::ProjectDiscoveryMode::SearchParents,
-    }
-}
-
 fn repository_source(value: rpc::RepositorySource) -> app::RepositorySource {
     match value {
         rpc::RepositorySource::Local { path } => app::RepositorySource::Local { path },
@@ -596,12 +572,6 @@ fn project_registry_cursor(
         id: value.id.to_string(),
         authorization_binding: value.authorization_binding,
     }
-}
-
-fn project_observation(value: app::ProjectObservation) -> rpc::ProjectSnapshot {
-    let mut snapshot = project_snapshot(None, None, None, value, None, None, None);
-    snapshot.directory_state = Some(rpc::ProjectDirectoryState::Available);
-    snapshot
 }
 
 fn project_directory_state(value: app::ProjectDirectoryState) -> rpc::ProjectDirectoryState {
@@ -947,10 +917,7 @@ mod tests {
         std::fs::write(&manifest, "{broken JSON").expect("bad fixture");
         let reader = alcomd_vpm::VpmReader::new().expect("reader");
         let error = reader
-            .inspect_project(
-                project.to_string_lossy().into_owned(),
-                app::ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(project.to_string_lossy().into_owned())
             .await
             .expect_err("invalid fixture");
         assert_eq!(

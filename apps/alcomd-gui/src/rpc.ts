@@ -1,5 +1,5 @@
 import type { BackupCreateParams, BackupRestoreParams } from "@alcomd/sdk";
-import type { PlansGetParams, PlansGetResult, ProjectSource, ProjectTarget } from "@alcomd/sdk";
+import type { ProjectSource, ProjectTarget } from "@alcomd/sdk";
 import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExportParams, ProjectTemplatesExportResult, ProjectTemplatesListResult, ProjectTemplatesSaveParams, ProjectTemplatesSaveResult, ProjectTemplatesRemoveParams, ProjectTemplatesRemoveResult } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
 import type { NativeRpcMethods } from "@alcomd/sdk";
@@ -17,6 +17,7 @@ import type { ExtensionGrantResult, ExtensionOperationResult, ExtensionPlanResul
 
 export type FileDrag = { type: "leave" } | { type: "hover"; x: number; y: number } | { type: "drop"; x: number; y: number; paths: string[] };
 export type NativeFileKind = "backupZip" | "backupZipDestination" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment";
+type UnityMigrationMode = { inPlace: true; copyOperationId?: never } | { inPlace?: never; copyOperationId: string };
 
 export interface GuiRpcClient {
     aiTransportSnapshot(params: NativeRpcMethods["mcp.transport.snapshot"]["params"]): Promise<NativeRpcMethods["mcp.transport.snapshot"]["result"]>;
@@ -37,7 +38,6 @@ export interface GuiRpcClient {
     clientsList(params: NativeRpcMethods["clients.list"]["params"]): Promise<NativeRpcMethods["clients.list"]["result"]>;
     clientInstancesList(params: NativeRpcMethods["clients.instances.list"]["params"]): Promise<NativeRpcMethods["clients.instances.list"]["result"]>;
     clientsDisconnect(params: NativeRpcMethods["clients.disconnect"]["params"]): Promise<NativeRpcMethods["clients.disconnect"]["result"]>;
-    getPlan(params: PlansGetParams): Promise<PlansGetResult>;
     readonly unityWindows?: GuiUnityWindows;
     subscribeEvents(request: GuiEventsRequest, receive: (message: GuiEventMessage) => void): Promise<GuiEventSubscription>;
     packageQueryProjectCandidates(params: ProjectCandidateRequest): Promise<ProjectCandidatePage>;
@@ -50,7 +50,6 @@ export interface GuiRpcClient {
     operationCancel(operationId: string, expectedRevision: number, idempotencyKey: string): Promise<OperationWriteResult>;
     settingsGet(): Promise<SettingsGetResult>;
     settingsUpdate(expectedRevision: number, update: SettingsUpdate): Promise<SettingsGetResult>;
-    projectsInspect(path: string, discoveryMode: "exact-root" | "search-parents"): Promise<ProjectResult>;
     projectsList(cursor?: RegistryCursor, view?: ProjectListView, expectedViewSequence?: number): Promise<ProjectsListResult>;
     projectGet(projectId: string): Promise<ProjectResult>;
     projectInventory(params: ProjectInventoryParams): Promise<ProjectInventoryResult>;
@@ -114,7 +113,7 @@ export interface GuiRpcClient {
     unityLaunchOptions(projectId: string, expectedProjectRevision: number, includeMigrationVersionOptions?: boolean): Promise<UnityLaunchOptionsResult>;
     unityLaunch(projectId: string, installationId: string, expectedProjectRevision: number, idempotencyKey: string): Promise<UnityLaunchResult>;
     projectPlanUnityMigration(projectId: string, targetInstallationId: string, expectedProjectRevision: number, idempotencyKey: string): Promise<ProjectsPlanUnityMigrationResult>;
-    projectApplyUnityMigration(planId: string, idempotencyKey: string, progress?: "inline"): Promise<ProjectsApplyUnityMigrationResult>;
+    projectApplyUnityMigration(planId: string, idempotencyKey: string, progress?: "inline", mode?: UnityMigrationMode): Promise<ProjectsApplyUnityMigrationResult>;
     projectsCreate(params: ProjectsCreateParams): Promise<ProjectsCreateResult>;
     projectTemplatesList(cursor?: string): Promise<ProjectTemplatesListResult>;
     projectTemplateGet(params: ProjectTemplateGetParams): Promise<ProjectTemplateGetResult>;
@@ -309,13 +308,6 @@ class TauriGuiRpcClient implements GuiRpcClient {
 
     settingsUpdate(expectedRevision: number, update: SettingsUpdate): Promise<SettingsGetResult> {
         return this.externalWrite("gui_settings_update", { expectedRevision, update }, true);
-    }
-
-    getPlan(params: PlansGetParams): Promise<PlansGetResult> {
-        return invokeTyped("gui_get_plan", { params });
-    }
-    projectsInspect(path: string, discoveryMode: "exact-root" | "search-parents"): Promise<ProjectResult> {
-        return invokeTyped("gui_projects_inspect", { params: { path, discoveryMode } });
     }
 
     projectsList(cursor?: RegistryCursor, view?: ProjectListView, expectedViewSequence?: number): Promise<ProjectsListResult> {
@@ -534,8 +526,8 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_project_plan_unity_migration", { params: { projectId, targetInstallationId, expectedProjectRevision, idempotencyKey } });
     }
 
-    projectApplyUnityMigration(planId: string, idempotencyKey: string): Promise<ProjectsApplyUnityMigrationResult> {
-        return invokeTyped("gui_project_apply_unity_migration", { params: { planId, idempotencyKey } });
+    projectApplyUnityMigration(planId: string, idempotencyKey: string, _progress?: "inline", mode?: UnityMigrationMode): Promise<ProjectsApplyUnityMigrationResult> {
+        return invokeTyped("gui_project_apply_unity_migration", { params: { planId, idempotencyKey, ...mode } });
     }
 
     projectsCreate(params: ProjectsCreateParams): Promise<ProjectsCreateResult> {

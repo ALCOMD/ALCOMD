@@ -1,14 +1,14 @@
 //! Scope-limited imports into an existing account with the public native client.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_import::{Project, UnityInstallation};
 use alcomd_protocol::{
     AppearanceMode, AppearanceSettingsUpdate, CAPABILITY_PROJECTS_REGISTRY_V1,
-    CAPABILITY_UNITY_MANAGE_V1, ProjectDiscoveryMode, ProjectSetFavoriteParams,
-    ProjectUnityLaunchConfigSetParams, SettingsUpdate, SettingsUpdateParams,
-    UnityInstallationRegisterParams, error_code,
+    CAPABILITY_UNITY_MANAGE_V1, ProjectSetFavoriteParams, ProjectUnityLaunchConfigSetParams,
+    SettingsUpdate, SettingsUpdateParams, UnityInstallationRegisterParams, error_code,
 };
+use alcomd_vpm::VpmReader;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use serde::Serialize;
@@ -165,7 +165,7 @@ pub(super) fn run(arguments: Arguments) -> Result<Value> {
             .without_daemon_start()
             .with_client_name("alcomd-selective-import");
         let mut core = AlcomdClient::connect(config).await?;
-        preflight(&mut core, &selected).await?;
+        preflight(&core, &selected).await?;
         merge(&selected, &digest, async |step| {
             apply_step(&mut core, step).await
         })
@@ -207,7 +207,7 @@ fn preview(source: Source, digest: &str, selected: &Selection) -> Value {
     }
 }
 
-async fn preflight(core: &mut AlcomdClient, selected: &Selection) -> Result<()> {
+async fn preflight(core: &AlcomdClient, selected: &Selection) -> Result<()> {
     if let Selection::Projects {
         projects,
         unity_installations,
@@ -226,13 +226,12 @@ async fn preflight(core: &mut AlcomdClient, selected: &Selection) -> Result<()> 
             "Core lacks the Unity registry or launch settings",
         );
         for project in projects {
-            core.project_inspect(project.path.clone(), ProjectDiscoveryMode::ExactRoot)
-                .await?;
+            let (root, identity) =
+                alcomd_platform::resolve_plain_project_directory(Path::new(&project.path))?;
+            VpmReader::inspect_project_root(root, identity).await?;
         }
         for unity in unity_installations {
-            alcomd_platform::inspect_unity_installation(std::path::Path::new(
-                &unity.executable_path,
-            ))?;
+            alcomd_platform::inspect_unity_installation(Path::new(&unity.executable_path))?;
         }
     }
     Ok(())

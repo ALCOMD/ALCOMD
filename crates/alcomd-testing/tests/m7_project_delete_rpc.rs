@@ -1039,22 +1039,10 @@ fn subprocess_runs_project_delete_until_parent_kills_it() {
             })
             .await
             .expect("plan delete");
-        assert_eq!(
-            client
-                .get_plan(alcomd_protocol::PlansGetParams {
-                    kind: alcomd_protocol::PlanKind::ProjectDeleteDirectory,
-                    plan_id: plan.plan.plan_id.clone(),
-                })
-                .await
-                .expect("read the persisted plan"),
-            alcomd_protocol::PlansGetResult::ProjectDeleteDirectory {
-                plan: Box::new(plan.plan.clone()),
-            }
-        );
         let accepted = client
             .project_apply_delete_directory(alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
                 plan_id: plan.plan.plan_id.clone(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 idempotency_key: "m7-delete-kill-apply".to_owned(),
             })
             .await
@@ -1131,7 +1119,7 @@ async fn run_kill_restart_case(checkpoint: &str) {
     let replay = client
         .project_apply_delete_directory(alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
             plan_id: signal.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-delete-kill-apply".to_owned(),
         })
         .await

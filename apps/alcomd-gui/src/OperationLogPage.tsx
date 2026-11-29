@@ -19,6 +19,7 @@ export interface OperationLogRow {
     outcome: LogOutcome;
     target?: { name: string; path?: string };
     details?: string;
+    originalPlan?: boolean;
 }
 
 const outcomeLabels = {
@@ -111,7 +112,7 @@ function LogStep({ entry }: { entry: OperationLogRow }) {
         <span>{entry.step}</span>
         {entry.details === undefined ? null : <>
             <Button aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} variant="text">
-                {t(expanded ? "Hide details" : "Details")}
+                {t(expanded ? "Hide details" : entry.originalPlan ? "View original plan" : "Details")}
             </Button>
             {expanded ? <pre id={detailsId}>{entry.details}</pre> : null}
         </>}

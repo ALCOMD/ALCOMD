@@ -175,16 +175,16 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .await
         .expect("shared installation removable by second operator")
         .plan;
-    let id = &removal.plan_id;
-    let lookup = alcomd_protocol::PlansGetParams {
-        kind: alcomd_protocol::PlanKind::ExtensionUninstall,
-        plan_id: id.clone(),
-    };
     assert!(
-        owner.get_plan(lookup.clone()).await.is_err(),
+        owner
+            .extension_apply_uninstall(alcomd_protocol::ExtensionApplyParams {
+                plan_id: removal.plan_id.clone(),
+                idempotency_key: "foreign-uninstall-plan".into(),
+            })
+            .await
+            .is_err(),
         "plan belongs to its actual caller"
     );
-    assert!(operator_b.get_plan(lookup).await.is_ok());
     let initial = sa.list_all_tools().await.expect("built-in directory");
     assert!(initial.iter().any(|tool| tool.name == "alcomd_get_project"));
     assert!(initial.iter().all(|tool| tool.name != public("echo")));

@@ -223,7 +223,7 @@ pub async fn import_native_state(
 
     for (index, project) in state.projects.into_iter().enumerate() {
         let observation = reader
-            .inspect_project(project.path, app::ProjectDiscoveryMode::ExactRoot)
+            .inspect_project(project.path)
             .await
             .map_err(|_| anyhow::anyhow!("project could not be verified"))?;
         let registered = store

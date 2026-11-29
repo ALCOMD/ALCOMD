@@ -92,10 +92,7 @@ async fn normal_reads_observe_project_changes_without_database_writes_and_pages_
     write_project(&root, "1.0.0", "First title");
     let reader = VpmReader::new().expect("reader");
     let observation = reader
-        .inspect_project(
-            root.to_string_lossy().into_owned(),
-            ProjectDiscoveryMode::ExactRoot,
-        )
+        .inspect_project(root.to_string_lossy().into_owned())
         .await
         .expect("initial project inspection");
     let database = directory.join("state.db");

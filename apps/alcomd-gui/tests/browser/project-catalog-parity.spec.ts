@@ -46,28 +46,10 @@ test("custom package install sends a range and an explicit stable-only override 
     } }]);
 });
 
-test("project inspection, refresh and frozen plan lookup send the selected inputs", async ({ page }) => {
+test("refresh project sends the registered identity, revision and idempotency key", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fprojects&state=ready");
-    const more = page.getByRole("button", { name: "More project creation options" });
-    await selectActionMenuItem(more, page.getByRole("menuitem", { name: "Inspect project" }));
-    const inspection = page.locator("md-dialog[open]").filter({ hasText: "Inspect project" });
-    await inspection.getByRole("textbox", { name: "Project location" }).fill("C:\\Projects\\Sample\\Assets");
-    await inspection.getByRole("checkbox", { name: "Search parent folders" }).check();
-    await inspection.getByRole("button", { name: "Inspect project" }).click();
-    await expect(inspection.getByRole("status")).toContainText("2022.");
-    expect(await page.evaluate(() => window.resourceRequests.find((r) => r.method === "projects.inspect")?.params)).toEqual({
-        path: "C:\\Projects\\Sample\\Assets", discoveryMode: "search-parents"
-    });
-    await inspection.getByRole("button", { name: "Close" }).click();
     await selectActionMenuItem(page.getByRole("button", { name: /^More actions for/ }).first(), page.getByRole("menuitem", { name: "Refresh project" }));
     await expect.poll(() => page.evaluate(() => window.resourceRequests.find((r) => r.method === "projects.refresh")?.params)).toEqual({
         projectId: "00000000-0000-4000-8000-000000000101", expectedRevision: 2, idempotencyKey: expect.any(String)
     });
-    await selectActionMenuItem(more, page.getByRole("menuitem", { name: "Look up plan" }));
-    const lookup = page.locator("md-dialog[open]").filter({ hasText: "Look up plan" });
-    const id = "00000000-0000-4000-8000-000000000106";
-    await lookup.getByRole("textbox", { name: "Plan ID" }).fill(id);
-    await lookup.getByRole("button", { name: "Look up plan" }).click();
-    await expect(lookup.getByRole("status")).toContainText("com.example.avatar");
-    expect(await page.evaluate(() => window.resourceRequests.find((r) => r.method === "plans.get")?.params)).toEqual({ kind: "package", planId: id });
 });

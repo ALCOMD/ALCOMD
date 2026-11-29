@@ -103,6 +103,16 @@ pub(super) fn create_plan(
         "projects.copy",
         Some(target),
         draft.created_at_ms,
+        serde_json::json!({
+            "planId": draft.plan_id,
+            "sourceProjectId": draft.source_project.project_id,
+            "sourceProjectRevision": draft.source_project.revision.get(),
+            "targetProjectId": draft.target_project_id,
+            "targetName": draft.target_leaf,
+            "unityVersion": draft.source_project.observation.unity_version,
+            "profileVersion": draft.profile_version,
+            "expiresAtMs": draft.expires_at_ms,
+        }),
     )
     .map_err(|error| unavailable().with_source(error))?;
     let outcome = ProjectCopyPlanOutcome {

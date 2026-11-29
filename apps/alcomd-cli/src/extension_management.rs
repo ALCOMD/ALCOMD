@@ -1,4 +1,4 @@
-use crate::{CliError, ExecutionOptions, confirm_high_impact};
+use crate::{CliError, ExecutionOptions, confirm_high_impact, confirm_reviewed_plan};
 use alcomd_client::AlcomdClient;
 use alcomd_protocol as rpc;
 use clap::{Args, Subcommand, ValueEnum};
@@ -218,14 +218,7 @@ pub(super) async fn execute(
             accept_required_permissions,
             idempotency_key,
         } => {
-            crate::confirm_frozen_plan(
-                client,
-                rpc::PlanKind::ExtensionInstall,
-                &plan_id,
-                None,
-                options,
-            )
-            .await?;
+            confirm_reviewed_plan(options)?;
             output(
                 client
                     .extension_apply_install(rpc::ExtensionInstallApplyParams {
@@ -288,14 +281,7 @@ pub(super) async fn execute(
             plan_id,
             idempotency_key,
         } => {
-            crate::confirm_frozen_plan(
-                client,
-                rpc::PlanKind::ExtensionUninstall,
-                &plan_id,
-                None,
-                options,
-            )
-            .await?;
+            confirm_reviewed_plan(options)?;
             output(
                 client
                     .extension_apply_uninstall(rpc::ExtensionApplyParams {

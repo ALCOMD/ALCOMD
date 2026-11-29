@@ -541,8 +541,11 @@ function Unity6MigrationDialog({ client, initialPlan, project, onClose, onFinish
                 setReviewedMigration(result.plan);
                 setMigration(undefined);
                 setMigrationState(undefined);
-            } else if (inPlace || reviewedMigration !== undefined) {
-                setMigration((await client.projectApplyUnityMigration(selected.planId, selected.planId, "inline")).operationId);
+            } else {
+                const mode = inPlace ? { inPlace: true } as const : reviewedMigration && copy && { copyOperationId: copy.operationId };
+                if (mode) {
+                    setMigration((await client.projectApplyUnityMigration(selected.planId, selected.planId, "inline", mode)).operationId);
+                }
             }
         } catch (caught: unknown) { setError(safeError(caught)); }
         finally { pending.current = false; setBusy(false); }

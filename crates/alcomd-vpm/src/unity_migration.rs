@@ -8,11 +8,11 @@ use std::path::{Component, Path, PathBuf};
 use alcomd_application::{
     IdempotencyKey, M3ErrorCode, M3ReadAdapter, M4Store, M7UnityMigrationAdapter,
     M7UnityMigrationError, M7UnityMigrationErrorCode, OperationId, PackageChangeSet,
-    PackageMutationKind, PackageSourcePin, PlanId, ProjectAuthorityFingerprint,
-    ProjectDiscoveryMode, ProjectObservation, ProjectRecord, UNITY_MIGRATION_PLAN_EXPIRY_MS,
-    UnityInstallationRecord, UnityMigrationEvidence, UnityMigrationPlanAuthority,
-    UnityMigrationPlanDraft, UnityMigrationPlanRecord, UnityMigrationRecoveryDisposition,
-    UnityMigrationReobservation, UnityWriterState, UnityWriterStateKind,
+    PackageMutationKind, PackageSourcePin, PlanId, ProjectAuthorityFingerprint, ProjectObservation,
+    ProjectRecord, UNITY_MIGRATION_PLAN_EXPIRY_MS, UnityInstallationRecord, UnityMigrationEvidence,
+    UnityMigrationPlanAuthority, UnityMigrationPlanDraft, UnityMigrationPlanRecord,
+    UnityMigrationRecoveryDisposition, UnityMigrationReobservation, UnityWriterState,
+    UnityWriterStateKind,
 };
 use alcomd_platform::{
     UnityMigrationExit, UnityMigrationProcess, spawn_unity_editor_migration,
@@ -493,10 +493,7 @@ where
     ) -> Result<ProjectObservation, M7UnityMigrationError> {
         let observation = self
             .reader
-            .inspect_project(
-                plan.draft.project.observation.root_path.clone(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(plan.draft.project.observation.root_path.clone())
             .await
             .map_err(|cause| {
                 error(M7UnityMigrationErrorCode::RecoveryRequired).with_source(cause)
@@ -2138,12 +2135,7 @@ mod tests {
         let marker = fixture.path().join("ProjectSettings/ProjectVersion.txt");
         fs::write(&marker, b"m_EditorVersion: 2022.3.22f1\n").expect("project version");
         let reader = VpmReader::new().expect("reader");
-        let inspect = || {
-            reader.inspect_project(
-                fixture.path().to_string_lossy().into_owned(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
-        };
+        let inspect = || reader.inspect_project(fixture.path().to_string_lossy().into_owned());
         let mut project = ProjectRecord {
             project_id: ProjectId::new(),
             observation: inspect().await.expect("inspect actual project"),

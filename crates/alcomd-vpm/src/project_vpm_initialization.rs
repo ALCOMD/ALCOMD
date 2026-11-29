@@ -160,7 +160,7 @@ fn filesystem_error(path: &Path, cause: io::Error) -> M3Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alcomd_application::{M3ReadAdapter, ProjectDiscoveryMode};
+    use alcomd_application::M3ReadAdapter;
 
     struct Fixture(PathBuf);
 
@@ -181,10 +181,7 @@ mod tests {
         async fn observe(&self) -> ProjectObservation {
             VpmReader::new()
                 .expect("reader")
-                .inspect_project(
-                    self.0.display().to_string(),
-                    ProjectDiscoveryMode::ExactRoot,
-                )
+                .inspect_project(self.0.display().to_string())
                 .await
                 .expect("project observation")
         }

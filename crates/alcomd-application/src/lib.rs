@@ -136,13 +136,6 @@ pub const fn system_status() -> SystemStatus {
     }
 }
 
-/// Explicit project discovery mode frozen for M3.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ProjectDiscoveryMode {
-    ExactRoot,
-    SearchParents,
-}
-
 /// Frozen marker-based M3 project type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -636,7 +629,6 @@ pub trait M3ReadAdapter: Clone + Send + Sync + 'static {
     fn inspect_project(
         &self,
         path: String,
-        mode: ProjectDiscoveryMode,
     ) -> impl Future<Output = Result<ProjectObservation, M3Error>> + Send;
 
     fn inspect_repository(
@@ -1799,16 +1791,6 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         }
     }
 
-    pub async fn inspect_project(
-        &self,
-        access: &AccessContext,
-        path: String,
-        mode: ProjectDiscoveryMode,
-    ) -> Result<ProjectObservation, M3Error> {
-        require_m3(access, Permission::ProjectsRead)?;
-        self.reader.inspect_project(path, mode).await
-    }
-
     pub async fn list_projects(
         &self,
         access: &AccessContext,
@@ -1930,8 +1912,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             "projects.register",
             "inspect_project",
             Some(log_path("project", path.clone())),
-            self.reader
-                .inspect_project(path, ProjectDiscoveryMode::ExactRoot),
+            self.reader.inspect_project(path),
             |error| error.technical_path().map(str::to_owned),
         )
         .await?;
@@ -1972,8 +1953,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             "projects.refresh",
             "inspect_project",
             Some(log_path("project", path.clone())),
-            self.reader
-                .inspect_project(path, ProjectDiscoveryMode::ExactRoot),
+            self.reader.inspect_project(path),
             |error| error.technical_path().map(str::to_owned),
         )
         .await?;
@@ -2044,8 +2024,8 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         let mut observation = self
             .read_repository_preview(source.clone(), credentials.clone())
             .await?;
-        flush_log_steps().await;
         if access.require(Permission::RepositoriesManage).is_err() {
+            flush_log_steps().await;
             return Ok((observation, None));
         }
         let id = OperationId::new();
@@ -2068,6 +2048,24 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             },
             credentials,
         });
+        drop(previews);
+        log_external_fact(
+            "repositories.register",
+            "planned",
+            LogOutcome::Succeeded,
+            Some(LogTarget {
+                kind: "repository".to_owned(),
+                id: None,
+                name: observation.name.clone(),
+                path: None,
+            }),
+            Some(plan_log_details(&serde_json::json!({
+                "previewId": id,
+                "repositoryId": observation.declared_id,
+                "name": observation.name,
+            }))),
+        )
+        .await;
         Ok((observation, Some(id)))
     }
 
@@ -2377,29 +2375,6 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             key,
         )
         .await
-    }
-
-    pub async fn get_repository_preview(
-        &self,
-        access: &AccessContext,
-        id: OperationId,
-    ) -> Result<RepositoryMetadata, M3Error> {
-        require_m3(access, Permission::RepositoriesRead)?;
-        let binding = workflow_authentication().map(|auth| auth.binding());
-        let previews = self.repository_previews.lock().await;
-        let preview = previews
-            .iter()
-            .find(|p| p.is_available(access, id, &binding))
-            .ok_or_else(|| M3Error::new(M3ErrorCode::RevisionConflict))?;
-        let observation = &preview.observation;
-        Ok(RepositoryMetadata {
-            source: observation.source.clone(),
-            declared_id: observation.declared_id.clone(),
-            name: observation.name.clone(),
-            declared_url: observation.declared_url.clone(),
-            issues: observation.issues.clone(),
-            refreshed_at_ms: observation.refreshed_at_ms,
-        })
     }
 
     pub async fn register_repository_preview(

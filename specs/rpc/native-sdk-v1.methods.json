@@ -1238,32 +1238,6 @@
                 "userPackage"
             ]
         },
-        "plans.get": {
-            "kind": "read",
-            "capabilities": [],
-            "capabilityByKind": {
-                "package": "packages.plan.v1",
-                "project_copy": "projects.copy.v1",
-                "project_delete_directory": "projects.delete.v1",
-                "project_unity_migration": "projects.unity-migration.v1",
-                "extension_install": "extensions.lifecycle.v1",
-                "extension_uninstall": "extensions.lifecycle.v1",
-                "repositoryRegistration": "repositories.read.v1"
-            },
-            "rustMethod": "get_plan",
-            "requestType": "PlansGetParams",
-            "resultType": "PlansGetResult",
-            "requestSchema": "plans-get.schema.json#/$defs/params",
-            "resultSchema": "plans-get.schema.json#/$defs/result",
-            "errorProfiles": [
-                "extension",
-                "packageTransaction",
-                "projectCopy",
-                "projectDelete",
-                "repositoryRegistry",
-                "unityMigration"
-            ]
-        },
         "projectTemplates.edit": {
             "kind": "write",
             "capabilities": [
@@ -1431,20 +1405,6 @@
             "resultSchema": "native-sdk-v1.schema.json#/$defs/ProjectWriteResult",
             "errorProfiles": [
                 "projectVpmInitialization"
-            ]
-        },
-        "projects.inspect": {
-            "kind": "read",
-            "capabilities": [
-                "projects.read.v1"
-            ],
-            "rustMethod": "project_inspect",
-            "requestType": "ProjectsInspectParams",
-            "resultType": "ProjectResult",
-            "requestSchema": "m3-project-repository.schema.json#/$defs/projectInspectParams",
-            "resultSchema": "native-sdk-v1.schema.json#/$defs/ProjectResult",
-            "errorProfiles": [
-                "projectRegistry"
             ]
         },
         "projects.list": {

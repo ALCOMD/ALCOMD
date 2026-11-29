@@ -102,7 +102,7 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
         .expect("create a reviewed package Plan");
     let params = PackageApplyPlanParams {
         plan_id: plan.plan_id,
-        expected_revision: plan.project_revision,
+        expected_revision: Some(plan.project_revision),
         idempotency_key: "m10-rust-recover-apply".into(),
     };
     let mut events = EventSubscription::connect(config.clone(), EventsSubscribeParams::default())

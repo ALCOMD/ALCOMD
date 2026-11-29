@@ -72,7 +72,7 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
 
 ## M3 项目与 Repository 权限
 
-- `projects.read`：允许 `projects.inspect/list/get` 以及读取被授权项目的 normalized snapshot；不允许
+- `projects.read`：允许 `projects.list/get` 以及读取被授权项目的 normalized snapshot；不允许
   修改项目文件。
 - `projects.manage`：允许在 ALCOMD registry 中 register/refresh/unregister 项目；它不隐含
   `packages.manage`，也不允许创建、删除或修改项目目录。

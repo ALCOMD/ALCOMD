@@ -124,12 +124,17 @@ mod m8_runtime_rpc;
 mod m8_tools_rpc;
 mod m8_transport_rpc;
 mod m9_runtime;
-mod plans_rpc;
 mod project_create_rpc;
 mod project_discovery_platform;
 mod project_paths_rpc;
 mod repository_list_rpc;
 mod storage_platform;
+
+fn optional_apply_revision(value: Option<u64>) -> Result<Option<Revision>, ()> {
+    value
+        .map(|value| Revision::new(value).ok_or(()))
+        .transpose()
+}
 
 #[cfg(test)]
 mod repository_batch_tests;
@@ -1479,9 +1484,6 @@ async fn dispatch_m2(
         ) =>
         {
             m7_official_rpc::dispatch(request, state, &applications.official_gui, access).await
-        }
-        alcomd_protocol::METHOD_PLANS_GET => {
-            plans_rpc::get(request, state, applications, access).await
         }
         alcomd_protocol::METHOD_PACKAGES_QUERY_PROJECT_CANDIDATES => {
             m7_candidates_rpc::dispatch(request, state, &applications.candidates, access).await

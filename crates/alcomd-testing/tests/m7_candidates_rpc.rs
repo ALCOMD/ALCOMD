@@ -453,7 +453,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let stale_apply = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: remove_before_project_change.plan_id,
-            expected_revision: remove_before_project_change.project_revision,
+            expected_revision: Some(remove_before_project_change.project_revision),
             idempotency_key: "candidate-old-remove-plan-apply".to_owned(),
         })
         .await;
@@ -706,7 +706,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let operation = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: removal.plan_id,
-            expected_revision: removal.project_revision,
+            expected_revision: Some(removal.project_revision),
             idempotency_key: "candidate-apply-after-favorite".into(),
         })
         .await

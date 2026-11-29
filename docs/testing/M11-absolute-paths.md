@@ -6,7 +6,7 @@ GUI 和 CLI 使用原生 RPC，Rust 与 Node SDK 对应同一套公开方法。�
 
 | 路径输入 | GUI → Core | CLI → Core | MCP → Core | 自动化入口 |
 |---|---|---|---|---|
-| Unity 工程目录 | 检查、登记 → `projects.inspect`、`projects.register` | `project inspect <path>`、`project register <path>` → 同左 | `alcomd_register_project.source.path` → `projects.register` | [MCP 项目路径 IPC](../../crates/alcomd-testing/tests/m11_project_paths_rpc.rs) |
+| Unity 工程根目录 | 添加已有项目 → `projects.register` | `project register <path>` → 同左 | `alcomd_register_project.source.path` → `projects.register` | [MCP 项目路径 IPC](../../crates/alcomd-testing/tests/m11_project_paths_rpc.rs) |
 | 新建项目目录 | 选择父目录并填写项目名 → `projects.create` | `project create [target-parent] <name>` → 同左 | `alcomd_create_project.target.parent_path` → `projects.create` | [创建及模板 IPC](../../apps/alcomd/src/project_create_ipc_tests.rs)，[MCP 项目路径 IPC](../../crates/alcomd-testing/tests/m11_project_paths_rpc.rs) |
 | 复制项目目录 | 选择父目录并填写项目名 → `projects.planCopy`、`projects.applyCopy` | `project copy <project-id> [target-parent] <target-leaf>` → 同左 | `alcomd_plan_project_copy.target.parent_path` → `projects.planCopy`，确认 → `projects.applyCopy` | [原生复制 IPC](../../crates/alcomd-testing/tests/m7_project_copy_rpc.rs)，[MCP 项目路径 IPC](../../crates/alcomd-testing/tests/m11_project_paths_rpc.rs) |
 | 备份 ZIP 的保存位置 | 文件选择 → `backups.create.destinationPath` | `backup create --destination` → 同左 | `alcomd_create_backup.destination_path` → `backups.create` | [备份 IPC](../../crates/alcomd-testing/tests/m5_backup_rpc.rs) |

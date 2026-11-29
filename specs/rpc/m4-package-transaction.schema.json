@@ -269,10 +269,10 @@
         "applyPlanParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["planId", "expectedRevision", "idempotencyKey"],
+            "required": ["planId", "idempotencyKey"],
             "properties": {
                 "planId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "The project content revision from the reviewed plan."},
+                "expectedRevision": {"$ref": "#/$defs/revision", "description": "When supplied, this must match the project content revision from the reviewed plan."},
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
         },

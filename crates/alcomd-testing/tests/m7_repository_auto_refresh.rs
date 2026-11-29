@@ -53,11 +53,7 @@ impl M3ReadAdapter for CountingReader {
     fn normalize_remote_repository_url(&self, url: &str) -> Result<String, M3Error> {
         self.reader.normalize_remote_repository_url(url)
     }
-    async fn inspect_project(
-        &self,
-        _: String,
-        _: ProjectDiscoveryMode,
-    ) -> Result<ProjectObservation, M3Error> {
+    async fn inspect_project(&self, _: String) -> Result<ProjectObservation, M3Error> {
         panic!("no project scan")
     }
     async fn inspect_repository(

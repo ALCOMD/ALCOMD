@@ -86,6 +86,14 @@ pub(super) fn create_plan(
         "projects.delete-directory",
         Some(target),
         draft.created_at_ms,
+        serde_json::json!({
+            "planId": draft.plan_id,
+            "projectId": draft.project.project_id,
+            "projectRevision": draft.project.revision.get(),
+            "unityVersion": draft.project.observation.unity_version,
+            "profileVersion": draft.profile_version,
+            "expiresAtMs": draft.expires_at_ms,
+        }),
     )
     .map_err(|error| unavailable().with_source(error))?;
     let outcome = ProjectDeletePlanOutcome {

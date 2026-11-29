@@ -1011,28 +1011,6 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn project_inspect(
-        &mut self,
-        path: String,
-        discovery_mode: alcomd_protocol::ProjectDiscoveryMode,
-    ) -> Result<alcomd_protocol::ProjectResult, ClientError> {
-        self.call(
-            alcomd_protocol::METHOD_PROJECTS_INSPECT,
-            alcomd_protocol::ProjectsInspectParams {
-                path,
-                discovery_mode,
-            },
-        )
-        .await
-    }
-
-    pub async fn get_plan(
-        &mut self,
-        params: alcomd_protocol::PlansGetParams,
-    ) -> Result<alcomd_protocol::PlansGetResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_PLANS_GET, params).await
-    }
-
     pub async fn project_plan_copy(
         &mut self,
         params: alcomd_protocol::ProjectsPlanCopyParams,

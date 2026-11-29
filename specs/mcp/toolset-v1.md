@@ -59,7 +59,7 @@ OAuth续页必须原样回传；缺失、篡改、换token或授权快照变化�
 
 ## 项目与用户包
 
-项目检查、刷新、收藏、移出列表、目录删除、Unity 迁移、原计划查阅、项目候选查询和用户包登记管理均使用具名工具。每项工具的 `x-alcomd-method` 指向同一原生 Core 用例。项目列表接受排序和搜索视图，续页透传原游标和 `view_sequence`。目录删除与 Unity 迁移先生成计划，确认后以原 `plan_id` 应用。只读的 `alcomd_get_plan` 按种类读取实际调用者持有的计划。写操作的回执未知时，保留首次提交的参数和幂等键。[工具及字段定义](project-catalog-v1.schema.json)
+项目刷新、收藏、移出列表、目录删除、Unity 迁移、项目候选查询和用户包登记管理均使用具名工具。登记现有项目时，Core 校验指定的 Unity 工程根目录。每项工具的 `x-alcomd-method` 指向同一原生 Core 用例。项目列表接受排序和搜索视图，续页透传原游标和 `view_sequence`。目录删除与 Unity 迁移先生成计划，确认后以原 `plan_id` 应用。Unity 6 SDK 迁移由调用者使用 `in_place: true` 明确确认原地写入，或提供原调用者已成功完成且目标项目匹配的 `copy_operation_id`。两项证明互斥。写操作的回执未知时，保留首次提交的参数和幂等键。[工具及字段定义](project-catalog-v1.schema.json)
 
 项目候选工具返回 Core 生成的推荐、来源、批量操作与快照。用户包工具管理同一本机目录，保留当前 MCP 连接身份。确认登记或移除时，区分注册记录和磁盘上的包目录。更改原生字段后运行 `python scripts/generate-project-tool-schemas.py`；`--check` 检查已发布的工具定义。
 
@@ -68,6 +68,8 @@ OAuth续页必须原样回传；缺失、篡改、换token或授权快照变化�
 核心权威状态为 ALCOMD Operation。`alcomd_get_operation` 需要 `operations.read`，`alcomd_cancel_operation` 需要 `operations.cancel`。两项按真实调用者读取或取消自身任务，使用 Core 的生命周期和修订规则。任务视图包含 Core 实际提供的进度、结果和稳定错误字段。包变更、状态检查、项目复制、模板和备份等类型按各自合同返回结果。4.0.0 不采用或广告 MCP Tasks。协议请求取消及 STDIO EOF 只结束当前请求，只有显式 `alcomd_cancel_operation` 请求 Core 合作式业务取消。
 
 `alcomd_list_operations` 使用同一读取权限和任务视图，接受 `limit`、`cursor` 和 `active_only`，返回当前调用者的任务分页及活动数。
+
+`alcomd_read_logs` 使用既有 `operations.read` 与日志归属校验。对应计划行的 `details` 可包含当时保存的业务细节，仅提供经过筛选的内容。[日志 RPC](../rpc/alcomd-rpc-v1.md#m7-单页业务日志2026-11-06所有者已批准实施)
 
 ## 包目录、安装与重装
 

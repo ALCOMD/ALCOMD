@@ -334,7 +334,7 @@ async fn m8_client_identity_real_core_isolation_rotation_revocation_and_restart(
     let foreign_plan = cb
         .package_apply_plan(PackageApplyPlanParams {
             plan_id: plan.plan_id.clone(),
-            expected_revision: plan.project_revision,
+            expected_revision: Some(plan.project_revision),
             idempotency_key: "foreign-plan".into(),
         })
         .await;

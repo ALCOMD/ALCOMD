@@ -217,7 +217,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
                 name: entry.target.name ?? entry.target.path?.split(/[\\/]/).filter(Boolean).at(-1) ?? label(t, targets, entry.target.kind),
                 path: entry.target.path
             },
-            details: entry.details
+            details: entry.details, originalPlan: entry.step === "planned"
         };
     })} actors={actors} filters={filters} pending={pending && !disconnected} error={errorMessage} listRef={root} onFilterChange={changeFilter}
         onRetry={() => { if (disconnected || error === "daemon_unavailable") reconnect?.(); retry(); }}

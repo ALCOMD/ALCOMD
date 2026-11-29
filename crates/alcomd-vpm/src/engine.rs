@@ -6,9 +6,9 @@ use alcomd_application::{
     FilesystemJournalEntry, FilesystemPhase, JournalState, M3ReadAdapter, M4Error, M4ErrorCode,
     M4PackageAdapter, M4Store, OperationId, PackageApplyCompletion, PackageBulkIntent,
     PackageMutationKind, PackagePlanDraft, PackagePlanRecord, PackagePlanRequest,
-    PackageSourceSelector, PlanAction, PrincipalId, ProjectDiscoveryMode, ProjectRecord,
-    ReinstallSelection, RepositoryArchivePinStore, RepositoryPackageSourcePin, ResolverCatalog,
-    ResourceKey, ResourceLockCoordinator, ResourceLockGuards, StateStore,
+    PackageSourceSelector, PlanAction, PrincipalId, ProjectRecord, ReinstallSelection,
+    RepositoryArchivePinStore, RepositoryPackageSourcePin, ResolverCatalog, ResourceKey,
+    ResourceLockCoordinator, ResourceLockGuards, StateStore,
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -1023,10 +1023,7 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
     ) -> Result<PackageApplyCompletion, M4Error> {
         let observation = self
             .reader
-            .inspect_project(
-                root.to_string_lossy().into_owned(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(root.to_string_lossy().into_owned())
             .await
             .map_err(|cause| {
                 M4Error::new(M4ErrorCode::ProjectChangedDuringApply)
@@ -1060,10 +1057,7 @@ async fn inspect_current_package_project(
     mut project: ProjectRecord,
 ) -> Result<(ProjectRecord, crate::ProjectPackageSnapshot), M4Error> {
     let observation = reader
-        .inspect_project(
-            project.observation.root_path.clone(),
-            ProjectDiscoveryMode::ExactRoot,
-        )
+        .inspect_project(project.observation.root_path.clone())
         .await
         .map_err(|cause| {
             let code = if cause.code() == crate::M3ErrorCode::ProjectManifestInvalid {

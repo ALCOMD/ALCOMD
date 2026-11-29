@@ -554,6 +554,16 @@ fn create_install_plan_on(
         "extensions.install",
         Some(target),
         now_ms,
+        serde_json::json!({
+            "planId": plan_id,
+            "extensionId": record.evidence.extension_id,
+            "version": record.evidence.version,
+            "expectedRevision": record.expected_revision.map(|revision| revision.get()),
+            "requiredPermissions": record.evidence.required_permissions,
+            "optionalPermissions": record.evidence.optional_permissions,
+            "requiredInterfaces": record.evidence.required_interfaces,
+            "optionalInterfaces": record.evidence.optional_interfaces,
+        }),
     )
     .map_err(|error| unavailable().with_source(error))?;
     Ok(record)
@@ -619,6 +629,13 @@ pub(super) fn create_uninstall_plan(
         "extensions.uninstall",
         Some(target),
         now_ms,
+        serde_json::json!({
+            "planId": plan_id,
+            "extensionId": record.evidence.extension_id,
+            "version": record.evidence.version,
+            "expectedRevision": record.expected_revision.map(|revision| revision.get()),
+            "dataDisposition": record.data_disposition,
+        }),
     )
     .map_err(|error| unavailable().with_source(error))?;
     transaction.commit().map_err(store_error)?;

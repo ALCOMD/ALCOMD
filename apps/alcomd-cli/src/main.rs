@@ -79,7 +79,7 @@ struct Arguments {
     #[arg(long, global = true)]
     quiet: bool,
 
-    /// Confirm a high-impact operation without prompting.
+    /// Confirm without prompting. Required when applying a previously reviewed plan by ID.
     #[arg(long, global = true)]
     yes: bool,
 
@@ -150,11 +150,6 @@ enum Command {
     Extension {
         #[command(subcommand)]
         command: extension_commands::Command,
-    },
-    /// Read the exact plan retained by Core before applying it.
-    Plan {
-        #[command(subcommand)]
-        command: PlanCommand,
     },
     /// Manage authenticated MCP connections.
     Mcp {
@@ -227,15 +222,6 @@ enum Command {
     },
     /// Generate static shell completion without connecting to the daemon.
     Completion { shell: CompletionShell },
-}
-
-#[derive(Debug, Subcommand)]
-enum PlanCommand {
-    Get {
-        #[arg(value_parser = ["package", "project_copy", "project_delete_directory", "project_unity_migration", "extension_install", "extension_uninstall", "repositoryRegistration"])]
-        kind: String,
-        plan_id: String,
-    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -596,11 +582,6 @@ enum ProjectCommand {
         plan_idempotency_key: String,
         #[arg(long, required_unless_present = "dry_run")]
         idempotency_key: Option<String>,
-    },
-    Inspect {
-        path: PathBuf,
-        #[arg(long)]
-        search_parents: bool,
     },
     List {
         /// JSON nextCursor from the preceding page.
@@ -1241,11 +1222,6 @@ async fn execute(
         Command::Mcp {command:McpCommand::Runtime {client_id,limit}} => serde_json::to_value(client.mcp_runtime_snapshot(alcomd_protocol::McpRuntimeSnapshotParams {client_id,limit}).await?),
         Command::Mcp {command:McpCommand::Transport {client_id,limit}} => serde_json::to_value(client.mcp_transport_snapshot(alcomd_protocol::McpTransportQuery {client_id,limit}).await?),
         Command::Extension {command} => return extension_commands::execute(&mut client, command, options).await,
-        Command::Plan { command: PlanCommand::Get { kind, plan_id } } => {
-            let kind = serde_json::from_value(serde_json::Value::String(kind))
-                .map_err(|_| CliError::Usage("unknown plan kind"))?;
-            serde_json::to_value(client.get_plan(alcomd_protocol::PlansGetParams { kind, plan_id }).await?)
-        }
         Command::Events {command:EventsCommand::Subscribe{..}} => unreachable!("subscription owns its dedicated connection"),
         Command::Events {command:EventsCommand::List{after_sequence,limit}} => serde_json::to_value(client.events_list(after_sequence,limit).await?),
         Command::State {command:StateCommand::Check{idempotency_key}} => serde_json::to_value(client.state_check(idempotency_key).await?),
@@ -1362,7 +1338,7 @@ async fn execute(
         },
         Command::Project { command } => match command {
             ProjectCommand::ApplyCopy { plan_id, expected_revision, idempotency_key } => {
-                let expected_revision = confirm_frozen_plan(&mut client, alcomd_protocol::PlanKind::ProjectCopy, &plan_id, expected_revision, options).await?.ok_or(alcomd_client::ClientError::InvalidResponse)?;
+                confirm_reviewed_plan(options)?;
                 let accepted = client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                     plan_id, expected_revision, idempotency_key,
                 }).await?;
@@ -1371,7 +1347,7 @@ async fn execute(
                 }
             }
             ProjectCommand::ApplyDeleteDirectory { plan_id, expected_revision, idempotency_key } => {
-                let expected_revision = confirm_frozen_plan(&mut client, alcomd_protocol::PlanKind::ProjectDeleteDirectory, &plan_id, expected_revision, options).await?.ok_or(alcomd_client::ClientError::InvalidResponse)?;
+                confirm_reviewed_plan(options)?;
                 let accepted = client.project_apply_delete_directory(alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
                     plan_id, expected_revision, idempotency_key,
                 }).await?;
@@ -1410,7 +1386,7 @@ async fn execute(
                     let accepted = client
                         .project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                             plan_id: plan.plan.plan_id,
-                            expected_revision,
+                            expected_revision: Some(expected_revision),
                             idempotency_key: idempotency_key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
                         })
                         .await?;
@@ -1480,7 +1456,7 @@ async fn execute(
                         .project_apply_delete_directory(
                             alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
                                 plan_id: plan.plan.plan_id,
-                                expected_revision,
+                                expected_revision: Some(expected_revision),
                                 idempotency_key: idempotency_key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
                             },
                         )
@@ -1515,24 +1491,6 @@ async fn execute(
                 },
                 in_place, copy_name, idempotency_key, options,
             ).await,
-            ProjectCommand::Inspect {
-                path,
-                search_parents,
-            } => {
-                let path = absolute_path(path).map_err(alcomd_client::ClientError::Transport)?;
-                serde_json::to_value(
-                    client
-                        .project_inspect(
-                            path,
-                            if search_parents {
-                                alcomd_protocol::ProjectDiscoveryMode::SearchParents
-                            } else {
-                                alcomd_protocol::ProjectDiscoveryMode::ExactRoot
-                            },
-                        )
-                        .await?,
-                )
-            }
             ProjectCommand::List { cursor, limit, view, expected_view_sequence } => {
                 serde_json::to_value(client.projects_list_with_view(alcomd_protocol::ProjectsListParams {
                     cursor, limit, view, expected_view_sequence,
@@ -1627,7 +1585,7 @@ async fn execute(
                     .await?,
             ),
             RepositoryCommand::Register { preview_id, idempotency_key } => {
-                confirm_frozen_plan(&mut client, alcomd_protocol::PlanKind::RepositoryRegistration, &preview_id, None, options).await?;
+                confirm_reviewed_plan(options)?;
                 serde_json::to_value(client.repository_register(preview_id,idempotency_key).await?)
             }
             RepositoryCommand::SetCredentials {
@@ -1812,7 +1770,7 @@ async fn execute(
                 expected_revision,
                 idempotency_key,
             } => {
-                let expected_revision = confirm_frozen_plan(&mut client, alcomd_protocol::PlanKind::Package, &plan_id, expected_revision, options).await?.ok_or(alcomd_client::ClientError::InvalidResponse)?;
+                confirm_reviewed_plan(options)?;
                 let accepted = client
                     .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
                         plan_id,
@@ -2063,7 +2021,6 @@ impl Command {
                 ProjectCommand::Create { .. } => "project create",
                 ProjectCommand::DeleteDirectory { .. } => "project delete-directory",
                 ProjectCommand::MigrateUnity { .. } => "project migrate-unity",
-                ProjectCommand::Inspect { .. } => "project inspect",
                 ProjectCommand::List { .. } => "project list",
                 ProjectCommand::Get { .. } => "project get",
                 ProjectCommand::Register { .. } => "project register",
@@ -2104,7 +2061,6 @@ impl Command {
                 RepositoryCommand::Refresh { .. } => "repository refresh",
                 RepositoryCommand::Unregister { .. } => "repository unregister",
             },
-            Self::Plan { .. } => "plan get",
             Self::Package { command } => match command {
                 PackageCommand::Candidates(_) => "package candidates",
                 PackageCommand::Bulk(_) => "package bulk",
@@ -2160,7 +2116,7 @@ async fn apply_or_return_package_plan(
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id,
-            expected_revision: plan.project_revision,
+            expected_revision: Some(plan.project_revision),
             idempotency_key: idempotency_key
                 .ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
         })
@@ -2333,85 +2289,16 @@ fn show_unity_migration_plan(plan: &alcomd_protocol::ProjectUnityMigrationPlan) 
     );
 }
 
-async fn confirm_frozen_plan(
-    client: &mut alcomd_client::AlcomdClient,
-    kind: alcomd_protocol::PlanKind,
-    plan_id: &str,
-    expected_revision: Option<u64>,
-    options: ExecutionOptions,
-) -> Result<Option<u64>, CliError> {
-    use alcomd_protocol::{PlanKind, PlansGetResult};
-    if options.yes
-        && (expected_revision.is_some() || matches!(kind, PlanKind::RepositoryRegistration))
-    {
-        return Ok(expected_revision);
+fn confirm_reviewed_plan(options: ExecutionOptions) -> Result<(), CliError> {
+    if options.dry_run {
+        return Err(CliError::Usage(
+            "use the planning command to review changes",
+        ));
     }
-    if !options.yes
-        && (options.output_mode != OutputMode::Human
-            || !io::stdin().is_terminal()
-            || !io::stderr().is_terminal())
-    {
-        return Err(CliError::ConfirmationRequired);
-    }
-    let frozen = client
-        .get_plan(alcomd_protocol::PlansGetParams {
-            kind,
-            plan_id: plan_id.to_owned(),
-        })
-        .await?;
-    let revision = match frozen {
-        PlansGetResult::RepositoryRegistration { plan }
-            if kind == PlanKind::RepositoryRegistration =>
-        {
-            eprintln!(
-                "{}",
-                serde_json::to_string_pretty(&plan)
-                    .map_err(|_| alcomd_client::ClientError::InvalidResponse)?
-            );
-            None
-        }
-        PlansGetResult::Package { plan } if kind == PlanKind::Package => {
-            if !options.yes {
-                show_package_plan(&plan);
-            }
-            Some(plan.project_revision)
-        }
-        PlansGetResult::ProjectCopy { plan } if kind == PlanKind::ProjectCopy => {
-            if !options.yes {
-                show_copy_plan(&plan);
-            }
-            Some(plan.source_project_revision)
-        }
-        PlansGetResult::ProjectDeleteDirectory { plan }
-            if kind == PlanKind::ProjectDeleteDirectory =>
-        {
-            show_directory_delete(&plan, options);
-            Some(plan.project_revision)
-        }
-        PlansGetResult::ExtensionInstall { plan } if kind == PlanKind::ExtensionInstall => {
-            if !options.yes {
-                eprintln!(
-                    "{}",
-                    serde_json::to_string_pretty(&plan)
-                        .map_err(|_| alcomd_client::ClientError::InvalidResponse)?
-                );
-            }
-            None
-        }
-        PlansGetResult::ExtensionUninstall { plan } if kind == PlanKind::ExtensionUninstall => {
-            if !options.yes {
-                eprintln!(
-                    "{}",
-                    serde_json::to_string_pretty(&plan)
-                        .map_err(|_| alcomd_client::ClientError::InvalidResponse)?
-                );
-            }
-            None
-        }
-        _ => return Err(alcomd_client::ClientError::InvalidResponse.into()),
-    };
-    confirm_high_impact(options)?;
-    Ok(expected_revision.or(revision))
+    options
+        .yes
+        .then_some(())
+        .ok_or(CliError::ConfirmationRequired)
 }
 
 fn confirm_high_impact(options: ExecutionOptions) -> Result<(), CliError> {

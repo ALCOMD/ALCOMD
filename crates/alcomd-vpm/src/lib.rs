@@ -67,9 +67,8 @@ use std::time::Duration;
 
 use alcomd_application::{
     DependencyIdentity, LogOutcome, LogTarget, M3Error, M3ErrorCode, M3ReadAdapter, ManifestState,
-    ProjectDiscoveryMode, ProjectObservation, ProjectType, ReadIssue, RepositoryObservation,
-    RepositoryPackageVersion, RepositoryReadOutcome, RepositorySource, RepositoryValidators,
-    ResolverPackageMetadata,
+    ProjectObservation, ProjectType, ReadIssue, RepositoryObservation, RepositoryPackageVersion,
+    RepositoryReadOutcome, RepositorySource, RepositoryValidators, ResolverPackageMetadata,
 };
 use reqwest::header::{CONTENT_LENGTH, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use reqwest::redirect::{Action, Attempt, Policy};
@@ -229,11 +228,7 @@ impl VpmReader {
         }
     }
 
-    pub async fn find_project_root(
-        &self,
-        path: &Path,
-        mode: ProjectDiscoveryMode,
-    ) -> Result<PathBuf, M3Error> {
+    async fn find_project_root(&self, path: &Path) -> Result<PathBuf, M3Error> {
         if !path.is_absolute() {
             return Err(M3Error::new(M3ErrorCode::ProjectNotFound));
         }
@@ -244,18 +239,13 @@ impl VpmReader {
         {
             let _ = candidate.pop();
         }
-        loop {
-            if component_exists(&candidate, &["ProjectSettings", "ProjectVersion.txt"]).await? {
-                return Ok(candidate);
-            }
-            if mode == ProjectDiscoveryMode::ExactRoot || !candidate.pop() {
-                return Err(M3Error::new(M3ErrorCode::ProjectNotFound));
-            }
+        if !component_exists(&candidate, &["ProjectSettings", "ProjectVersion.txt"]).await? {
+            return Err(M3Error::new(M3ErrorCode::ProjectNotFound));
         }
+        Ok(candidate)
     }
 
     pub async fn inspect_project_root(
-        &self,
         root: PathBuf,
         path_identity_key: Vec<u8>,
     ) -> Result<ProjectObservation, M3Error> {
@@ -482,10 +472,7 @@ impl alcomd_application::CandidateProjectReader for VpmReader {
     {
         use alcomd_application::CandidateQueryError as Error;
         let project = self
-            .inspect_project(
-                registered.root_path.clone(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(registered.root_path.clone())
             .await
             .map_err(|error| match error.code() {
                 M3ErrorCode::ProjectManifestInvalid => Error::ProjectManifestInvalid,
@@ -568,13 +555,9 @@ impl M3ReadAdapter for VpmReader {
         normalize_remote_url(url).map(|url| url.to_string())
     }
 
-    async fn inspect_project(
-        &self,
-        path: String,
-        mode: ProjectDiscoveryMode,
-    ) -> Result<ProjectObservation, M3Error> {
+    async fn inspect_project(&self, path: String) -> Result<ProjectObservation, M3Error> {
         let root = self
-            .find_project_root(Path::new(&path), mode)
+            .find_project_root(Path::new(&path))
             .await
             .map_err(|error| error.with_path(path.clone()))?;
         let (root, identity) =
@@ -582,7 +565,7 @@ impl M3ReadAdapter for VpmReader {
                 .await
                 .map_err(|_| M3Error::new(M3ErrorCode::Internal))?
                 .map_err(platform_project_error)?;
-        self.inspect_project_root(root, identity)
+        Self::inspect_project_root(root, identity)
             .await
             .map_err(|error| error.with_path(path))
     }

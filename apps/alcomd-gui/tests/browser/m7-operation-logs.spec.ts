@@ -28,6 +28,28 @@ test("Core change adds records with their initiator; idle time does not read aga
     expect(await page.evaluate(() => window.fixtureLogs.reads.length)).toBe(before);
 });
 
+test("a planned log entry reveals its original snapshot through the same details panel", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/logs&state=ready");
+    await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
+    const snapshot = JSON.stringify({ mutations: [{ kind: "install", packageId: "com.example.avatar" }] }, null, 2);
+    await page.evaluate((records) => window.fixtureLogs.replace(records), [
+        { ...fixtureRecord(1, "CLI"), action: "packages.install", step: "planned", details: snapshot },
+        { ...fixtureRecord(2, "CLI"), details: "Manifest inspected" },
+        { ...fixtureRecord(3, "CLI"), action: "packages.install", step: "planned" }
+    ]);
+
+    const table = page.getByRole("table", { name: "Logs", exact: true });
+    const plan = table.getByRole("row").filter({ hasText: "Fixture project 1" });
+    const view = plan.getByRole("button", { name: "View original plan", exact: true });
+    await expect(view).toHaveAttribute("aria-expanded", "false");
+    await expect(table.getByRole("button", { name: "View original plan", exact: true })).toHaveCount(1);
+    await expect(table.getByRole("row").filter({ hasText: "Fixture project 2" }).getByRole("button", { name: "Details", exact: true })).toBeVisible();
+    await expect(plan.locator("pre")).toHaveCount(0);
+    await view.click();
+    await expect(plan.getByRole("button", { name: "Hide details", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(plan.locator("pre")).toHaveText(snapshot);
+});
+
 test("scrolling automatically reads older history on the same page", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/logs&state=ready");
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();

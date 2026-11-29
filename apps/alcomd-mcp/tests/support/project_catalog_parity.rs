@@ -120,11 +120,6 @@ async fn project_catalog_parity() {
             data(result)
         }};
     }
-    let inspected = success!(
-        "inspect_project",
-        json!({"path":directory.join("Assets"),"discovery_mode":"search-parents"})
-    );
-    assert!(inspected["project"]["project_id"].is_null());
     let registered = owner
         .project_register(alcomd_protocol::ProjectRegisterParams {
             source: alcomd_protocol::ProjectSource::Absolute {
@@ -183,13 +178,6 @@ async fn project_catalog_parity() {
     let migration_id = migration["plan"]["plan_id"]
         .as_str()
         .expect("migration plan ID");
-    assert_eq!(
-        success!(
-            "get_plan",
-            json!({"kind":"project_unity_migration","plan_id":migration_id})
-        )["plan"],
-        migration["plan"]
-    );
     error(
         call(
             &connection,
@@ -248,11 +236,6 @@ async fn project_catalog_parity() {
         json!({"project_id":id,"expected_revision":revision,"idempotency_key":"delete-plan"})
     );
     let plan = &delete["plan"];
-    let original = success!(
-        "get_plan",
-        json!({"kind":"project_delete_directory","plan_id":plan["plan_id"]})
-    );
-    assert_eq!(original["plan"], *plan);
     assert!(directory.is_dir());
     let accepted = success!(
         "apply_project_delete_directory",
@@ -268,11 +251,6 @@ async fn project_catalog_parity() {
     .await;
     assert_eq!(terminal["state"], "succeeded", "{terminal}");
     assert!(!directory.exists());
-    let retained = success!(
-        "get_plan",
-        json!({"kind":"project_unity_migration","plan_id":migration_id})
-    );
-    assert_eq!(retained["plan"], migration["plan"]);
     let other_dir = root.join("Keep");
     project(&other_dir, false);
     let other = owner

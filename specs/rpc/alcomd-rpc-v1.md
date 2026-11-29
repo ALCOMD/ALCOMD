@@ -438,10 +438,9 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 
 | method | capability | permission | 语义 |
 |---|---|---|---|
-| `projects.inspect` | `projects.read.v1` | `projects.read` | 无状态读取绝对路径；显式 exact-root/search-parents |
 | `projects.list` | `projects.read.v1` | `projects.read` | 注册项目稳定分页，可指定 Core 搜索和排序视图 |
 | `projects.get` | `projects.read.v1` | `projects.read` | 读取一个已注册 snapshot |
-| `projects.register` | `projects.registry.v1` | `projects.manage` | exact root 读取成功后写 registry |
+| `projects.register` | `projects.registry.v1` | `projects.manage` | 校验指定的 Unity 工程根目录并登记 |
 | `projects.refresh` | `projects.registry.v1` | `projects.manage` | 刷新 normalized snapshot，不写项目 |
 | `projects.initializeVpm` | `projects.initialize-vpm.v1` | `projects.read`、`projects.manage`、`unity.read` | 为缺少 VPM 清单的已登记 Unity 工程创建空清单。请求与回执结构同 `projects.refresh` |
 | `projects.unregister` | `projects.registry.v1` | `projects.manage` | 只删 registry row，不删目录 |
@@ -484,7 +483,7 @@ Core 结合调用者权限和仓库来源判定资格，并用 `builtin` 标识�
 内层仓库允许 HTTP(S)，忽略未知查询参数。
 读取只显示 `credentialsConfigured`，显式导出认证仓库时，文件包含该仓库的 VCC 链接及明文请求头。包计划固定仓库修订和内部引用，轮换使旧计划失效。
 
-`projects.inspect/register` 的 RPC path 必须绝对；CLI 可先解析相对路径。local repository path 同样
+`projects.register` 接收 Unity 工程根目录的绝对路径，由 Core 在登记前验证并读取项目结构。CLI 可先解析相对路径。local repository path 同样
 必须绝对，remote URL 只允许无 userinfo 的 HTTP(S)。DTO、枚举、长度、cursor 与可选字段由
 `m3-project-repository.schema.json` 冻结。列表默认 limit 100、最大 1000；无 `view` 的项目列表按
 `(registeredAtMs DESC, id DESC)`，package page 按 `(packageId ASC, version ASC)`，cursor exclusive。
@@ -500,13 +499,12 @@ Core 结合调用者权限和仓库来源判定资格，并用 `builtin` 标识�
 `repositories.refreshAll` 接收单个最多 64 字节的幂等键。Core 对本 principal 最多 4096 个已登记的源
 滚动发起刷新，修订冲突时读取当前修订并重试一次。结果按登记快照顺序逐仓库返回 `refreshed` 或
 `failed`，失败附稳定错误码。单仓失败时保留其 last-known-good 状态。
-注册项目的 `ProjectSnapshot` 以兼容可选字段返回 `registeredAtMs`（Unix epoch
-milliseconds）；`projects.inspect` 产生的未注册 snapshot 不返回该字段。客户端必须继续接受字段缺失，
-不得使用检查时间推断或伪造注册时间。
+注册项目的 `ProjectSnapshot` 通过 `registeredAtMs` 返回注册时间（Unix epoch milliseconds）。
+如果字段缺失，客户端应显示未知。
 
 `ProjectSnapshot.lastModifiedAtMs` 为兼容增加的可选 Unix epoch milliseconds 字段，由 Core
-维护对应 v3 用户语义的项目最近活动／修改时间。已注册项目只有
-存在权威记录时才返回；未注册 inspect 和旧记录没有可靠依据时省略，客户端显示未知，不得以
+维护对应 v3 用户语义的项目最近活动／修改时间。Core 仅在存在权威记录时返回该字段。
+字段缺失时客户端显示未知，不得以
 检查时间、`registeredAtMs` 或数据库 `updatedAtMs` 替代。该字段不新增 method、capability、
 permission 或请求参数，不改变 registry 分页顺序／cursor、Plan/Apply 或项目内容 revision 语义。
 
@@ -615,7 +613,7 @@ ChangeSet 与 SHA-256 fingerprint。ChangeSet 最多 1,024 package mutation 与 
 }
 ```
 
-Apply 的 `expectedRevision` 取此计划的 `projectRevision`。Apply 需要 `packages.apply.v1` 及
+Apply 可省略 `expectedRevision`，由 Core 使用此计划的 `projectRevision`。显式提供时须与原计划修订一致。Apply 需要 `packages.apply.v1` 及
 `packages.manage` 能力，并重新验证 read 权限、Plan owner、项目身份、内容修订和文件指纹，以及每个 pinned repository ID/revision、source
 identity、manifest fingerprint、package version、artifact URL 与 SHA-256。任一前提变化返回
 `plan_stale` 与 `m4-package-transaction.schema.json#/$defs/planStaleReason` 中的稳定 subreason；Apply
@@ -921,9 +919,9 @@ M7 在 RPC major 1 上实现并广告 `projects.copy.v1`：
 | method | params | result | permission |
 |---|---|---|---|
 | `projects.planCopy` | source ProjectId/revision、target parent/leaf、idempotency key | immutable bounded Copy Plan、`replayed` | `projects.read + projects.create` |
-| `projects.applyCopy` | PlanId、expected source revision、idempotency key | durable OperationId、预分配 target ProjectId、`replayed` | `projects.read + projects.create` |
+| `projects.applyCopy` | PlanId、可选源项目修订、idempotency key | durable OperationId、预分配 target ProjectId、`replayed` | `projects.read + projects.create` |
 
-Core 在文件写入前复验调用者、原 Plan 与源项目修订。Plan 有效期固定为 900000ms，只做 bounded
+Core 在文件写入前复验调用者、原 Plan 与源项目修订。省略 `expectedRevision` 时使用原计划绑定的登记修订，显式提供时须与原计划修订一致。Plan 有效期固定为 900000ms，只做 bounded
 identity/writer/target preflight，不遍历 source、不计算 inventory 或内容 digest。Apply 返回
 `projects.copy` Operation；完整 inventory 是 Operation-owned、versioned JSON Lines 私有文件，不进入 RPC、Event、日志或
 SQLite inventory table。
@@ -939,11 +937,11 @@ Project Favorite 继续使用既有 compatible addition：
 |---|---|---|---|
 | `projects.setFavorite` | ProjectId、boolean Favorite、positive exact Project revision、idempotency key | 既有 `ProjectWriteResult` | `projects.registry.v1` / `projects.manage` |
 
-注册 Project 的 `ProjectSnapshot` 兼容增加 `favorite: boolean`；anonymous `projects.inspect` snapshot 省略该字段。
+注册 Project 的 `ProjectSnapshot` 提供 `favorite: boolean`。
 Favorite 是 registry metadata，不进入 filesystem observation 或 `snapshot_json`。Core list ordering/cursor 不变；真实 mutation
 增加 Project revision并写 `project.favorite_changed`，精确 same-value request 是保存幂等结果的 semantic no-op。
 注册项目还返回 `contentRevision`。登记时两个修订均为 1。刷新提交新的项目观察、包事务成功提交或 Unity 迁移成功提交时，
-`contentRevision` 取本次提交后的 `revision`。收藏继续使用登记 `revision`，仅改变该修订。匿名项目检查省略 `contentRevision`。
+`contentRevision` 取本次提交后的 `revision`。收藏继续使用登记 `revision`，仅改变该修订。
 
 项目指定的 Unity 版本决定默认目标，启动参数在 `project_unity_launch_config` 中单独保存。当前 active DTO、CAS、one-shot launch 与
 exact candidate resolution 由 `m5-unity.schema.json` 和 `m7-unity-project-version.proposal.schema.json` 冻结。
@@ -955,12 +953,11 @@ M7 在 RPC major 1 上实现并广告 `projects.delete.v1`：
 | method | params | result | permission |
 |---|---|---|---|
 | `projects.planDeleteDirectory` | ProjectId、expected Project revision、idempotency key | immutable bounded Delete Plan、`replayed` | `projects.read + projects.delete` |
-| `projects.applyDeleteDirectory` | PlanId、expected Project revision、idempotency key | durable OperationId、ProjectId、`replayed` | `projects.delete` |
+| `projects.applyDeleteDirectory` | PlanId、可选项目修订、idempotency key | durable OperationId、ProjectId、`replayed` | `projects.delete` |
 
 调用只接受 `ProjectId`，不接受路径。Core 以实际调用主体执行受权的文件操作；Permission
 `projects.delete` 不授予 extension。Plan 有效期固定为 900000ms，只冻结 canonical root/parent、filesystem identity、
-leaf、ProjectVersion marker、writer evidence、profile 与 fingerprint，不保存 recursive inventory。Apply 必须 fresh
-revalidate，并返回 `projects.delete-directory` Operation。
+leaf、ProjectVersion marker、writer evidence、profile 与 fingerprint，不保存 recursive inventory。Apply 必须重新校验当前状态，并返回 `projects.delete-directory` Operation。省略 `expectedRevision` 时使用原计划绑定的登记修订，显式提供时须与原计划修订一致。
 
 Operation phase 固定为 `accepted`、`preflight_complete`、`quarantine_intent`、`root_quarantined`、
 `registry_commit_intent`、`state_committed`、`deleting`、`cleanup_complete` 与 `recovery_required`。
@@ -984,10 +981,11 @@ M7 在 RPC major 1 上实现并广告 `projects.unity-migration.v1`：
 | method | params | result | permission |
 |---|---|---|---|
 | `projects.planUnityMigration` | ProjectId、target InstallationId、expected Project revision、idempotency key | no-change 或 immutable bounded Plan | `projects.read + unity.read + projects.unity-migrate` |
-| `projects.applyUnityMigration` | PlanId、idempotency key | durable OperationId、`replayed` | `projects.unity-migrate` |
+| `projects.applyUnityMigration` | PlanId、idempotency key、可选 `inPlace` 或 `copyOperationId` | durable OperationId、`replayed` | `projects.unity-migrate` |
 
 Plan 只接受 verified InstallationId，target canonical version 由 Core 推导；TTL 固定 900000ms。Apply 不重新
 Plan，不创建 public package child Operation，由 Core 复验计划归属并执行文件变更。
+Unity 6 SDK 迁移须通过 `inPlace: true` 明确确认原地写入，或提供原调用者已成功完成的项目复制任务 `copyOperationId`。该任务的目标项目必须与此迁移计划的项目一致。两项证明互斥。
 版本降级默认 `supportedForApply=false`；writer state 只有 `not_observed` 可进入 Plan/Apply。
 
 `projects.unity-migration` Operation 复用既有 Project Resource Lock，并使用 State1 的 immutable Plan 与 append-only
@@ -1115,10 +1113,12 @@ native 导入按来源映射本机 ID 并恢复已有项，保留文件未包含
 
 - 新增`logs.read`，能力`logs.read.v1`，经认证并具备`operations.read`权限，按owner隔离，无公开写入方法。
 - params：可选`beforeSequence`、`afterSequence`互斥，limit默认100、最大200；无位置读最近记录，before向旧、after向新。所有位置为非负JSON安全整数。
-- 可选`filter`将`actor`、`outcome`、`type`和`search`组合为交集，由Core在游标范围内筛选后分页。`type`由Core根据操作与发起入口判定，分类为`read`、`write`、`passive`、`open`或`maintenance`。`search`最长256字符，忽略首尾空白和大小写，匹配已保存的发起入口、操作和步骤标识、状态、Core操作类型、目标名称和路径及详情。GUI本地化标签不参与搜索。
+- 可选`filter`将`actor`、`outcome`、`type`和`search`组合为交集，由Core在游标范围内筛选后分页。`type`由Core根据操作与发起入口判定，分类为`read`、`write`、`passive`、`open`或`maintenance`。`search`最长256字符，忽略首尾空白和大小写，匹配已保存的发起入口、操作和步骤标识、状态、Core操作类型、执行 ID、目标名称和路径及详情。GUI本地化标签不参与搜索。
 - result：`entries`始终sequence升序；`highWatermark`为同一数据库读取快照中该owner的最新日志sequence；`hasMore`及有剩余时的`nextSequence`支持内部续读。before的next为本批最小sequence，after的next为最大sequence；无位置按before处理。单条512KiB、帧4MiB，按完整条目编码大小控制批次，不截断或跳过剩余条目。
 - result的`actors`是同一快照内该owner完整日志中出现过的发起入口，按二进制字序排列，独立于当前筛选、游标和分页。最多256项，超过此上限返回读取错误。
 - 每行保存稳定`action`/`step`、实际发生时的`outcome`、目标快照、真实必要详情，GUI负责标签本地化。sequence和entryId跨重启保持；不从RPC响应、事件投影或GUI提示生成日志。
+- 包变更、项目复制、项目目录删除、Unity 迁移、扩展安装及扩展卸载计划在提交时，将当次预演的业务细节一并写入 `step: "planned"` 行的 `details`，并将计划 ID 用作该行的 `executionId`。成功生成仓库登记预览时，同类日志行记录预览 ID、仓库声明的 ID 和名称。
+- 计划详情通过 `details` 字符串提供缩进后的 JSON 文本。详情最多 64 KiB UTF-8，超限处显示省略号，客户端应按文本展示。凭据、源 URL、身份令牌和内部校验证据不进入计划详情。路径仍受既有日志目标字段约束。日志内容沿用 `logs.read` 的权限、归属和查询范围。没有保存计划详情的既有行显示原有步骤。
 - `actor`是发起入口（GUI、CLI、MCP、Local API、Core或Local IPC），沿用`system.hello`的客户端名称元数据绑定到连接，不代表权限或自然人身份。任务执行及恢复沿用原发起入口，取消请求记录实际提交入口。
 - 既有`events.batch.invalidatedScopes`拟增加`operation-log`；由Store提交后的日志水位变化唤醒，共用订阅/ACK/取消和重连，不新增计时轮询或第二条页面通知连接。失效不包含日志正文、不授予读取权限。
 - 页面无用户分页，自动按滚动范围续读；历史仍在Core，展示缓存有界。读取失败按现有错误响应处理，不能返回空成功；Core离线保留已读内容并明确过期/重试。

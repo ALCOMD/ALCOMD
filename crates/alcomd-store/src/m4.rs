@@ -396,6 +396,30 @@ pub(super) fn create_package_plan_inner(
     let target =
         super::operation_logs::project_target(&transaction, owner, draft.project_id.to_string())
             .map_err(|error| M4Error::from(error.kind()).with_source(error))?;
+    let changes = &record.change_set;
+    let mutations: Vec<_> = changes
+        .mutations
+        .iter()
+        .map(|mutation| {
+            serde_json::json!({
+                "packageId": mutation.package_id,
+                "kind": mutation.kind,
+                "fromVersion": mutation.from_version,
+                "toVersion": mutation.to_version,
+            })
+        })
+        .collect();
+    let legacy_removals: Vec<_> = changes
+        .legacy_removals
+        .iter()
+        .map(|removal| {
+            serde_json::json!({
+                "packageId": removal.package_id,
+                "kind": removal.kind,
+                "path": removal.path,
+            })
+        })
+        .collect();
     super::operation_logs::plan(
         &transaction,
         owner,
@@ -403,6 +427,18 @@ pub(super) fn create_package_plan_inner(
         &format!("packages.{}", draft.action.as_str()),
         Some(target),
         u64::try_from(created_at_ms).map_err(|_| internal())?,
+        serde_json::json!({
+            "planId": plan_id,
+            "action": draft.action.as_str(),
+            "projectId": draft.project_id,
+            "projectRevision": draft.project_revision.get(),
+            "mutations": mutations,
+            "dependencyEdges": changes.dependency_edges,
+            "removalConflicts": changes.removal_conflicts,
+            "unityCompatibilityOverrides": changes.unity_compatibility_overrides,
+            "legacyPackages": changes.legacy_packages,
+            "legacyRemovals": legacy_removals,
+        }),
     )
     .map_err(|error| M4Error::from(error.kind()).with_source(error))?;
     super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::PlanUninstall,serde_json::json!({"kind":"plan","planId":record.plan_id.to_string(),"projectRevision":record.project_revision.get(),"changeSetFingerprint":alcomd_application::oauth_hex(&record.change_set_fingerprint)})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;

@@ -1,9 +1,9 @@
 #[path = "extension_management.rs"]
 mod management;
 
-use crate::{CliError, ExecutionOptions, confirm_frozen_plan, confirm_high_impact};
+use crate::{CliError, ExecutionOptions, confirm_high_impact, confirm_reviewed_plan};
 use alcomd_client::AlcomdClient;
-use alcomd_protocol::{ExtensionCliCommandsInvokeParams, ExtensionCliCommandsListParams, PlanKind};
+use alcomd_protocol::{ExtensionCliCommandsInvokeParams, ExtensionCliCommandsListParams};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
@@ -140,10 +140,9 @@ pub(super) async fn execute(
             }
             if effect == "apply" {
                 let id = plan_id.ok_or(CliError::Usage("this command requires --plan-id"))?;
-                let revision =
-                    confirm_frozen_plan(client, PlanKind::Package, &id, expected_revision, options)
-                        .await?
-                        .ok_or(CliError::Usage("the selected plan has no revision"))?;
+                let revision = expected_revision
+                    .ok_or(CliError::Usage("this command requires --expected-revision"))?;
+                confirm_reviewed_plan(options)?;
                 fields.insert("plan_id".into(), json!(id));
                 fields.insert("expected_revision".into(), json!(revision));
                 fields.insert("confirm".into(), json!(true));

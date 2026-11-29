@@ -399,18 +399,6 @@ where
         Ok(())
     }
 
-    pub async fn get_plan(
-        &self,
-        access: &AccessContext,
-        plan_id: PlanId,
-    ) -> Result<ProjectCopyPlanRecord, M7CopyError> {
-        require(access, Permission::ProjectsRead)?;
-        require(access, Permission::ProjectsCreate)?;
-        self.store
-            .get_project_copy_plan(access.principal().clone(), plan_id)
-            .await
-    }
-
     pub async fn replay_plan(
         &self,
         access: &AccessContext,
@@ -483,7 +471,7 @@ where
         &self,
         access: &AccessContext,
         plan_id: PlanId,
-        expected_revision: Revision,
+        expected_revision: impl Into<Option<Revision>>,
         key: IdempotencyKey,
     ) -> Result<ProjectCopyApplyOutcome, M7CopyError> {
         require(access, Permission::ProjectsRead)?;
@@ -491,6 +479,17 @@ where
         if !access.is_interactive_client() {
             return Err(error(M7CopyErrorCode::PermissionDenied));
         }
+        let expected_revision = match expected_revision.into() {
+            Some(revision) => revision,
+            None => {
+                self.store
+                    .get_project_copy_plan(access.principal().clone(), plan_id)
+                    .await?
+                    .draft
+                    .source_project
+                    .revision
+            }
+        };
         if let Some(outcome) = self
             .store
             .replay_project_copy_apply(

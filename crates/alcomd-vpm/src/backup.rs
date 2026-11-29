@@ -809,13 +809,11 @@ fn validate_restore_project(
 ) -> Result<alcomd_application::ProjectObservation, M5BackupError> {
     let (root, identity) = alcomd_platform::resolve_plain_storage_directory(root)
         .map_err(|cause| recovery().with_source(cause))?;
-    let reader = crate::VpmReader::new().map_err(|cause| {
-        internal()
-            .with_source(cause)
-            .with_path(root.display().to_string())
-    })?;
     tokio::runtime::Handle::current()
-        .block_on(reader.inspect_project_root(root.clone(), identity))
+        .block_on(crate::VpmReader::inspect_project_root(
+            root.clone(),
+            identity,
+        ))
         .map_err(|cause| {
             error(M5BackupErrorCode::BackupInvalidArchive)
                 .with_source(cause)

@@ -1,6 +1,6 @@
 # M11 首发合同归一
 
-所有者已逐项核定首批公共合同与 100 个文件路径，另核定 Unity Hub 能力、两份测试 guest 源码、三份旧 ADR、备份 CLI 清单、三个重复 MCP RPC 的归一和冻结计划的读取。CLI 的强类型游标参数复用工作区 serde，以 DeserializeOwned 共用解析和参数错误；逐类型重复实现为备选。沿用锁文件内现有版本和许可证。
+所有者已逐项核定首批公共合同与 100 个文件路径，另核定 Unity Hub 能力、两份测试 guest 源码、三份旧 ADR、备份 CLI 清单和三个重复 MCP RPC 的归一。CLI 的强类型游标参数复用工作区 serde，以 DeserializeOwned 共用解析和参数错误；逐类型重复实现为备选。沿用锁文件内现有版本和许可证。
 
 本地核定基线 `8eff6433`，包含 `dab76fcd` 之后的十笔前置提交。[PR #10](https://github.com/ALCOMD/ALCOMD/pull/10) 以 `main` 为目标，正文单列随本次修正合入的前置提交。三平台 Hosted CI 和 CodeQL 验证同一候选提交。本计划记录当前实施差异。逐项审批时的文件清单保存在首个签名提交，删除范围以本次 PR 的实际差异为准。所有实现在主工作树进行。
 
@@ -48,9 +48,8 @@
 - logs：`logs.read`
 - operations：`operations.cancel`, `operations.get`, `operations.list`
 - packages：`packages.applyPlan`, `packages.planBulk`, `packages.planDowngrade`, `packages.planInstall`, `packages.planReinstall`, `packages.planRemove`, `packages.planResolve`, `packages.planUpgrade`, `packages.projectInventory`, `packages.queryProjectCandidates`, `packages.userPackages.enroll`, `packages.userPackages.get`, `packages.userPackages.list`, `packages.userPackages.refresh`, `packages.userPackages.remove`
-- plans：`plans.get`
 - projectTemplates：`projectTemplates.edit`, `projectTemplates.export`, `projectTemplates.get`, `projectTemplates.list`, `projectTemplates.remove`, `projectTemplates.save`
-- projects：`projects.applyCopy`, `projects.applyDeleteDirectory`, `projects.applyUnityMigration`, `projects.create`, `projects.get`, `projects.inspect`, `projects.list`, `projects.planCopy`, `projects.planDeleteDirectory`, `projects.planUnityMigration`, `projects.refresh`, `projects.register`, `projects.setFavorite`, `projects.unregister`
+- projects：`projects.applyCopy`, `projects.applyDeleteDirectory`, `projects.applyUnityMigration`, `projects.create`, `projects.get`, `projects.initializeVpm`, `projects.list`, `projects.planCopy`, `projects.planDeleteDirectory`, `projects.planUnityMigration`, `projects.refresh`, `projects.register`, `projects.setFavorite`, `projects.unregister`
 - repositories：`repositories.cancelListRegistration`, `repositories.exportListFile`, `repositories.get`, `repositories.importListFile`, `repositories.inspect`, `repositories.inspectListFile`, `repositories.list`, `repositories.packages`, `repositories.previewListExport`, `repositories.refresh`, `repositories.refreshAll`, `repositories.register`, `repositories.setCredentials`, `repositories.move`, `repositories.setDisplayName`, `repositories.unregister`
 - settings：`settings.get`, `settings.update`
 - state：`state.check`
@@ -67,7 +66,7 @@ MCP 的项目复制 Apply、备份恢复和仓库刷新使用同一原生业务�
 
 各端的业务操作与待补入口见[三端操作矩阵](M11-client-operation-matrix.md)。
 
-所有者核定只读 `plans.get`。它按种类读取当前调用者已冻结的包、复制、目录删除或 Unity 迁移计划；交互式 CLI 展示原计划以后才发送 Apply。
+登记现有工程时由 Core 校验选中的 Unity 工程根目录。用户在业务操作的预演中审阅计划，往期预演的业务细节可展开对应活动记录。直接按 ID 应用计划的 CLI 调用须传 `--yes` 确认此前已审阅。此项首发合同原位修订，移除了项目检查与原计划查询的独立入口，依赖这些入口的开发客户端需要更新。
 
 仓库刷新沿用统一的仓库快照返回值。其包清单另行分页，幂等回执只保存可还原该次公开快照的元数据。仓库来源 URL 属于可展示信息。凭据与下载认证资料遵守各自的保管边界。
 
@@ -75,7 +74,7 @@ MCP 的项目复制 Apply、备份恢复和仓库刷新使用同一原生业务�
 
 v3 派生模板按 `2022.3.22f1` 转换。迁移器检查基底链的版本约束，选取该版本对应的实际工程内容，生成独立模板。合法但只支持其他版本的派生模板留在源目录，盘点和导出报告跳过数量。v3 直接归档的工程保留其实际版本。v4 的内置目录提供 Blank，以及 Avatars、Worlds 各自的 `2019.4.31f1`、`2022.3.22f1` 和 `6000.0.67f1` 模板。Unity 6 工程来源和验收范围见[Unity 6 ExecPlan](unity-6-first-release.md)。
 
-迁移器和 VPM 共用域层的版本范围匹配，直接依赖沿用工作区已锁定的 `semver`。这样独立迁移器无需链接仓库网络访问和包解析服务。共享语义的维护边界由现有 VPM 范围向量以及迁移范围交集测试覆盖。
+迁移器和 VPM 共用域层的版本范围匹配，直接依赖沿用工作区已锁定的 `semver`。共享语义的维护边界由现有 VPM 范围向量以及迁移范围交集测试覆盖。选择性导入的目录预检复用 `VpmReader` 的工程根目录解析，新增链路只进入独立迁移器，见 [M11 迁移合同](M11-v3-migration-and-zip.md)。
 
 共享项目、Editor、仓库和用户包使用本机资源所有者。业务事件发给相应资源的订阅者，操作审计和幂等回执记录实际调用者。MCP 身份在读写事务内复验；设置写入和 Hub 启动在取得设置锁并校验目标之后、执行操作之前复验原凭据及所需权限。
 

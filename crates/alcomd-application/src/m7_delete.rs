@@ -378,18 +378,6 @@ where
         Ok(())
     }
 
-    pub async fn get_plan(
-        &self,
-        access: &AccessContext,
-        plan_id: PlanId,
-    ) -> Result<ProjectDeletePlanRecord, M7DeleteError> {
-        require(access, Permission::ProjectsRead)?;
-        require(access, Permission::ProjectsDelete)?;
-        self.store
-            .get_project_delete_plan(access.principal().clone(), plan_id)
-            .await
-    }
-
     pub async fn plan_delete(
         &self,
         access: &AccessContext,
@@ -441,11 +429,22 @@ where
         &self,
         access: &AccessContext,
         plan_id: PlanId,
-        expected_revision: Revision,
+        expected_revision: impl Into<Option<Revision>>,
         key: IdempotencyKey,
     ) -> Result<ProjectDeleteApplyOutcome, M7DeleteError> {
         require(access, Permission::ProjectsDelete)?;
         require_interactive_client(access)?;
+        let expected_revision = match expected_revision.into() {
+            Some(revision) => revision,
+            None => {
+                self.store
+                    .get_project_delete_plan(access.principal().clone(), plan_id)
+                    .await?
+                    .draft
+                    .project
+                    .revision
+            }
+        };
         if let Some(outcome) = self
             .store
             .replay_project_delete_apply(

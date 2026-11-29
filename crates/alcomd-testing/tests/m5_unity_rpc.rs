@@ -248,26 +248,17 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
             replayed: true
         },
     );
-    assert_eq!(
-        actor
-            .get_plan(alcomd_protocol::PlansGetParams {
-                kind: alcomd_protocol::PlanKind::ProjectUnityMigration,
-                plan_id: plan.plan_id.clone(),
-            })
-            .await
-            .expect("read the persisted plan"),
-        alcomd_protocol::PlansGetResult::ProjectUnityMigration {
-            plan: Box::new(plan.clone()),
-        }
-    );
     assert!(
         client
-            .get_plan(alcomd_protocol::PlansGetParams {
-                kind: alcomd_protocol::PlanKind::ProjectUnityMigration,
+            .project_apply_unity_migration(alcomd_protocol::ProjectsApplyUnityMigrationParams {
                 plan_id: plan.plan_id,
+                idempotency_key: "reject-foreign-unity-plan".into(),
+                in_place: false,
+                copy_operation_id: None,
             })
             .await
-            .is_err()
+            .is_err(),
+        "another client cannot apply this migration plan"
     );
     let config = actor
         .unity_project_launch_config_set(ProjectUnityLaunchConfigSetParams {

@@ -89,10 +89,7 @@ async fn index_document(root: &Path, path: &Path) -> Value {
     )
     .expect("VPM");
     let project = reader
-        .inspect_project(
-            project_path.to_string_lossy().into_owned(),
-            ProjectDiscoveryMode::ExactRoot,
-        )
+        .inspect_project(project_path.to_string_lossy().into_owned())
         .await
         .expect("project");
     let registered = store
@@ -248,11 +245,7 @@ impl M3ReadAdapter for ValidatorReader {
     fn normalize_remote_repository_url(&self, url: &str) -> Result<String, M3Error> {
         Ok(url.to_owned())
     }
-    async fn inspect_project(
-        &self,
-        _: String,
-        _: ProjectDiscoveryMode,
-    ) -> Result<ProjectObservation, M3Error> {
+    async fn inspect_project(&self, _: String) -> Result<ProjectObservation, M3Error> {
         panic!("no project inspection")
     }
     async fn inspect_repository(

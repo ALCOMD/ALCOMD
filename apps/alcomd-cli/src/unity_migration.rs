@@ -1,6 +1,6 @@
 use super::{
-    CliError, ExecutionOptions, OutputMode, confirm_high_impact, show_copy_plan,
-    show_unity_migration_plan, wait_for_operation,
+    CliError, ExecutionOptions, OutputMode, confirm_high_impact, confirm_reviewed_plan,
+    show_copy_plan, show_unity_migration_plan, wait_for_operation,
 };
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_protocol as rpc;
@@ -25,7 +25,7 @@ pub(super) async fn run(
         if copy_name.is_some() {
             return Err(CliError::Usage("--copy-name requires a Unity 6 migration"));
         }
-        return finish(client, config, reviewed, apply_key, options).await;
+        return finish(client, config, reviewed, apply_key, in_place, None, options).await;
     }
 
     let source = client.project_get(plan.project_id.clone()).await?.project;
@@ -43,7 +43,7 @@ pub(super) async fn run(
                 source.root_path
             );
         }
-        return finish(client, config, reviewed, apply_key, options).await;
+        return finish(client, config, reviewed, apply_key, true, None, options).await;
     }
 
     let root = Path::new(&source.root_path);
@@ -80,7 +80,7 @@ pub(super) async fn run(
     confirm_high_impact(options)?;
     let receipt = client
         .project_apply_copy(rpc::ProjectsApplyCopyParams {
-            expected_revision: copy.source_project_revision,
+            expected_revision: Some(copy.source_project_revision),
             idempotency_key: copy.plan_id.clone(),
             plan_id: copy.plan_id,
         })
@@ -109,7 +109,7 @@ pub(super) async fn run(
             target_installation_id: plan.target_installation_id.clone(),
             idempotency_key: receipt.operation_id.clone(),
         }).await?;
-        let migration = finish(client, config, reviewed, apply_key, options).await?;
+        let migration = finish(client, config, reviewed, apply_key, false, Some(receipt.operation_id.clone()), options).await?;
         Ok(json!({
             "copy": { "operationId": receipt.operation_id, "targetProjectId": receipt.target_project_id,
                 "destinationPath": target.root_path },
@@ -128,48 +128,19 @@ pub(super) async fn apply_reviewed(
     key: String,
     options: ExecutionOptions,
 ) -> Result<Value, CliError> {
-    let rpc::PlansGetResult::ProjectUnityMigration { plan } = client
-        .get_plan(rpc::PlansGetParams {
-            kind: rpc::PlanKind::ProjectUnityMigration,
+    confirm_reviewed_plan(options)?;
+    apply(
+        client,
+        config,
+        rpc::ProjectsApplyUnityMigrationParams {
             plan_id,
-        })
-        .await?
-    else {
-        return Err(ClientError::InvalidResponse.into());
-    };
-    if plan.target_sdk_version.is_some() {
-        if !in_place {
-            let copy_id = copy_operation_id.ok_or(CliError::Usage(
-                "For Unity 6, specify --copy-operation-id for a completed copy or --in-place for the original.",
-            ))?;
-            let copy = client.operation_get(copy_id).await?;
-            if copy.kind != "projects.copy"
-                || copy.state != rpc::OperationState::Succeeded
-                || copy
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.get("targetProjectId"))
-                    .and_then(Value::as_str)
-                    != Some(&plan.project_id)
-            {
-                return Err(CliError::Usage(
-                    "The completed copy must identify the reviewed project.",
-                ));
-            }
-        }
-        if options.output_mode == OutputMode::Human {
-            let target = client.project_get(plan.project_id.clone()).await?.project;
-            eprintln!("Migration destination: {}", target.root_path);
-            if in_place {
-                eprintln!("Back up the original project before continuing.");
-            }
-        }
-    }
-    let reviewed = rpc::ProjectsPlanUnityMigrationResult::Planned {
-        plan: *plan,
-        replayed: false,
-    };
-    finish(client, config, reviewed, Some(key), options).await
+            idempotency_key: key,
+            in_place,
+            copy_operation_id,
+        },
+        options,
+    )
+    .await
 }
 
 async fn finish(
@@ -177,6 +148,8 @@ async fn finish(
     config: &ClientConfig,
     reviewed: rpc::ProjectsPlanUnityMigrationResult,
     key: Option<String>,
+    in_place: bool,
+    copy_operation_id: Option<String>,
     options: ExecutionOptions,
 ) -> Result<Value, CliError> {
     let rpc::ProjectsPlanUnityMigrationResult::Planned { plan, .. } = &reviewed else {
@@ -189,21 +162,40 @@ async fn finish(
         show_unity_migration_plan(plan);
     }
     confirm_high_impact(options)?;
-    let accepted = client
-        .project_apply_unity_migration(rpc::ProjectsApplyUnityMigrationParams {
+    let completed = apply(
+        client,
+        config,
+        rpc::ProjectsApplyUnityMigrationParams {
             plan_id: plan.plan_id.clone(),
             idempotency_key: key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
-        })
-        .await?;
-    if options.no_wait {
-        return Ok(json!(accepted));
-    }
-    let completed = follow(client, config, accepted.operation_id, options.output_mode).await?;
-    if plan.target_sdk_version.is_some() && options.output_mode == OutputMode::Human {
+            in_place,
+            copy_operation_id,
+        },
+        options,
+    )
+    .await?;
+    if !options.no_wait
+        && plan.target_sdk_version.is_some()
+        && options.output_mode == OutputMode::Human
+    {
         eprintln!(
             "Unity migration completed. Open the project and finish the VRChat SDK Upgrade Wizard."
         );
     }
+    Ok(completed)
+}
+
+async fn apply(
+    client: &mut AlcomdClient,
+    config: &ClientConfig,
+    input: rpc::ProjectsApplyUnityMigrationParams,
+    options: ExecutionOptions,
+) -> Result<Value, CliError> {
+    let accepted = client.project_apply_unity_migration(input).await?;
+    if options.no_wait {
+        return Ok(json!(accepted));
+    }
+    let completed = follow(client, config, accepted.operation_id, options.output_mode).await?;
     Ok(json!(completed))
 }
 

@@ -490,10 +490,14 @@ for (const retry of [false, true]) {
         }
         await expect(dialog).toContainText("Complete the VRChat SDK Upgrade Wizard in Unity.");
         expect(await page.evaluate(() => window.h3Requests.filter((r) => r.method === "projects.planCopy"))).toHaveLength(1);
-        const requests = await page.evaluate(() => window.unityRequests.map(({ method, params }) => ({ method, ...params as { projectId?: string; planId?: string } })));
-        const applied = requests.filter((r) => r.method === "projects.applyUnityMigration").map((r) => r.planId);
+        const requests = await page.evaluate(() => window.unityRequests.map(({ method, params }) => ({ method, ...params as { projectId?: string; planId?: string; copyOperationId?: string } })));
+        const applied = requests.filter((r) => r.method === "projects.applyUnityMigration");
         const copyPlans = requests.filter((r) => r.method === "projects.planUnityMigration" && r.projectId === "00000000-0000-4000-8000-000000000061");
-        expect(applied).toEqual(copyPlans.map((r) => r.planId));
+        expect(applied).toEqual(copyPlans.map((r) => ({
+            method: "projects.applyUnityMigration",
+            planId: r.planId,
+            copyOperationId: "00000000-0000-4000-8000-000000000062"
+        })));
     });
 }
 
@@ -511,6 +515,9 @@ test("Unity 6 migration in place confirms the original directory and does not co
     await dialog.getByRole("button", { name: "Apply reviewed plan" }).click();
     await expect(dialog).toContainText("Complete the VRChat SDK Upgrade Wizard in Unity.");
     expect(await page.evaluate(() => window.h3Requests.filter((r) => r.method === "projects.planCopy"))).toEqual([]);
+    expect(await page.evaluate(() => window.unityRequests.filter((r) => r.method === "projects.applyUnityMigration"))).toEqual([
+        { method: "projects.applyUnityMigration", params: { planId: expect.any(String), inPlace: true } }
+    ]);
 });
 
 test("Open Unity migration composition revalidates options before the exact launch", async ({ page }) => {

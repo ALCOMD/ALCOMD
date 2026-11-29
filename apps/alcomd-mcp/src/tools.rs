@@ -774,7 +774,7 @@ async fn execute_builtin(
                 Ok((snake(serde_json::to_value(plan).map_err(|_|Failure::InvalidCore)?),summary,true))
             }
             Input::Apply(p) => {
-                let value=client.package_apply_plan(rpc::PackageApplyPlanParams{plan_id:p.plan_id,expected_revision:p.expected_revision,idempotency_key:p.idempotency_key}).await.map_err(write)?;
+                let value=client.package_apply_plan(rpc::PackageApplyPlanParams{plan_id:p.plan_id,expected_revision:Some(p.expected_revision),idempotency_key:p.idempotency_key}).await.map_err(write)?;
                 Ok((json!({"operation_id":value.operation_id,"replayed":value.replayed}),"Operation accepted. Query its state to learn whether the package changes succeeded.".into(),false))
             }
             Input::Operation(p) => Ok((operation(client.operation_get(p.operation_id).await.map_err(read)?)?,"Authoritative operation state and available result.".into(),false)),

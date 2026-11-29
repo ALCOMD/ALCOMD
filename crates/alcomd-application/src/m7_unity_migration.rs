@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AccessContext, IdempotencyKey, M3RegistryStore, M5BackupWriterGate, M5UnityStore, OperationId,
-    Permission, PlanId, PrincipalId, ProjectId, ProjectRecord, ProjectType, ResourceKey,
-    ResourceLockCoordinator, Revision, UnityInstallationId, UnityInstallationRecord,
-    UnityWriterState, UnityWriterStateKind,
+    OperationState, Permission, PlanId, PrincipalId, ProjectId, ProjectRecord, ProjectType,
+    ResourceKey, ResourceLockCoordinator, Revision, StateStore, UnityInstallationId,
+    UnityInstallationRecord, UnityWriterState, UnityWriterStateKind,
 };
 
 pub const UNITY_MIGRATION_PLAN_EXPIRY_MS: u64 = 900_000;
@@ -414,7 +414,7 @@ pub struct M7UnityMigrationApplication<S, A, W> {
 
 impl<S, A, W> M7UnityMigrationApplication<S, A, W>
 where
-    S: M7UnityMigrationStore + M3RegistryStore + M5UnityStore,
+    S: M7UnityMigrationStore + M3RegistryStore + M5UnityStore + StateStore,
     A: M7UnityMigrationAdapter,
     W: M5BackupWriterGate,
 {
@@ -438,19 +438,6 @@ where
             self.schedule(operation_id);
         }
         Ok(())
-    }
-
-    pub async fn get_plan(
-        &self,
-        access: &AccessContext,
-        plan_id: PlanId,
-    ) -> Result<UnityMigrationPlanRecord, M7UnityMigrationError> {
-        require(access, Permission::ProjectsRead)?;
-        require(access, Permission::UnityRead)?;
-        require(access, Permission::ProjectsUnityMigrate)?;
-        self.store
-            .get_unity_migration_plan(access.principal().clone(), plan_id)
-            .await
     }
 
     pub async fn plan(
@@ -539,9 +526,14 @@ where
         access: &AccessContext,
         plan_id: PlanId,
         key: IdempotencyKey,
+        in_place: bool,
+        copy_operation_id: Option<OperationId>,
     ) -> Result<UnityMigrationApplyOutcome, M7UnityMigrationError> {
         require(access, Permission::ProjectsUnityMigrate)?;
         require_interactive_client(access)?;
+        if in_place && copy_operation_id.is_some() {
+            return Err(error(M7UnityMigrationErrorCode::InvalidInput));
+        }
         if let Some(outcome) = self
             .store
             .replay_unity_migration_apply(access.principal().clone(), plan_id, key.clone())
@@ -553,6 +545,28 @@ where
             .store
             .get_unity_migration_plan(access.principal().clone(), plan_id)
             .await?;
+        if plan.draft.target_sdk_version.is_some() && !in_place {
+            let copy_id =
+                copy_operation_id.ok_or_else(|| error(M7UnityMigrationErrorCode::InvalidInput))?;
+            let copy = self
+                .store
+                .get_operation(access.principal().clone(), copy_id)
+                .await
+                .map_err(|cause| {
+                    error(M7UnityMigrationErrorCode::InvalidInput).with_source(cause)
+                })?;
+            let target = copy
+                .result_json
+                .as_deref()
+                .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+                .and_then(|value| ProjectId::parse(value["targetProjectId"].as_str()?).ok());
+            if copy.kind != "projects.copy"
+                || copy.state != OperationState::Succeeded
+                || target != Some(plan.draft.project.project_id)
+            {
+                return Err(error(M7UnityMigrationErrorCode::InvalidInput));
+            }
+        }
         if !plan.draft.classification.supported_for_apply() {
             return Err(error(M7UnityMigrationErrorCode::Unsupported));
         }

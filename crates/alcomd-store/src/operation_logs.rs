@@ -150,9 +150,11 @@ pub(super) fn plan(
     action: &str,
     target: Option<LogTarget>,
     occurred_at_ms: u64,
+    details: serde_json::Value,
 ) -> Result<(), StoreError> {
     let mut step = CommittedStep::succeeded(action, "planned", target);
     step.execution_id = Some(plan.to_string());
+    step.details = Some(alcomd_application::plan_log_details(&details));
     committed(connection, owner, occurred_at_ms, step)
 }
 

@@ -84,6 +84,16 @@ pub(super) fn create_plan(
         "projects.unity-migration",
         Some(target),
         draft.created_at_ms,
+        serde_json::json!({
+            "planId": draft.plan_id,
+            "projectId": draft.project.project_id,
+            "sourceUnityVersion": draft.source_unity_version,
+            "targetUnityVersion": draft.target_unity_version,
+            "targetSdkVersion": draft.target_sdk_version,
+            "targetInstallationId": draft.target_installation.installation_id,
+            "classification": draft.classification,
+            "expiresAtMs": draft.expires_at_ms,
+        }),
     )
     .map_err(|error| unavailable().with_source(error))?;
     let outcome = UnityMigrationPlanOutcome::Planned {

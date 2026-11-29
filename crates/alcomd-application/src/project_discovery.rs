@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     AccessContext, IdempotencyKey, M3ErrorCode, M3ReadAdapter, M3RegistryStore,
-    M7OfficialApplication, PrincipalId, ProjectDiscoveryMode, ProjectId, ResourceKey,
-    ResourceLockCoordinator, m3_time_ms,
+    M7OfficialApplication, PrincipalId, ProjectId, ResourceKey, ResourceLockCoordinator,
+    m3_time_ms,
 };
 
 /// Maximum directory entries observed during one default-root scan, including non-projects.
@@ -274,11 +274,7 @@ where
                 report.rejected += 1;
                 continue;
             }
-            let observation = match self
-                .reader
-                .inspect_project(candidate.path.clone(), ProjectDiscoveryMode::ExactRoot)
-                .await
-            {
+            let observation = match self.reader.inspect_project(candidate.path.clone()).await {
                 Ok(observation)
                     if observation.root_path == candidate.path
                         && observation.path_identity_key == candidate.identity =>

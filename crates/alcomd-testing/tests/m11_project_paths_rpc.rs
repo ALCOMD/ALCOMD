@@ -221,37 +221,29 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
             .plan_id,
         plan.plan_id
     );
-    let lookup = alcomd_protocol::PlansGetParams {
-        kind: alcomd_protocol::PlanKind::ProjectCopy,
-        plan_id: plan.plan_id.clone(),
-    };
-    let saved = actor
-        .get_plan(lookup.clone())
-        .await
-        .expect("read own copy plan");
-    let alcomd_protocol::PlansGetResult::ProjectCopy { plan: original } = &saved else {
-        panic!("expected a copy plan");
-    };
-    assert_eq!(original.plan_id, plan.plan_id);
-    assert!(second.get_plan(lookup.clone()).await.is_err());
-    assert!(owner.get_plan(lookup.clone()).await.is_err());
-    assert!(
-        actor
-            .get_plan(alcomd_protocol::PlansGetParams {
-                kind: alcomd_protocol::PlanKind::Package,
-                plan_id: plan.plan_id.clone(),
-            })
-            .await
-            .is_err()
-    );
     let apply = ProjectsApplyCopyParams {
-        plan_id: plan.plan_id,
-        expected_revision: plan.source_project_revision,
+        plan_id: plan.plan_id.clone(),
+        expected_revision: None,
         idempotency_key: "apply-absolute-copy".into(),
     };
     assert!(
         second.project_apply_copy(apply.clone()).await.is_err(),
         "plan owner binding"
+    );
+    assert!(
+        owner.project_apply_copy(apply.clone()).await.is_err(),
+        "the local owner cannot apply another client's plan"
+    );
+    assert!(
+        actor
+            .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
+                plan_id: plan.plan_id.clone(),
+                expected_revision: None,
+                idempotency_key: "reject-copy-as-package".into(),
+            })
+            .await
+            .is_err(),
+        "a copy plan is not a package plan"
     );
 
     let movable = external.join("replaceable parent");
@@ -300,7 +292,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
             actor
                 .project_apply_copy(ProjectsApplyCopyParams {
                     plan_id: changed.plan_id.clone(),
-                    expected_revision: changed.source_project_revision,
+                    expected_revision: Some(changed.source_project_revision),
                     idempotency_key: "linked-parent".into(),
                 })
                 .await
@@ -314,7 +306,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         actor
             .project_apply_copy(ProjectsApplyCopyParams {
                 plan_id: changed.plan_id,
-                expected_revision: changed.source_project_revision,
+                expected_revision: Some(changed.source_project_revision),
                 idempotency_key: "parent-change-apply".into(),
             })
             .await
@@ -340,17 +332,16 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     .expect("reopen durable plan");
     let mut reader = AlcomdClient::connect(actor_config.clone())
         .await
-        .expect("plan reader IPC");
+        .expect("second actor connection");
     let mut actor = AlcomdClient::connect(actor_config)
         .await
         .expect("reconnect actor");
-    assert_eq!(
-        actor
-            .get_plan(lookup.clone())
-            .await
-            .expect("reopen original plan"),
-        saved
-    );
+    let reopened = actor
+        .project_plan_copy(plan_copy)
+        .await
+        .expect("replay the original preview after restart");
+    assert!(reopened.replayed);
+    assert_eq!(reopened.plan, plan);
     let copied = actor
         .project_apply_copy(apply.clone())
         .await
@@ -380,7 +371,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         .plan;
     let apply_delete = alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
         plan_id: delete.plan_id,
-        expected_revision: 1,
+        expected_revision: None,
         idempotency_key: "apply-delete-copy".into(),
     };
     assert!(
@@ -392,7 +383,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     let deleted = actor
         .project_apply_delete_directory(apply_delete)
         .await
-        .expect("apply own delete plan");
+        .expect("apply own delete plan using the reviewed revision");
     succeeded(&mut actor, &deleted.operation_id).await;
     assert!(!external.join("已 复制").exists());
     assert!(owner.project_get(copied.target_project_id).await.is_err());
@@ -406,9 +397,9 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         .expect("revoke actor");
     assert_code(
         reader
-            .get_plan(lookup)
+            .project_apply_copy(apply.clone())
             .await
-            .expect_err("revoked plan read"),
+            .expect_err("recheck authorization across connections"),
         "permission_denied",
     );
     assert_code(

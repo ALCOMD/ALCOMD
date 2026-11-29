@@ -254,6 +254,7 @@ dependencies = [
  "alcomd-import",
  "alcomd-platform",
  "alcomd-protocol",
+ "alcomd-vpm",
  "anyhow",
  "chrono",
  "clap",

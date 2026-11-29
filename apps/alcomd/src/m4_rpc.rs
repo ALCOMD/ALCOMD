@@ -57,9 +57,9 @@ async fn apply(
         Ok(value) => value,
         Err(_) => return invalid(request.id),
     };
-    let revision = match Revision::new(params.expected_revision) {
-        Some(value) => value,
-        None => return invalid(request.id),
+    let revision = match super::optional_apply_revision(params.expected_revision) {
+        Ok(value) => value,
+        Err(()) => return invalid(request.id),
     };
     let key = match IdempotencyKey::parse(params.idempotency_key) {
         Ok(value) => value,

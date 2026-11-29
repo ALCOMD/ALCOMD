@@ -50,7 +50,7 @@
 | `extensions.ui.dispatch` | 已提供 · 在扩展视图内操作控件，发送会话、快照修订和事件序号 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
 | `extensions.ui.open` | 已提供 · 从导航或扩展页打开界面并取得会话 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
 | `extensions.ui.refresh` | 已提供 · [扩展视图刷新按钮](../../apps/alcomd-gui/src/App.tsx)传入当前会话 ID 与快照修订；[浏览器回归](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts)连续刷新并核对两次实际请求 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
-| `logs.read` | 已提供 · 日志页筛选和续页 | 已提供 · logs read | 已提供 · alcomd_read_logs |
+| `logs.read` | 已提供 · 日志页筛选、续页和展开已保存的预演详情 | 已提供 · logs read，返回相同行的预演详情 | 已提供 · alcomd_read_logs，返回相同行的预演详情 |
 | `operations.cancel` | 已提供 · 任务详情确认取消 | 已提供 · operation cancel | 已提供 · alcomd_cancel_operation |
 | `operations.get` | 已提供 · 打开任务、查看进度和终态 | 已提供 · operation get 和 operation follow 按同一任务 ID 查询 | 已提供 · alcomd_get_operation |
 | `operations.list` | 已提供 · 任务列表及活动任务指示器读取分页 | 已提供 · operation list | 已提供 · alcomd_list_operations |
@@ -69,7 +69,6 @@
 | `packages.userPackages.list` | 已提供 · 资源页读取本地用户包清单 | 已提供 · package user-package list | 已提供 · alcomd_list_user_packages |
 | `packages.userPackages.refresh` | 已提供 · 用户包详情重新读取目录 | 已提供 · package user-package refresh | 已提供 · alcomd_refresh_user_package |
 | `packages.userPackages.remove` | 已提供 · 用户包详情移除登记 | 已提供 · package user-package remove | 已提供 · alcomd_remove_user_package |
-| `plans.get` | 已提供 · 项目列表 → 查阅原计划，选择种类并输入 ID | 已提供 · plan get | 已提供 · alcomd_get_plan |
 | `projectTemplates.edit` | 已提供 · 模板详情编辑并确认保存 | 已提供 · template edit | 已提供 · alcomd_edit_project_template |
 | `projectTemplates.export` | 已提供 · 模板详情选择输出位置后导出 | 已提供 · template export | 已提供 · alcomd_export_project_template |
 | `projectTemplates.get` | 已提供 · 模板详情读取定义与附件 | 已提供 · template get | 已提供 · alcomd_get_project_template |
@@ -81,7 +80,7 @@
 | `projects.applyUnityMigration` | 已提供 · 确认迁移对话框中已审阅的计划 | 已提供 · project apply-unity-migration；或 project migrate-unity 确认后提交 | 已提供 · alcomd_apply_project_unity_migration |
 | `projects.create` | 已提供 · 项目列表打开创建对话框，选择模板、Unity 版本和目录 | 已提供 · project create | 已提供 · alcomd_create_project；同一原生方法绑定用户选择的默认目录或绝对目录 |
 | `projects.get` | 已提供 · 从项目列表进入项目详情 | 已提供 · project get | 已提供 · alcomd_get_project；读取完整项目快照 |
-| `projects.inspect` | 已提供 · 项目列表 → 检查项目，选择精确根目录或向上查找 | 已提供 · project inspect | 已提供 · alcomd_inspect_project |
+| `projects.initializeVpm` | 已提供 · 缺少 VPM 清单的项目使用「迁移」按钮 | 已提供 · project initialize-vpm | 已提供 · alcomd_initialize_project_vpm |
 | `projects.list` | 已提供 · 项目列表或网格，支持筛选、排序和加载余页 | 已提供 · project list；筛选、排序、视图序号和游标 | 已提供 · alcomd_list_projects；筛选、排序、视图序号和原游标 |
 | `projects.planCopy` | 已提供 · 项目操作菜单输入副本目录并预演 | 已提供 · project copy --dry-run | 已提供 · alcomd_plan_project_copy；同一原生方法绑定副本目标 |
 | `projects.planDeleteDirectory` | 已提供 · 项目操作菜单选择删除目录并预演 | 已提供 · project delete-directory --dry-run | 已提供 · alcomd_plan_project_delete_directory |
@@ -156,9 +155,9 @@
 |---|---|
 | 原生方法、CLI 与 MCP 目录 | 对照目标、请求和响应类型，核实命令的实际分派及工具的实际处理器。CLI 的 completion 只生成 shell 补全，MCP 没有任意原生方法透传。[原生合同](../../specs/rpc/native-sdk-v1.methods.json) · [CLI 命令目录](../../specs/cli/command-catalog-v1.json) · [CLI 分派](../../apps/alcomd-cli/src/main.rs) · [MCP 工具目录与处理](../../apps/alcomd-mcp/src/tools.rs) |
 | GUI 页面和桌面适配 | 从路由、控件或自动订阅定位业务请求，并沿 TypeScript 客户端追到 Tauri。仅有客户端方法定义、能力标识、通知名称或测试桩不能证明用户可发起请求。[主页面](../../apps/alcomd-gui/src/CorePages.tsx) · [操作对话框](../../apps/alcomd-gui/src/CoreActions.tsx) · [客户端](../../apps/alcomd-gui/src/rpc.ts) · [Tauri 分派](../../apps/alcomd-gui/src-tauri/src/lib.rs) |
-| 项目、计划与任务 | 核对项目修订、路径、planId、确认、幂等键、任务归属和终态。CLI 交互读取既有计划再提交，指定 --yes 时按参数情况跳过展示。GUI 与 MCP 的 Apply 都需回到已审阅计划。任务与普通项目清单的游标不可混用。[CLI 分派与确认](../../apps/alcomd-cli/src/main.rs) · [GUI 项目流程](../../apps/alcomd-gui/src/CorePages.tsx) · [MCP 项目工作流](../../apps/alcomd-mcp/src/tools/workflows.rs) · [MCP 项目工具测试](../../apps/alcomd-mcp/tests/support/project_workflows_flow.rs) · [GUI 任务回归](../../apps/alcomd-gui/tests/browser/m7-operation-follow.spec.ts) |
+| 项目、计划与任务 | 核对项目修订、路径、planId、确认、幂等键、任务归属和终态。CLI 的一体化操作可在展示预演后交互确认，按 ID 提交须通过 `--yes` 确认已审阅。GUI 与 MCP 的 Apply 都需回到已审阅计划。任务与普通项目清单的游标不可混用。[CLI 分派与确认](../../apps/alcomd-cli/src/main.rs) · [GUI 项目流程](../../apps/alcomd-gui/src/CorePages.tsx) · [MCP 项目工作流](../../apps/alcomd-mcp/src/tools/workflows.rs) · [MCP 项目工具测试](../../apps/alcomd-mcp/tests/support/project_workflows_flow.rs) · [GUI 任务回归](../../apps/alcomd-gui/tests/browser/m7-operation-follow.spec.ts) |
 | 软件包 | 单包及批量默认安装、升级时省略版本；显式范围、来源、精确版本及 Unity 例外逐项对照。Apply 复核计划原项目、修订、可见候选及调用者。[GUI 请求构造](../../apps/alcomd-gui/src/CoreActions.tsx) · [GUI 版本与来源选择](../../apps/alcomd-gui/tests/browser/m7-package-candidates.spec.ts) · [MCP 包投影](../../apps/alcomd-mcp/src/tools/packages.rs) · [MCP 包测试](../../apps/alcomd-mcp/tests/support/package_catalog_flow.rs) · [真实包 RPC](../../crates/alcomd-testing/tests/m4_package_rpc.rs) |
 | 仓库、设置与同步 | 仓库清单保持自身分页、排序与完整收录范围。更新设置时对照部分字段、显式 false、预期修订和关闭预发布可见性后的偏好复位。仓库登记重试绑定调用者、原来源和原键。[GUI 仓库文件导入导出](../../apps/alcomd-gui/src/RepositoryListDialog.tsx) · [MCP 仓库适配](../../apps/alcomd-mcp/src/tools/operations.rs) · [跨客户端仓库 RPC](../../crates/alcomd-testing/tests/m7_repository_list_rpc.rs) · [GUI 设置回归](../../apps/alcomd-gui/tests/browser/m7-settings-autosave.spec.ts) · [CLI 真实 IPC](../../apps/alcomd-cli/tests/m1_cli.rs) |
 | 模板、备份与 Unity | 对照模板 ID、ZIP 目标、明确覆盖的选项、启动参数及原修订。GUI 文件选择和 CLI/MCP 路径输入最终指向同一个 Core 目标。[GUI 创建与恢复](../../apps/alcomd-gui/src/ProjectCreationDialogs.tsx) · [GUI 模板工作区](../../apps/alcomd-gui/src/ProjectTemplatesWorkspace.tsx) · [备份用例](../../apps/alcomd-gui/tests/browser/m7-project-backup-defaults.spec.ts) · [MCP 模板测试](../../apps/alcomd-mcp/tests/support/project_assets_flow.rs) · [真实 Unity RPC](../../crates/alcomd-testing/tests/m5_unity_rpc.rs) |
-| 日志、事件与 GUI 扩展 | 日志、资源变化和调用者任务分别观察。检查订阅续接、会话 ID、快照修订、事件序号和显式授权。适配器未接入的按钮不能通过调用测试桩代替。[GUI 事件消费](../../apps/alcomd-gui/src/core-events.ts) · [日志页面](../../apps/alcomd-gui/src/OperationLogsRoute.tsx) · [GUI 便携界面分派](../../apps/alcomd-gui/src/App.tsx) · [会话交互测试](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts) |
+| 日志、事件与 GUI 扩展 | 日志、资源变化和调用者任务分别观察。计划详情来自预演提交时的日志，检查展开同一行并读取当时保存的细节。另核对订阅续接、会话 ID、快照修订、事件序号和显式授权。适配器未接入的按钮不能通过调用测试桩代替。[GUI 事件消费](../../apps/alcomd-gui/src/core-events.ts) · [日志页面](../../apps/alcomd-gui/src/OperationLogsRoute.tsx) · [GUI 便携界面分派](../../apps/alcomd-gui/src/App.tsx) · [会话交互测试](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts) |
 | 连接与管理服务 | 第三方扩展的 WIT 调用和原生 RPC 可以到达同一管理用例。检查真实客户端、凭据代次、授权请求归属、一次性展示、撤销和扩展沙箱。OAuth 授权端的输入和状态与原生管理请求分开验证。[第三方管理接口测试](../../crates/alcomd-testing/fixtures/m8/management-guest-source/src/lib.rs) · [CLI 授权管理](../../apps/alcomd-cli/src/m8_oauth.rs) · [HTTP 端点](../../apps/alcomd-mcp/src/http/oauth.rs) · [传输观测](../../apps/alcomd-mcp/src/observations.rs) · [OAuth 真实工具测试](../../apps/alcomd-mcp/tests/support/oauth_flow.rs) · [扩展工具集成测试](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs) |

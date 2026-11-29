@@ -402,18 +402,6 @@ async fn project_copy_plan_apply_registers_an_exact_independent_copy() {
     )
     .await
     .expect("plan copy");
-    assert_eq!(
-        client
-            .get_plan(alcomd_protocol::PlansGetParams {
-                kind: alcomd_protocol::PlanKind::ProjectCopy,
-                plan_id: plan.plan.plan_id.clone(),
-            })
-            .await
-            .expect("read the persisted plan"),
-        alcomd_protocol::PlansGetResult::ProjectCopy {
-            plan: Box::new(plan.plan.clone()),
-        }
-    );
     assert_eq!(plan.plan.profile.version, 1);
     assert_eq!(plan.plan.writer_evidence.state, expected_writer_state);
     assert!(plan.plan.writer_evidence.observed_at_ms > 0);
@@ -422,7 +410,7 @@ async fn project_copy_plan_apply_registers_an_exact_independent_copy() {
         "project-copy-apply-rpc",
         client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
             plan_id: plan.plan.plan_id.clone(),
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-copy-apply".to_owned(),
         }),
     )
@@ -477,7 +465,7 @@ async fn project_copy_plan_apply_registers_an_exact_independent_copy() {
     let replay = client
         .project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
             plan_id: plan.plan.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-copy-apply".to_owned(),
         })
         .await
@@ -631,12 +619,12 @@ async fn concurrent_copy_plans_for_the_same_target_publish_exactly_once() {
         tokio::join!(
             first.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                 plan_id: first_plan.plan.plan_id,
-                expected_revision: 1,
+                expected_revision: Some(1),
                 idempotency_key: "m7-copy-race-apply-a".to_owned(),
             }),
             second.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                 plan_id: second_plan.plan.plan_id,
-                expected_revision: 1,
+                expected_revision: Some(1),
                 idempotency_key: "m7-copy-race-apply-b".to_owned(),
             })
         )
@@ -800,7 +788,7 @@ async fn project_copy_preserves_externally_modified_published_target_for_manual_
         "project-copy-apply-rpc",
         client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
             plan_id: signal.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-copy-kill-apply".to_owned(),
         }),
     )
@@ -869,7 +857,7 @@ fn subprocess_runs_project_copy_until_parent_kills_it() {
             "project-copy-apply-rpc",
             client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                 plan_id: plan.plan.plan_id.clone(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 idempotency_key: "m7-copy-kill-apply".to_owned(),
             }),
         )
@@ -936,7 +924,7 @@ async fn run_kill_restart_case(checkpoint: &str, trace: TestTrace) {
         "project-copy-apply-rpc",
         client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
             plan_id: signal.plan_id.clone(),
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-copy-kill-apply".to_owned(),
         }),
     )
@@ -983,7 +971,7 @@ async fn run_kill_restart_case(checkpoint: &str, trace: TestTrace) {
         "project-copy-post-recovery-replay-rpc",
         client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
             plan_id: signal.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m7-copy-kill-apply".to_owned(),
         }),
     )

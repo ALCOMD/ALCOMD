@@ -81,7 +81,6 @@ export const SDK_METHODS = {
     "packages.userPackages.list": "read",
     "packages.userPackages.refresh": "write",
     "packages.userPackages.remove": "write",
-    "plans.get": "read",
     "projectTemplates.edit": "write",
     "projectTemplates.export": "write",
     "projectTemplates.get": "read",
@@ -94,7 +93,6 @@ export const SDK_METHODS = {
     "projects.create": "write",
     "projects.get": "read",
     "projects.initializeVpm": "write",
-    "projects.inspect": "read",
     "projects.list": "read",
     "projects.planCopy": "write",
     "projects.planDeleteDirectory": "write",
@@ -187,10 +185,9 @@ export type ProjectRegisterParams = { source: Types.ProjectSource; idempotencyKe
 export type ProjectSetFavoriteParams = { projectId: string; favorite: boolean; expectedRevision: number; idempotencyKey: string };
 export type ProjectUnityLaunchConfigClearParams = { projectId: string; expectedRevision: number; idempotencyKey: string };
 export type ProjectUnityLaunchConfigSetParams = { projectId: string; arguments: string[]; expectedRevision: number; idempotencyKey: string };
-export type ProjectsApplyCopyParams = { planId: string; expectedRevision: number; idempotencyKey: string };
-export type ProjectsApplyDeleteDirectoryParams = { planId: string; expectedRevision: number; idempotencyKey: string };
-export type ProjectsApplyUnityMigrationParams = { planId: string; idempotencyKey: string };
-export type ProjectsInspectParams = { path: string; discoveryMode: "exact-root" | "search-parents" };
+export type ProjectsApplyCopyParams = { planId: string; expectedRevision?: number; idempotencyKey: string };
+export type ProjectsApplyDeleteDirectoryParams = { planId: string; expectedRevision?: number; idempotencyKey: string };
+export type ProjectsApplyUnityMigrationParams = { planId: string; idempotencyKey: string; inPlace?: boolean; copyOperationId?: string };
 export type ProjectsListParams = { cursor?: Types.RegistryCursor; limit?: number; view?: Types.ProjectListView; expectedViewSequence?: number };
 export type ProjectsPlanCopyParams = { sourceProjectId: string; expectedRevision: number; target: Types.ProjectTarget; idempotencyKey: string };
 export type ProjectsPlanDeleteDirectoryParams = { projectId: string; expectedRevision: number; idempotencyKey: string };
@@ -306,7 +303,6 @@ export interface NativeRpcMethods {
     "packages.userPackages.list": { params: UserPackagesListParams; result: Types.UserPackagesListResult };
     "packages.userPackages.refresh": { params: UserPackageMutationParams; result: Types.UserPackageWriteResult };
     "packages.userPackages.remove": { params: UserPackageMutationParams; result: Types.UserPackageRemoveResult };
-    "plans.get": { params: Types.PlansGetParams; result: Types.PlansGetResult };
     "projectTemplates.edit": { params: Types.ProjectTemplateEditParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.export": { params: Types.ProjectTemplatesExportParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.get": { params: Types.ProjectTemplateGetParams; result: Types.ProjectTemplateGetResult };
@@ -319,7 +315,6 @@ export interface NativeRpcMethods {
     "projects.create": { params: Types.ProjectsCreateParams; result: Types.ProjectsCreateResult };
     "projects.get": { params: ProjectIdParams; result: NativeProjectResult };
     "projects.initializeVpm": { params: ProjectMutationParams; result: NativeProjectWriteResult };
-    "projects.inspect": { params: ProjectsInspectParams; result: NativeProjectResult };
     "projects.list": { params: ProjectsListParams; result: NativeProjectsListResult };
     "projects.planCopy": { params: ProjectsPlanCopyParams; result: Types.ProjectsPlanCopyResult };
     "projects.planDeleteDirectory": { params: ProjectsPlanDeleteDirectoryParams; result: Types.ProjectsPlanDeleteDirectoryResult };

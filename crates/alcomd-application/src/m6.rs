@@ -1091,22 +1091,6 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             .await
     }
 
-    pub async fn get_plan(
-        &self,
-        access: &AccessContext,
-        id: PlanId,
-        action: &str,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        let plan = self.store.get_plan(id).await?;
-        if &plan.owner != access.principal() || plan.action != action {
-            return Err(M6Error::new(M6ErrorCode::PlanStale));
-        }
-        Ok(plan)
-    }
-
     pub async fn plan_uninstall(
         &self,
         access: &AccessContext,

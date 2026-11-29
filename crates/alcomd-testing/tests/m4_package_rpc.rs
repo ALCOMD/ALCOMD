@@ -77,7 +77,7 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
         .preview_id
         .expect("registration preview");
     let repository = client
-        .repository_register(preview_id, "manual-repository".into())
+        .repository_register(preview_id.clone(), "manual-repository".into())
         .await
         .expect("repository")
         .repository;
@@ -109,18 +109,6 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
         .await
         .expect("manual exact plan");
     assert_eq!(
-        client
-            .get_plan(alcomd_protocol::PlansGetParams {
-                kind: alcomd_protocol::PlanKind::Package,
-                plan_id: plan.plan_id.clone(),
-            })
-            .await
-            .expect("read the persisted plan"),
-        alcomd_protocol::PlansGetResult::Package {
-            plan: Box::new(plan.clone()),
-        }
-    );
-    assert_eq!(
         plan.change_set.unity_compatibility_overrides,
         vec![alcomd_protocol::PackageUnityCompatibilityOverride {
             package_id: "com.example.fixture".into(),
@@ -129,15 +117,62 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
     );
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
-            plan_id: plan.plan_id,
-            expected_revision: plan.project_revision,
+            plan_id: plan.plan_id.clone(),
+            expected_revision: None,
             idempotency_key: "manual-apply".into(),
         })
         .await
-        .expect("Apply");
+        .expect("Apply using the reviewed plan's revision");
     let completed = wait_for_terminal(&mut client, &accepted.operation_id, &project).await;
     assert_eq!(completed.state, OperationState::Succeeded);
     assert_manifest_version(&project, Some("1.0.0"));
+    let plan_log = client
+        .logs_read(alcomd_protocol::LogsReadParams {
+            filter: Some(alcomd_protocol::LogFilter {
+                search: Some(plan.plan_id.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("read original plan through the logs");
+    let planned = plan_log
+        .entries
+        .iter()
+        .find(|entry| entry.step == "planned")
+        .expect("persisted plan step");
+    assert_eq!(planned.execution_id, plan.plan_id);
+    let details: serde_json::Value =
+        serde_json::from_str(planned.details.as_deref().expect("logged plan details"))
+            .expect("plan snapshot");
+    assert_eq!(details["mutations"][0]["packageId"], "com.example.fixture");
+    assert_eq!(details["mutations"][0]["toVersion"], "1.0.0");
+    assert_eq!(
+        details["unityCompatibilityOverrides"][0]["version"],
+        "1.0.0"
+    );
+    assert!(details["mutations"][0].get("source").is_none());
+
+    let repository_log = client
+        .logs_read(alcomd_protocol::LogsReadParams {
+            filter: Some(alcomd_protocol::LogFilter {
+                search: Some(preview_id.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("read original repository preview through the logs");
+    let preview = repository_log
+        .entries
+        .iter()
+        .find(|entry| entry.step == "planned")
+        .expect("persisted preview step");
+    let details: serde_json::Value =
+        serde_json::from_str(preview.details.as_deref().expect("logged preview details"))
+            .expect("repository preview snapshot");
+    assert_eq!(details["previewId"], preview_id);
+    assert!(details.get("source").is_none());
     drop(client);
     shutdown.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_secs(3), daemon)
@@ -256,7 +291,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: install.plan_id.clone(),
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m4-apply-install".to_owned(),
         })
         .await
@@ -274,7 +309,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let replay = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: install.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "m4-apply-install".to_owned(),
         })
         .await
@@ -335,7 +370,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: reinstall.plan_id,
-            expected_revision: 2,
+            expected_revision: Some(2),
             idempotency_key: "p6-apply-reinstall".to_owned(),
         })
         .await
@@ -363,7 +398,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: remove.plan_id,
-            expected_revision: 3,
+            expected_revision: Some(3),
             idempotency_key: "m4-apply-remove".to_owned(),
         })
         .await
@@ -486,7 +521,7 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "p6-user-package-apply".to_owned(),
         })
         .await
@@ -594,7 +629,7 @@ async fn user_package_plan_does_not_fall_back_to_mutable_source_when_cache_is_mi
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: "p6-user-package-missing-cache-apply".to_owned(),
         })
         .await
@@ -738,7 +773,7 @@ fn subprocess_runs_package_apply_until_killed() {
         let accepted = client
             .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
                 plan_id: plan.plan_id.clone(),
-                expected_revision: 1,
+                expected_revision: Some(1),
                 idempotency_key: idempotency_key.clone(),
             })
             .await
@@ -948,7 +983,7 @@ async fn run_kill_restart_case(checkpoint: KillCheckpoint) {
     let replayed = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: signal.plan_id,
-            expected_revision: 1,
+            expected_revision: Some(1),
             idempotency_key: signal.idempotency_key,
         })
         .await

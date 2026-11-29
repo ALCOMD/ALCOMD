@@ -79,7 +79,7 @@
                 {"name": "create", "aliases": []},
                 {"name": "delete-directory", "aliases": []},
                 {"name": "migrate-unity", "aliases": []},
-                {"name": "inspect", "aliases": []},
+                {"name": "initialize-vpm", "aliases": []},
                 {"name": "list", "aliases": []},
                 {"name": "get", "aliases": ["info"]},
                 {"name": "register", "aliases": ["add"]},
@@ -108,13 +108,6 @@
                 {"name": "set-credentials", "aliases": []},
                 {"name": "refresh", "aliases": []},
                 {"name": "unregister", "aliases": ["remove"]}
-            ]
-        },
-        {
-            "name": "plan",
-            "aliases": [],
-            "commands": [
-                {"name": "get", "aliases": []}
             ]
         },
         {

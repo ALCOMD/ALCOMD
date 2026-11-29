@@ -1123,9 +1123,7 @@ mod signed_entries;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn installed_extension_commands_run_through_the_native_cli() {
-    use alcomd_protocol::{
-        ExtensionPlan, OperationState, PlanKind, PlansGetParams, PlansGetResult,
-    };
+    use alcomd_protocol::{ExtensionPlan, OperationState};
     fn successful(output: std::process::Output) -> serde_json::Value {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("CLI response")["result"]
@@ -1167,19 +1165,22 @@ async fn installed_extension_commands_run_through_the_native_cli() {
     ));
     let plan: ExtensionPlan =
         serde_json::from_value(response["plan"].clone()).expect("complete signed plan");
-    let frozen = PlansGetParams {
-        kind: PlanKind::ExtensionInstall,
-        plan_id: plan.plan_id.clone(),
-    };
-    let moved = root.join("relocated.alcomdextension");
-    std::fs::rename(&archive, &moved).expect("move disposable selection");
-    assert_eq!(
-        owner.get_plan(frozen).await.expect("read original plan"),
-        PlansGetResult::ExtensionInstall {
-            plan: Box::new(plan.clone())
-        }
+    let unconfirmed = run_group_cli(
+        runtime.clone(),
+        &[
+            "extension",
+            "apply-install",
+            &plan.plan_id,
+            "--plan-fingerprint",
+            &plan.plan_fingerprint,
+            "--idempotency-key",
+            "cli-install-entry",
+        ],
     );
-    std::fs::rename(&moved, &archive).expect("restore selection before Apply");
+    assert!(!unconfirmed.status.success());
+    let rejected: serde_json::Value =
+        serde_json::from_slice(&unconfirmed.stderr).expect("confirmation response");
+    assert_eq!(rejected["error"]["code"], "confirmation_required");
     let result = successful(run_group_cli(
         runtime.clone(),
         &[

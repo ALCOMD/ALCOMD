@@ -48,10 +48,7 @@ impl Fixture {
         let reader = VpmReader::new().expect("reader");
         let store = StateStoreHandle::open(directory.join("state.db")).expect("store");
         let observation = reader
-            .inspect_project(
-                project_root.to_string_lossy().into_owned(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(project_root.to_string_lossy().into_owned())
             .await
             .expect("project");
         let project = store

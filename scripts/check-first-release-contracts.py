@@ -140,7 +140,7 @@ def main():
         raise ValueError("invalid SDK protocol version")
     for name, entry in manifest["methods"].items():
         required = unique_names(entry["capabilities"], f"{name} capability")
-        if name not in methods or (required | set(entry.get("capabilityByKind", {}).values())) - capabilities:
+        if name not in methods or required - capabilities:
             raise ValueError(f"{name}: unknown method or capability")
         for key in ("requestSchema", "resultSchema"):
             file, _, pointer = entry[key].partition("#")

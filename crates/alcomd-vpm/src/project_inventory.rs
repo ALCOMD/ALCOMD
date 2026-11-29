@@ -6,7 +6,7 @@ use alcomd_application::{
     ProjectResolutionEvidence as Resolution, valid_presentation_package_id,
 };
 
-use crate::{ProjectDiscoveryMode, VpmReader, range::ProjectDependencyRange};
+use crate::{VpmReader, range::ProjectDependencyRange};
 
 impl ProjectInventoryReader for VpmReader {
     async fn read_project_inventory(
@@ -14,10 +14,7 @@ impl ProjectInventoryReader for VpmReader {
         registered: &ProjectObservation,
     ) -> Result<ProjectInventory, Error> {
         let observed = self
-            .inspect_project(
-                registered.root_path.clone(),
-                ProjectDiscoveryMode::ExactRoot,
-            )
+            .inspect_project(registered.root_path.clone())
             .await
             .map_err(|error| match error.code() {
                 alcomd_application::M3ErrorCode::ProjectManifestInvalid => {

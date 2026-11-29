@@ -14,17 +14,16 @@ ChangeSet/risk summary，Apply 不重新规划。`N/A` 表示 transport/internal
 |---|---|---|---|---|---|---|---|---|
 | `system.hello` | RPC v1 handshake | app shell | connect/reconnect; ready Store dataSchema and current Config Schema | R | no | no | disconnected/reconnecting/capability refresh | `gui.m7-core-surfaces` |
 | `system.status` | base | Home, About, shell | read Core version/status; local GUI build version remains independent | R | no | no | data/error/reconnect | `gui.m7-core-surfaces` |
-| `logs.read` | `logs.read.v1` | `/logs` | read business steps and retained history as one continuous list | R | no | no | data/error/reconnect, owner scope, bounded frame | `gui.m7-operation-logs` |
+| `logs.read` | `logs.read.v1` | `/logs` | read business steps and expand recorded plan details | R | no | no | data/error/reconnect, owner scope, bounded frame | `gui.m7-operation-logs` |
 | `state.check` | `state.check.v1` + `operations.v1` for GUI progress | N/A (CLI/API only) | start integrity check and follow the accepted ID | W | explicit action | yes | mutation/error/terminal refresh | `gui.m7-operation-flows` |
 | `operations.get` | `operations.v1` | Project backup progress / Restore / Operation detail | follow the same accepted ID and open Core results | R | no | existing Operation | event invalidation/read retry/terminal/client cleanup | `gui.m7-operation-flows` |
 | `operations.list` | `operations.v1` | Operations | page Operations | R | no | no | data/keyset | `gui.m7-core-surfaces` |
 | `operations.cancel` | `operations.v1` | Operation detail | cooperative cancel | W | yes | existing Operation | mutation/stale | `gui.m7-operation-flows` |
 | `events.list` | `events.replay.v1` | N/A direct | business Event replay/cursor recovery only | R | no | no | N/A | `events.commit-and-owner` |
 | `events.subscribe` | `events.live.v1` | shared app notification entry | receive committed changes and invalidate affected reads | R/stream | no | no | generation/ACK/replay/resync/backpressure; no periodic business reads | `gui.m7-operation-flows` |
-| `projects.inspect` | `projects.read.v1` | Projects add dialog | validate candidate path | R | no | no | dialog data | `gui.m7-core-surfaces` |
 | `projects.list` | `projects.read.v1` | Projects | page projects | R | no | no | data/keyset | `gui.m7-core-surfaces` |
 | `projects.get` | `projects.read.v1` | Project detail | load project | R | no | no | data | `gui.m7-core-surfaces` |
-| `projects.register` | `projects.registry.v1` | Projects add dialog | register inspected project | W | yes | no | mutation/idempotency | `gui.m7-operation-flows` |
+| `projects.register` | `projects.registry.v1` | Projects add dialog | register the selected Unity project root after Core validation | W | yes | no | mutation/idempotency | `gui.m7-operation-flows` |
 | `projects.refresh` | `projects.registry.v1` | Project detail | refresh registered model | W | no | no | refreshing/stale | `gui.m7-operation-flows` |
 | `projects.setFavorite` | `projects.registry.v1` | Projects | toggle favorite | W | no | no | mutation/revision/idempotency | `gui.m7-project-action-contract` |
 | `projects.unregister` | `projects.registry.v1` | Project detail | remove registry entry | W | yes | no | mutation/stale | `gui.m7-operation-flows` |

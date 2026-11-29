@@ -5,8 +5,6 @@ import { Translated, useTranslation } from "./i18n";
 import { productFamily } from "@alcomd/ui";
 import { guiVersion } from "./build-info";
 import { OperationItems } from "./OperationItems";
-import { ProjectInspectionDialog } from "./ProjectInspectionDialog";
-import { FrozenPlanDialog } from "./FrozenPlanDialog";
 import { PackageRequestDialog } from "./PackageRequestDialog";
 import { ProjectInventoryDialog } from "./ProjectInventoryDialog";
 import { ProductUpdateSection } from "./ProductUpdateSection";
@@ -293,7 +291,6 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     const root = useRef<HTMLElement>(null);
     const { t, locale } = useTranslation();
     const canRegister = useCapability(capabilities.projectsRegistry);
-    const canInspect = useCapability(capabilities.projectsRead);
     const canCreate = useCapability(capabilities.projectsCreate);
     const canRestore = useCapability(capabilities.backupsRestore);
     const [search, setSearch] = useViewState("projects", "search", "");
@@ -320,8 +317,6 @@ export function ProjectsPage({ client, navigate }: PageProps) {
         }
     });
     const [registerOpen, setRegisterOpen] = useState(false);
-    const [inspectOpen, setInspectOpen] = useState(false);
-    const [planLookupOpen, setPlanLookupOpen] = useState(false);
     const writeRequest = useGuiWrite(client, registerOpen);
     const [createOpen, setCreateOpen] = useState(false);
     const [restoreOpen, setRestoreOpen] = useState(false);
@@ -437,8 +432,6 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 <SplitButton disabled={!canCreate} label={t("Create project")} menuButtonRef={addProjectMenuRef} menuLabel={t("More project creation options")} onClick={() => setCreateOpen(true)} primaryRef={createButtonRef} title={capabilityUnavailableTitle(canCreate, capabilities.projectsCreate, t)}>
                     <MenuItem disabled={!canRegister} label={t("Add existing project")} onClick={() => setRegisterOpen(true)} title={capabilityUnavailableTitle(canRegister, capabilities.projectsRegistry, t)} />
                     <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => setRestoreOpen(true)} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
-                    <MenuItem disabled={!canInspect} label={t("Inspect project")} onClick={() => setInspectOpen(true)} title={capabilityUnavailableTitle(canInspect, capabilities.projectsRead, t)} />
-                    <MenuItem label={t("Look up plan")} onClick={() => setPlanLookupOpen(true)} />
                 </SplitButton>
             </PageHeader>
             {view === "grid" ? (
@@ -478,8 +471,6 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 {(projects.length > 0 || state.loading) && view === "list" ? <ProjectsTable loading={state.loading && !state.loaded} client={client} descending={descending} navigate={navigate} onChanged={() => void refresh()} onProjectChanged={updateProject} onSort={updateSort} projects={projects} sort={sort} /> : null}
                 {projects.length > 0 && view === "grid" ? <ScrollArea className="projects-grid">{projects.map((project) => <ProjectCard client={client} key={project.projectId ?? project.rootPath} onChanged={updateProject} onRefresh={() => void refresh()} project={project} navigate={navigate} />)}</ScrollArea> : null}
             </div>
-            {inspectOpen && <ProjectInspectionDialog client={client} origin={addProjectMenuRef} onClose={() => setInspectOpen(false)} />}
-            {planLookupOpen && <FrozenPlanDialog client={client} origin={addProjectMenuRef} onClose={() => setPlanLookupOpen(false)} />}
             <DirectorySelectionDialog
                 client={client}
                 defaultDirectory="projectDirectory"

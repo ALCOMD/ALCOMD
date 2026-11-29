@@ -82,7 +82,9 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 正式发布前 CLI 合同编号固定为 1。变更命令、参数、退出码或输出格式时，同步改写命令目录、调用方和测试。CLI 只接受当前命令树和参数定义。
 
-`project apply-copy`、`project apply-delete-directory` 和 `project apply-unity-migration` 接受原预演返回的 planId 和 `--idempotency-key`。包候选与包计划的 `--expected-revision` 取 `project get` 返回的 `project.contentRevision`。包 Apply 缺省取原计划的 `projectRevision`。复制与删除缺省取原计划绑定的登记修订。显式传入的 `--expected-revision` 由 Core 复验。交互式按 ID Apply 使用 `plans.get` 读回当前主体的原始计划并展示。非交互调用使用 `--yes` 确认已审阅相应预演。
+`package apply-plan`、`project apply-copy`、`project apply-delete-directory` 和 `project apply-unity-migration` 接受原预演返回的 planId、`--idempotency-key` 和 `--yes`。按 ID 执行时，`--yes` 明确确认已审阅原预演，各命令的一体化预演流程仍可交互确认。包候选与包计划的 `--expected-revision` 取 `project get` 返回的 `project.contentRevision`。包 Apply 省略修订时取原计划的 `projectRevision`。复制与删除省略修订时取原计划绑定的登记修订。Core 复验显式提供的 `--expected-revision`。历史预演的业务细节可在 `logs read` 的对应计划行查阅。
+
+按 ID 执行 `extension apply-install` 和 `extension apply-uninstall` 也须通过 `--yes` 确认原预演。安装还须传原计划的 `--plan-fingerprint` 及适用的 `--accept-terms`、`--accept-required-permissions`。卸载修订在 `extension plan-uninstall` 时提供，由 Core 在 Apply 中复验。
 
 项目复制、目录删除和 Unity 迁移使用 `--plan-idempotency-key` 创建计划。直接确认执行时另传 `--idempotency-key`，预演可省略执行键。回执未知时携原参数与原键重试。
 # Core desktop actions
@@ -94,7 +96,7 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 `extension commands [--extension-id ID] [--cursor CURSOR] [--limit LIMIT]` 列出已启用扩展签名声明的命令。`extension run EXTENSION_ID COMMAND [--arguments JSON]` 在 Core 的扩展宿主内运行该扩展的 CLI 导出。未传参数时输入为空对象。Core 会再次检查实际扩展权限和调用者身份。
 
-声明为 plan 的命令可用 `--dry-run` 获取真实计划。plan、apply、cancel 均需 `--idempotency-key`。apply 使用 `--plan-id` 及原计划修订，交互时展示实际计划，也可显式提交 `--expected-revision` 和 `--yes`。cancel 使用 `--operation-id`、`--expected-revision` 及确认。[声明 Schema](../extensions/cli-commands-v1.schema.json) · [原生 RPC](../rpc/extension-cli-commands-v1.schema.json)
+声明为 plan 的命令可用 `--dry-run` 获取真实计划。plan、apply、cancel 均需 `--idempotency-key`。apply 必须传入 `--plan-id`、原计划的 `--expected-revision` 和确认已审阅的 `--yes`。cancel 使用 `--operation-id`、`--expected-revision` 及确认。[声明 Schema](../extensions/cli-commands-v1.schema.json) · [原生 RPC](../rpc/extension-cli-commands-v1.schema.json)
 
 
 `settings update`、`unity hub-open` 和 `repository export-list-file` 要求 `--idempotency-key`。同一次操作的回执丢失时，发送原参数和原键。Hub 使用 `--expected-revision` 及设置中观察到的 `--expected-target-token`，目标为 null 时省略 token。仓库导出传入目标路径、`--expected-fingerprint`，默认原生格式，显式 `--format vcc-txt` 使用 VCC 交换格式。

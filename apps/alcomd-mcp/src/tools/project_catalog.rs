@@ -1,4 +1,4 @@
-//! Named MCP adapters for the project registry, frozen plans, and local packages.
+//! Named MCP adapters for the project registry, project workflows, and local packages.
 use std::path::Path;
 
 use alcomd_client::{AlcomdClient, ClientError};
@@ -126,30 +126,6 @@ async fn plan_migration(
     )
 }
 
-async fn apply_migration(
-    client: &mut AlcomdClient,
-    input: rpc::ProjectsApplyUnityMigrationParams,
-    options: MigrationOptions,
-) -> Result<Value, Failure> {
-    let rpc::PlansGetResult::ProjectUnityMigration { plan } = client
-        .get_plan(rpc::PlansGetParams {
-            kind: rpc::PlanKind::ProjectUnityMigration,
-            plan_id: input.plan_id.clone(),
-        })
-        .await
-        .map_err(read)?
-    else {
-        return Err(Failure::InvalidCore);
-    };
-    if plan.target_sdk_version.is_some() && !options.in_place {
-        let id = options
-            .copy_operation_id
-            .ok_or_else(|| read(ClientError::Remote(rpc::RpcError::invalid_request())))?;
-        check_copy(client, id, &plan.project_id).await?;
-    }
-    write_result(client.project_apply_unity_migration(input).await)
-}
-
 pub(super) async fn execute(
     client: &mut AlcomdClient,
     request: CallToolRequestParams,
@@ -174,17 +150,6 @@ pub(super) async fn execute(
             write_result(client.project_plan_copy(params(fields)?).await),
             "Review the project copy plan before confirming.",
         ),
-        "alcomd_inspect_project" => {
-            let query: rpc::ProjectsInspectParams = params(fields)?;
-            (
-                result(
-                    client
-                        .project_inspect(query.path, query.discovery_mode)
-                        .await,
-                ),
-                "Project inspection complete.",
-            )
-        }
         "alcomd_refresh_project" => {
             let query: rpc::ProjectMutationParams = confirmed(fields)?;
             (
@@ -242,16 +207,13 @@ pub(super) async fn execute(
                 "Review the destination, editor and SDK. Back up before an in-place upgrade. After uploading this content using Unity 6, future updates require Unity 6. For copy_required, confirm the copy and plan again with its completed operation ID.",
             )
         }
-        "alcomd_apply_project_unity_migration" => {
-            let (options, fields) = migration_options(fields)?;
-            (
-                apply_migration(client, confirmed(fields)?, options).await,
-                "Unity migration accepted. Check the operation. When upgrading to Unity 6, complete the VRChat SDK wizard in the editor.",
-            )
-        }
-        "alcomd_get_plan" => (
-            result(client.get_plan(params(fields)?).await),
-            "Original plan for the authenticated caller.",
+        "alcomd_apply_project_unity_migration" => (
+            write_result(
+                client
+                    .project_apply_unity_migration(confirmed(fields)?)
+                    .await,
+            ),
+            "Unity migration accepted. Check the operation. When upgrading to Unity 6, complete the VRChat SDK wizard in the editor.",
         ),
         "alcomd_query_project_candidates" => (
             result(
@@ -285,8 +247,7 @@ pub(super) async fn execute(
     };
     let plan = matches!(
         request.name.as_ref(),
-        "alcomd_get_plan"
-            | "alcomd_plan_project_copy"
+        "alcomd_plan_project_copy"
             | "alcomd_plan_project_delete_directory"
             | "alcomd_plan_project_unity_migration"
     );

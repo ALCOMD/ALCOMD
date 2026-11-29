@@ -14,6 +14,19 @@ pub const LOG_MAX_ENTRY_BYTES: usize = 512 * 1024;
 pub const LOG_MAX_DETAILS_BYTES: usize = 256 * 1024;
 pub const LOG_MAX_PATH_BYTES: usize = 128 * 1024;
 
+/// Render the allowlisted part of a frozen plan for the existing log detail field.
+pub fn plan_log_details(plan: &serde_json::Value) -> String {
+    const SUFFIX: &str = "\n…";
+    // Reserve space for the target, envelope and JSON string escaping.
+    const MAX_BYTES: usize = 64 * 1024;
+    let mut details = serde_json::to_string_pretty(plan).expect("JSON values serialize");
+    if details.len() > MAX_BYTES {
+        details.truncate(details.floor_char_boundary(MAX_BYTES - SUFFIX.len()));
+        details.push_str(SUFFIX);
+    }
+    details
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogOutcome {
@@ -144,6 +157,7 @@ impl OperationLogEntry {
             Some(self.action.as_str()),
             Some(self.step.as_str()),
             Some(self.outcome.as_str()),
+            Some(self.execution_id.as_str()),
             self.operation_type().map(OperationLogType::as_str),
             target.and_then(|t| t.name.as_deref()),
             target.and_then(|t| t.path.as_deref()),

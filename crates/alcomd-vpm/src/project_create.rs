@@ -102,9 +102,7 @@ impl<S> ProjectCreateEngine<S> {
                 return Err(destination_changed(path));
             }
         }
-        let observation = self
-            .reader
-            .inspect_project_root(path.to_owned(), identity.clone())
+        let observation = VpmReader::inspect_project_root(path.to_owned(), identity.clone())
             .await
             .map_err(|cause| destination_changed(path).with_source(cause))?;
         if directory_identity(path)? != identity {
@@ -338,11 +336,10 @@ impl<S: RepositoryArchivePinStore> ProjectCreateAdapter for ProjectCreateEngine<
             package.direct = direct.contains(package.package_id.as_str());
         }
         resolution.dependency_edges.retain(|edge| !edge.direct);
-        let observation = self
-            .reader
-            .inspect_project_root(stage.root.clone(), stage.identity.clone())
-            .await
-            .map_err(|cause| internal().with_source(cause))?;
+        let observation =
+            VpmReader::inspect_project_root(stage.root.clone(), stage.identity.clone())
+                .await
+                .map_err(|cause| internal().with_source(cause))?;
         let snapshot = inspect_package_project(&ProjectRecord {
             project_id: work.project_id,
             observation,

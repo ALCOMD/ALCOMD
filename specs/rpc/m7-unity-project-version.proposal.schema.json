@@ -119,7 +119,9 @@
             "required": ["planId", "idempotencyKey"],
             "properties": {
                 "planId": {"$ref": "#/$defs/uuid"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+                "inPlace": {"type": "boolean"},
+                "copyOperationId": {"$ref": "#/$defs/uuid"}
             }
         },
         "applyUnityMigrationResult": {

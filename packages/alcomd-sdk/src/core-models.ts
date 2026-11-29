@@ -320,8 +320,8 @@ export type PackageBulkIntent =
 export interface PackagePlanBulkParams { projectId: string; expectedRevision: number; intents: PackageBulkIntent[] }
 export interface PackageApplyPlanParams {
     planId: string;
-    /** Use projectRevision from the reviewed package plan. */
-    expectedRevision: number;
+    /** If supplied, this must match projectRevision from the reviewed package plan. */
+    expectedRevision?: number;
     idempotencyKey: string;
 }
 
@@ -465,14 +465,3 @@ export interface ExtensionPlan {
 export interface ExtensionPlanResult { plan: ExtensionPlan }
 export interface ExtensionOperationResult { operationId: string; replayed: boolean }
 export interface ExtensionGrantResult { extensionId: string; grantRevision: number; state: string; replayed: boolean }
-
-export type PlansGetResult =
-    | { kind: "extension_install"; plan: ExtensionPlan }
-    | { kind: "extension_uninstall"; plan: ExtensionPlan }
-    | { kind: "package"; plan: PackagePlan }
-    | { kind: "project_copy"; plan: ProjectCopyPlan }
-    | { kind: "project_delete_directory"; plan: ProjectDeletePlan }
-    | { kind: "project_unity_migration"; plan: ProjectUnityMigrationPlan }
-    | { kind: "repositoryRegistration"; plan: RepositorySnapshot };
-
-export interface PlansGetParams { kind: PlansGetResult["kind"]; planId: string }

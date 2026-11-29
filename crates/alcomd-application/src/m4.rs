@@ -1076,19 +1076,6 @@ where
         Ok(())
     }
 
-    pub async fn get_plan(
-        &self,
-        access: &AccessContext,
-        plan_id: PlanId,
-    ) -> Result<PackagePlanRecord, M4Error> {
-        require(access, crate::Permission::ProjectsRead)?;
-        require(access, crate::Permission::RepositoriesRead)?;
-        require(access, crate::Permission::PackagesRead)?;
-        self.store
-            .get_package_plan(access.principal().clone(), plan_id)
-            .await
-    }
-
     pub async fn plan(
         &self,
         access: &AccessContext,
@@ -1232,15 +1219,21 @@ where
         expected_revision: Revision,
         idempotency_key: IdempotencyKey,
     ) -> Result<ApplyPlanOutcome, M4Error> {
-        self.apply_plan_authenticated(access, plan_id, expected_revision, idempotency_key, None)
-            .await
+        self.apply_plan_authenticated(
+            access,
+            plan_id,
+            Some(expected_revision),
+            idempotency_key,
+            None,
+        )
+        .await
     }
 
     pub async fn apply_plan_authenticated(
         &self,
         access: &AccessContext,
         plan_id: PlanId,
-        expected_revision: Revision,
+        expected_revision: Option<Revision>,
         idempotency_key: IdempotencyKey,
         authentication: Option<crate::ToolAuthentication>,
     ) -> Result<ApplyPlanOutcome, M4Error> {
@@ -1255,6 +1248,7 @@ where
             .store
             .get_package_plan(access.principal().clone(), plan_id)
             .await?;
+        let expected_revision = expected_revision.unwrap_or(plan.project_revision);
         let authentication = package_authentication(access, authentication)?;
         if crate::tool_invocation().is_some()
             && (plan.action != PlanAction::Remove || !plan.source_set.is_empty())

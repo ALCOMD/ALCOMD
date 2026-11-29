@@ -8,9 +8,9 @@ use std::time::Duration;
 use alcomd_application::{
     AccessContext, IdempotencyKey, M3RegistryStore, M5BackupError, M5BackupWriterGate,
     M5UnityStore, M7UnityMigrationAdapter, M7UnityMigrationApplication, M7UnityMigrationError,
-    M7UnityMigrationStore, ManifestState, OperationId, OperationState, PlanId, PrincipalId,
-    ProjectObservation, ProjectRecord, ProjectType, ResourceLockCoordinator, StateStore,
-    UnityArchitecture, UnityInstallationObservation, UnityInstallationRecord,
+    M7UnityMigrationErrorCode, M7UnityMigrationStore, ManifestState, OperationId, OperationState,
+    PlanId, PrincipalId, ProjectObservation, ProjectRecord, ProjectType, ResourceLockCoordinator,
+    StateStore, UnityArchitecture, UnityInstallationObservation, UnityInstallationRecord,
     UnityMigrationClassificationKind, UnityMigrationEvidence, UnityMigrationPhase,
     UnityMigrationPlanAuthority, UnityMigrationPlanDraft, UnityMigrationPlanRecord,
     UnityMigrationRecoveryDisposition, UnityMigrationReobservation, UnitySourceKind,
@@ -28,6 +28,57 @@ async fn worker_persists_unity_started_before_wait_and_commits_after_cleanup() {
 #[tokio::test]
 async fn unattributed_unknown_does_not_prevent_migration_apply_or_worker() {
     exercise_successful_worker(UnityWriterStateKind::Unknown).await;
+}
+
+#[tokio::test]
+async fn vrchat_sdk_migration_rejects_missing_or_unrelated_copy_evidence() {
+    let fixture = TestDirectory::new();
+    let store = StateStoreHandle::open(fixture.0.join("state.db")).expect("open state store");
+    let (owner, mut draft) = registered_draft(&store).await;
+    let (installation, _) = store
+        .register_installation(
+            owner.clone(),
+            UnityInstallationObservation {
+                executable_path: "C:/fixture/Unity6.exe".to_owned(),
+                filesystem_identity: vec![3; 24],
+                unity_version: "6000.0.40f1".to_owned(),
+                ..target_installation()
+            },
+            key("unity-6-installation"),
+            3,
+        )
+        .await
+        .expect("register Unity 6 installation");
+    draft.target_unity_version = installation.observation.unity_version.clone();
+    draft.target_installation = installation;
+    draft.target_sdk_version = Some("3.10.0-beta.1".to_owned());
+    store
+        .create_unity_migration_plan(owner, draft.clone())
+        .await
+        .expect("create Unity 6 plan");
+    let application = M7UnityMigrationApplication::with_locks(
+        store.clone(),
+        RecordingAdapter::new(store),
+        ObservedWriter(UnityWriterStateKind::NotObserved),
+        Arc::new(ResourceLockCoordinator::default()),
+    );
+    for (in_place, copy_operation_id) in [
+        (false, None),
+        (false, Some(OperationId::new())),
+        (true, Some(OperationId::new())),
+    ] {
+        let error = application
+            .apply(
+                &AccessContext::local_owner(),
+                draft.plan_id,
+                key("unconfirmed-unity-6"),
+                in_place,
+                copy_operation_id,
+            )
+            .await
+            .expect_err("require confirmation or a completed copy of the target project");
+        assert_eq!(error.code(), M7UnityMigrationErrorCode::InvalidInput);
+    }
 }
 
 async fn exercise_successful_worker(state: UnityWriterStateKind) {
@@ -55,6 +106,8 @@ async fn exercise_successful_worker(state: UnityWriterStateKind) {
             &AccessContext::local_owner(),
             draft.plan_id,
             key("worker-apply"),
+            false,
+            None,
         )
         .await
         .expect("schedule migration worker");
@@ -500,7 +553,9 @@ async fn migration_rejects_target_linked_writers_before_any_adapter_mutation() {
             app.apply(
                 &AccessContext::local_owner(),
                 draft.plan_id,
-                key("occupied-apply")
+                key("occupied-apply"),
+                false,
+                None,
             )
             .await
             .is_err()
@@ -535,8 +590,8 @@ async fn removed_registrations_preserve_the_plan_and_reject_apply_before_work_st
             Arc::new(ResourceLockCoordinator::default()),
         );
         let access = AccessContext::local_owner();
-        let original = app
-            .get_plan(&access, draft.plan_id)
+        let original = store
+            .get_unity_migration_plan(access.principal().clone(), draft.plan_id)
             .await
             .expect("read original plan");
         let expected = match removed {
@@ -568,13 +623,20 @@ async fn removed_registrations_preserve_the_plan_and_reject_apply_before_work_st
             }
         };
         assert_eq!(
-            app.get_plan(&access, draft.plan_id)
+            store
+                .get_unity_migration_plan(access.principal().clone(), draft.plan_id)
                 .await
                 .expect("read retained plan"),
             original
         );
         let error = app
-            .apply(&access, draft.plan_id, key("reject-removed-input"))
+            .apply(
+                &access,
+                draft.plan_id,
+                key("reject-removed-input"),
+                false,
+                None,
+            )
             .await
             .expect_err("removed input must stop Apply");
         assert_eq!(error.code(), expected);
@@ -588,7 +650,8 @@ async fn removed_registrations_preserve_the_plan_and_reject_apply_before_work_st
                 .is_empty()
         );
         assert_eq!(
-            app.get_plan(&access, draft.plan_id)
+            store
+                .get_unity_migration_plan(access.principal().clone(), draft.plan_id)
                 .await
                 .expect("plan after rejected Apply"),
             original

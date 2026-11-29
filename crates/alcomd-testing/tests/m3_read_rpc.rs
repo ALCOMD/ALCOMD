@@ -289,24 +289,6 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
     let mut client = connect_with_retry(config.clone().with_client_name("alcomd-cli")).await;
     let mut log_reader = connect_with_retry(config.with_client_name("alcomd-gui")).await;
 
-    let inspected = client
-        .project_inspect(
-            project.to_string_lossy().into_owned(),
-            alcomd_protocol::ProjectDiscoveryMode::ExactRoot,
-        )
-        .await
-        .expect("inspect project");
-    assert_eq!(inspected.project.project_type, ProjectType::Avatars);
-    assert!(inspected.project.project_id.is_none());
-    assert!(inspected.project.registered_at_ms.is_none());
-    assert!(inspected.project.last_modified_at_ms.is_none());
-    assert!(inspected.project.favorite.is_none());
-    assert!(
-        serde_json::to_value(&inspected.project)
-            .expect("serialize anonymous project")
-            .get("favorite")
-            .is_none()
-    );
     let registered = client
         .project_register(alcomd_protocol::ProjectRegisterParams {
             source: alcomd_protocol::ProjectSource::Absolute {
@@ -316,6 +298,7 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         })
         .await
         .expect("register project");
+    assert_eq!(registered.project.project_type, ProjectType::Avatars);
     assert_eq!(registered.project.revision, Some(1));
     let log_params = alcomd_protocol::LogsReadParams::default();
     let first_logs = log_reader
@@ -425,7 +408,7 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
     assert_eq!(no_op.project.registered_at_ms, Some(registered_at_ms));
     assert_eq!(no_op.project.last_modified_at_ms, Some(last_modified_at_ms));
     assert_eq!(no_op.project, registered.project);
-    for snapshot in [&inspected.project, &registered.project, &no_op.project] {
+    for snapshot in [&registered.project, &no_op.project] {
         assert!(
             serde_json::to_value(snapshot)
                 .expect("serialize project snapshot")

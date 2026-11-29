@@ -826,15 +826,6 @@ class DeterministicGuiClient implements GuiRpcClient {
         return this.value(this.settings);
     }
 
-    projectsInspect(path: string, discoveryMode: "exact-root" | "search-parents"): ReturnType<GuiRpcClient["projectsInspect"]> {
-        window.resourceRequests.push({ method: "projects.inspect", params: { path, discoveryMode } });
-        return this.value({ project: project() });
-    }
-    async getPlan(params: Parameters<GuiRpcClient["getPlan"]>[0]): ReturnType<GuiRpcClient["getPlan"]> {
-        window.resourceRequests.push({ method: "plans.get", params });
-        if (params.kind !== "package" || params.planId !== PLAN_ID) throw { code: "package_plan_not_found" };
-        return { kind: "package", plan: packagePlan("install") };
-    }
     async projectsList(cursor?: RegistryCursor, view?: ProjectListView, expectedViewSequence?: number): ReturnType<GuiRpcClient["projectsList"]> {
         window.projectListReads += 1;
         if (this.projectReadFailurePending) { this.projectReadFailurePending = false; throw { code: "internal_error" }; }
@@ -1614,8 +1605,8 @@ class DeterministicGuiClient implements GuiRpcClient {
         const targetUnityVersion = targetInstallationId === MIGRATION_INSTALLATION_ID ? migrationInstallation().unityVersion : "2022.3.22f1";
         return this.value({ kind: "planned", replayed: false, plan: { planId, projectId: _projectId, ...(query.has("unity6") ? { targetSdkVersion: "3.11.0-beta.1" } : {}), sourceUnityVersion: "2022.3.22f1", targetUnityVersion, targetInstallationId, classification: { kind: query.has("unity6") ? "major_upgrade" : "patch_or_minor_upgrade", supportedForApply: true }, expiresAtMs: 1_800_000_000_000 } });
     }
-    projectApplyUnityMigration(planId: string): ReturnType<GuiRpcClient["projectApplyUnityMigration"]> {
-        window.unityRequests.push({ method: "projects.applyUnityMigration", params: { planId } });
+    projectApplyUnityMigration(...[planId, , , mode]: Parameters<GuiRpcClient["projectApplyUnityMigration"]>): ReturnType<GuiRpcClient["projectApplyUnityMigration"]> {
+        window.unityRequests.push({ method: "projects.applyUnityMigration", params: { planId, ...mode } });
         this.pendingMigrationTarget = migrationInstallation().unityVersion;
         return this.value({ operationId: this.beginOperation("projects.migrateUnity"), replayed: false });
     }

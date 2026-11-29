@@ -157,25 +157,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     let local_id = local_preview
         .preview_id
         .expect("local registration preview");
-    let params = alcomd_protocol::PlansGetParams {
-        kind: alcomd_protocol::PlanKind::RepositoryRegistration,
-        plan_id: local_id.clone(),
-    };
     assert_code(
         client
-            .get_plan(params.clone())
+            .repository_register(local_id.clone(), "reject-foreign-preview".into())
             .await
-            .expect_err("foreign preview"),
+            .expect_err("cannot register from a foreign preview"),
         "revision_conflict",
     );
-    let alcomd_protocol::PlansGetResult::RepositoryRegistration { plan } = actor
-        .get_plan(params.clone())
-        .await
-        .expect("read original preview")
-    else {
-        panic!("wrong kind")
-    };
-    assert_eq!(*plan, local_preview.repository);
     fs::write(&local, r#"{"id":"changed","packages":{}}"#)
         .expect("change contents after inspection");
     assert_code(
@@ -192,6 +180,10 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         .await
         .expect("MCP registers a shared local repository");
     assert!(!registered.replayed);
+    assert_eq!(
+        registered.repository.declared_id,
+        local_preview.repository.declared_id
+    );
     let offline = fixture.0.join("offline-repository.json");
     fs::rename(&local, &offline).expect("take owned source offline");
     assert_code(

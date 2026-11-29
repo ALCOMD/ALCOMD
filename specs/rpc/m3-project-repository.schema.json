@@ -159,13 +159,6 @@
             }
         },
         "pageLimit": {"type": "integer", "minimum": 1, "maximum": 1000},
-        "projectInspectParams": {
-            "type": "object", "additionalProperties": false, "required": ["path", "discoveryMode"],
-            "properties": {
-                "path": {"$ref": "#/$defs/absolutePath"},
-                "discoveryMode": {"enum": ["exact-root", "search-parents"]}
-            }
-        },
         "registryListParams": {
             "type": "object", "additionalProperties": false,
             "properties": {

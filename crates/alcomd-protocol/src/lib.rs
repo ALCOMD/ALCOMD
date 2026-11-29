@@ -102,7 +102,6 @@ pub const METHOD_OPERATIONS_CANCEL: &str = "operations.cancel";
 
 /// `events.list` method name.
 pub const METHOD_EVENTS_LIST: &str = "events.list";
-pub const METHOD_PROJECTS_INSPECT: &str = "projects.inspect";
 pub const METHOD_PROJECTS_LIST: &str = "projects.list";
 pub const METHOD_PROJECTS_GET: &str = "projects.get";
 pub const METHOD_PROJECTS_REGISTER: &str = "projects.register";
@@ -152,7 +151,6 @@ pub const METHOD_PROJECT_TEMPLATES_EXPORT: &str = "projectTemplates.export";
 pub const METHOD_PROJECT_TEMPLATES_REMOVE: &str = "projectTemplates.remove";
 pub const METHOD_BACKUPS_CREATE: &str = "backups.create";
 pub const METHOD_BACKUPS_RESTORE: &str = "backups.restore";
-pub const METHOD_PLANS_GET: &str = "plans.get";
 pub const METHOD_PROJECTS_PLAN_COPY: &str = "projects.planCopy";
 pub const METHOD_PROJECTS_APPLY_COPY: &str = "projects.applyCopy";
 pub const METHOD_PROJECTS_PLAN_DELETE_DIRECTORY: &str = "projects.planDeleteDirectory";
@@ -1165,16 +1163,6 @@ pub struct EventsListResult {
     pub next_sequence: u64,
 }
 
-/// Explicit Unity project discovery policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectDiscoveryMode {
-    /// Inspect only the supplied directory.
-    ExactRoot,
-    /// Walk parent directories until a Unity root is found.
-    SearchParents,
-}
-
 /// Frozen M3 project classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1370,13 +1358,6 @@ pub struct ProjectRegistryCursor {
 pub struct PackageCursor {
     pub package_id: String,
     pub version: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProjectsInspectParams {
-    pub path: String,
-    pub discovery_mode: ProjectDiscoveryMode,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
@@ -1779,53 +1760,6 @@ pub struct PackageUnityCompatibilityOverride {
     pub version: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlanKind {
-    ExtensionInstall,
-    ExtensionUninstall,
-    #[serde(rename = "repositoryRegistration")]
-    RepositoryRegistration,
-    Package,
-    ProjectCopy,
-    ProjectDeleteDirectory,
-    ProjectUnityMigration,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlansGetParams {
-    pub kind: PlanKind,
-    pub plan_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PlansGetResult {
-    ExtensionInstall {
-        plan: Box<ExtensionPlan>,
-    },
-    ExtensionUninstall {
-        plan: Box<ExtensionPlan>,
-    },
-    #[serde(rename = "repositoryRegistration")]
-    RepositoryRegistration {
-        plan: Box<RepositorySnapshot>,
-    },
-    Package {
-        plan: Box<PackagePlan>,
-    },
-    ProjectCopy {
-        plan: Box<ProjectCopyPlan>,
-    },
-    ProjectDeleteDirectory {
-        plan: Box<ProjectDeletePlan>,
-    },
-    ProjectUnityMigration {
-        plan: Box<ProjectUnityMigrationPlan>,
-    },
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackagePlan {
@@ -2002,8 +1936,13 @@ pub struct PackagePlanBulkParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackageApplyPlanParams {
     pub plan_id: String,
-    /// The reviewed plan's project content revision.
-    pub expected_revision: u64,
+    /// When supplied, this must match the reviewed plan's project content revision.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_revision: Option<u64>,
     pub idempotency_key: String,
 }
 
@@ -2499,7 +2438,12 @@ pub struct ProjectsPlanCopyResult {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectsApplyCopyParams {
     pub plan_id: String,
-    pub expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_revision: Option<u64>,
     pub idempotency_key: String,
 }
 
@@ -2573,7 +2517,12 @@ pub struct ProjectsPlanDeleteDirectoryResult {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectsApplyDeleteDirectoryParams {
     pub plan_id: String,
-    pub expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_revision: Option<u64>,
     pub idempotency_key: String,
 }
 
@@ -2642,6 +2591,14 @@ pub enum ProjectsPlanUnityMigrationResult {
 pub struct ProjectsApplyUnityMigrationParams {
     pub plan_id: String,
     pub idempotency_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub copy_operation_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
