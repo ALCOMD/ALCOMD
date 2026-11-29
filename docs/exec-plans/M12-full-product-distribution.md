@@ -114,7 +114,7 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 - MSI 使用 WiX 7.0.1 生成单一双范围包。与 Windows Installer 同步用于检测、回滚和修复，WebView2 缺失时提供受信任的微软前置安装指引。WiX 是打包工具。已核对 MS-RL、OSMF 和 v7 EULA，使用发行二进制需所有者确认适用条款。备选是自建 Windows Installer 数据库表编译，安装事务和测试成本更高。[WiX 工具条款](https://docs.firegiant.com/wix/osmf/)
 - MSIX 使用 Windows SDK 10.0.26100.0 的 MakeAppx。正式构建读取产品清单中冻结的 Partner Center 标识。仅预发行开发构建可通过 `--msix-identity` 指定独立的 `name`、`publisher`、`publisherDisplayName` 和 `packageFamilyName`。只申请需要的全信任桌面能力和应用资料目录虚拟化豁免。商店包按受信任的包家族标识激活 Core，账号管道语义照旧。微软签名真实性、实际商店卸载保全以及 MSIX 外部 SDK 冷启动需独立验证。[微软商店签名](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [文件虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
 - MSIX 清单只声明一个桌面 `Application`。CLI 使用该应用的执行别名扩展。包外客户端按已验证的包家族激活桌面入口的后台启动模式，由该入口调用受保护版本目录中的 Bootstrap。Bootstrap 继续校验签名与渠道冲突，Core 继续检查本机同用户 IPC。[微软商店应用条目规则](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-f-applications) · [执行别名扩展](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions)
-- 桌面入口启动 Bootstrap、Bootstrap 启动 Core 时分别指定只作用于该子进程的 Windows 桌面包属性。Core 安装路径校验按当前经过核实的包家族推导能力 SID，仅在 Windows 虚拟化的 `AppData` 和 `AppData\Local` 两级祖先目录接受对应的 Allow 项。产品目录、文件、登记所有者和 IPC 仍按既有规则校验。[微软子进程属性](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) · [Windows AppContainer SID 推导](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deriveappcontainersidfromappcontainername)
+- 桌面入口启动 Bootstrap、Bootstrap 启动 Core 时分别指定只作用于该子进程的 Windows 桌面包属性。Core 安装路径校验使用 Windows CNG 根据当前经过核实的包家族计算能力 SID，仅在 Windows 虚拟化的 `AppData` 和 `AppData\Local` 两级祖先目录接受对应的 Allow 项。产品目录、文件、登记所有者和 IPC 仍按既有规则校验。[微软子进程属性](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) · [Windows 包家族 SID](https://devblogs.microsoft.com/oldnewthing/20220502-00/?p=106550) · [Windows CNG 哈希](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcrypthash)
 - Win11 隔离验收须覆盖 MSI 两种范围、三渠道六个切换方向、静默冲突、升级、修复、回滚、磁盘满、WebView2、Core、凭据与资料保全。先完成 WACK，再经授权提交私有受众。WiX 条款确认、签名 Git 交付、商店身份和写入、正式资产签名、公开投放与生产更新仍分别审查。
 
 2026-11-29 所有者确认适用 WiX 条款，并批准 WiX 7.0.1、隔离 Win11 实包验收、候选签名提交及普通快进。WiX 7.0.1 完成 MSI 开发夹具组装、解包和载荷逐文件校验。Windows SDK 10.0.26100.0 的 MakeAppx 完成 MSIX 开发夹具组装、解包和载荷验签。Windows Sandbox 探测确认 Win11 build 26100、Windows Installer 和 AppX 部署命令可用。夹具验证覆盖包结构，实包激活与卸载保全仍单独验收。
@@ -190,6 +190,20 @@ WACK `10.0.26100.9457` 在断网 Win11 完成四个 SDK 组件安装，并对同
 对同源开发 MSIX 的隔离对照显示，安装前后包外看到的 `AppData` 和 `AppData\Local` 对象及权限相同。包内诊断看到的是两个不同的文件对象，各有 Windows 为该测试包生成的能力 SID，Bootstrap 报告登记路径权限校验失败。包内向虚拟化豁免目录写入的合成标记在包外可见，卸载后仍是同一个文件。该项只验证豁免目录的文件保全，Core 状态库、设置、凭据、正式商店包仍需实包复验。[微软灵活虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
 
 `6599b572` 的 Ubuntu Chromium 在 Unity 选择后等待确认按钮超时，其他两平台通过。该用例在本机原样五次未复现。后续测试等待 Material 选择菜单的 `opened` 事件，核对实际选中的安装 ID，保留双击、唯一 RPC、路由及焦点断言。本机三个用例变体各十次通过，GUI 类型、Material 控件和语言检查通过。
+
+#### 2026-11-29 MSIX 包内登记权限复验
+
+`36f6ac36eb51b47cd7d9e1d752d79c35dbdda0e4` 的同源 Windows 载荷清单摘要为 `ad9d24943191634628a621ab1490784cfb350d8ca1a0eb3003bfe818b42e877d`。三个包均完成组装和解包验签。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829292) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829382)
+
+| 工程包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Inno EXE | 34,090,975 | `0ae921909f71c9bf18892dbf7a8d16b1ca193f591efb670d0ee8710cf54805b4` |
+| MSI | 35,954,688 | `46c886be69f46daf247e50ebced90ca3d5d8a6aa15ada1b91f6053a2a93b9659` |
+| MSIX | 48,538,262 | `21ffee316ea164e00e1de0eb4f2956ad503a54d1edf582e61e26bcdcc6779e90` |
+
+Win11 测试通过同源 MSIX 侧载和 `Desktop` 激活。包外 CLI 和别名均未到达 Core。包内直接启动 Bootstrap 确认失败阶段是登记路径校验。文件句柄验证了两级 AppData 映射及对应的有效 ACE，Known Folder API 返回预期的当前用户目录。包内使用 `DeriveAppContainerSidFromAppContainerName` 得到的值无法转换为 SID，包外同调用可返回预期包 SID。后续改用 Windows CNG 按已核实的包家族计算能力 SID，沿用已收窄到两级虚拟祖先的核验。冷启动、更新、WACK 和卸载保全均须由后续实包复验。
+
+同一候选四项 CodeQL 已通过。Windows Hosted 的外部 SDK 作业先观测到直接启动普通 Core 用时 11.042 秒，随后并行 Node 和 Rust 冷启均超过五秒期限。先前 `f3c9f243` 的直接启动为 1.506 秒。五秒协议预算保持有效。[Windows 作业回执](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829292/job/141273879763)
 
 **公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 

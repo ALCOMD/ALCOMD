@@ -8,6 +8,8 @@
 
 单应用 MSIX 候选 `f3c9f243` 已验签并快进。三种 Windows 工程包同源组装，三平台 Hosted CI、各 768 项 Chromium、四项 CodeQL 和 WinGet 清单结构均通过。Win11 验收了两种范围的静默 MSI 首装、CLI 冷启动、修复和卸载保全。同源 WACK XML 整体通过，留有一项可选进程启动 API 检查。开发 MSIX 已侧载，包内和包外 CLI 冷启动仍超时。Partner Center 已保留 `ALCOMD` MSIX 草稿及 Store ID `9N7ZJ7RDNP44`。MSI 版本升级、Win11 跨渠道切换和私有商店认证仍待完成。[Windows 工程包证据](exec-plans/M12-full-product-distribution.md#2026-11-29-单应用-msix-工程候选) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503564) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503187)
 
+签名候选 `36f6ac36` 完成了 Windows 三种工程包组装及四项 CodeQL。开发 MSIX 通过侧载和 `Desktop` 激活。冷启动仍在包内登记路径校验失败，已核对已知目录、文件句柄和包内 SID 查询差异。Windows Hosted 的外部 Node 和 Rust SDK 并行冷启动超过五秒，待同源复验。[包内诊断](exec-plans/M12-full-product-distribution.md#2026-11-29-msix-包内登记权限复验) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829292) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46239829382)
+
 此前的四格式工程候选 `f5416dc6` 通过三平台 Hosted、各 768 项 Chromium、DMG 只读载荷复验和四项 CodeQL。Win10 和 macOS 原生测试按决定跳过，既有 Win11 桌面用例仍按原范围记录。[Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
 
 主仓候选 `807b55b6` 通过本地整仓检查、三平台 Hosted CI 和四项 CodeQL，本机和各 Hosted 平台均通过 765 项 Chromium。15 笔提交逐笔验签后普通快进。同源 AppImage 和 DEB 完成冻结 v3.4.0 的提交与回滚交接，AppImage 打包入口也通过文件权限拒绝用例。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46085415285) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46085414983)
