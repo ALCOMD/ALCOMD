@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | Windows Inno EXE | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD`，所有用户默认 `%ProgramFiles%\ALCOMD`。获准自定义时保留解析后的真实安装根。内部载荷位于 `runtime\<version>`，每个根发布一个活动版本。 | `bin\alcomd-cli.exe` 为唯一加入 PATH 的公开入口，GUI 快捷方式和 `alcomd://` 指向同一受控布局。当前用户写对应用户区域；所有用户只在显式选中时提升，写机器区域。迁移和凭据操作在目标登录账号下执行。 |
 | Windows MSI | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD MSI`，所有用户默认 `%ProgramFiles%\ALCOMD MSI`。Windows Installer 拥有程序和维护事务。 | 单一双范围文件，默认当前用户。全用户部署只落盘程序和安装登记，各账号首启时初始化。用户或部署工具通过 Windows Installer 更新。 |
-| Windows 商店 MSIX | Windows 部署完整只读包，版本化载荷位于包的 `runtime\<version>`。 | Win32 全信任桌面包通过清单登记系统入口，Core 用包家族和 Core 应用 ID 激活。商店负责部署、升级与卸载。 |
+| Windows 商店 MSIX | Windows 部署完整只读包，版本化载荷位于包的 `runtime\<version>`。 | Win32 全信任桌面包通过清单登记系统入口，客户端通过包家族与唯一桌面条目在后台启动 Core。商店负责部署、升级与卸载。 |
 | Linux AppImage | 用户自行保管 AppImage。本机为冷启动将经过签名清单核验的运行载荷放入 `$XDG_DATA_HOME/alcomd/runtime/<version>`，未设置 XDG 时用 `~/.local/share`。 | `~/.local/bin/alcomd-cli` 由用户显式启用。登记指向持久目录，便携本体用同目录中的受控归属记录绑定。 |
 | Linux DEB | 公开命令为 `/usr/bin/alcomd-cli`，程序由包管理器管理在 `/usr/lib/alcomd/runtime/<version>`，标准桌面入口也由包管理器拥有。包名提案为 `alcomd`。 | 系统安装、更新、移除经 `apt/dpkg` 执行。维护脚本只管理包拥有的系统资源。每用户的 Core 初始化、凭据、数据迁移由用户身份下的 Bootstrap 和 Core 完成。 |
 | macOS arm64 DMG | 通过 DMG 将 `ALCOMD.app` 拖入 Applications。`Contents/Resources/runtime/<version>` 放置内部载荷，应用自己的入口从当前 bundle 解析。 | 用户显式启用后建立 `~/.local/bin/alcomd-cli`，拖入时保持 shell 配置现状。重定位、移除与原生验收在恢复 Mac 阶段核对。 |
@@ -36,8 +36,8 @@ Windows 两范围使用共同的产品安装互斥。准备顺序先锁机器安
 
 1. 按平台安全打开安装根和目录。记下产品、范围、版本、实例、程序身份以及之前生效的入口。检查待写区域是否同卷并可持久化，检查数据目录、运行目录、文件及父路径的所有权、链接、重解析点和权限。
 2. `core-installation-v1` 记录一行 UTF-8，使用 LF 结尾。解包版记录规范绝对路径，商店版记录 `msix:<PFN>`，仅接受构建绑定的包家族。Bootstrap 通过同目录暂存、文件同步和原子替换发布每账号入口。商店升级后由系统重新解析当前包。记录失效、相对路径、远程路径或身份不符时返回可处理的错误。
-3. 无登记的普通安装用户从已部署、可验证的官方 GUI 或 CLI 入口初始化。入口用当前产品实例和受控程序目录启动 Bootstrap，Bootstrap 调用 Core 完成初始化和健康检查，再发布该账号的登记。现有独立 SDK 客户端延用登记读取器、同账号 IPC 与 5 秒就绪预算。未登录账号可在下次使用官方入口时补齐。
-4. AppImage 持久运行目录中的 `portable-origin-v1.json` 由 Bootstrap 写入，记录 `schema`、`appImagePath`、`appImageSha256`、`payloadManifestSha256` 和经过完整验证的文件身份。冷启动须重新打开便携本体并核对归属、设备、inode、大小和变更时间。缺失、移动、换向或身份变化时返回可处理的失效错误，由用户从可信位置启动并完整复验后重新绑定。用实包测冷启动耗时，准入使用原 5 秒预算。
+3. 当前账号尚未登记时，官方 GUI、CLI 和独立 SDK 均可触发初始化。客户端先尝试同账号 IPC。端点缺失时，客户端通过可核验的现行安装记录定位产品入口并调用 Bootstrap。Bootstrap 和 Core 在调用者账号下完成初始化、数据检查和登记。安装冲突、待迁移状态、损坏登记和不安全文件仍阻止启动。连接采用既有 5 秒就绪预算。
+4. AppImage 可由已获取可信镜像的第三方安装流程用其绝对路径传入 `--start-core`，完成首次或重新登记并启动 Core，无需打开桌面。Bootstrap 写入 `portable-origin-v1.json`，记录 `schema`、`appImagePath`、`appImageSha256`、`payloadManifestSha256` 和经过完整验证的文件身份。登记后共享 SDK 按正常流程冷启动，每次重新核对镜像的归属、设备、inode、大小和变更时间。未登记的便携文件依赖调用者提供已核验的镜像位置。
 5. 共用持久阶段为准备、停止旧组件、暂存、健康核对、提交意图、入口发布、清理。同版本目录与候选摘要不一致时拒绝覆盖。一个事务只选择一套完整程序。提交意图前异常恢复原可启动套件、入口与允许恢复的数据。提交意图后优先完成同一已验证事务，只有对应程序和数据配对已核实时才能恢复旧版。故障注入逐阶段核对没有两代 Core 同时写同一份状态。卸载后如果其他账号仍留有登记，已移除实例必须无法冷启动。
 
 ## 3. v4 更新声明与旧版入口

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use rustix::fd::AsFd;
@@ -56,6 +56,10 @@ fn retired_deb_runtime_is_absent(runtime: &Path) -> io::Result<bool> {
 }
 
 fn require_system_executable(path: &Path) -> io::Result<()> {
+    open_system_file(path, true).map(drop)
+}
+
+fn open_system_file(path: &Path, executable: bool) -> io::Result<File> {
     let parent = path.parent().ok_or_else(invalid_registration)?;
     let directory = crate::unix::open_system_directory_chain(parent)?;
     let file = openat(
@@ -69,15 +73,15 @@ fn require_system_executable(path: &Path) -> io::Result<()> {
     if stat.st_uid != 0
         || stat.st_nlink != 1
         || stat.st_mode & 0o6022 != 0
-        || stat.st_mode & 0o001 == 0
+        || executable && stat.st_mode & 0o001 == 0
         || FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "untrusted system installation executable",
+            "untrusted system installation file",
         ));
     }
-    Ok(())
+    Ok(File::from(file))
 }
 
 /// Locates the current user's versioned AppImage runtime without creating it.
@@ -196,6 +200,54 @@ pub fn linux_portable_update_bootstrap(
 fn is_deb_entry_point(entry_point: &Path, runtime: &Path) -> bool {
     entry_point == Path::new("/usr/bin").join(env!("ALCOMD_CLI_NAME"))
         || entry_point == runtime.join(LINUX_GUI_EXECUTABLE_NAME)
+}
+
+/// Locates the system package's active Bootstrap without prior account initialization.
+pub fn linux_deb_core_bootstrap() -> io::Result<Option<PathBuf>> {
+    let cli = Path::new("/usr/bin").join(env!("ALCOMD_CLI_NAME"));
+    match require_system_executable(&cli) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let desktop =
+        Path::new("/usr/share/applications").join(concat!(env!("ALCOMD_BUNDLE_ID"), ".desktop"));
+    const MAX_DESKTOP_BYTES: u64 = 16 * 1024;
+    let mut metadata = String::new();
+    open_system_file(&desktop, false)?
+        .take(MAX_DESKTOP_BYTES + 1)
+        .read_to_string(&mut metadata)?;
+    if metadata.len() as u64 > MAX_DESKTOP_BYTES {
+        return Err(invalid_registration());
+    }
+    let gui = deb_desktop_executable(&metadata)?;
+    let runtime = gui.parent().ok_or_else(invalid_registration)?;
+    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
+    require_system_executable(&gui)?;
+    require_system_executable(&bootstrap)?;
+    require_system_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
+    Ok(Some(bootstrap))
+}
+
+fn deb_desktop_executable(metadata: &str) -> io::Result<PathBuf> {
+    let mut commands = metadata
+        .lines()
+        .filter_map(|line| line.strip_prefix("Exec="));
+    let executable = commands
+        .next()
+        .and_then(|command| command.strip_suffix(" %u"))
+        .ok_or_else(invalid_registration)?;
+    let gui = Path::new(executable);
+    let parent = package_runtime_root();
+    let version = gui
+        .parent()
+        .and_then(|runtime| runtime_version(runtime, &parent))
+        .ok_or_else(invalid_registration)?;
+    let expected = parent.join(version).join(LINUX_GUI_EXECUTABLE_NAME);
+    if expected.as_os_str() != executable || commands.next().is_some() {
+        return Err(invalid_registration());
+    }
+    Ok(expected)
 }
 
 /// Finds the current DEB Bootstrap when an official entry sees a removed DEB registration.
@@ -373,6 +425,31 @@ mod tests {
             runtime_version(Path::new("/home/app/runtime/4.0.0-alpha.1"), &parent),
             None
         );
+    }
+
+    #[test]
+    fn system_desktop_entry_selects_only_the_packaged_runtime() -> io::Result<()> {
+        let runtime = package_runtime_root().join("4.18.2");
+        let gui = runtime.join(LINUX_GUI_EXECUTABLE_NAME);
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nExec={} %u\n",
+            gui.display()
+        );
+        assert_eq!(deb_desktop_executable(&entry)?, gui);
+        for command in [
+            format!("Exec={} --extra %u\n", gui.display()),
+            format!("Exec={} %u\nExec=/tmp/alcomd-gui %u\n", gui.display()),
+            format!(
+                "Exec={}/../4.18.2/{} %u\n",
+                runtime.display(),
+                LINUX_GUI_EXECUTABLE_NAME
+            ),
+            format!("Exec=/tmp/4.18.2/{LINUX_GUI_EXECUTABLE_NAME} %u\n"),
+            format!("Exec={}/unrelated %u\n", runtime.display()),
+        ] {
+            assert!(deb_desktop_executable(&command).is_err());
+        }
+        Ok(())
     }
 
     #[test]

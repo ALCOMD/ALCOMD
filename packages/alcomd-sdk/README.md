@@ -33,4 +33,4 @@ npm run pack:local --workspace @alcomd/sdk -- --bridge ../../target/release/alco
 npm install /absolute/path/to/alcomd-sdk-0.1.0-<platform>-<arch>.tgz
 ```
 
-Run the install command in your application. The first two commands create a local development archive under the workspace's `target/m10-sdk` directory. The bridge discovers or starts Core through the native installation registration. Trusted development setups can supply an absolute `helperPath` to `connect`.
+Run the install command in your application. The first two commands create a local development archive under the workspace's `target/m10-sdk` directory. The bridge can initialize the current account from a verified ALCOMD installation on the first connection. If your installer manages an AppImage, invoke the verified image by its absolute path with `--start-core` as its only argument, then connect. Trusted development setups can supply an absolute `helperPath` to `connect`.

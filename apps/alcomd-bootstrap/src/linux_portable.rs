@@ -32,7 +32,7 @@ pub use cli::{PortableCliAction, PortableCliStatus, portable_cli, start_portable
 // The frozen release limits a complete desktop asset to 512 MiB.
 const IMAGE_LIMIT: u64 = 512 * 1024 * 1024;
 
-/// Opens a product AppImage, installs its verified runtime and starts the desktop.
+/// Installs the verified AppImage runtime and starts its desktop or Core entry.
 pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
     let mount = std::env::var_os("APPDIR").context("AppImage mount is unavailable")?;
     let image_path = std::env::var_os("APPIMAGE").context("AppImage origin is unavailable")?;
@@ -108,12 +108,23 @@ pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
         rebind_origin(portable_root, &destination, &origin)?;
     }
     origin.revalidate()?;
-    let gui = destination.join(LINUX_GUI_EXECUTABLE_NAME);
-    Err(Command::new(gui)
-        .args(arguments)
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
-        .exec())
-    .context("installed portable desktop could not start")
+    let mut command = if arguments
+        .iter()
+        .map(OsString::as_os_str)
+        .eq([OsStr::new("--start-core")])
+    {
+        let mut bootstrap = Command::new(destination.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME));
+        bootstrap
+            .arg("start-installed-core")
+            .current_dir(&destination);
+        bootstrap
+    } else {
+        let mut desktop = Command::new(destination.join(LINUX_GUI_EXECUTABLE_NAME));
+        desktop.args(arguments);
+        desktop
+    };
+    Err(command.env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL").exec())
+        .context("installed portable entry could not start")
 }
 
 pub(super) fn embedded_runtime(mount: &Path) -> anyhow::Result<PathBuf> {

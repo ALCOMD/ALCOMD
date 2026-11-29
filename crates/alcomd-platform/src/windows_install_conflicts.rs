@@ -309,6 +309,18 @@ fn inno_install(machine: bool) -> io::Result<Option<WindowsInstallConflict>> {
     }))
 }
 
+pub(super) fn inno_bootstrap_registration(machine: bool) -> io::Result<Option<(PathBuf, String)>> {
+    let location =
+        read_windows_installation_registry_string(machine, INNO_UNINSTALL_KEY, "InstallLocation")?;
+    let version =
+        read_windows_installation_registry_string(machine, INNO_UNINSTALL_KEY, "DisplayVersion")?;
+    match (location, version) {
+        (Some(location), Some(version)) => Ok(Some((PathBuf::from(location), version))),
+        (None, None) if !inno_uninstall_key_exists(machine)? => Ok(None),
+        _ => Err(invalid_inventory()),
+    }
+}
+
 fn inno_uninstall_key_exists(machine: bool) -> io::Result<bool> {
     let path = wide(INNO_UNINSTALL_KEY);
     let hive = if machine {

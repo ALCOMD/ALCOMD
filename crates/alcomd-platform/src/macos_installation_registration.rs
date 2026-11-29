@@ -3,7 +3,8 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{AtFlags, RenameFlags, statat};
+use objc2_foundation::{NSBundle, NSString};
+use rustix::fs::{AtFlags, Dir, RenameFlags, statat};
 use rustix::io::Errno;
 
 use super::{
@@ -15,6 +16,7 @@ use crate::DataConfig;
 use crate::unix::{open_macos_bundle_directory_chain, validate_absolute_runtime_path};
 
 const BUNDLE_CONTENTS: &str = concat!(env!("ALCOMD_INSTALL_DIRECTORY"), ".app/Contents");
+const BUNDLE_ID: &str = env!("ALCOMD_BUNDLE_ID");
 const GUI_ENTRY: &str = concat!(
     env!("ALCOMD_INSTALL_DIRECTORY"),
     ".app/Contents/MacOS/",
@@ -74,10 +76,14 @@ pub fn macos_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
     {
         return Err(invalid_registration());
     }
+    validate_bundle_runtime(contents, runtime)?;
+    Ok(runtime.to_path_buf())
+}
+
+fn validate_bundle_runtime(contents: &Path, runtime: &Path) -> io::Result<()> {
     validate_bundle_executable(&contents.join("MacOS").join(MACOS_GUI_EXECUTABLE_NAME))?;
     validate_bundle_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
-    validate_bundle_executable(&runtime.join(BOOTSTRAP_NAME))?;
-    Ok(runtime.to_path_buf())
+    validate_bundle_executable(&runtime.join(BOOTSTRAP_NAME))
 }
 
 /// Resolves Bootstrap for the official GUI inside the packaged Apple Silicon application.
@@ -96,6 +102,70 @@ pub fn macos_installation_bootstrap(entry_point: &Path) -> io::Result<Option<Pat
         .join(BOOTSTRAP_NAME);
     macos_installation_runtime(&bootstrap)?;
     Ok(Some(bootstrap))
+}
+
+/// Locates the copied DMG application and its Bootstrap before account initialization.
+pub fn macos_external_core_bootstrap() -> io::Result<Option<PathBuf>> {
+    external_bundle_bootstrap(&Path::new("/Applications").join(BUNDLE_CONTENTS))
+}
+
+fn external_bundle_bootstrap(contents: &Path) -> io::Result<Option<PathBuf>> {
+    match open_macos_bundle_directory_chain(contents) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let bundle = contents.parent().ok_or_else(invalid_registration)?;
+    let bundle = bundle.to_str().ok_or_else(invalid_registration)?;
+    open_file_with_protected_parent(
+        &contents.join("Info.plist"),
+        false,
+        true,
+        open_macos_bundle_directory_chain,
+    )?;
+    let matches_identity = objc2::rc::autoreleasepool(|_| {
+        NSBundle::bundleWithPath(&NSString::from_str(bundle))
+            .and_then(|bundle| bundle.bundleIdentifier())
+            .is_some_and(|identifier| identifier.isEqualToString(&NSString::from_str(BUNDLE_ID)))
+    });
+    if !matches_identity {
+        return Err(invalid_registration());
+    }
+    let runtime = discover_bundle_runtime(&contents.join(RUNTIME_DIRECTORY))?;
+    validate_bundle_runtime(contents, &runtime)?;
+    Ok(Some(runtime.join(BOOTSTRAP_NAME)))
+}
+
+fn discover_bundle_runtime(parent: &Path) -> io::Result<PathBuf> {
+    const MAX_RUNTIME_ENTRIES: usize = 32;
+    let directory = open_macos_bundle_directory_chain(parent)?;
+    let mut selected = None;
+    for (index, entry) in Dir::read_from(&directory)
+        .map_err(io::Error::from)?
+        .enumerate()
+    {
+        if index >= MAX_RUNTIME_ENTRIES {
+            return Err(invalid_registration());
+        }
+        let entry = entry.map_err(io::Error::from)?;
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if release_version(name).is_none() {
+            continue;
+        }
+        if selected.is_some() {
+            return Err(invalid_registration());
+        }
+        selected = Some(parent.join(name));
+    }
+    selected.ok_or_else(invalid_registration)
+}
+
+fn release_version(name: &str) -> Option<semver::Version> {
+    let version = name.parse::<semver::Version>().ok()?;
+    (version.major == 4 && version.build.is_empty() && version.to_string() == name)
+        .then_some(version)
 }
 
 /// Checks whether this app already owns the current user's Core registration.
@@ -147,14 +217,9 @@ fn replaced_runtime_is_absent(previous: &Path, selected: &Path) -> io::Result<bo
     if previous.parent() != Some(parent) {
         return Ok(false);
     }
-    let release_version = |path: &Path| {
-        let name = path.file_name()?.to_str()?;
-        let version = name.parse::<semver::Version>().ok()?;
-        (version.major == 4 && version.build.is_empty() && version.to_string() == name)
-            .then_some(version)
-    };
+    let runtime_version = |path: &Path| release_version(path.file_name()?.to_str()?);
     let (Some(previous_version), Some(selected_version)) =
-        (release_version(previous), release_version(selected))
+        (runtime_version(previous), runtime_version(selected))
     else {
         return Ok(false);
     };
@@ -213,6 +278,20 @@ mod tests {
         builder.recursive(true).mode(0o700);
         builder.create(entry.parent().ok_or_else(invalid_registration)?)?;
         builder.create(&runtime)?;
+        fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+<key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>
+<key>CFBundleExecutable</key><string>{MACOS_GUI_EXECUTABLE_NAME}</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict>
+</plist>
+"#
+            ),
+        )?;
         for path in [
             &entry,
             &runtime.join(BOOTSTRAP_NAME),
@@ -235,6 +314,17 @@ mod tests {
         let data_path = root.join("data");
         fs::DirBuilder::new().mode(0o700).create(&data_path)?;
         let data = DataConfig::isolated(data_path);
+
+        let runtime_parent = runtime.parent().ok_or_else(invalid_registration)?;
+        let contents = bundle_contents(&runtime).ok_or_else(invalid_registration)?;
+        assert_eq!(
+            external_bundle_bootstrap(contents)?,
+            Some(runtime.join(BOOTSTRAP_NAME))
+        );
+        let extra_release = runtime_parent.join("4.18.2");
+        fs::create_dir(&extra_release)?;
+        assert!(external_bundle_bootstrap(contents).is_err());
+        fs::remove_dir(extra_release)?;
 
         assert_eq!(
             macos_installation_bootstrap(&root.join(MACOS_GUI_EXECUTABLE_NAME))?,

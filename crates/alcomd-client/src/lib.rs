@@ -61,7 +61,8 @@ impl Default for ClientConfig {
 }
 
 impl ClientConfig {
-    /// Connects to the current user's Core and starts its registered installation when needed.
+    /// Connects to the current user's Core, starting a verified installation if needed.
+    /// The installed Bootstrap can initialize this account on the first connection.
     #[must_use]
     pub fn for_installed_core() -> Self {
         Self {
@@ -1691,14 +1692,13 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
             command.current_dir(daemon.parent().ok_or(ClientError::DaemonPathUnavailable)?);
             Ok(command)
         }
-        Ok(None) if config.require_installation => Err(ClientError::DaemonPathUnavailable),
         #[cfg(windows)]
         Ok(None) | Err(_) if official_bootstrap.is_some() => installation_daemon_command(
             official_bootstrap
                 .as_deref()
                 .ok_or(ClientError::DaemonPathUnavailable)?,
         ),
-        Ok(None) => default_daemon_command(),
+        Ok(None) => unregistered_daemon_command(config, &data),
         #[cfg(windows)]
         Err(error)
             if error.kind() == io::ErrorKind::WouldBlock
@@ -1723,6 +1723,40 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
         }
         Err(error) => Err(ClientError::StartDaemon(error)),
     }
+}
+
+fn unregistered_daemon_command(
+    config: &ClientConfig,
+    data: &DataConfig,
+) -> Result<Command, ClientError> {
+    let development = if config.require_installation {
+        None
+    } else {
+        let command = default_daemon_command()?;
+        if std::path::Path::new(command.get_program())
+            .try_exists()
+            .map_err(ClientError::StartDaemon)?
+        {
+            return Ok(command);
+        }
+        Some(command)
+    };
+    if config.data_directory.is_none() && config.runtime_directory.is_none() {
+        let bootstrap = discover_installation_bootstrap(data).map_err(ClientError::StartDaemon)?;
+        if let Some(bootstrap) = bootstrap {
+            return installation_daemon_command(&bootstrap);
+        }
+    }
+    development.ok_or(ClientError::DaemonPathUnavailable)
+}
+
+fn discover_installation_bootstrap(_data: &DataConfig) -> io::Result<Option<PathBuf>> {
+    #[cfg(windows)]
+    return alcomd_platform::windows_inno_core_bootstrap(_data);
+    #[cfg(target_os = "linux")]
+    return alcomd_platform::linux_deb_core_bootstrap();
+    #[cfg(target_os = "macos")]
+    return alcomd_platform::macos_external_core_bootstrap();
 }
 
 fn default_daemon_command() -> Result<Command, ClientError> {

@@ -471,8 +471,63 @@ pub fn windows_installation_bootstrap(entry_point: &Path) -> io::Result<Option<P
     Ok(Some(bootstrap))
 }
 
+/// Finds the single unconflicted Inno Bootstrap for an external same-user client.
+pub fn windows_inno_core_bootstrap(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+    let user = installed_inno_runtime(InstallationTrust::User)?;
+    let machine = installed_inno_runtime(InstallationTrust::Machine)?;
+    let (runtime, trust) = match (user, machine) {
+        (None, None) => return Ok(None),
+        (Some(runtime), None) => (runtime, InstallationTrust::User),
+        (None, Some(runtime)) => (runtime, InstallationTrust::Machine),
+        (Some(_), Some(_)) => return Err(other_registration_owner()),
+    };
+    windows_require_clear_installation(WindowsInstallChannel::Inno, None, false)?;
+    check_windows_core_registration(config, &runtime)?;
+    if trust == InstallationTrust::Machine {
+        return windows_machine_runtime_bootstrap(&runtime).map(Some);
+    }
+    // An elevated caller must not load executables that a standard process can change.
+    if crate::windows_process_is_elevated()? {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
+    trust.check_executable(&bootstrap)?;
+    Ok(Some(bootstrap))
+}
+
+fn installed_inno_runtime(trust: InstallationTrust) -> io::Result<Option<PathBuf>> {
+    let registry = crate::windows_install_conflicts::inno_bootstrap_registration(
+        trust == InstallationTrust::Machine,
+    )?;
+    let locator = match owned_installation_root(trust) {
+        Ok(root) => Some(root),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let (root, location, version) = match (locator, registry) {
+        (None, None) => return Ok(None),
+        (Some(root), Some((location, version))) => (root, location, version),
+        _ => return Err(installation_not_ready()),
+    };
+    inno_runtime_from_registration(&root, &location, &version, trust).map(Some)
+}
+
+fn inno_runtime_from_registration(
+    root: &Path,
+    location: &Path,
+    version: &str,
+    trust: InstallationTrust,
+) -> io::Result<PathBuf> {
+    if resolve_plain_storage_directory(location)?.0 != root || msi_root_scope(root)?.is_some() {
+        return Err(invalid_registration());
+    }
+    let version = parse_version(version)?;
+    let runtime = root.join("runtime").join(version.to_string());
+    require_active_runtime(&runtime, trust)?;
+    validate_runtime(&runtime, trust)
+}
+
 /// Finds the active machine Bootstrap from a protected registration for an earlier runtime.
-/// Accounts with no registration still use the official first-launch initialization path.
 pub fn windows_retired_machine_installation_bootstrap(
     config: &DataConfig,
 ) -> io::Result<Option<PathBuf>> {
@@ -1556,6 +1611,43 @@ mod tests {
         fs::write(root.join("unknown.txt"), b"preserve")?;
         assert!(read().is_err());
         assert_eq!(fs::read(root.join("unknown.txt"))?, b"preserve");
+        fs::remove_dir_all(parent)
+    }
+
+    #[test]
+    fn inno_discovery_requires_matching_location_and_active_version() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let parent = crate::local_app_data_directory()?.join(format!("alcomd-discovery-{stamp}"));
+        let location = parent.join("ALCOMD 测试 安装");
+        let version = "4.1.0";
+        let runtime = location.join("runtime").join(version);
+        fs::create_dir_all(&runtime)?;
+        fs::write(runtime.join(CORE_EXECUTABLE_NAME), [])?;
+        fs::write(
+            location.join(WINDOWS_ACTIVE_RUNTIME_RECORD),
+            format!("{version}\n"),
+        )?;
+        let root = resolve_plain_storage_directory(&location)?.0;
+        let trust = InstallationTrust::User;
+
+        assert_eq!(
+            inno_runtime_from_registration(&root, &location, version, trust)?,
+            resolve_plain_storage_directory(&runtime)?.0
+        );
+        assert!(inno_runtime_from_registration(&root, &parent, version, trust).is_err());
+        assert!(inno_runtime_from_registration(&root, &location, "4.0.0", trust).is_err());
+        for record in [
+            WINDOWS_UPDATE_INTENT_RECORD,
+            WINDOWS_SCOPE_TRANSITION_RECORD,
+        ] {
+            fs::write(location.join(record), b"pending")?;
+            assert!(inno_runtime_from_registration(&root, &location, version, trust).is_err());
+            fs::remove_file(location.join(record))?;
+        }
+
         fs::remove_dir_all(parent)
     }
 

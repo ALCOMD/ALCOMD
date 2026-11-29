@@ -19,6 +19,11 @@ The standalone [example](examples/native-client) can be built from a separate di
 same dependencies. Use `probe` to connect to an installed Core and `probe-running` to connect without
 starting it.
 
+The first connection can initialize the current account through a verified ALCOMD installation.
+If your installer manages an AppImage, invoke the verified image by its absolute path with
+`--start-core` as its only argument, then connect to Core. This starts the portable runtime and
+publishes the account registration without opening the desktop.
+
 ```toml
 [dependencies]
 alcomd-client = { git = "https://github.com/ALCOMD/ALCOMD.git", rev = "<tested-commit-sha>" }

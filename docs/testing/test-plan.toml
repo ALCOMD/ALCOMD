@@ -1180,6 +1180,15 @@ description = "Partner Center 已确认正式身份，单应用工程候选及 W
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md"]
 
 [[test]]
+id = "installer.external-client-first-registration"
+stage = "M12"
+kind = "system"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-arm64"]
+status = "planned"
+description = "已用 Win11 标准账号、双范围 Inno 工程包和独立 SDK helper 验证无官方窗口的首次登记。继续用全新账号和仓库外 Rust、Node 客户端复验全部安装格式，检查并发请求、二次冷启动、冲突、损坏登记与卸载后的拒绝。便携镜像由第三方安装流程核验后触发后台登记。macOS 原生与微软签名商店包沿用既有放行安排。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md", "crates/alcomd-client/src/lib.rs"]
+
+[[test]]
 id = "distribution.full-product-staging"
 stage = "M12"
 kind = "distribution"

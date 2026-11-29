@@ -36,16 +36,17 @@ pub use core_installation::{
 #[cfg(target_os = "linux")]
 pub use core_installation::{
     LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_GUI_EXECUTABLE_NAME, check_linux_core_registration,
-    check_linux_portable_update_registration, linux_installation_bootstrap,
-    linux_installation_runtime, linux_portable_runtime, linux_portable_runtime_for_version,
-    linux_portable_runtime_is_known, linux_portable_update_bootstrap,
-    linux_retired_deb_installation_bootstrap, publish_linux_core_registration,
-    publish_linux_portable_update_registration, require_unprivileged_linux_installation,
+    check_linux_portable_update_registration, linux_deb_core_bootstrap,
+    linux_installation_bootstrap, linux_installation_runtime, linux_portable_runtime,
+    linux_portable_runtime_for_version, linux_portable_runtime_is_known,
+    linux_portable_update_bootstrap, linux_retired_deb_installation_bootstrap,
+    publish_linux_core_registration, publish_linux_portable_update_registration,
+    require_unprivileged_linux_installation,
 };
 #[cfg(target_os = "macos")]
 pub use core_installation::{
-    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_installation_bootstrap,
-    macos_installation_runtime, publish_macos_core_registration,
+    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_bootstrap,
+    macos_installation_bootstrap, macos_installation_runtime, publish_macos_core_registration,
 };
 #[cfg(windows)]
 pub use core_installation::{
@@ -58,9 +59,10 @@ pub use core_installation::{
     publish_windows_core_registration, release_windows_installation_root,
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
-    windows_current_user_installation_root, windows_installation_bootstrap,
-    windows_installation_runtime, windows_machine_installation_root,
-    windows_machine_runtime_bootstrap, windows_managed_installation, windows_msi_core_bootstrap,
+    windows_current_user_installation_root, windows_inno_core_bootstrap,
+    windows_installation_bootstrap, windows_installation_runtime,
+    windows_machine_installation_root, windows_machine_runtime_bootstrap,
+    windows_managed_installation, windows_msi_core_bootstrap,
     windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
 };
 #[cfg(windows)]
