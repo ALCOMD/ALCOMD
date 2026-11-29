@@ -256,15 +256,20 @@ fn authoring(
         UpgradeCode="{upgrade_code}" Scope="perUserOrMachine" InstallerVersion="500">
         <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of {display} is already installed." />
         <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
-        <Launch Condition="Installed OR (VersionNT64 AND WindowsBuild &gt;= 22000)"
+        <!-- WindowsBuild can report 9600 on Windows 11. Read the OS build from the native HKLM view. -->
+        <Launch Condition="Installed OR (VersionNT64 AND MsiNTProductType = 1 AND ALCOMD_OS_BUILD &gt;= 22000)"
             Message="{display} MSI requires Windows 11 x64." />
         <Launch Condition="Installed OR (WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; &quot;0.0.0.0&quot;) OR (ALLUSERS &lt;&gt; 1 AND WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; &quot;0.0.0.0&quot;)"
             Message="Microsoft Edge WebView2 Evergreen Runtime is required. Use the Evergreen Bootstrapper online or the Evergreen Standalone Installer (x64) offline from https://developer.microsoft.com/microsoft-edge/webview2/. Then run this installer again." />
-        <Property Id="WEBVIEW2_MACHINE">
+        <Property Id="ALCOMD_OS_BUILD" Secure="yes">
+            <RegistrySearch Id="OperatingSystemBuild" Root="HKLM" Bitness="always64" Type="raw"
+                Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" />
+        </Property>
+        <Property Id="WEBVIEW2_MACHINE" Secure="yes">
             <RegistrySearch Id="WebView2Machine" Root="HKLM" Bitness="always32" Type="raw"
                 Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}" Name="pv" />
         </Property>
-        <Property Id="WEBVIEW2_USER">
+        <Property Id="WEBVIEW2_USER" Secure="yes">
             <RegistrySearch Id="WebView2User" Root="HKCU" Bitness="always32" Type="raw"
                 Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}" Name="pv" />
         </Property>

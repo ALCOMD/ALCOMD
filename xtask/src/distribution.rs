@@ -641,7 +641,13 @@ mod tests {
         assert!(source.contains(&product.identity.windows_msi_upgrade_code));
         assert!(source.contains("Name=\"ALCOMD MSI\""));
         assert!(source.contains("Schedule=\"afterInstallInitialize\""));
-        assert!(source.contains("WindowsBuild &gt;= 22000"));
+        assert!(
+            source.contains("VersionNT64 AND MsiNTProductType = 1 AND ALCOMD_OS_BUILD &gt;= 22000")
+        );
+        assert!(source.contains(
+            "Id=\"OperatingSystemBuild\" Root=\"HKLM\" Bitness=\"always64\" Type=\"raw\""
+        ));
+        assert!(source.contains("Name=\"CurrentBuildNumber\""));
         assert!(source.contains("Value=\"[ALCOMDROOT]\""));
         assert!(source.contains("check-install-conflicts --channel msi --machine --interactive"));
         assert!(source.contains("check-install-conflicts --channel msi"));
