@@ -670,6 +670,7 @@ mod tests {
             std::env::var("ALCOMD_MSI_TEST_WIX_EULA").as_deref() == Ok("wix7"),
             "this test requires authorization to pass WiX v7 EULA acceptance"
         );
+        assert!(native_package::windows_packager_version(&wix, package::Format::Msi)?.is_some());
         let (source, candidate) = fixture(Target::Windows)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
         let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
@@ -732,6 +733,9 @@ mod tests {
             )
             .join("Windows Kits/10/bin/10.0.26100.0/x64/makeappx.exe"),
         };
+        assert!(
+            native_package::windows_packager_version(&makeappx, package::Format::Msix)?.is_some()
+        );
         let (source, candidate) = fixture(Target::Windows)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
         let identity = msix::Identity::fixture()?;

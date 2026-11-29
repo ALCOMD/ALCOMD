@@ -264,7 +264,10 @@ pub(super) fn verify_pin(path: &Path, expected: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn windows_packager_version(packager: &Path, format: Format) -> anyhow::Result<Option<String>> {
+pub(super) fn windows_packager_version(
+    packager: &Path,
+    format: Format,
+) -> anyhow::Result<Option<String>> {
     let argument = match format {
         Format::Msi => "--version",
         Format::Msix => "/?",
@@ -291,7 +294,7 @@ fn windows_packager_version(packager: &Path, format: Format) -> anyhow::Result<O
         Format::Msix => {
             let version = stdout
                 .lines()
-                .find_map(|line| line.strip_prefix("Version "))
+                .find_map(|line| line.trim_ascii().strip_prefix("Version "))
                 .context("missing MakeAppx version")?;
             ensure!(
                 version.starts_with("10.0.26100.")
