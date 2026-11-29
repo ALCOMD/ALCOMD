@@ -1176,7 +1176,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64"]
 status = "blocked"
-description = "Partner Center 提交和私有分发获批后，用微软签名包复验包身份、内部摘要、Core 和包外激活，以及虚拟化豁免下的卸载数据保全。正式身份与审批仍待落实。"
+description = "Partner Center 已确认正式身份。WACK 通过且提交和私有分发获批后，用微软签名包复验包身份、内部摘要、Core 和包外激活，以及虚拟化豁免下的卸载数据保全。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md"]
 
 [[test]]

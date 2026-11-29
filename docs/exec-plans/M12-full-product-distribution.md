@@ -129,6 +129,22 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 
 开发验证使用 MSI 夹具的真实 `ProductCode`、`UpgradeCode` 和包摘要。WinGet v1.29.380 已通过三文件清单结构校验。依赖和双范围静默生命周期留待隔离实包验证。
 
+#### 2026-11-29 Windows 安装件工程候选
+
+从签名源码 `20081a5bf05c9d355ac58ece2f0d33a5ce7131c0` 生成七组件 Windows 运行载荷。三个工程包绑定同一份经开发验签的载荷清单 `a360c5d437afd1f8d0268122c117b796f483468cd622a4754c4fabba05400680`，其中 MSIX 使用独立开发包家族 `ALCOMD.ChannelValidation_w6nt83y9taxxt`。WiX 和 MakeAppx 成品已解包核对。MakeAppx 使用 SDK `10.0.26100.0` 中的服务版本 `10.0.26100.9457`，已用真实工具补验帮助输出中的双回车。Hosted 元数据门禁也已补齐 Windows Installer 与系统信息两个新增特性，继续执行精确特性集合校验。同源四项 CodeQL 已通过。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46219256903) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46219256851)
+
+| 工程包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Inno EXE | 34,081,711 | `ac020df0d3a0e65e2c92d9cf8637ee970d6c6979fd11c4d4fbfca280de58580c` |
+| MSI | 35,942,400 | `44eca27f529ea74cb70928c51ba570c0333a8a79c0ba92f113347786f37a3300` |
+| MSIX | 48,525,457 | `06eb38a2369a2b5c0be9a14d9d3db6c25fd9e62a4e757f519b2fd5b5bffe1be5` |
+
+同源 MSI 的 Windows Installer 数据库已只读核对 `ProductCode`、永久 `UpgradeCode`、版本和双范围默认属性。将真实 MSI 摘要和产品属性代入预发行 WinGet 三文件清单后，`winget validate` 通过。测试地址使用保留的 `.invalid` 域名。WinGet 对 WebView2 依赖给出待验证提示，真实依赖安装和生命周期保持待验。
+
+断网 Win11 Sandbox build 26100 已通过 Inno 当前用户静默安装。安装入口完成账号登记后，包外 CLI 冷启动 Core 成功，并通过工程登记、设置写入及读回。Microsoft SignTool 已为两个开发 MSIX 签名并验证。更新夹具只提高 MSIX 外层版本 `4.0.0.0` 到 `4.0.1.0`，复用原载荷。WACK 直接启动试验退出 `-532462766`，改用 Microsoft SDK 原始安装组件后，来宾的首个组件安装超时，两次均未产出认证报告。MSI 和 MSIX 生命周期、卸载保全及 WACK 仍待完整回执。
+
+该工程候选的首个 MSI 实包用例停在 `LaunchConditions`。Win11 来宾构建号为 `26100`，Windows Installer 报告的 `WindowsBuild` 为 `9600`。WebView2 已检测到。该次退出码为 `1603`，尚未进入渠道冲突检查，验收记为失败。
+
 **公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 
 ## 进度记录
