@@ -137,8 +137,8 @@ mod windows_app_identity;
 mod windows_store_installation;
 #[cfg(windows)]
 pub use windows_store_installation::{
-    windows_activate_store_core, windows_current_store_runtime, windows_in_store_package,
-    windows_package_family_from_identity, windows_store_package_family,
+    WINDOWS_STORE_CORE_ARGUMENT, windows_activate_store_core, windows_current_store_runtime,
+    windows_in_store_package, windows_package_family_from_identity, windows_store_package_family,
     windows_store_registered_package_names,
 };
 #[cfg(windows)]

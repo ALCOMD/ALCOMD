@@ -766,7 +766,8 @@ mod tests {
         assert!(manifest_text.contains("MinVersion=\"10.0.22000.0\""));
         assert!(manifest_text.contains("$(KnownFolder:LocalAppData)\\ALCOMD"));
         assert!(manifest_text.contains("Alias=\"alcomd-cli.exe\""));
-        assert!(manifest_text.contains("Id=\"Core\""));
+        assert_eq!(manifest_text.matches("<Application ").count(), 1);
+        assert!(manifest_text.contains("<Application Id=\"Desktop\""));
         assert!(!manifest_text.contains(&product.binaries.migration_v3));
         let asset = stage.path().join("ALCOMD-fixture.msix");
         let status = std::process::Command::new(&makeappx)

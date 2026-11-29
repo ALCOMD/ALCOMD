@@ -201,7 +201,6 @@ fn manifest(
     let runtime = format!("runtime\\{}", xml(&candidate.version.to_string()));
     let gui = format!("{runtime}\\{}.exe", xml(&product.binaries.gui));
     let cli = format!("{runtime}\\{}.exe", xml(&product.binaries.cli));
-    let core = format!("{runtime}\\{}.exe", xml(&product.binaries.bootstrap));
     let cli_alias = format!("{}.exe", xml(&product.binaries.cli));
     let data = xml(&product.identity.data_directory);
     let mut protocols = String::new();
@@ -266,26 +265,12 @@ fn manifest(
                 Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png"
                 BackgroundColor="transparent" />
             <Extensions>
-{protocols}{file_associations}            </Extensions>
-        </Application>
-        <Application Id="Cli" Executable="{cli}" EntryPoint="Windows.FullTrustApplication"
-            uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
-            <uap:VisualElements DisplayName="{display} CLI" Description="{display} CLI" AppListEntry="none"
-                Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png"
-                BackgroundColor="transparent" />
-            <Extensions>
-                <uap3:Extension Category="windows.appExecutionAlias" Executable="{cli}" EntryPoint="Windows.FullTrustApplication">
+{protocols}{file_associations}                <uap3:Extension Category="windows.appExecutionAlias" Executable="{cli}" EntryPoint="Windows.FullTrustApplication">
                     <uap3:AppExecutionAlias>
                         <desktop:ExecutionAlias Alias="{cli_alias}" />
                     </uap3:AppExecutionAlias>
                 </uap3:Extension>
             </Extensions>
-        </Application>
-        <Application Id="Core" Executable="{core}" EntryPoint="Windows.FullTrustApplication"
-            uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
-            <uap:VisualElements DisplayName="{display} Core" Description="{display} Core" AppListEntry="none"
-                Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png"
-                BackgroundColor="transparent" />
         </Application>
     </Applications>
     <Capabilities>
@@ -375,6 +360,10 @@ mod tests {
             xml(&identity.publisher_display_name)
         )));
         assert!(source.contains("<DisplayName>ALCOMD</DisplayName>"));
+        assert_eq!(source.matches("<Application ").count(), 1);
+        assert!(source.contains("<Application Id=\"Desktop\""));
+        assert!(source.contains("Category=\"windows.appExecutionAlias\""));
+        assert!(source.contains("<desktop:ExecutionAlias Alias=\"alcomd-cli.exe\""));
         Ok(())
     }
 }

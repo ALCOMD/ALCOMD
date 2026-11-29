@@ -311,15 +311,6 @@ impl From<MigrateArguments> for MigrationRequest {
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let managed = alcomd_platform::windows_managed_installation(&std::env::current_exe()?)?;
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).is_none()
-        && matches!(
-            managed,
-            Some((alcomd_platform::WindowsInstallChannel::Msix, _))
-        )
-    {
-        return alcomd_bootstrap::start_installed_core();
-    }
     #[cfg(target_os = "linux")]
     alcomd_bootstrap::start_portable_cli_if_selected()?;
     let command = Arguments::parse().command;

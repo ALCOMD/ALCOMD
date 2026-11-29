@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 
 use windows_sys::Win32::{
     Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
@@ -27,6 +27,9 @@ const MAX_PACKAGE_NAMES: u32 = 16;
 const IID_APPLICATION_ACTIVATION_MANAGER: GUID =
     GUID::from_u128(0x2e941141_7f97_4756_ba1d_9decde894a3d);
 static BUILD_IDENTITY: [u8; MARKER_PREFIX.len() + FAMILY.len() + 1] = build_identity();
+
+/// Internal desktop activation argument for starting the installed Core without a window.
+pub const WINDOWS_STORE_CORE_ARGUMENT: &str = "--start-packaged-core";
 
 // The documented IApplicationActivationManager vtable prefix (shobjidl_core.h).
 #[repr(C)]
@@ -208,13 +211,14 @@ pub(crate) fn registered_store_runtime() -> io::Result<Option<PathBuf>> {
     runtime.ok_or_else(invalid_identity).map(Some)
 }
 
-/// Opens the package-owned Bootstrap with Windows activation under the caller's account.
+/// Activates the package's desktop entry in Core startup mode under the caller's account.
 pub fn windows_activate_store_core() -> io::Result<()> {
     let family = windows_store_package_family().ok_or_else(invalid_identity)?;
     if windows_store_registered_package_names()?.len() != 1 {
         return Err(invalid_identity());
     }
-    let app = wide_input(&format!("{family}!Core"))?;
+    let app = wide_input(&format!("{family}!Desktop"))?;
+    let arguments = wide_input(WINDOWS_STORE_CORE_ARGUMENT)?;
     let _apartment = ComInitializationGuard::initialize()?;
     let mut manager = null_mut();
     // SAFETY: the class and interface are Windows SDK constants. A successful
@@ -232,14 +236,18 @@ pub fn windows_activate_store_core() -> io::Result<()> {
         return Err(activation_error(result));
     }
     let mut process_id = 0;
-    // SAFETY: manager owns a live interface of the exact requested IID. The
-    // app is a terminated AUMID derived from the signed build identity; Windows
-    // receives a writable process ID and no optional arguments. Release balances
+    // SAFETY: manager owns a live interface of the exact requested IID. Windows
+    // receives terminated strings and a writable process ID. Release balances
     // the owned reference before apartment shutdown, even on activation failure.
     let result = unsafe {
         let vtable = &**manager.cast::<*const ApplicationActivationManagerVtable>();
-        let result =
-            (vtable.activate_application)(manager, app.as_ptr(), null(), AO_NONE, &mut process_id);
+        let result = (vtable.activate_application)(
+            manager,
+            app.as_ptr(),
+            arguments.as_ptr(),
+            AO_NONE,
+            &mut process_id,
+        );
         (vtable.base.Release)(manager);
         result
     };
