@@ -343,12 +343,24 @@ for (const [view, version] of [["list", "2022.3.22f1"], ["grid", "2022.3.22f1"],
         const chooser = page.locator("md-dialog[open]");
         await expect(page.getByRole("dialog", { name: "Choose Unity for this launch", exact: true })).toBeVisible();
         expect(await launches()).toEqual([]);
-        await expect(chooser.getByRole("button", { name: "Open Unity", exact: true })).toBeDisabled();
-        await chooser.getByRole("combobox", { name: "Unity installation for this launch", exact: true }).click();
-        await page.getByRole("option", { name: /<private-editor-two>/ }).click();
-        await chooser.getByRole("button", { name: "Open Unity", exact: true }).click({ clickCount: 2 });
+        const confirm = chooser.getByRole("button", { name: "Open Unity", exact: true });
+        await expect(confirm).toBeDisabled();
+        const select = chooser.locator("md-filled-select");
+        const lifecycle = await select.evaluateHandle((control) => ({
+            opened: new Promise<void>((resolve) => control.addEventListener("opened", () => resolve(), { once: true }))
+        }));
+        try {
+            await chooser.getByRole("combobox", { name: "Unity installation for this launch", exact: true }).click();
+            await lifecycle.evaluate((events) => events.opened);
+            await page.getByRole("option", { name: /<private-editor-two>/ }).click();
+        } finally {
+            await lifecycle.dispose();
+        }
+        const installationId = "00000000-0000-4000-8000-000000000111";
+        await expect(select).toHaveJSProperty("value", installationId);
+        await confirm.click({ clickCount: 2 });
         await expect(page.getByRole("dialog", { name: "Choose Unity for this launch", exact: true })).toBeHidden();
-        expect(await launches()).toEqual([{ method: "unity.launch", params: { projectId: PROJECT_ID, installationId: "00000000-0000-4000-8000-000000000111", expectedProjectRevision: 2 } }]);
+        expect(await launches()).toEqual([{ method: "unity.launch", params: { projectId: PROJECT_ID, installationId, expectedProjectRevision: 2 } }]);
         await expect(page).toHaveURL(/\/projects$/);
         await expect(multiple).toBeFocused();
         await multiple.click();
