@@ -168,6 +168,26 @@ WACK `10.0.26100.9457` 在断网 Win11 完成四个 SDK 组件安装，并对同
 
 同一开发 MSIX 已在另一套干净的 Win11 Sandbox 签名并安装。首次包外 CLI 调用录得 `daemon_start_timeout`，尚未进入别名、设置回读、更新与卸载保全。后续候选改用单桌面条目，并补测后台激活及其五秒就绪预算。
 
+#### 2026-11-29 单应用 MSIX 工程候选
+
+签名候选 `f3c9f243c214f4cd0434f9a3295f1146f206d078` 使用单个 `Desktop` 应用条目、CLI 执行别名和后台 Core 启动入口。Windows 定向 Clippy、12 项分发测试、MakeAppx 原生组装与解包，以及四项 CodeQL 通过。三平台 Hosted CI 通过，各通过 768 项 Chromium。内部开发验签载荷清单摘要为 `0ceda670790caeefafc9892310feb35d9ab53b85db3bfcdf946f9df415c8124d`。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503564) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503187)
+
+| 工程包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Inno EXE | 34,089,463 | `70e2c07a32c4561225b1299f28a461b65dd98ab6ceef5d238bd96f47bf0869dc` |
+| MSI | 35,913,728 | `5c7ad8d26bb5e1e65a3787600cf5964a0044073312f810c7f49be0a29e4db37f` |
+| MSIX | 48,525,641 | `a67d7a8b4f12cee7d6457b7e18d5eef18f2a43147f2bdb5da8d8caa786ff12dd` |
+
+同源 MSI 的 WinGet 清单用实际产品代码 `{D274AB27-C0A2-4029-80A5-EC0C22763C1E}` 和包摘要通过结构校验。WinGet 暂以开发清单方式验证，实际依赖安装及生命周期仍待验收。
+
+同源开发 MSIX 在断网 Win11 build 26100 签名侧载成功。Windows AppModel 记录了 `Desktop` 激活并创建进程。独立 CLI 和已登记的包内 CLI 别名均以 `daemon_start_timeout` 退出，五秒 Core 就绪、状态读写、版本更新和卸载保全仍待验收。
+
+同源 WACK `10.0.26100.9457` 在隔离来宾补齐 Microsoft 签名的 SDK 平台元数据和 Contracts 后，XML 整体结果为 `PASS`。24 项检查中 23 项通过，余下一项为可选的进程启动 API 检查，结果 `FAIL`。单应用条目和必需元数据检查均通过。商店实际签名包和虚拟化豁免仍待私有认证。
+
+同源 MSI 在新隔离来宾通过当前用户和全用户两种范围的静默首装、Windows Installer 产品上下文查询、包外 CLI 冷启动、工程和设置读写、`/fa` 修复与卸载。两个范围均核对了状态库、设置、工程、外部备份和资料标记的五项卸载前后摘要。不同版本升级、交互式范围选择、UAC、故障恢复和跨渠道切换仍待原生验收。
+
+`6599b572` 的 Ubuntu Chromium 在 Unity 选择后等待确认按钮超时，其他两平台通过。该用例在本机原样五次未复现。后续测试等待 Material 选择菜单的 `opened` 事件，核对实际选中的安装 ID，保留双击、唯一 RPC、路由及焦点断言。本机三个用例变体各十次通过，GUI 类型、Material 控件和语言检查通过。
+
 **公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 
 ## 进度记录

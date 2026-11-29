@@ -6,7 +6,7 @@
 
 **M12 正在补齐 Windows MSI 与微软商店 MSIX。** 4.0.0 首发要求三平台六格式。新增格式面向 Windows 11 x86_64，MSI 支持当前用户与全用户，商店 MSIX 使用同一账号资料目录。WinGet 社区源计划复用官网 MSI，商店版由 `msstore` 源获取。公开发行待同源实包、商店认证和审批。[实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md#windows-msi-与微软商店-msix)
 
-签名候选 `6599b572` 已快进至 `main`。该候选已修正 MSI 构建号检测，Win11 实包验证了对现装 Inno 的静默拦截，以及卸载 Inno 后的当前用户 MSI 安装。同源 Inno、MSI 和 MSIX 已重建，WinGet 清单结构和四项 CodeQL 已通过。WACK 已产出报告，整体结论 `FAIL`。Partner Center 已保留 `ALCOMD` MSIX 草稿及 Store ID `9N7ZJ7RDNP44`。Win11 生命周期复验及商店认证仍待完成。[Windows 工程包证据](exec-plans/M12-full-product-distribution.md#2026-11-29-msi-构建号检测修复) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46224128750) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46224127512)
+单应用 MSIX 候选 `f3c9f243` 已验签并快进。三种 Windows 工程包同源组装，三平台 Hosted CI、各 768 项 Chromium、四项 CodeQL 和 WinGet 清单结构均通过。Win11 验收了两种范围的静默 MSI 首装、CLI 冷启动、修复和卸载保全。同源 WACK XML 整体通过，留有一项可选进程启动 API 检查。开发 MSIX 已侧载，包内和包外 CLI 冷启动仍超时。Partner Center 已保留 `ALCOMD` MSIX 草稿及 Store ID `9N7ZJ7RDNP44`。MSI 版本升级、Win11 跨渠道切换和私有商店认证仍待完成。[Windows 工程包证据](exec-plans/M12-full-product-distribution.md#2026-11-29-单应用-msix-工程候选) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503564) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503187)
 
 此前的四格式工程候选 `f5416dc6` 通过三平台 Hosted、各 768 项 Chromium、DMG 只读载荷复验和四项 CodeQL。Win10 和 macOS 原生测试按决定跳过，既有 Win11 桌面用例仍按原范围记录。[Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
 
