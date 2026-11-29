@@ -675,18 +675,18 @@ alcomd-updater
 release-blocker 第一方扩展
 ```
 
-组件以完整产品包更新。GUI 的「关于」页通过 `alcomd-updater` 工作区库检查签名声明并下载选定的资产。Updater 核对 ALCOMD 应用层签名和完整产品摘要。用户确认后，`alcomd-bootstrap` 协调停止、替换、只读健康检查和恢复。操作系统安装事务由 Bootstrap 执行，账号资料仍由该账号的 Core 打开。
+组件以完整产品包更新。Inno 与 AppImage 的 GUI 通过 `alcomd-updater` 检查签名声明和完整包摘要，再由 `alcomd-bootstrap` 协调确认后的停止、替换、健康检查和恢复。Windows Installer 管理 MSI，微软商店管理 MSIX，包管理器管理 DEB。账号资料仍由该账号的 Core 打开。
 
-4.0.0 的三个发布平台和四种主要用户发行格式全部是 Release Blocker：
+4.0.0 的三个发布平台和六种主要发行格式均为放行门禁。
 
 1. Windows x86_64：`ALCOMD_4.0.0_windows_x86_64_setup.exe`，单文件 Inno Setup。
-2. macOS arm64：`ALCOMD_4.0.0_macos_aarch64.dmg`。
-3. Linux x86_64：`ALCOMD_4.0.0_linux_x86_64.AppImage`。
-4. Linux amd64：`ALCOMD_4.0.0_linux_amd64.deb`。
+2. Windows 11 x86_64：`ALCOMD_4.0.0_windows_x86_64.msi`，官网。
+3. Windows 11 x86_64：MSIX，微软商店。
+4. macOS arm64：`ALCOMD_4.0.0_macos_aarch64.dmg`。
+5. Linux x86_64：`ALCOMD_4.0.0_linux_x86_64.AppImage`。
+6. Linux amd64：`ALCOMD_4.0.0_linux_amd64.deb`。
 
-Windows 当前用户与所有用户安装是同一 EXE 的两种模式，不是两个发行资产。签名文件、更新
-压缩包与 update manifest 是辅助发行产物，不增加平台/主格式类别。RPM、Flatpak、Snap 和
-macOS PKG 不属于 4.0.0 普通用户发行 blocker。
+官网 EXE 与 MSI 各用一个文件提供当前用户和全用户两种安装范围。签名文件、更新压缩包与更新声明为辅助资产。RPM、Flatpak、Snap 和 macOS PKG 仍在普通用户首发范围之外。
 
 正式流水线目标入口：
 
@@ -696,14 +696,12 @@ cargo xtask dist --target <target>
 
 它必须构建 Rust 组件与 GUI 前端，用 Tauri 编译 `alcomd-gui`，构建并按 Extension 合同签名
 第一方扩展，将所有 release-blocker 组件收集到统一 staging，验证版本、权限和许可证，再调用
-Inno Setup、DMG、AppImage 或 DEB 工具链，生成应用层签名/摘要与 update manifest，并在启用
+Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签名/摘要与 update manifest，并在启用
 平台代码签名时执行对应步骤。单一 Tauri bundle 不得被当作完整产品发行物。
 
 平台技术基线由 A-025 冻结：
 
-- Windows x86_64 正式测试 Windows 10 22H2 与 Windows 11；不增加主动拒绝更旧 Windows 的
-  应用级版本判断。WebView2 使用 Evergreen Runtime，安装/更新检测缺失后支持在线
-  Bootstrapper，并为离线部署保留 Standalone Installer 路径。
+- Windows Inno 的基线为 x86_64 Windows 10 22H2 与 Windows 11。MSI 和商店 MSIX 首发面向 Windows 11 x86_64。WebView2 使用 Evergreen Runtime，缺失时使用微软在线 Bootstrapper 或离线 Standalone Installer。
 - Linux x86_64 在 Ubuntu 22.04 构建，所有发行二进制的最高所需 glibc 符号版本不得超过
   `GLIBC_2.35`。这是 ABI 上限，不是“只允许 glibc 2.35 或更旧”的运行条件。
 - macOS arm64 使用 `MACOSX_DEPLOYMENT_TARGET=11.0`，不再增加应用级系统版本门槛。

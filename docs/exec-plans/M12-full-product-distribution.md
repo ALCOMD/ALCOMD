@@ -7,7 +7,7 @@
 从干净的签名源码候选执行 `cargo xtask dist --target <target>`，构建、验证并打包可独立运行的完整产品。用户可首次安装、从已发布的 v3.4.0 迁移、更新整套 v4、恢复中断的操作，以及按范围卸载。验收证据追溯到同一源码 SHA 和各格式的实际文件 SHA-256。
 
 - M-1 审计已完成。M11 的 Windows/Linux 原生迁移与候选 `fb6b0455` 的 Windows/Ubuntu Hosted 门禁及 CodeQL 已通过。M12 复用迁移账本、核对逻辑和冻结样本，验收实际安装包与包管理器的交接。[M11 实施记录](M11-v3-migration-and-zip.md)
-- 按所有者决定跳过本轮 macOS 原生验收。首发继续覆盖 A-017 的三平台四格式，macOS arm64 保留 Hosted 构建、Chromium 和全产品 DMG 包校验。公开发行继续暂缓。
+- 按所有者决定跳过本轮 macOS 原生验收。首发覆盖 A-017 的三平台六格式，macOS arm64 保留 Hosted 构建、Chromium 和全产品 DMG 包校验。公开发行继续暂缓。
 - 阶段 1 复用 Updater 的限额、无跟随文件校验、Ed25519 和 SHA-256，以及既有扩展包验签。分发工具复用工作区依赖和锁文件，使用已锁定的 `tempfile` 创建同卷暂存与合成夹具，避免自行维护临时路径和创建失败后的清理。共享文件校验可减少离线检查和后续安装校验之间的差异，桥接与普通发行仍各自校验完整载荷合同。Bootstrap 已能暂存、核对和提交 v3 资料，Core 安装登记已有安全读取器。M12 补齐构建打包、登记写入、正常 v4 下载与替换、安装范围转换、卸载和发行流程。
 - 沿用产品清单的技术身份、首发 v1 合同和 Core 唯一状态写入者。Tauri 负责 GUI 构建，并可作为受控打包子工具。旧解析器仅进入独立临时迁移产物。Python/.NET、Loopback API、PKG、RPM、Flatpak、Snap 按现行路线留在 4.0.0 发行范围之外。[架构与发行基线](../architecture/ALCOMD-V4.md#22-更新与发行) · [ADR 0015](../adr/0015-platform-product-packaging.md)
 
@@ -80,7 +80,7 @@ Linux 在 Ubuntu 22.04 构建，逐个核对发行 ELF 和本地动态库，最�
 ## 6. 放行证据与公开发行顺序
 
 1. 按 [发行测试矩阵](../testing/release-matrix.md) 与 [结构化测试计划](../testing/test-plan.toml) 逐项执行。保留整仓 Rust/前端/Chromium、外部 Node/Rust 消费者、三平台 Hosted CI 和 CodeQL 同一 SHA 门禁。真机/完整客户端虚拟机以实际发行包补齐快捷方式、协议/关联、真实 WebView、键盘焦点、主题、高对比和缩放。覆盖 Windows Narrator、Linux 可用读屏器及延期的 macOS VoiceOver。记录实际测试系统、安装范围、版本、包摘要、阶段结果和可追溯的最小证据。
-2. 冻结候选和发行清单。为四种实际安装包、更新 Manifest、桥接资产与第一方扩展生成对应签名/摘要和许可证资料。从干净机器重新下载、验签、安装并核对。用于实测的资产与提交批准的发布资产应具有同一摘要。重打包或重签后重新执行受影响验证。
+2. 冻结候选和发行清单。为六种实际安装包、更新清单、桥接资产与第一方扩展生成签名、摘要和许可证资料。从干净机器重新下载、验签、安装并核对。官网资产按同一字节摘要放行，微软商店分别核对提交包、商店签名包身份和内部载荷摘要。重打包或重签后重新执行受影响验证。
 3. 先在隔离发行位置验证上传、下载、恢复和停止机制。提交负责人、资产列表、公开地址、版本/tag、各平台状态、发布说明、健康报告及恢复演练证据。获批后创建正式 tag 和发布记录，上传已冻结的资产，核对下载字节与签名。候选 tag/发布方式按批准策略执行。
 4. 获得单独放行后切换更新频道和旧入口。先以已批准的 beta 或限定人群部署，观察约定窗口，复核可用率、签名拒绝、迁移/提交失败、旧版可重开和用户数据保全。稳定频道需要单独放行。监控信号、观察期、负责人、阈值和停止动作在发版前冻结。出现错误频道/版本、摘要不符、状态损坏或无法恢复的迁移时立即停止该频道推进，保存证据，核对恢复指针并复验冻结客户端的实际响应。
 5. 公开前验证隐私保护。保留脱敏流水线、摘要、失败分类与恢复证据，使用隔离数据验证普通错误、更新界面、支持日志和迁移报告。遥测服务、真实更新端点及第三方服务写入各按审批矩阵执行。
@@ -107,7 +107,29 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 
 候选 `f5416dc6e26cc5d070c9b9fb6b49c3b8fc86f250` 的 Windows、Ubuntu、macOS Hosted 同源通过，各执行 768 项 Chromium，四项 CodeQL 均通过。macOS 首轮在既有 MCP 扩展 OAuth 流程失败，随后仅重跑 macOS 作业，整仓检查、arm64/11.0 基线、DMG 和 Chromium 均通过。实际编译的七个程序使用开发夹具签名组装镜像，镜像为 56,352,789 字节，SHA-256 为 `5bafa9bd9261a75bf9af0bc6fdf39dd7ce096eb80b25df6960cb09e86fac9cb2`。[三平台 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [macOS 回执](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372/job/141125809803) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
 
-**公开发行暂缓。** A-017 保留三平台四格式放行条件。公开发行完成条件为对应审批已落实，公开下载的制品已验签并与清单一致，已获准生效的频道已验证响应并完成观察。
+### Windows MSI 与微软商店 MSIX
+
+- 2026-11-29 所有者将官网 MSI 和商店 MSIX 加入 A-017。Win11 x86_64 的新增格式统一复用已验签的 Windows 七组件载荷。MSI 与 MSIX 正式版本分别为 `4.0.0` 和 `4.0.0.0`。新的渠道只处理 v4，Inno 保留已经批准的 v3 迁移。[冻结安装身份和资料归属](M12-stage-0-release-contract.md)
+- 官网安装器在无写入阶段盘点可用 v4 安装。商店版在 GUI、CLI 或 Core 首次激活前检查。用户选择后只打开已核实的卸载入口或系统设置。静默安装遇到冲突退出。卸载由旧渠道管理，取消、拒绝 UAC、失败和归属不明时均保全资料。同渠道同范围保留原有升级或修复路径。
+- MSI 使用 WiX 7.0.1 生成单一双范围包。与 Windows Installer 同步用于检测、回滚和修复，WebView2 缺失时提供受信任的微软前置安装指引。WiX 是打包工具。已核对 MS-RL、OSMF 和 v7 EULA，使用发行二进制需所有者确认适用条款。备选是自建 Windows Installer 数据库表编译，安装事务和测试成本更高。[WiX 工具条款](https://docs.firegiant.com/wix/osmf/)
+- MSIX 使用 Windows SDK 10.0.26100.0 的 MakeAppx。正式构建读取产品清单中冻结的 Partner Center 标识。仅预发行开发构建可通过 `--msix-identity` 指定独立的 `name`、`publisher`、`publisherDisplayName` 和 `packageFamilyName`。只申请需要的全信任桌面能力和应用资料目录虚拟化豁免。商店包按受信任的包家族标识激活 Core，账号管道语义照旧。微软签名真实性、实际商店卸载保全以及 MSIX 外部 SDK 冷启动需独立验证。[微软商店签名](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [文件虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
+- Win11 隔离验收须覆盖 MSI 两种范围、三渠道六个切换方向、静默冲突、升级、修复、回滚、磁盘满、WebView2、Core、凭据与资料保全。先完成 WACK，再经授权提交私有受众。WiX 条款确认、签名 Git 交付、商店身份和写入、正式资产签名、公开投放与生产更新仍分别审查。
+
+2026-11-29 所有者确认适用 WiX 条款，并批准 WiX 7.0.1、隔离 Win11 实包验收、候选签名提交及普通快进。WiX 7.0.1 完成 MSI 开发夹具组装、解包和载荷逐文件校验。Windows SDK 10.0.26100.0 的 MakeAppx 完成 MSIX 开发夹具组装、解包和载荷验签。Windows Sandbox 探测确认 Win11 build 26100、Windows Installer 和 AppX 部署命令可用。夹具验证覆盖包结构，实包激活与卸载保全仍单独验收。
+
+同一轮 Windows 本地验证中，整仓 Rust 通过 1,126 项，25 项按测试清单跳过。另行运行的 MSI 和 MSIX 原生打包夹具分别通过。MSI 夹具摘要为 `dc75087ca5a435d00fa0731110415b27a5fda1a1972fa2bea6f0960932c7d962`，MSIX 夹具摘要为 `8ec75e48d0567782f2e43d34e2ccc1d50965b9b77021e87dbe83a05c1bb38d08`。整仓 Clippy 和 `cargo xtask check` 通过。正式候选验收仍以同一源码 SHA 的 Hosted 门禁和实装回执为准。
+
+同日按所有者授权在 Partner Center 保留 `ALCOMD` 的 MSIX 草稿。产品清单记录产品标识页显示的 `HopeWriteDream.ALCOMD`、`CN=6B26B824-C2C2-454A-9CD5-C5892D29D4AA`、`Hope Write Dream` 和 `HopeWriteDream.ALCOMD_mapf4k5704tb2`。商店 ID 为 `9N7ZJ7RDNP44`。原 `ALCOMD3` EXE／MSI 草稿保留。隔离验收使用开发身份。[微软商店的产品类型与名称保留](https://learn.microsoft.com/en-us/windows/apps/publish/get-started) · [MSIX 标识要求](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist)
+
+#### WinGet
+
+- WinGet 社区源复用官网 Windows x86_64 MSI。拟用 `VRCLearn.ALCOMD` 作为独立软件包 ID。版本、直接 HTTPS 地址、SHA-256 和 Windows Installer `ProductCode` 来自最终冻结的官网 MSI。用同一资产的两条安装记录覆盖当前用户和全用户。范围参数分别为 `ALLUSERS=2 MSIINSTALLPERUSER=1` 和 `ALLUSERS=2 MSIINSTALLPERUSER=""`。清单声明 `Microsoft.EdgeWebView2Runtime` 依赖，安装器继续检测 WebView2。[社区清单规则](https://github.com/microsoft/winget-pkgs/blob/master/doc/Policies.md) · [Windows Installer 范围参数](https://learn.microsoft.com/en-us/windows/win32/msi/msiinstallperuser)
+- 以 `winget validate` 校验多文件清单，并在隔离 Win11 复验安装、升级、卸载、跨渠道拒绝及资料保全。对照已安装记录确认 `winget list` 和 `upgrade` 匹配官网 MSI。商店包对验收账号可获取后，独立验证 `winget` 的 `msstore` 源按 `9N7ZJ7RDNP44` 找到正式包，并验证商店更新。[清单验证](https://learn.microsoft.com/en-us/windows/package-manager/winget/validate) · [WinGet 安装命令](https://learn.microsoft.com/en-us/windows/package-manager/winget/install)
+- WinGet 增加同一批 Windows 资产的安装入口。对 `microsoft/winget-pkgs` 的清单提交需要单独批准，并使用获准公开、内容冻结的 MSI URL。社区源审查与商店认证各自记录结果。
+
+开发验证使用 MSI 夹具的真实 `ProductCode`、`UpgradeCode` 和包摘要。WinGet v1.29.380 已通过三文件清单结构校验。依赖和双范围静默生命周期留待隔离实包验证。
+
+**公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 
 ## 进度记录
 
@@ -163,7 +185,7 @@ Windows 用实际编译的七个运行程序生成 Inno 测试 EXE。仅向隔�
 | AppImage | `7d3f2f8018cc7aa9884046998d58268c2cf0846c1eac15880870ee9fe9ad0f49` |
 | DEB | `f7157fec77ae5fb5bc1b5dbf148d6e668a55a0e958c6e864b49f4268b19b794f` |
 
-产品安装包的身份、启动登记、集成入口和生命周期按阶段 2 实施。三平台四格式的公开放行按 A-017。
+产品安装包的身份、启动登记、集成入口和生命周期按阶段 2 实施。公开放行按 A-017。
 
 ### 2026-11-27 同源原生资产组装
 

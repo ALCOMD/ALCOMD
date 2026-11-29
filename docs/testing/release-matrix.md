@@ -4,7 +4,7 @@
 
 2026-11-28 按所有者决定，M12 工程收尾使用 Windows 11 与 Ubuntu 22.04 的原生发行件证据。Windows 两种安装范围和 Ubuntu DEB、AppImage 均通过 `807b55b6` 的隔离 v3 迁移清理对账。Win10 和 macOS 原生测试跳过，Win11 剩余桌面用例延期，均记为未执行。公开 4.0.0 暂缓，仍按 A-017 放行。实施顺序、签名和生产放行见 [M12 实施计划](../exec-plans/M12-full-product-distribution.md)。
 
-已用合成签名完成三目标离线验签和 Windows 实际运行文件的暂存核对。四个完整包及对应客户端验收继续按下表追踪。[阶段 1 运行载荷证据](../exec-plans/M12-full-product-distribution.md#阶段-1-运行载荷)
+已用合成签名完成三目标离线验签和 Windows 实际运行文件的暂存核对。六种完整包及对应客户端验收按下表追踪。[阶段 1 运行载荷证据](../exec-plans/M12-full-product-distribution.md#阶段-1-运行载荷)
 
 ## 产品发行单元
 
@@ -14,19 +14,24 @@ ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri �
 `alcomd-mcp`、`alcomd-extension-host`、`alcomd-bootstrap`、`alcomd-updater` 和第一方扩展。
 `tauri build` 生成的单一 GUI bundle 不是完整产品发行物。
 
-## 三个平台、四种主要发行格式
+## 三个平台、六种主要发行格式
 
 | 平台 | 主要用户格式 | 建议资产名称 | 4.0.0 blocker |
 |---|---|---|---:|
 | Windows x86_64 | Inno Setup EXE | `ALCOMD_4.0.0_windows_x86_64_setup.exe` | 是 |
+| Windows 11 x86_64 | 官网 MSI | `ALCOMD_4.0.0_windows_x86_64.msi` | 是 |
+| Windows 11 x86_64 | 微软商店 MSIX | `ALCOMD_4.0.0_windows_x86_64.msix` | 是 |
 | macOS arm64 | DMG | `ALCOMD_4.0.0_macos_aarch64.dmg` | 是 |
 | Linux x86_64 | AppImage | `ALCOMD_4.0.0_linux_x86_64.AppImage` | 是 |
 | Linux amd64 | DEB | `ALCOMD_4.0.0_linux_amd64.deb` | 是 |
 
-Windows 当前用户与所有用户安装是同一 Inno Setup EXE 的两种模式，不是两个发行资产。
-签名文件、更新压缩包和更新 Manifest 是辅助发行产物，不增加平台或主要格式类别。
+官网 EXE 和 MSI 各用一个文件提供当前用户和全用户安装。签名文件、更新压缩包和更新清单是辅助资产。
+
+WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。WinGet 的 `msstore` 源按正式 Store ID 获取商店版。分别验收安装、更新、卸载和渠道选择。[WinGet 验收合同](../exec-plans/M12-full-product-distribution.md#winget)
 
 ## Windows 安装范围矩阵
+
+现有双向范围转换用例属于 Inno。新增 MSI 支持同范围升级与修复，跨范围交接走显式卸载和重装。商店版在首次激活前检查其他 v4 入口，三个渠道均核对卸载后资料保全和包外 IPC。
 
 | 场景 | 预期行为 |
 |---|---|
@@ -88,7 +93,7 @@ Ubuntu 22.04 的签名工程 DEB 已验证缺失依赖时拒绝首装及依赖�
 3. 构建第一方扩展并执行 Extension 合同要求的应用层签名。
 4. 收集所有 release-blocker 组件到统一 staging 目录。
 5. 验证组件清单、版本一致性、权限、许可证与禁止旧身份。
-6. 调用 Inno Setup、DMG、AppImage 或 DEB 打包工具链。
+6. 调用 Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 打包工具链。
 7. 生成应用层签名/摘要与更新 Manifest；仅在当前策略启用时执行 Authenticode 或 Apple
    Developer ID/notarization。
 8. 执行安装、升级、卸载、范围转换、更新恢复和残留测试。

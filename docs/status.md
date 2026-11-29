@@ -4,7 +4,9 @@
 
 ## 当前阶段
 
-**M12 的工程收尾已按批准范围完成。** 首发保留三平台四种格式，macOS arm64 DMG 已接入全产品打包。候选 `f5416dc6` 通过三平台 Hosted、各 768 项 Chromium、DMG 只读载荷复验和四项 CodeQL。Win10 和 macOS 原生测试按决定跳过，Win11 剩余桌面用例延期。正式签名和公开发行仍按审批矩阵执行。[M12 实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
+**M12 正在补齐 Windows MSI 与微软商店 MSIX。** 4.0.0 首发要求三平台六格式。新增格式面向 Windows 11 x86_64，MSI 支持当前用户与全用户，商店 MSIX 使用同一账号资料目录。WinGet 社区源计划复用官网 MSI，商店版由 `msstore` 源获取。公开发行待同源实包、商店认证和审批。[实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md#windows-msi-与微软商店-msix)
+
+此前的四格式工程候选 `f5416dc6` 通过三平台 Hosted、各 768 项 Chromium、DMG 只读载荷复验和四项 CodeQL。Win10 和 macOS 原生测试按决定跳过，既有 Win11 桌面用例仍按原范围记录。[Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666372) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46182666536)
 
 主仓候选 `807b55b6` 通过本地整仓检查、三平台 Hosted CI 和四项 CodeQL，本机和各 Hosted 平台均通过 765 项 Chromium。15 笔提交逐笔验签后普通快进。同源 AppImage 和 DEB 完成冻结 v3.4.0 的提交与回滚交接，AppImage 打包入口也通过文件权限拒绝用例。[同源验收记录](exec-plans/M12-full-product-distribution.md#2026-11-28-807b55b6-同源工程包与验收) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46085415285) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46085414983)
 

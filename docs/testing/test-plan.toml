@@ -1141,7 +1141,43 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "blocked"
-description = "覆盖三个发布平台、四种完整产品格式的安装、自定义路径、多用户、应用层完整性、可选平台签名、升级、卸载、CLI 与系统集成。"
+description = "覆盖三个发布平台和六种完整产品格式。新增官网 MSI 和商店 MSIX 需分别完成 Win11 维护、渠道交接、账号资料保全、包外 CLI/SDK 启动及发行验收。"
+
+[[test]]
+id = "distribution.windows-msi-msix"
+stage = "M12"
+kind = "distribution"
+platforms = ["windows-x86_64"]
+status = "planned"
+description = "从同一签名载荷组装 MSI 和 MSIX，核对版本、发行身份、完整载荷、两种 MSI 安装范围、受控工具和摘要。开发身份与商店生产身份分开验证。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md", "xtask/src/distribution/native_package.rs"]
+
+[[test]]
+id = "distribution.windows-winget"
+stage = "M12"
+kind = "distribution"
+platforms = ["windows-x86_64"]
+status = "planned"
+description = "验证官网 MSI 的 WinGet 社区清单和 Win11 两种范围的安装、升级、卸载及冲突处理，并以正式 Store ID 验证 msstore 入口。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/testing/release-matrix.md"]
+
+[[test]]
+id = "installer.windows.channel-conflict-and-retention"
+stage = "M12"
+kind = "system"
+platforms = ["windows-x86_64"]
+status = "planned"
+description = "Win11 验证三渠道六个切换方向、MSI 双范围维护、静默拦截、确认及取消旧卸载、无权限、磁盘满与中断。卸载前后核对账号状态、凭据、工程、备份和包外 CLI/SDK。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/testing/release-matrix.md"]
+
+[[test]]
+id = "distribution.windows-store-certification"
+stage = "M12"
+kind = "system"
+platforms = ["windows-x86_64"]
+status = "blocked"
+description = "Partner Center 提交和私有分发获批后，用微软签名包复验包身份、内部摘要、Core 和包外激活，以及虚拟化豁免下的卸载数据保全。正式身份与审批仍待落实。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md"]
 
 [[test]]
 id = "distribution.full-product-staging"
