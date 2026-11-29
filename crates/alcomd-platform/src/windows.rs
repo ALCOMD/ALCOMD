@@ -45,8 +45,8 @@ pub(crate) use known_folder::{
 pub use local_ipc::connect_verified_local_pipe;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
 pub(crate) use local_ipc::{client_process_id, client_process_image};
-pub use security::start_core_process;
 pub(crate) use security::{create_machine_directory, create_machine_record};
+pub use security::{start_core_process, start_packaged_core_process};
 
 /// Returns the SID from the calling process's Windows account token.
 pub fn windows_current_account_sid() -> io::Result<String> {

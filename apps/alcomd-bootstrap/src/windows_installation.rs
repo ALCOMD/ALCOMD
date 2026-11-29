@@ -3,10 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use alcomd_platform::{
-    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, check_windows_core_registration,
-    open_windows_machine_installation_record, remove_windows_core_registration,
-    resolve_plain_storage_directory, start_core_process, windows_installation_runtime,
-    windows_machine_installation_root, windows_managed_installation, windows_process_is_elevated,
+    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, WindowsInstallChannel,
+    check_windows_core_registration, open_windows_machine_installation_record,
+    remove_windows_core_registration, resolve_plain_storage_directory, start_core_process,
+    start_packaged_core_process, windows_installation_runtime, windows_machine_installation_root,
+    windows_managed_installation, windows_process_is_elevated,
 };
 use alcomd_updater::distribution::{
     Candidate, Target, VerifiedRuntime, verify_installed_release, verify_release,
@@ -95,18 +96,22 @@ pub fn start_installed_core() -> anyhow::Result<()> {
         &env!("CARGO_PKG_VERSION").parse()?,
     )
     .context("Windows installed product payload did not verify")?;
-    if let Some((channel, machine)) = windows_managed_installation(&executable)? {
+    let managed = windows_managed_installation(&executable)?;
+    if let Some((channel, machine)) = managed {
         alcomd_platform::windows_require_clear_installation(channel, machine, false)?;
     } else {
         scope::rebind_scope_registration(&runtime, &verified)?;
     }
-    check_windows_core_registration(&DataConfig::default(), &runtime)?;
-    start_core_process(
-        &runtime.join(CORE_EXECUTABLE_NAME),
-        [OsStr::new("register-installation"), OsStr::new("--serve")],
-        Some(&runtime),
-        "ALCOMD_MCP_CLIENT_CREDENTIAL",
-    )
+    check_windows_core_registration(&DataConfig::default(), &runtime)
+        .context("installed Core registration did not verify")?;
+    let core = runtime.join(CORE_EXECUTABLE_NAME);
+    let arguments = [OsStr::new("register-installation"), OsStr::new("--serve")];
+    let credential = "ALCOMD_MCP_CLIENT_CREDENTIAL";
+    if matches!(managed, Some((WindowsInstallChannel::Msix, _))) {
+        start_packaged_core_process(&core, arguments, Some(&runtime), credential)
+    } else {
+        start_core_process(&core, arguments, Some(&runtime), credential)
+    }
     .context("installed Core could not start")
 }
 

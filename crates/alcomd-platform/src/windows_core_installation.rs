@@ -14,7 +14,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::file_link_count;
-use super::security::{current_user_sid_string, is_fixed_drive, validate_installation_dacl};
+use super::security::{
+    current_user_sid_string, is_fixed_drive, package_appdata_capability_sid,
+    validate_installation_dacl,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum InstallationTrust {
@@ -76,11 +79,15 @@ fn validate_parent(path: &Path, user_sid: Option<&str>) -> io::Result<()> {
     let root = local_drive_root(path)?;
     let mut directory = root;
     let directories = path.parent().ok_or_else(untrusted)?;
+    // On Windows 11 the two virtual AppData directories have an ACE for the
+    // current package. The excluded product directory and record use the
+    // ordinary user ACL checks, as do all unrelated paths.
+    let store_ancestors = store_appdata_ancestors(path, user_sid)?;
 
     // Other users may create new folders in some volume roots. No ancestor
     // may allow them to replace the existing path being followed.
     let ancestors = directories.components().skip(2);
-    check_directory(&directory, user_sid, REPLACE_ACCESS, true)?;
+    check_directory(&directory, user_sid, REPLACE_ACCESS, true, None)?;
     for component in ancestors {
         let Component::Normal(name) = component else {
             return Err(untrusted());
@@ -91,10 +98,44 @@ fn validate_parent(path: &Path, user_sid: Option<&str>) -> io::Result<()> {
         } else {
             REPLACE_ACCESS
         };
-        check_directory(&directory, user_sid, mask, false)?;
+        let appdata_package_sid = store_ancestors
+            .as_ref()
+            .filter(|(local, _)| directory == *local || local.parent() == Some(directory.as_path()))
+            .map(|(_, sid)| sid.as_str());
+        check_directory(&directory, user_sid, mask, false, appdata_package_sid)?;
     }
 
     Ok(())
+}
+
+fn store_appdata_ancestors(
+    path: &Path,
+    user_sid: Option<&str>,
+) -> io::Result<Option<(PathBuf, String)>> {
+    if user_sid.is_none()
+        || !crate::windows_in_store_package()?
+        || crate::windows_current_store_runtime(&std::env::current_exe()?)?.is_none()
+    {
+        return Ok(None);
+    }
+    let local = super::local_app_data_directory()?;
+    let profile = super::user_profile_directory()?;
+    if local.parent().and_then(Path::parent) != Some(profile.as_path()) {
+        return Ok(None);
+    }
+    let local = if matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::VerbatimDisk(_)))
+    {
+        // A verified retired runtime is stored with the filesystem's verbatim spelling.
+        crate::resolve_plain_storage_directory(&local)?.0
+    } else {
+        local
+    };
+    if !path.starts_with(&local) {
+        return Ok(None);
+    }
+    let family = crate::windows_store_package_family().ok_or_else(untrusted)?;
+    Ok(Some((local, package_appdata_capability_sid(family)?)))
 }
 
 fn open_checked_file(path: &Path, access: u32, trust: InstallationTrust) -> io::Result<File> {
@@ -116,6 +157,7 @@ fn open_checked_file(path: &Path, access: u32, trust: InstallationTrust) -> io::
         file.as_raw_handle().cast(),
         user_sid.as_deref(),
         MODIFY_ACCESS,
+        None,
     )?;
     Ok(file)
 }
@@ -125,6 +167,7 @@ fn check_directory(
     user_sid: Option<&str>,
     mask: u32,
     drive_root: bool,
+    appdata_package_sid: Option<&str>,
 ) -> io::Result<()> {
     let directory = OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
@@ -145,7 +188,12 @@ fn check_directory(
     } else {
         mask
     };
-    validate_installation_dacl(directory.as_raw_handle().cast(), user_sid, mask)
+    validate_installation_dacl(
+        directory.as_raw_handle().cast(),
+        user_sid,
+        mask,
+        appdata_package_sid,
+    )
 }
 
 fn local_drive_root(path: &Path) -> io::Result<PathBuf> {

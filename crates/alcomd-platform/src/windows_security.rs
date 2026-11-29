@@ -21,19 +21,23 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
     SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
 };
+use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation, INHERIT_ONLY_ACE,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    DACL_SECURITY_INFORMATION, FreeSid, GetAce, GetAclInformation, GetTokenInformation,
+    INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_SHARE_READ, GetDiskFreeSpaceExW, GetDriveTypeW,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessW, GetCurrentProcess,
-    OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
+    PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY, PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW,
+    UpdateProcThreadAttribute,
 };
 
 use crate::BindError;
@@ -65,7 +69,40 @@ pub fn start_core_process<'a>(
     working_directory: Option<&Path>,
     excluded_variable: &str,
 ) -> io::Result<()> {
-    create_background_process(program, arguments, working_directory, excluded_variable).map(drop)
+    create_background_process(
+        program,
+        arguments,
+        working_directory,
+        excluded_variable,
+        false,
+    )
+    .map(drop)
+}
+
+/// Starts the package-owned Bootstrap or Core in the current Windows desktop package context.
+pub fn start_packaged_core_process<'a>(
+    program: &Path,
+    arguments: impl IntoIterator<Item = &'a OsStr>,
+    working_directory: Option<&Path>,
+    excluded_variable: &str,
+) -> io::Result<()> {
+    if !program.file_name().is_some_and(|name| {
+        name == crate::CORE_EXECUTABLE_NAME || name == crate::WINDOWS_BOOTSTRAP_EXECUTABLE_NAME
+    }) || crate::windows_current_store_runtime(program)?.is_none()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Store Core startup requires the installed product package",
+        ));
+    }
+    create_background_process(
+        program,
+        arguments,
+        working_directory,
+        excluded_variable,
+        true,
+    )
+    .map(drop)
 }
 
 fn create_background_process<'a>(
@@ -73,6 +110,7 @@ fn create_background_process<'a>(
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
     excluded_variable: &str,
+    retain_package_context: bool,
 ) -> io::Result<OwnedHandle> {
     let mut command_line =
         background_command_line(&wide_process_value(program.as_os_str())?, arguments)?;
@@ -87,14 +125,28 @@ fn create_background_process<'a>(
         .map(|path| wide_process_value(crate::external_filesystem_path(path).as_os_str()))
         .transpose()?;
     let environment = core_environment(std::env::vars_os(), excluded_variable);
-    let startup = STARTUPINFOW {
-        cb: size_of::<STARTUPINFOW>() as u32,
-        ..Default::default()
+    let desktop = retain_package_context
+        .then(DesktopAppProcessAttributes::new)
+        .transpose()?;
+    let (startup_size, attribute_list, extended) = match desktop.as_ref() {
+        Some(desktop) => (
+            size_of::<STARTUPINFOEXW>(),
+            desktop.list,
+            EXTENDED_STARTUPINFO_PRESENT,
+        ),
+        None => (size_of::<STARTUPINFOW>(), null_mut(), 0),
+    };
+    let startup = STARTUPINFOEXW {
+        StartupInfo: STARTUPINFOW {
+            cb: startup_size as u32,
+            ..Default::default()
+        },
+        lpAttributeList: attribute_list,
     };
     let mut process = PROCESS_INFORMATION::default();
     // SAFETY: all inputs are live, NUL-terminated UTF-16 buffers. The Windows
     // API can write into the command line and the output structure. Inheritance
-    // is disabled and no standard handles are supplied in the startup structure.
+    // is disabled. The initialized attribute list and its policy value outlive the call.
     if unsafe {
         CreateProcessW(
             application.as_ptr(),
@@ -102,10 +154,10 @@ fn create_background_process<'a>(
             null(),
             null(),
             0,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | extended,
             environment.as_ptr().cast(),
             directory.as_ref().map_or(null(), |value| value.as_ptr()),
-            &startup,
+            &startup.StartupInfo,
             &mut process,
         )
     } == 0
@@ -114,6 +166,64 @@ fn create_background_process<'a>(
     }
     let _thread = OwnedHandle(process.hThread);
     Ok(OwnedHandle(process.hProcess))
+}
+
+struct DesktopAppProcessAttributes {
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    _buffer: Box<[usize]>,
+    policy: Box<u32>,
+}
+
+impl DesktopAppProcessAttributes {
+    fn new() -> io::Result<Self> {
+        // Windows SDK WinBase.h. This setting applies only to the new process.
+        const PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE: u32 = 0x04;
+
+        let mut size = 0;
+        // SAFETY: a null attribute list requests its size through the writable result.
+        let sized = unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
+        let query_error = io::Error::last_os_error();
+        if sized != 0
+            || size == 0
+            || query_error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32)
+        {
+            return Err(query_error);
+        }
+        let mut buffer = vec![0usize; size.div_ceil(size_of::<usize>())].into_boxed_slice();
+        let list = buffer.as_mut_ptr().cast();
+        // SAFETY: the aligned allocation covers the required size and stays pinned on the heap.
+        if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut attributes = Self {
+            list,
+            _buffer: buffer,
+            policy: Box::new(PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE),
+        };
+        // SAFETY: the list is initialized and the boxed policy lives until the list is deleted.
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attributes.list,
+                0,
+                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY as usize,
+                (&raw mut *attributes.policy).cast(),
+                size_of::<u32>(),
+                null_mut(),
+                null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(attributes)
+    }
+}
+
+impl Drop for DesktopAppProcessAttributes {
+    fn drop(&mut self) {
+        // SAFETY: this object uniquely owns the initialized list and both allocations are live.
+        unsafe { DeleteProcThreadAttributeList(self.list) };
+    }
 }
 
 pub(super) fn wide_process_value(value: &OsStr) -> io::Result<Vec<u16>> {
@@ -469,6 +579,7 @@ pub(super) fn validate_installation_dacl(
     handle: HANDLE,
     user_sid: Option<&str>,
     unsafe_access: u32,
+    appdata_package_sid: Option<&str>,
 ) -> io::Result<()> {
     let mut owner = null_mut();
     let (_descriptor, dacl) = open_dacl(handle, SE_FILE_OBJECT, Some(&mut owner))?;
@@ -488,11 +599,37 @@ pub(super) fn validate_installation_dacl(
             continue;
         }
         let (mask, sid) = allowed_access(ace_pointer, header)?;
-        if mask & unsafe_access != 0 && !trusted_installation_sid(&sid, user_sid) {
+        if mask & unsafe_access != 0
+            && !trusted_installation_sid(&sid, user_sid)
+            && Some(sid.as_str()) != appdata_package_sid
+        {
             return Err(untrusted_security_descriptor());
         }
     }
     Ok(())
+}
+
+pub(super) fn package_appdata_capability_sid(family: &str) -> io::Result<String> {
+    let name = wide_process_value(OsStr::new(family))?;
+    let mut sid = null_mut();
+    // SAFETY: Windows receives a terminated name and a writable SID pointer slot.
+    let result = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
+    if result < 0 || sid.is_null() {
+        return Err(untrusted_security_descriptor());
+    }
+    // SAFETY: the successful call returned an owned SID. Free it after copying its string.
+    let package_sid = unsafe {
+        let value = sid_to_string(sid);
+        let _ = FreeSid(sid);
+        value
+    }?;
+    let package_rids = package_sid
+        .strip_prefix("S-1-15-2-")
+        .filter(|rids| rids.split('-').count() == 7)
+        .ok_or_else(untrusted_security_descriptor)?;
+    // Windows adds the package capability to the virtual AppData ancestors. It
+    // uses the package's own seven RIDs under SECURITY_CAPABILITY_BASE_RID (3).
+    Ok(format!("S-1-15-3-{package_rids}"))
 }
 
 fn trusted_installation_sid(sid: &str, user_sid: Option<&str>) -> bool {
@@ -635,6 +772,61 @@ mod tests {
     }
 
     #[test]
+    fn appdata_capability_matches_windows_virtualized_profile_acl() {
+        let sid = package_appdata_capability_sid("ALCOMD.ChannelValidation_w6nt83y9taxxt")
+            .expect("Windows package SID");
+        assert_eq!(
+            sid,
+            "S-1-15-3-3493112706-1525323448-3363928989-648204410-2202806501-2890975136-3020974368"
+        );
+    }
+
+    #[test]
+    fn appdata_capability_does_not_authorize_an_unscoped_installation_dacl() -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_DELETE_ON_CLOSE, READ_CONTROL, WRITE_DAC,
+        };
+
+        let user = current_user_sid_string()?;
+        let package = package_appdata_capability_sid("ALCOMD.ChannelValidation_w6nt83y9taxxt")?;
+        let foreign = package_appdata_capability_sid("Other.ChannelValidation_w6nt83y9taxxt")?;
+        let descriptor =
+            security_descriptor(&format!("O:{user}D:P(A;;FA;;;{user})(A;;FA;;;{package})"))?;
+        let attributes = machine_file_attributes(&descriptor);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("alcomd-package-acl-{}-{stamp}", std::process::id()));
+        let path = wide_process_value(path.as_os_str())?;
+        // SAFETY: this exclusively creates a new temporary fixture. The argument
+        // buffers and descriptor are live until CreateFileW returns.
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                READ_CONTROL | DELETE,
+                0,
+                &attributes,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let fixture = OwnedHandle(handle);
+        validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, Some(&package))?;
+        for untrusted in [None, Some(foreign.as_str())] {
+            let error = validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, untrusted)
+                .expect_err("only the verified package ACE may be accepted");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn background_arguments_roundtrip_the_native_windows_parser() {
         let path = OsStr::new(r"C:\Program Files\ALCOMD\alcomd.exe");
         let surrogate_path = OsString::from_wide(&[b'X' as u16, 0xd800, b'\\' as u16]);
@@ -737,6 +929,7 @@ mod tests {
             args.map(OsStr::new),
             program.parent(),
             TEST_CREDENTIAL,
+            false,
         )
         .expect("start detached test child");
         drop(writer);
