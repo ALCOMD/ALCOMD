@@ -1149,7 +1149,7 @@ stage = "M12"
 kind = "distribution"
 platforms = ["windows-x86_64"]
 status = "planned"
-description = "从同一签名载荷组装 MSI 和 MSIX，核对版本、发行身份、完整载荷、两种 MSI 安装范围、受控工具和摘要。开发身份与商店生产身份分开验证。"
+description = "从同一签名载荷组装 MSI 和 MSIX，核对版本、发行身份、完整载荷、两种 MSI 安装范围、受控工具和摘要。MSIX 核对单桌面应用条目、CLI 别名和可启动 Core 的受信任包身份。开发身份与商店生产身份分开验证。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/exec-plans/M12-stage-0-release-contract.md", "xtask/src/distribution/native_package.rs"]
 
 [[test]]

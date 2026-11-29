@@ -113,6 +113,7 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 - 官网安装器在无写入阶段盘点可用 v4 安装。商店版在 GUI、CLI 或 Core 首次激活前检查。用户选择后只打开已核实的卸载入口或系统设置。静默安装遇到冲突退出。卸载由旧渠道管理，取消、拒绝 UAC、失败和归属不明时均保全资料。同渠道同范围保留原有升级或修复路径。
 - MSI 使用 WiX 7.0.1 生成单一双范围包。与 Windows Installer 同步用于检测、回滚和修复，WebView2 缺失时提供受信任的微软前置安装指引。WiX 是打包工具。已核对 MS-RL、OSMF 和 v7 EULA，使用发行二进制需所有者确认适用条款。备选是自建 Windows Installer 数据库表编译，安装事务和测试成本更高。[WiX 工具条款](https://docs.firegiant.com/wix/osmf/)
 - MSIX 使用 Windows SDK 10.0.26100.0 的 MakeAppx。正式构建读取产品清单中冻结的 Partner Center 标识。仅预发行开发构建可通过 `--msix-identity` 指定独立的 `name`、`publisher`、`publisherDisplayName` 和 `packageFamilyName`。只申请需要的全信任桌面能力和应用资料目录虚拟化豁免。商店包按受信任的包家族标识激活 Core，账号管道语义照旧。微软签名真实性、实际商店卸载保全以及 MSIX 外部 SDK 冷启动需独立验证。[微软商店签名](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [文件虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
+- MSIX 清单只声明一个桌面 `Application`。CLI 使用该应用的执行别名扩展。包外客户端按已验证的包家族激活桌面入口的后台启动模式，由该入口调用受保护版本目录中的 Bootstrap。Bootstrap 继续校验签名与渠道冲突，Core 继续检查本机同用户 IPC。[微软商店应用条目规则](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-f-applications) · [执行别名扩展](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions)
 - Win11 隔离验收须覆盖 MSI 两种范围、三渠道六个切换方向、静默冲突、升级、修复、回滚、磁盘满、WebView2、Core、凭据与资料保全。先完成 WACK，再经授权提交私有受众。WiX 条款确认、签名 Git 交付、商店身份和写入、正式资产签名、公开投放与生产更新仍分别审查。
 
 2026-11-29 所有者确认适用 WiX 条款，并批准 WiX 7.0.1、隔离 Win11 实包验收、候选签名提交及普通快进。WiX 7.0.1 完成 MSI 开发夹具组装、解包和载荷逐文件校验。Windows SDK 10.0.26100.0 的 MakeAppx 完成 MSIX 开发夹具组装、解包和载荷验签。Windows Sandbox 探测确认 Win11 build 26100、Windows Installer 和 AppX 部署命令可用。夹具验证覆盖包结构，实包激活与卸载保全仍单独验收。
@@ -144,6 +145,28 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 断网 Win11 Sandbox build 26100 已通过 Inno 当前用户静默安装。安装入口完成账号登记后，包外 CLI 冷启动 Core 成功，并通过工程登记、设置写入及读回。Microsoft SignTool 已为两个开发 MSIX 签名并验证。更新夹具只提高 MSIX 外层版本 `4.0.0.0` 到 `4.0.1.0`，复用原载荷。WACK 直接启动试验退出 `-532462766`，改用 Microsoft SDK 原始安装组件后，来宾的首个组件安装超时，两次均未产出认证报告。MSI 和 MSIX 生命周期、卸载保全及 WACK 仍待完整回执。
 
 该工程候选的首个 MSI 实包用例停在 `LaunchConditions`。Win11 来宾构建号为 `26100`，Windows Installer 报告的 `WindowsBuild` 为 `9600`。WebView2 已检测到。该次退出码为 `1603`，尚未进入渠道冲突检查，验收记为失败。
+
+#### 2026-11-29 MSI 构建号检测修复
+
+签名候选 `6599b572903c6b8b6241a8f16230a70e3ec097a0` 通过 Windows Installer `AppSearch` 读取 HKLM 64 位注册表的 `CurrentBuildNumber`。Windows 11 的版本下限和工作站检查继续生效。机器范围交互安装可以将检测结果传给执行序列。定向 Rust 测试、真实 WiX 7.0.1 组装并解包、xtask、Clippy 和四项 CodeQL 均通过。[同源 Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46224128750) · [同源 CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46224127512)
+
+同一签名源码重建的 Windows 七组件载荷清单摘要为 `610c6562fd3cb25349ff388b196e62a272069097a86eed831e26598c5faece96`。三种 Windows 工程包复用该载荷。
+
+| 工程包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Inno EXE | 34,085,673 | `c853a9a71116d33cce901f12aac20cff583deee21050e1d7ce807dbae53e612d` |
+| MSI | 35,938,304 | `7c409127dbfe8cac413046cd1c1ea7f432f471362497b061f261df0b9b7cf8e1` |
+| MSIX | 48,525,456 | `1b3449ecf66d608b74ad5b364fcec6db570cc3fa20d5f5f9876ab995942455d6` |
+
+只读打开同源 MSI 数据库，确认了新启动条件、注册表搜索项和稳定 `UpgradeCode`。其产品代码 `{D13A9FF3-4468-4FFF-AA44-1EDE0A47EFC8}` 与实际 MSI SHA-256 填入两种范围的本地 WinGet 清单，`winget validate` 通过。外部框架依赖和 WinGet 实际安装仍待验收。
+
+同一 MSI 在断网 Win11 build 26100 的静默调用中读取了 `ALCOMD_OS_BUILD=26100`，通过启动条件。检测到同账号现装 Inno 后，执行序列的预检返回冲突代码 `3`，Windows Installer 退出 `1603`，MSI 未登记。精确卸载 Inno 后，状态库、设置、合成工程、备份外部文件与账号资料标记的五项摘要均保持一致。
+
+卸载 Inno 后再次运行同一 MSI，Windows Installer 在当前用户目录写入稳定 CLI 和版本化运行载荷，按当前用户范围登记准确的 `ProductCode` 和 `InstallLocation`，安装返回 `0`。夹具的普通卸载注册表查找未能核实该实例，本轮 MSI 首次启动和维护未执行。后续夹具改用 Windows Installer 产品上下文查询验收。
+
+WACK `10.0.26100.9457` 在断网 Win11 完成四个 SDK 组件安装，并对同候选开发身份 MSIX 生成报告。报告整体结论为 `FAIL`，尽管 `appcert.exe` 退出码为 `0`。报告记录单包多应用条目、部分可执行文件的进程启动 API，以及来宾缺少 SDK 平台元数据目录。DPI 验证为警告。商店认证门禁仍未通过。
+
+同一开发 MSIX 已在另一套干净的 Win11 Sandbox 签名并安装。首次包外 CLI 调用录得 `daemon_start_timeout`，尚未进入别名、设置回读、更新与卸载保全。后续候选改用单桌面条目，并补测后台激活及其五秒就绪预算。
 
 **公开发行暂缓。** A-017 要求三平台六格式全部通过。公开前冻结官网资产、商店候选与放行审批。确认商店正式包可获取后，同批开放官网首发页面，并观察已获准生效的频道。
 
