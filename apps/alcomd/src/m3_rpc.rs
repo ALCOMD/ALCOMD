@@ -490,6 +490,38 @@ pub(super) async fn dispatch(
     }
 }
 
+pub(super) async fn initialize_vpm(
+    request: rpc::RequestEnvelope,
+    state: &ConnectionState,
+    application: &M3ReadApplication,
+    unity: &super::M5UnityApplication,
+    access: &AccessContext,
+) -> DispatchAction {
+    require!(request, state, rpc::CAPABILITY_PROJECTS_INITIALIZE_VPM_V1);
+    let params: rpc::ProjectMutationParams = parse!(request);
+    let (id, expected, key) = match project_mutation(&params) {
+        Ok(value) => value,
+        Err(()) => return invalid(request.id),
+    };
+    match application
+        .initialize_vpm(access, id, expected, key, unity)
+        .await
+    {
+        Ok(value) => {
+            let project = application.project_directory_view(value.value).await;
+            success_action(
+                request.id,
+                rpc::ProjectWriteResult {
+                    project: project_directory_record(project),
+                    replayed: value.replayed,
+                },
+                None,
+            )
+        }
+        Err(error) => m3_error(request.id, error),
+    }
+}
+
 fn discovery(value: rpc::ProjectDiscoveryMode) -> app::ProjectDiscoveryMode {
     match value {
         rpc::ProjectDiscoveryMode::ExactRoot => app::ProjectDiscoveryMode::ExactRoot,
@@ -783,6 +815,9 @@ pub(super) fn m3_error(id: String, error: app::M3Error) -> DispatchAction {
         C::InvalidInput => rpc::RpcError::invalid_request(),
         C::StoreUnavailable => rpc::RpcError::store_unavailable(),
         C::Internal => rpc::RpcError::internal(OperationId::new().to_string()),
+        C::UnityProjectRunning | C::UnityLaunchStateUncertain => {
+            rpc::RpcError::unity(m3_code(error.code()))
+        }
         code => rpc::RpcError::m3_resource(m3_code(code)),
     };
     error_action(Some(id), rpc_error, false)
@@ -799,6 +834,8 @@ pub(super) fn m3_code(code: app::M3ErrorCode) -> &'static str {
         C::ProjectVersionMissing => rpc::error_code::PROJECT_VERSION_MISSING,
         C::ProjectVersionInvalid => rpc::error_code::PROJECT_VERSION_INVALID,
         C::ProjectManifestInvalid => rpc::error_code::PROJECT_MANIFEST_INVALID,
+        C::UnityProjectRunning => rpc::error_code::UNITY_PROJECT_RUNNING,
+        C::UnityLaunchStateUncertain => rpc::error_code::UNITY_LAUNCH_STATE_UNCERTAIN,
         C::RepositoryNotFound => rpc::error_code::REPOSITORY_NOT_FOUND,
         C::RepositoryNotRegistered => rpc::error_code::REPOSITORY_NOT_REGISTERED,
         C::RepositoryAlreadyRegistered => rpc::error_code::REPOSITORY_ALREADY_REGISTERED,

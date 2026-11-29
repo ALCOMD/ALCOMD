@@ -64,6 +64,7 @@ export interface GuiRpcClient {
     openUnityHubDownload(): Promise<void>;
     projectRegister(source: ProjectSource, idempotencyKey: string): Promise<ProjectWriteResult>;
     projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
+    projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
     projectSetFavorite(projectId: string, favorite: boolean, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
     projectUnregister(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectUnregisterResult>;
     projectPlanCopy(sourceProjectId: string, expectedRevision: number, target: ProjectTarget, idempotencyKey: string): Promise<ProjectsPlanCopyResult>;
@@ -351,6 +352,9 @@ class TauriGuiRpcClient implements GuiRpcClient {
 
     projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult> {
         return invokeTyped("gui_project_refresh", { projectId, expectedRevision, idempotencyKey });
+    }
+    projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult> {
+        return invokeTyped("gui_project_initialize_vpm", { params: { projectId, expectedRevision, idempotencyKey } });
     }
 
     projectSetFavorite(projectId: string, favorite: boolean, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult> {

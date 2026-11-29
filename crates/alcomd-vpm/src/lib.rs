@@ -16,6 +16,7 @@ mod project_copy;
 mod project_create;
 mod project_delete;
 mod project_inventory;
+mod project_vpm_initialization;
 mod range;
 mod repository_auth;
 mod repository_list;

@@ -291,6 +291,62 @@ async fn project_catalog_parity() {
     );
     assert_eq!(result["unregistered"], true);
     assert!(other_dir.is_dir());
+
+    let upm_dir = root.join("UpmAvatar");
+    project(&upm_dir, false);
+    let upm_manifest = upm_dir.join("Packages/manifest.json");
+    let vpm_manifest = upm_dir.join("Packages/vpm-manifest.json");
+    let sdk = upm_dir.join("Packages/com.vrchat.avatars");
+    std::fs::create_dir(&sdk).expect("create local SDK fixture");
+    let sdk_manifest = sdk.join("package.json");
+    let sdk_contents = r#"{"name":"com.vrchat.avatars","version":"3.10.6"}"#;
+    std::fs::write(&sdk_manifest, sdk_contents).expect("write local SDK manifest");
+    let upm_contents = r#"{"dependencies":{"com.vrchat.avatars":"file:com.vrchat.avatars"}}"#;
+    std::fs::write(&upm_manifest, upm_contents).expect("write local UPM package reference");
+    std::fs::remove_file(&vpm_manifest).expect("remove VPM manifest from fixture");
+    let upm = owner
+        .project_register(alcomd_protocol::ProjectRegisterParams {
+            source: alcomd_protocol::ProjectSource::Absolute {
+                path: upm_dir.to_string_lossy().into_owned(),
+            },
+            idempotency_key: "register-upm".into(),
+        })
+        .await
+        .expect("register UPM avatar project")
+        .project;
+    let mut initialize = json!({"project_id":upm.project_id,"expected_revision":upm.revision,"idempotency_key":"initialize","confirm":false});
+    let declined = call(
+        &connection,
+        &mut trace,
+        "initialize_project_vpm",
+        initialize.clone(),
+    )
+    .await;
+    assert!(declined.is_err() || declined.is_ok_and(|result| result.is_error == Some(true)));
+    assert!(!vpm_manifest.exists());
+    initialize["confirm"] = json!(true);
+    let initialized = success!("initialize_project_vpm", initialize.clone());
+    assert_eq!(initialized["project"]["vpm_manifest"], "valid");
+    assert_eq!(initialized["replayed"], false);
+    assert_eq!(
+        success!("initialize_project_vpm", initialize)["replayed"],
+        true
+    );
+    assert_eq!(
+        std::fs::read_to_string(upm_manifest).expect("read UPM manifest"),
+        upm_contents
+    );
+    assert_eq!(
+        std::fs::read_to_string(sdk_manifest).expect("read local SDK manifest"),
+        sdk_contents
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &std::fs::read_to_string(vpm_manifest).expect("read VPM manifest")
+        )
+        .expect("parse VPM manifest"),
+        json!({"dependencies":{}, "locked":{}})
+    );
     drop(connection);
     http.finish().await;
     drop(owner);

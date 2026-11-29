@@ -36,7 +36,8 @@ fn repository_target(
 }
 
 const PROJECT_REGISTER: &str = "projects.register";
-const PROJECT_REFRESH: &str = "projects.refresh";
+pub(super) const PROJECT_REFRESH: &str = "projects.refresh";
+pub(super) const PROJECT_INITIALIZE_VPM: &str = "projects.initializeVpm";
 const PROJECT_SET_FAVORITE: &str = "projects.setFavorite";
 const PROJECT_UNREGISTER: &str = "projects.unregister";
 const REPOSITORY_REGISTER: &str = "repositories.register";
@@ -895,6 +896,48 @@ pub(super) fn list_project_view(
     })
 }
 
+pub(super) fn replay_project_vpm_initialization(
+    db: &Connection,
+    caller: &PrincipalId,
+    id: ProjectId,
+    expected: Revision,
+    key: &IdempotencyKey,
+) -> Result<Option<SyncWrite<ProjectRecord>>, M3Error> {
+    let owner = project_refresh_owner(db, caller, PROJECT_INITIALIZE_VPM)?;
+    load_project(db, &owner, id)?;
+    let fingerprint = aggregate_fingerprint(id, expected)?;
+    existing_response::<SyncWrite<ProjectRecord>>(
+        db,
+        caller,
+        PROJECT_INITIALIZE_VPM,
+        key,
+        &fingerprint,
+    )
+    .map(|response| {
+        response.map(|mut value| {
+            value.replayed = true;
+            value
+        })
+    })
+}
+
+fn project_refresh_owner(
+    db: &Connection,
+    caller: &PrincipalId,
+    method: &str,
+) -> Result<PrincipalId, M3Error> {
+    if method == PROJECT_INITIALIZE_VPM {
+        super::m8_workflows::require(
+            db,
+            caller,
+            &[app::Permission::ProjectsRead, app::Permission::UnityRead],
+        )
+        .map_err(|cause| M3Error::new(M3ErrorCode::PermissionDenied).with_source(cause))?;
+    }
+    project_resource_owner(db, caller, app::Permission::ProjectsManage)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refresh_project(
     connection: &mut Connection,
     caller: &PrincipalId,
@@ -903,14 +946,15 @@ pub(super) fn refresh_project(
     observation: ProjectObservation,
     key: &IdempotencyKey,
     now_ms: u64,
+    method: &'static str,
 ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
     let fingerprint = aggregate_fingerprint(id, expected)?;
     let transaction = begin(connection)?;
-    let owner = project_resource_owner(&transaction, caller, app::Permission::ProjectsManage)?;
+    let owner = project_refresh_owner(&transaction, caller, method)?;
     if let Some(mut response) = existing_response::<SyncWrite<ProjectRecord>>(
         &transaction,
         caller,
-        PROJECT_REFRESH,
+        method,
         key,
         &fingerprint,
     )? {
@@ -924,6 +968,14 @@ pub(super) fn refresh_project(
     }
     if current.observation.path_identity_key != observation.path_identity_key {
         return Err(M3Error::new(M3ErrorCode::ProjectNotFound));
+    }
+    if method == PROJECT_INITIALIZE_VPM
+        && (current.observation.vpm_manifest != app::ManifestState::Missing
+            || observation.vpm_manifest != app::ManifestState::Valid
+            || !observation.direct_dependencies.is_empty()
+            || !observation.locked_dependencies.is_empty())
+    {
+        return Err(M3Error::new(M3ErrorCode::InvalidInput));
     }
     let changed = current.observation != observation;
     let (next_revision, content_revision) = if changed {
@@ -968,7 +1020,7 @@ pub(super) fn refresh_project(
         caller,
         now_ms,
         CommittedStep::succeeded(
-            PROJECT_REFRESH,
+            method,
             if changed { "updated" } else { "no_changes" },
             Some(project_target(id, &observation.root_path)),
         ),
@@ -990,7 +1042,7 @@ pub(super) fn refresh_project(
     save_response(
         &transaction,
         caller,
-        PROJECT_REFRESH,
+        method,
         key,
         &fingerprint,
         &response,

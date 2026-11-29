@@ -83,6 +83,7 @@ pub fn mcp_project_catalog_capabilities(name: &str) -> Option<&'static [&'static
         | "alcomd_refresh_project"
         | "alcomd_set_project_favorite"
         | "alcomd_unregister_project" => &[CAPABILITY_PROJECTS_REGISTRY_V1],
+        "alcomd_initialize_project_vpm" => &[CAPABILITY_PROJECTS_INITIALIZE_VPM_V1],
         "alcomd_create_project" => &[CAPABILITY_PROJECTS_CREATE_V1],
         "alcomd_plan_project_copy" => &[CAPABILITY_PROJECTS_COPY_V1],
         "alcomd_plan_project_delete_directory" | "alcomd_apply_project_delete_directory" => {

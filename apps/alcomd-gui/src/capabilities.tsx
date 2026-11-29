@@ -23,6 +23,7 @@ export const capabilities = {
     projectsUnityMigration: "projects.unity-migration.v1",
     projectsRead: "projects.read.v1",
     projectsRegistry: "projects.registry.v1",
+    projectsInitializeVpm: "projects.initialize-vpm.v1",
     repositoriesRead: "repositories.read.v1",
     repositoriesListFiles: RPC_CAPABILITIES.repositoriesListFiles,
     repositoriesListImport: RPC_CAPABILITIES.repositoriesListImport,

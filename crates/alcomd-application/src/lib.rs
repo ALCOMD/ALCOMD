@@ -40,6 +40,7 @@ mod m7_presentation;
 mod m7_unity_migration;
 mod m7_user_packages;
 mod m8_management;
+mod project_vpm_initialization;
 pub use client_requests::*;
 mod client_registry;
 pub use client_registry::*;
@@ -68,6 +69,7 @@ mod m9_local_ipc;
 pub use m5_backup::*;
 pub use m6::*;
 pub use m9_local_ipc::*;
+pub use project_vpm_initialization::VpmInitializationAdapter;
 mod m6_sources;
 pub use m6_sources::*;
 pub use m7::*;
@@ -551,6 +553,8 @@ pub enum M3ErrorCode {
     ProjectVersionMissing,
     ProjectVersionInvalid,
     ProjectManifestInvalid,
+    UnityProjectRunning,
+    UnityLaunchStateUncertain,
     RepositoryNotFound,
     RepositoryNotRegistered,
     RepositoryAlreadyRegistered,
@@ -827,6 +831,26 @@ pub trait M3RegistryStore: Clone + Send + Sync + 'static {
         key: IdempotencyKey,
         now_ms: u64,
     ) -> impl Future<Output = Result<SyncWrite<ProjectRecord>, M3Error>> + Send;
+    fn replay_project_vpm_initialization(
+        &self,
+        _caller: PrincipalId,
+        _id: ProjectId,
+        _expected: Revision,
+        _key: IdempotencyKey,
+    ) -> impl Future<Output = Result<Option<SyncWrite<ProjectRecord>>, M3Error>> + Send {
+        std::future::ready(Err(M3Error::new(M3ErrorCode::StoreUnavailable)))
+    }
+    fn commit_project_vpm_initialization(
+        &self,
+        _caller: PrincipalId,
+        _id: ProjectId,
+        _expected: Revision,
+        _observation: ProjectObservation,
+        _key: IdempotencyKey,
+        _now_ms: u64,
+    ) -> impl Future<Output = Result<SyncWrite<ProjectRecord>, M3Error>> + Send {
+        std::future::ready(Err(M3Error::new(M3ErrorCode::StoreUnavailable)))
+    }
     fn set_project_favorite(
         &self,
         owner: PrincipalId,
@@ -1724,6 +1748,7 @@ pub struct M3Application<S: M3RegistryStore, R: M3ReadAdapter> {
     store: S,
     reader: R,
     locks: Arc<ResourceLockCoordinator>,
+    vpm_initialization: Arc<Mutex<()>>,
     repository_import: Arc<Mutex<()>>,
     repository_previews: Arc<Mutex<VecDeque<RepositoryPreview>>>,
 }
@@ -1768,6 +1793,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             store,
             reader,
             locks,
+            vpm_initialization: Arc::new(Mutex::new(())),
             repository_import: Arc::new(Mutex::new(())),
             repository_previews: Arc::new(Mutex::new(VecDeque::new())),
         }

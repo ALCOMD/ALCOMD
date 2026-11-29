@@ -501,7 +501,53 @@ impl M3RegistryStore for StateStoreHandle {
         now_ms: u64,
     ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
         self.request_m3(move |connection| {
-            m3::refresh_project(connection, &caller, id, expected, observation, &key, now_ms)
+            m3::refresh_project(
+                connection,
+                &caller,
+                id,
+                expected,
+                observation,
+                &key,
+                now_ms,
+                m3::PROJECT_REFRESH,
+            )
+        })
+        .await
+    }
+
+    async fn replay_project_vpm_initialization(
+        &self,
+        caller: PrincipalId,
+        id: ProjectId,
+        expected: Revision,
+        key: IdempotencyKey,
+    ) -> Result<Option<SyncWrite<ProjectRecord>>, M3Error> {
+        self.request_m3(move |connection| {
+            m3::replay_project_vpm_initialization(connection, &caller, id, expected, &key)
+        })
+        .await
+    }
+
+    async fn commit_project_vpm_initialization(
+        &self,
+        caller: PrincipalId,
+        id: ProjectId,
+        expected: Revision,
+        observation: ProjectObservation,
+        key: IdempotencyKey,
+        now_ms: u64,
+    ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
+        self.request_m3(move |connection| {
+            m3::refresh_project(
+                connection,
+                &caller,
+                id,
+                expected,
+                observation,
+                &key,
+                now_ms,
+                m3::PROJECT_INITIALIZE_VPM,
+            )
         })
         .await
     }

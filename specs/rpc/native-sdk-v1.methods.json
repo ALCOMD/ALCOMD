@@ -234,6 +234,22 @@
             "revision_conflict",
             "store_unavailable"
         ],
+        "projectVpmInitialization": [
+            "idempotency_conflict",
+            "internal_error",
+            "path_encoding_unsupported",
+            "permission_denied",
+            "project_inaccessible",
+            "project_manifest_invalid",
+            "project_not_found",
+            "project_not_registered",
+            "project_version_invalid",
+            "project_version_missing",
+            "revision_conflict",
+            "store_unavailable",
+            "unity_launch_state_uncertain",
+            "unity_project_running"
+        ],
         "repositoryList": [
             "idempotency_conflict",
             "internal_error",
@@ -1401,6 +1417,20 @@
             "resultSchema": "native-sdk-v1.schema.json#/$defs/ProjectResult",
             "errorProfiles": [
                 "projectRegistry"
+            ]
+        },
+        "projects.initializeVpm": {
+            "kind": "write",
+            "capabilities": [
+                "projects.initialize-vpm.v1"
+            ],
+            "rustMethod": "project_initialize_vpm",
+            "requestType": "ProjectMutationParams",
+            "resultType": "ProjectWriteResult",
+            "requestSchema": "m3-project-repository.schema.json#/$defs/projectMutationParams",
+            "resultSchema": "native-sdk-v1.schema.json#/$defs/ProjectWriteResult",
+            "errorProfiles": [
+                "projectVpmInitialization"
             ]
         },
         "projects.inspect": {

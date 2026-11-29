@@ -724,6 +724,20 @@ async fn gui_project_refresh(
 }
 
 #[tauri::command]
+async fn gui_project_initialize_vpm(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ProjectMutationParams,
+) -> Result<alcomd_protocol::ProjectWriteResult, RpcError> {
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.project_initialize_vpm(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
 async fn gui_project_set_favorite(
     state: State<'_, GuiClientState>,
     params: alcomd_protocol::ProjectSetFavoriteParams,
@@ -1902,6 +1916,7 @@ pub fn run() {
             gui_project_apply_unity_migration,
             gui_project_register,
             gui_project_refresh,
+            gui_project_initialize_vpm,
             gui_project_set_favorite,
             gui_project_unregister,
             gui_repositories_inspect,

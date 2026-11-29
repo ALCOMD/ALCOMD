@@ -589,6 +589,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
     const canReadProjects = useCapability(capabilities.projectsRead);
     const canUseDesktop = useCapability(capabilities.desktopActions);
     const canManageProjects = useCapability(capabilities.projectsRegistry);
+    const canInitializeVpm = useCapability(capabilities.projectsInitializeVpm);
     const canCopyProjects = useCapability(capabilities.projectsCopy);
     const canDeleteProjects = useCapability(capabilities.projectsDelete);
     const canCreateBackups = useCapability(capabilities.backupsCreate);
@@ -611,6 +612,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
     const projectId = project.projectId;
     const revision = project.revision;
     const workspace = context === "workspace";
+    const needsVpmInitialization = project.vpmManifest === "missing";
     const unityLaunch = useProjectUnityLaunch({ client, navigate, onLaunchSettled: onChanged, project });
     const { icon: unityLaunchIcon, label: unityLaunchLabel, ...unityLaunchButton } = unityLaunch.action;
 
@@ -647,13 +649,13 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
         }
     };
 
-    const refreshProject = async () => {
+    const updateProject = async (method: "projectRefresh" | "projectInitializeVpm") => {
         if (refreshing || revision === undefined) return;
         setMenuOpen(false);
         setRefreshing(true);
         setRefreshError(undefined);
         try {
-            const result = await writeRequest("projectRefresh", projectId, revision);
+            const result = await writeRequest(method, projectId, revision);
             if (current()) onProjectChanged(result.project);
         } catch (caught) {
             if (current()) setRefreshError(normalizeRequestError(caught));
@@ -731,7 +733,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
 
     const menuItems = <>
         {workspace ? <MenuItem disabled={!canManageUnity} label={t("Edit launch arguments")} onClick={() => setArgumentsOpen(true)} title={capabilityUnavailableTitle(canManageUnity, capabilities.unityManage, t)} /> : null}
-        <MenuItem disabled={!canManageProjects || refreshing || revision === undefined} label={t("Refresh project")} onClick={() => void refreshProject()} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
+        <MenuItem disabled={!canManageProjects || refreshing || revision === undefined} label={t("Refresh project")} onClick={() => void updateProject("projectRefresh")} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
         <MenuItem disabled={!canReadProjects || !canUseDesktop || openingDirectory} label={t("Open Project Directory")} onClick={() => void openDirectory()} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t) ?? capabilityUnavailableTitle(canUseDesktop, capabilities.desktopActions, t)} />
         <MenuItem disabled={!canCopyProjects || revision === undefined} label={t("Copy Project")} onClick={beginCopy} title={capabilityUnavailableTitle(canCopyProjects, capabilities.projectsCopy, t)} />
         {workspace ? <>
@@ -748,7 +750,9 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
                     {unityLaunchIcon}
                     {unityLaunchLabel}
                 </Button>}
-                {workspace ? null : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
+                {workspace ? null : needsVpmInitialization
+                    ? <Button disabled={!canInitializeVpm || refreshing || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={() => void updateProject("projectInitializeVpm")} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
+                    : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
                 {workspace ? null : <NavigationButton to={`/projects/${projectId}/backups`} disabled={!canCreateBackups} onClick={() => navigate(`/projects/${projectId}/backups`)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</NavigationButton>}
                 {launchAction === undefined ? <><IconButton className="project-more-actions" label={t("More actions for {value0}", { value0: projectName(t, locale, project) })} onClick={() => setMenuOpen(true)} ref={menuAnchorRef} type="button">
                     <Icon asset={moreVertIcon} size={24} />

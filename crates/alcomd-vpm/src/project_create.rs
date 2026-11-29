@@ -24,7 +24,7 @@ use crate::{
 use alcomd_domain::vpm_range::VpmRange;
 
 const UPM_MANIFEST: &[u8] = b"{\"dependencies\":{}}\n";
-const VPM_MANIFEST: &[u8] = b"{\"dependencies\":{},\"locked\":{}}\n";
+pub(crate) const VPM_MANIFEST: &[u8] = b"{\"dependencies\":{},\"locked\":{}}\n";
 const PROJECT_VERSION_PATH: &[&str] = &["ProjectSettings", "ProjectVersion.txt"];
 const OWNER_MARKER: &str = "project-create.json";
 

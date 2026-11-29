@@ -180,6 +180,8 @@ Windows 双范围及 Linux AppImage 和 DEB 的七个检查点共通过 28 项�
 
 M11 仓库调序让列表顺序决定同版本包的仓库来源优先级。仓库移动、专用格式 v1 与验证记录见[仓库顺序与来源优先级](exec-plans/M11-repository-order.md)。
 
+M11 为缺少 VPM 清单的已登记 Unity 工程提供「迁移」按钮。Core 创建与新建工程相同的空 VPM 清单，保留现有 UPM 引用和包文件，之后可进入管理页。[实现合同](exec-plans/M11-initialize-vpm.md)
+
 Unity Hub 使用系统登记发现和打开，Editor 优先读取官方安装清单，再通过系统登记补齐。Windows 已通过真实 MSIX 启动请求和隔离 Core 的 Editor 发现验证。macOS 和 Linux 已通过交叉编译，真实桌面流程待验收。[实施与验收记录](exec-plans/unity-application-discovery.md)
 
 **M10 已完成。** 签名候选 `dab76fcd` 的三平台 Hosted CI 和四项 CodeQL 均通过，Chromium 每平台 738 项通过。Rust 与 TypeScript SDK 共覆盖 94 个公开方法，含官方 GUI 的全部 93 个 Core 方法。三个平台的 npm 开发包已完成外部安装和真实 IPC 验收。[M10 验收记录](exec-plans/M10-native-sdk-and-rpc.md#2026-11-20-验收结果)

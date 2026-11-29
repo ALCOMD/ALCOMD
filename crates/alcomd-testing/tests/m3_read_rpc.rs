@@ -542,6 +542,139 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
 }
 
 #[tokio::test]
+async fn projects_with_or_without_sdk_initialize_an_empty_vpm_manifest_over_native_rpc() {
+    use alcomd_protocol::{
+        ManifestState, ProjectMutationParams, ProjectRegisterParams, ProjectSource,
+    };
+
+    let fixture = TestDirectory::new();
+    let runtime = fixture.path().join("runtime");
+    let data = fixture.path().join("data");
+    fs::create_dir(&runtime).expect("runtime directory");
+    fs::create_dir(&data).expect("data directory");
+    let project = fixture.path().join("本地 SDK 工程");
+    create_project(&project);
+    let vpm = project.join("Packages/vpm-manifest.json");
+    fs::remove_file(&vpm).expect("UPM fixture has no VPM manifest");
+    let sdk = project.join("Packages/com.vrchat.avatars");
+    fs::create_dir(&sdk).expect("local SDK directory");
+    let preserved = [
+        (
+            project.join("Packages/manifest.json"),
+            r#"{"dependencies":{"com.vrchat.avatars":"file:com.vrchat.avatars"}}"#,
+        ),
+        (
+            project.join("Packages/packages-lock.json"),
+            r#"{"dependencies":{"com.vrchat.avatars":{"version":"file:com.vrchat.avatars","source":"local"}}}"#,
+        ),
+        (
+            sdk.join("package.json"),
+            r#"{"name":"com.vrchat.avatars","version":"3.10.6"}"#,
+        ),
+    ];
+    for (path, contents) in &preserved {
+        fs::write(path, contents).expect("write UPM fixture");
+    }
+
+    let (ipc, config) = isolated_ipc(runtime);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        ipc,
+        DataConfig::isolated(data),
+        wait_for_shutdown(Arc::clone(&shutdown)),
+    )
+    .await
+    .expect("start isolated Core");
+    let mut client = connect_with_retry(config.with_client_name("alcomd-cli")).await;
+    let registered = client
+        .project_register(ProjectRegisterParams {
+            source: ProjectSource::Absolute {
+                path: project.to_string_lossy().into_owned(),
+            },
+            idempotency_key: "register-upm-project".into(),
+        })
+        .await
+        .expect("register UPM project")
+        .project;
+    assert_eq!(registered.project_type, ProjectType::UpmAvatars);
+    assert_eq!(registered.vpm_manifest, ManifestState::Missing);
+    let input = ProjectMutationParams {
+        project_id: registered.project_id.expect("registered project ID"),
+        expected_revision: registered.revision.expect("project revision"),
+        idempotency_key: "initialize-empty-vpm".into(),
+    };
+    let result = client
+        .project_initialize_vpm(input.clone())
+        .await
+        .expect("initialize VPM");
+    assert!(!result.replayed);
+    assert_eq!(result.project.project_type, ProjectType::UpmAvatars);
+    assert_eq!(result.project.vpm_manifest, ManifestState::Valid);
+    assert!(result.project.direct_dependencies.is_empty());
+    assert!(result.project.locked_dependencies.is_empty());
+    assert_eq!(
+        fs::read(&vpm).expect("VPM manifest"),
+        b"{\"dependencies\":{},\"locked\":{}}\n"
+    );
+    let retry = client
+        .project_initialize_vpm(input)
+        .await
+        .expect("same keyed retry");
+    assert!(retry.replayed);
+    assert_eq!(retry.project.revision, result.project.revision);
+    for (path, contents) in &preserved {
+        assert_eq!(
+            fs::read(path).expect("unchanged UPM fixture"),
+            contents.as_bytes()
+        );
+    }
+
+    let plain = fixture.path().join("无 SDK 工程");
+    fs::create_dir_all(plain.join("ProjectSettings")).expect("plain project settings");
+    fs::write(
+        plain.join("ProjectSettings/ProjectVersion.txt"),
+        b"m_EditorVersion: 2017.4.28f1\n",
+    )
+    .expect("plain project version");
+    let plain_project = client
+        .project_register(ProjectRegisterParams {
+            source: ProjectSource::Absolute {
+                path: plain.to_string_lossy().into_owned(),
+            },
+            idempotency_key: "register-plain-project".into(),
+        })
+        .await
+        .expect("register project without SDK or Packages")
+        .project;
+    assert_eq!(plain_project.project_type, ProjectType::Unknown);
+    assert_eq!(plain_project.vpm_manifest, ManifestState::Missing);
+    let initialized = client
+        .project_initialize_vpm(ProjectMutationParams {
+            project_id: plain_project.project_id.expect("registered project ID"),
+            expected_revision: plain_project.revision.expect("project revision"),
+            idempotency_key: "initialize-plain-vpm".into(),
+        })
+        .await
+        .expect("initialize project without SDK or Packages")
+        .project;
+    assert_eq!(initialized.project_type, ProjectType::Unknown);
+    assert_eq!(initialized.upm_manifest, ManifestState::Missing);
+    assert_eq!(initialized.vpm_manifest, ManifestState::Valid);
+    assert_eq!(
+        fs::read(plain.join("Packages/vpm-manifest.json")).expect("plain project's VPM manifest"),
+        b"{\"dependencies\":{},\"locked\":{}}\n"
+    );
+    assert!(!plain.join("Packages/manifest.json").exists());
+
+    shutdown.store(true, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(3), daemon)
+        .await
+        .expect("daemon stop timeout")
+        .expect("join daemon")
+        .expect("daemon stopped");
+}
+
+#[tokio::test]
 async fn anonymous_http_refresh_uses_validators_and_keeps_last_known_good() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

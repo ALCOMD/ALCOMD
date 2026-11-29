@@ -633,6 +633,14 @@ enum ProjectCommand {
         #[arg(long)]
         idempotency_key: String,
     },
+    /// Initialize an empty VPM manifest in a registered Unity project.
+    InitializeVpm {
+        project_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        #[arg(long)]
+        idempotency_key: String,
+    },
     SetFavorite {
         project_id: String,
         #[arg(action = clap::ArgAction::Set)]
@@ -1555,6 +1563,19 @@ async fn execute(
                     .project_refresh(project_id, expected_revision, idempotency_key)
                     .await?,
             ),
+            ProjectCommand::InitializeVpm {
+                project_id,
+                expected_revision,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .project_initialize_vpm(alcomd_protocol::ProjectMutationParams {
+                        project_id,
+                        expected_revision,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
             ProjectCommand::Unregister {
                 project_id,
                 expected_revision,
@@ -2047,6 +2068,7 @@ impl Command {
                 ProjectCommand::Get { .. } => "project get",
                 ProjectCommand::Register { .. } => "project register",
                 ProjectCommand::Refresh { .. } => "project refresh",
+                ProjectCommand::InitializeVpm { .. } => "project initialize-vpm",
                 ProjectCommand::SetFavorite { .. } => "project set-favorite",
                 ProjectCommand::Unregister { .. } => "project unregister",
             },

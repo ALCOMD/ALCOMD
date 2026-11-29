@@ -395,6 +395,7 @@ impl AlcomdClient {
                 alcomd_protocol::CAPABILITY_PROJECT_TEMPLATES_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_PROJECTS_READ_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_PROJECTS_REGISTRY_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_PROJECTS_INITIALIZE_VPM_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_PROJECTS_COPY_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_PROJECTS_DELETE_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_PROJECTS_UNITY_MIGRATION_V1.to_owned(),
@@ -1129,6 +1130,14 @@ impl AlcomdClient {
         params: alcomd_protocol::ProjectRegisterParams,
     ) -> Result<alcomd_protocol::ProjectWriteResult, ClientError> {
         self.call(alcomd_protocol::METHOD_PROJECTS_REGISTER, params)
+            .await
+    }
+
+    pub async fn project_initialize_vpm(
+        &mut self,
+        params: alcomd_protocol::ProjectMutationParams,
+    ) -> Result<alcomd_protocol::ProjectWriteResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_PROJECTS_INITIALIZE_VPM, params)
             .await
     }
 

@@ -625,6 +625,18 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "最大压缩",
         "ja-JP": "最大圧縮"
     },
+    "Migrate": {
+        "zh-CN": "迁移",
+        "ja-JP": "移行"
+    },
+    "Initialize VPM": {
+        "zh-CN": "初始化 VPM",
+        "ja-JP": "VPM を初期化"
+    },
+    "Create an empty VPM manifest. Existing packages stay as they are.": {
+        "zh-CN": "创建空的 VPM 清单，保留现有软件包。",
+        "ja-JP": "空の VPM マニフェストを作成します。既存のパッケージはそのままです。"
+    },
     "Migrate Project Unity version": {
         "zh-CN": "迁移项目 Unity 版本",
         "ja-JP": "プロジェクトのUnityバージョンを移行"

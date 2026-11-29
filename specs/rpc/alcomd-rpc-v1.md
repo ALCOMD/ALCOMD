@@ -434,6 +434,7 @@ daemon 暴露成 half-ready，也不改变 `system.status state="ready"` 的成�
 
 M3 在 RPC major 1 上增加四项 capability：`projects.read.v1`、`projects.registry.v1`、
 `repositories.read.v1`、`repositories.registry.v1`。
+M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 
 | method | capability | permission | 语义 |
 |---|---|---|---|
@@ -442,6 +443,7 @@ M3 在 RPC major 1 上增加四项 capability：`projects.read.v1`、`projects.r
 | `projects.get` | `projects.read.v1` | `projects.read` | 读取一个已注册 snapshot |
 | `projects.register` | `projects.registry.v1` | `projects.manage` | exact root 读取成功后写 registry |
 | `projects.refresh` | `projects.registry.v1` | `projects.manage` | 刷新 normalized snapshot，不写项目 |
+| `projects.initializeVpm` | `projects.initialize-vpm.v1` | `projects.read`、`projects.manage`、`unity.read` | 为缺少 VPM 清单的已登记 Unity 工程创建空清单。请求与回执结构同 `projects.refresh` |
 | `projects.unregister` | `projects.registry.v1` | `projects.manage` | 只删 registry row，不删目录 |
 | `repositories.inspect` | `repositories.read.v1` | `repositories.read` | 读取 local/remote source，不修改 registry；远程预览可供同一连接确认登记时复用 |
 | `repositories.list` | `repositories.read.v1` | `repositories.read` | 按实际来源优先级分页，官方及精选仓库固定在前 |
@@ -454,6 +456,9 @@ M3 在 RPC major 1 上增加四项 capability：`projects.read.v1`、`projects.r
 | `repositories.setDisplayName` | `repositories.registry.v1` | `repositories.manage` | 设置已登记仓库的本地显示名，显式 `displayName: null` 清除 |
 | `repositories.move` | `repositories.registry.v1` | 本机所有者及 `repositories.manage` | 按顺序指纹移动普通仓库 |
 | `repositories.unregister` | `repositories.registry.v1` | `repositories.manage` | 只删 registry/cache，保留 local source；Core 的内置仓库返回 `permission_denied` |
+
+`projects.initializeVpm` 接收 `projectId`、`expectedRevision` 和 `idempotencyKey`，其中修订号为项目登记修订。
+Core 核对项目目录和 Unity 写入状态，创建仅包含空 `dependencies` 与 `locked` 的 `Packages/vpm-manifest.json`，随后返回更新后的 `project` 和 `replayed`。既有 UPM 引用及包内容保留原样。遇到结果未知的响应时，使用相同参数和幂等键重试。
 
 仓库列表响应包含 `orderFingerprint` 及可选 `nextCursor`。继续分页时传入返回的游标，
 其中的顺序指纹绑定完整仓库列表。列表成员或顺序变化后，Core 对旧游标返回

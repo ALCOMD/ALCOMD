@@ -179,6 +179,7 @@ const SUPPORTED_CAPABILITIES = [
     "projects.delete.v1",
     "projects.read.v1",
     "projects.registry.v1",
+    "projects.initialize-vpm.v1",
     "projects.unity-migration.v1",
     "repositories.read.v1",
     "repositories.registry.v1",
@@ -545,6 +546,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     private launchConfigRevision = query.has("launch-inherit") ? 0 : 2;
     private snapshotRevision = 1;
     private projectFavorites = new Map<string, boolean>();
+    private vpmInitialized = false;
     private repositoryRefreshCompleted = false;
     private repositoryRefreshAttempts = new Map<string, number>();
     private orderedRepositories = [repository(), localRepository(), { ...localRepository(), repositoryId: "00000000-0000-4000-8000-000000000113", name: "Last repository" }];
@@ -634,7 +636,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             state: "ready",
             capabilities: this.mode === "capabilities-missing"
                 ? [...CAPABILITIES_WITH_OPTIONAL_ACTIONS_MISSING]
-                : SUPPORTED_CAPABILITIES.filter((capability) => !(query.has("noProjectRegistry") && capability === "projects.registry.v1") && !(query.get("noPackagePlan") && capability === "packages.plan.v1") && !(query.has("noUnityManage") && capability === "unity.manage.v1") && !(query.has("noHubOpen") && capability === "unity.hub.open.v1") && !(query.has("noProjectTemplates") && capability === "projectTemplates.v1"))
+                : SUPPORTED_CAPABILITIES.filter((capability) => !(query.has("noProjectRegistry") && capability === "projects.registry.v1") && !(query.has("noVpmInitialization") && capability === "projects.initialize-vpm.v1") && !(query.get("noPackagePlan") && capability === "packages.plan.v1") && !(query.has("noUnityManage") && capability === "unity.manage.v1") && !(query.has("noHubOpen") && capability === "unity.hub.open.v1") && !(query.has("noProjectTemplates") && capability === "projectTemplates.v1"))
         });
     }
 
@@ -875,7 +877,8 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (this.mode === "favorite-pages") {
             return this.value(page([project(PROJECT_ID, "Alpha"), project("00000000-0000-4000-8000-000000000110", "Zulu Favorite", true)]));
         }
-        const projects = [project(), ...this.createdProjects].map((item) => this.projectFavorites.has(item.projectId) ? { ...item, favorite: this.projectFavorites.get(item.projectId)!, revision: 3 } : item).filter((candidate) => candidate.projectId === undefined || !this.deletedProjectIds.has(candidate.projectId));
+        const primaryProject = this.vpmInitialized ? { ...project(), vpmManifest: "valid", revision: 3, contentRevision: 3 } : project();
+        const projects = [primaryProject, ...this.createdProjects].map((item) => this.projectFavorites.has(item.projectId) ? { ...item, favorite: this.projectFavorites.get(item.projectId)!, revision: 3 } : item).filter((candidate) => candidate.projectId === undefined || !this.deletedProjectIds.has(candidate.projectId));
         const result = page(this.mode === "empty" ? [] : projects);
         if (query.has("hold-project-refresh") && this.createdProjects.length > 0) return new Promise((resolve) => window.addEventListener("test-project-refresh-ready", () => resolve(result), { once: true }));
         return this.value(result);
@@ -893,6 +896,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             revision: this.currentProjectRevision + Number(query.has("packageFavorite")),
             contentRevision: this.currentProjectRevision,
         };
+        if (this.vpmInitialized && projectId === PROJECT_ID) value.vpmManifest = "valid";
         if (this.projectLaunchTimes.has(projectId)) value.lastModifiedAtMs = this.projectLaunchTimes.get(projectId)!;
         if (query.get("twoInstalled")) {
             value.lockedDependencies = [...value.lockedDependencies, { packageId: "com.example.remote", value: "1.2.3" }];
@@ -949,6 +953,14 @@ class DeterministicGuiClient implements GuiRpcClient {
     projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): ReturnType<GuiRpcClient["projectRefresh"]> {
         window.resourceRequests.push({ method: "projects.refresh", params: { projectId, expectedRevision, idempotencyKey } });
         return this.value({ project: project(), replayed: false });
+    }
+    projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): ReturnType<GuiRpcClient["projectInitializeVpm"]> {
+        window.resourceRequests.push({ method: "projects.initializeVpm", params: { projectId, expectedRevision, idempotencyKey } });
+        if (query.has("failVpmInitialization")) return Promise.reject({ code: "revision_conflict" });
+        const replayed = this.vpmInitialized;
+        this.vpmInitialized = true;
+        this.currentProjectRevision = 3;
+        return this.value({ project: { ...project(projectId), vpmManifest: "valid", revision: 3, contentRevision: 3 }, replayed });
     }
     projectSetFavorite(_projectId: string, favorite: boolean): ReturnType<GuiRpcClient["projectSetFavorite"]> {
         if (this.mode === "favorite-error") return Promise.reject({ code: "internal_error" });
@@ -1907,7 +1919,10 @@ function project(projectId = PROJECT_ID, name = "Sample", favorite = false) {
     const directoryState: ProjectSnapshot["directoryState"] = window.omitProjectDirectoryState ? undefined : observed === "available" || observed === "missing" || observed === "unavailable" ? observed : undefined;
     const rootPath = query.has("windows-paths") ? `\\\\?\\C:\\Projects\\${name}` : projectId === PROJECT_ID && name === "Sample" ? "<private-project>" : `C:\\Fixture\\${name}`;
     const displayName = rootPath === "<private-project>" ? rootPath : name;
-    return { projectId, directoryState, registeredAtMs: 1_690_000_000_000, lastModifiedAtMs: 1_700_000_000_000, favorite, rootPath, displayName, projectType: "avatars", unityVersion: query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1", vpmManifest: "valid", upmManifest: "valid", directDependencies: [{ packageId: "com.example.avatar", value: "^1.2.0" }], lockedDependencies: [{ packageId: "com.example.avatar", value: "1.2.3" }], issues: [], revision: 2, contentRevision: 2 };
+    const projectType = query.get("project-type") ?? "avatars";
+    const vpmManifest = query.has("missing-vpm-manifest") ? "missing" : "valid";
+    const emptyVpm = projectType.startsWith("upm-") || vpmManifest === "missing";
+    return { projectId, directoryState, registeredAtMs: 1_690_000_000_000, lastModifiedAtMs: 1_700_000_000_000, favorite, rootPath, displayName, projectType, unityVersion: query.get("project-unity-version") ?? (query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1"), vpmManifest, upmManifest: "valid", directDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "^1.2.0" }], lockedDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "1.2.3" }], issues: [], revision: 2, contentRevision: 2 };
 }
 function repository() { return { repositoryId: REPOSITORY_ID, source: { kind: "remote" as const, url: "https://packages.example.invalid/index.json" }, actions: { canRemove: true, canEditAuthentication: true }, declaredId: "example", name: "Example packages", declaredUrl: "https://packages.example.invalid/index.json", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
 function localRepository() { return { repositoryId: LOCAL_REPOSITORY_ID, source: { kind: "local" as const, path: "<private-local-repository>" }, actions: { canRemove: true, canEditAuthentication: false }, declaredId: "local-example", name: "Local packages", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }

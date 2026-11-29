@@ -93,6 +93,7 @@ export const SDK_METHODS = {
     "projects.applyUnityMigration": "write",
     "projects.create": "write",
     "projects.get": "read",
+    "projects.initializeVpm": "write",
     "projects.inspect": "read",
     "projects.list": "read",
     "projects.planCopy": "write",
@@ -317,6 +318,7 @@ export interface NativeRpcMethods {
     "projects.applyUnityMigration": { params: ProjectsApplyUnityMigrationParams; result: Types.ProjectsApplyUnityMigrationResult };
     "projects.create": { params: Types.ProjectsCreateParams; result: Types.ProjectsCreateResult };
     "projects.get": { params: ProjectIdParams; result: NativeProjectResult };
+    "projects.initializeVpm": { params: ProjectMutationParams; result: NativeProjectWriteResult };
     "projects.inspect": { params: ProjectsInspectParams; result: NativeProjectResult };
     "projects.list": { params: ProjectsListParams; result: NativeProjectsListResult };
     "projects.planCopy": { params: ProjectsPlanCopyParams; result: Types.ProjectsPlanCopyResult };

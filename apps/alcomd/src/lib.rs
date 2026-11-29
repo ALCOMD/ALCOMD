@@ -1217,6 +1217,7 @@ async fn dispatch_hello(
         alcomd_protocol::CAPABILITY_LOGS_READ_V1,
         alcomd_protocol::CAPABILITY_PROJECTS_READ_V1,
         alcomd_protocol::CAPABILITY_PROJECTS_REGISTRY_V1,
+        alcomd_protocol::CAPABILITY_PROJECTS_INITIALIZE_VPM_V1,
         alcomd_protocol::CAPABILITY_PROJECTS_COPY_V1,
         alcomd_protocol::CAPABILITY_PROJECTS_DELETE_V1,
         alcomd_protocol::CAPABILITY_PROJECTS_UNITY_MIGRATION_V1,
@@ -1565,6 +1566,9 @@ async fn dispatch_m2(
                 access,
             )
             .await
+        }
+        alcomd_protocol::METHOD_PROJECTS_INITIALIZE_VPM => {
+            m3_rpc::initialize_vpm(request, state, &applications.m3, &applications.m5, access).await
         }
         _ => m3_rpc::dispatch(request, state, &applications.m3, access).await,
     }

@@ -200,6 +200,10 @@ pub(super) async fn execute(
                 "Project registration refreshed.",
             )
         }
+        "alcomd_initialize_project_vpm" => (
+            write_result(client.project_initialize_vpm(confirmed(fields)?).await),
+            "The empty VPM manifest is available. Existing packages remain under Unity Package Manager.",
+        ),
         "alcomd_set_project_favorite" => (
             write_result(client.project_set_favorite(confirmed(fields)?).await),
             "Project favorite saved.",
