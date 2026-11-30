@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
+use alcomd_client::{AlcomdClient, ClientConfig};
 use alcomd_platform::{
     DaemonInstance, DataConfig, IpcConfig, WINDOWS_ACTIVE_RUNTIME_RECORD,
     WINDOWS_BRIDGE_EMPTY_PROFILE_PROOF, approve_windows_empty_bridge_profile,
@@ -20,6 +21,8 @@ use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 mod assets;
+mod cleanup;
+mod cleanup_schema;
 mod legacy;
 mod native;
 
@@ -94,7 +97,7 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
     requester: String,
@@ -111,9 +114,21 @@ struct Plan {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Approval {
+struct CommitEvidence {
     plan: Plan,
     challenge: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyAccountCleanup {
+    confirmed: bool,
+    requester: String,
+    scope: Scope,
+    installation: legacy::Installation,
+    cache_identity: Option<Vec<u8>>,
+    product_manifest: String,
+    bridge_manifest: String,
 }
 
 impl Plan {
@@ -127,7 +142,7 @@ pub(super) fn run() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => {
             native::notify(
-                "ALCOMD could not complete the Windows migration. Reopen the same verified bridge to continue, or use your existing ALCOMD3 installation.",
+                "ALCOMD could not finish the Windows handoff. Reopen the same verified bridge to resume. If the ALCOMD3 installation remains, it has not been removed.",
             );
             ExitCode::FAILURE
         }
@@ -143,16 +158,6 @@ fn migrate() -> anyhow::Result<()> {
     let bundle = assets::embedded().context("the verified Windows release bundle is missing")?;
     let local = local_app_data_directory()?;
     let (local, _) = resolve_plain_storage_directory(&local)?;
-    let old = legacy::detect(scope)?;
-    let deadline = Instant::now() + WAIT_FOR_V3;
-    while old.running() {
-        ensure!(
-            Instant::now() < deadline,
-            "close the selected v3 installation"
-        );
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    let source = legacy::source(&local)?;
     let data = DataConfig::default();
     let database = state_database_location(&data)?;
     let destination = database
@@ -163,20 +168,6 @@ fn migrate() -> anyhow::Result<()> {
         .context("product data parent is unavailable")?;
     let program_root = scope.program_root(&local, bundle.install_directory)?;
     let program_active = verify_active_program(&bundle, scope, &program_root)?;
-    if source.is_none() {
-        let action = if program_active {
-            "Set up the verified ALCOMD installation for this account without importing data?"
-        } else if scope == Scope::AllUsers {
-            "Install ALCOMD for all users and set up this account without importing data? Other accounts will migrate separately."
-        } else {
-            "Install ALCOMD for this account without importing data?"
-        };
-        if !native::confirm(&format!(
-            "No ALCOMD3 data was found for this Windows account. {action}"
-        )) {
-            return Ok(());
-        }
-    }
     let workspace = data_root.join(format!(
         ".v3-bridge-{}-{}",
         scope.label(),
@@ -202,6 +193,24 @@ fn migrate() -> anyhow::Result<()> {
     bundle.populate(&extracted)?;
     let _files = bundle.lock_files(&extracted)?;
 
+    if resume_account_cleanup(&bundle, scope, &workspace, &program_root, destination)? {
+        return Ok(());
+    }
+    if resume_empty_account_cleanup(&bundle, scope, &workspace, &program_root, &local)? {
+        return Ok(());
+    }
+
+    let old = legacy::detect(scope)?;
+    let deadline = Instant::now() + WAIT_FOR_V3;
+    while old.running() {
+        ensure!(
+            Instant::now() < deadline,
+            "close the selected v3 installation"
+        );
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let source = legacy::source(&local)?;
+
     let Some(source) = source else {
         if scope == Scope::AllUsers {
             if !program_active {
@@ -210,7 +219,7 @@ fn migrate() -> anyhow::Result<()> {
                     legacy::detect(scope)? == old
                         && !old.running()
                         && legacy::source(&local)?.is_none(),
-                    "the selected Windows installation or empty profile changed during approval"
+                    "the selected Windows installation or empty profile changed during handoff"
                 );
                 write_empty_activation_proof(&workspace, bundle.product_manifest)?;
                 finish_program_installation(&bundle, scope, &extracted, &workspace)?;
@@ -233,25 +242,48 @@ fn migrate() -> anyhow::Result<()> {
             );
         }
         register_account(&bundle, &program_root)?;
+        if scope == Scope::CurrentUser {
+            verify_installed_core(&bundle)?;
+            ensure!(
+                legacy::detect(scope)? == old
+                    && !old.running()
+                    && legacy::source(&local)?.is_none(),
+                "the empty v3 account changed before cleanup"
+            );
+            let record = EmptyAccountCleanup {
+                confirmed: true,
+                requester: windows_current_account_sid()?,
+                scope,
+                installation: old,
+                cache_identity: cleanup::capture_cache_identity(&local)?,
+                product_manifest: bundle.product_manifest.to_owned(),
+                bridge_manifest: bundle.bridge_manifest.to_owned(),
+            };
+            assets::publish_bytes(
+                &workspace.join("empty-account-cleanup.json"),
+                &serde_json::to_vec(&record)?,
+            )?;
+            resume_empty_account_cleanup(&bundle, scope, &workspace, &program_root, &local)?;
+        }
         return Ok(());
     };
     let requester = windows_current_account_sid()?;
-    let Some((plan, number)) = load_or_confirm_plan(
+    let (plan, number) = load_or_prepare_plan(
         &bundle, scope, &old, &source, &requester, &workspace, &extracted, data_root,
-    )?
-    else {
-        return Ok(());
-    };
+    )?;
     let journal = plan.journal(data_root);
     let agreed = workspace.join(format!("commit-{number}.json"));
     let committed = record_present(&journal.join("phase-7.json"))?;
-    let approved = read_optional::<Approval>(&agreed)?;
-    if let Some(approval) = &approved {
-        ensure!(approval.plan == plan, "approved bridge plan changed");
-        check_challenge(&bundle, scope, &serde_json::to_vec(&approval.challenge)?)?;
+    let recorded = read_optional::<CommitEvidence>(&agreed)?;
+    if let Some(record) = &recorded {
+        ensure!(record.plan == plan, "recorded bridge plan changed");
+        check_challenge(&bundle, scope, &serde_json::to_vec(&record.challenge)?)?;
     }
-    if program_active && committed && approved.is_some() {
+    if program_active && committed && recorded.is_some() {
         register_account(&bundle, &program_root)?;
+        verify_installed_core(&bundle)?;
+        cleanup::prepare(&plan, number, &workspace)?;
+        resume_account_cleanup(&bundle, scope, &workspace, &program_root, destination)?;
         return Ok(());
     }
     let mut instance = None;
@@ -307,8 +339,8 @@ fn migrate() -> anyhow::Result<()> {
         || record_present(&journal.join("phase-6.json"))?
         || committed;
     ensure!(
-        !recovering || approved.is_some(),
-        "native commit has no original-account approval"
+        !recovering || recorded.is_some(),
+        "native commit has no recorded evidence"
     );
     if !recovering {
         ensure!(
@@ -317,27 +349,11 @@ fn migrate() -> anyhow::Result<()> {
         );
         let challenge = run_bridge_tool(&extracted.join(&launcher), &migration, &arguments)?;
         let challenge = check_challenge(&bundle, scope, &challenge)?;
-        if let Some(approval) = &approved {
+        if let Some(record) = &recorded {
             ensure!(
-                approval.challenge == challenge,
-                "the approved native data changed"
+                record.challenge == challenge,
+                "the recorded native data changed"
             );
-        } else if !native::confirm(&format!(
-            "ALCOMD {} verified this account's staged data, including {} project records. Commit this data for the {} Windows installation?",
-            bundle.version,
-            challenge["records"]["projects"],
-            scope.label()
-        )) {
-            run_bridge_tool(
-                &extracted.join(&launcher),
-                &migration,
-                &[
-                    "rollback-v3".into(),
-                    "--work-directory".into(),
-                    journal.clone().into_os_string(),
-                ],
-            )?;
-            return Ok(());
         }
         ensure!(
             legacy::detect(scope)? == old
@@ -345,8 +361,14 @@ fn migrate() -> anyhow::Result<()> {
                 && legacy::snapshot(&source)? == plan.source_sha256,
             "the selected v3 installation or account data changed during approval"
         );
-        if approved.is_none() {
-            assets::publish_bytes(&agreed, &serde_json::to_vec(&Approval { plan, challenge })?)?;
+        if recorded.is_none() {
+            assets::publish_bytes(
+                &agreed,
+                &serde_json::to_vec(&CommitEvidence {
+                    plan: plan.clone(),
+                    challenge,
+                })?,
+            )?;
         }
     }
     let report = format!("health/{}.json", scope.label());
@@ -372,14 +394,137 @@ fn migrate() -> anyhow::Result<()> {
     );
     register_account(&bundle, &program_root)?;
     drop(program_lease);
-    native::notify(
-        "ALCOMD is ready. This account's data was migrated and the old installation was preserved.",
-    );
+    verify_installed_core(&bundle)?;
+    cleanup::prepare(&plan, number, &workspace)?;
+    resume_account_cleanup(&bundle, scope, &workspace, &program_root, destination)?;
     Ok(())
 }
 
+fn resume_account_cleanup(
+    bundle: &Bundle,
+    scope: Scope,
+    workspace: &Path,
+    program_root: &Path,
+    destination: &Path,
+) -> anyhow::Result<bool> {
+    let requester = windows_current_account_sid()?;
+    let mut pending = None;
+    for number in 0..32 {
+        if let Some(record) =
+            read_optional::<cleanup::AccountCleanup>(&cleanup::record_path(workspace, number))?
+        {
+            ensure!(
+                pending.replace(record).is_none(),
+                "multiple v3 account cleanups are pending"
+            );
+        }
+    }
+    let Some(record) = pending else {
+        return Ok(false);
+    };
+    let plan = &record.plan;
+    let local = resolve_plain_storage_directory(&local_app_data_directory()?)?.0;
+    ensure!(
+        record.confirmed
+            && plan.requester == requester
+            && plan.scope == scope
+            && plan.source == local.join("ALCOMD3")
+            && plan.product_manifest == bundle.product_manifest
+            && plan.bridge_manifest == bundle.bridge_manifest
+            && read_optional::<Plan>(&workspace.join(format!("plan-{}.json", record.number)))?
+                .as_ref()
+                == Some(plan),
+        "account cleanup does not match the verified migration"
+    );
+    let evidence =
+        read_optional::<CommitEvidence>(&workspace.join(format!("commit-{}.json", record.number)))?
+            .context("account cleanup has no committed migration evidence")?;
+    ensure!(evidence.plan == *plan, "account cleanup commit changed");
+    check_challenge(bundle, scope, &serde_json::to_vec(&evidence.challenge)?)?;
+    ensure!(
+        record_present(
+            &plan
+                .journal(
+                    destination
+                        .parent()
+                        .context("product data parent is unavailable")?
+                )
+                .join("phase-7.json")
+        )? && destination.is_dir()
+            && verify_active_program(bundle, scope, program_root)?,
+        "account cleanup requires the committed active v4 installation"
+    );
+    register_account(bundle, program_root)?;
+    verify_installed_core(bundle)?;
+    let complete = workspace.join(format!("cleanup-complete-{}.json", record.number));
+    if let Some(previous) = read_optional::<cleanup::AccountCleanup>(&complete)? {
+        ensure!(previous == record, "account cleanup receipt changed");
+        return Ok(true);
+    }
+    if scope == Scope::CurrentUser {
+        legacy::uninstall_current_user(&plan.installation)?;
+    }
+    cleanup::apply(&record)?;
+    assets::publish_bytes(&complete, &serde_json::to_vec(&record)?)?;
+    Ok(true)
+}
+
+fn resume_empty_account_cleanup(
+    bundle: &Bundle,
+    scope: Scope,
+    workspace: &Path,
+    program_root: &Path,
+    local: &Path,
+) -> anyhow::Result<bool> {
+    let Some(record) =
+        read_optional::<EmptyAccountCleanup>(&workspace.join("empty-account-cleanup.json"))?
+    else {
+        return Ok(false);
+    };
+    ensure!(
+        record.confirmed
+            && record.scope == Scope::CurrentUser
+            && scope == record.scope
+            && record.requester == windows_current_account_sid()?
+            && record.product_manifest == bundle.product_manifest
+            && record.bridge_manifest == bundle.bridge_manifest
+            && legacy::source(local)?.is_none()
+            && verify_active_program(bundle, scope, program_root)?,
+        "empty v3 cleanup does not match the verified account and active installation"
+    );
+    register_account(bundle, program_root)?;
+    verify_installed_core(bundle)?;
+    let complete = workspace.join("empty-account-cleanup-complete.json");
+    if let Some(previous) = read_optional::<EmptyAccountCleanup>(&complete)? {
+        ensure!(previous == record, "empty v3 cleanup receipt changed");
+        return Ok(true);
+    }
+    legacy::uninstall_current_user(&record.installation)?;
+    cleanup::apply_cache(local, record.cache_identity.as_deref())?;
+    assets::publish_bytes(&complete, &serde_json::to_vec(&record)?)?;
+    Ok(true)
+}
+
+fn verify_installed_core(bundle: &Bundle) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let config = ClientConfig::for_installed_core().with_client_name("alcomd-v3-cleanup");
+        let mut core = AlcomdClient::connect(config).await?;
+        let status = core.system_status().await?;
+        ensure!(
+            status.product == alcomd_protocol::PRODUCT_FAMILY
+                && status.daemon_version == bundle.version
+                && status.state == "ready",
+            "installed Core did not reopen as the committed v4 candidate"
+        );
+        Ok(())
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
-fn load_or_confirm_plan(
+fn load_or_prepare_plan(
     bundle: &Bundle,
     scope: Scope,
     old: &legacy::Installation,
@@ -388,7 +533,7 @@ fn load_or_confirm_plan(
     workspace: &Path,
     extracted: &Path,
     data_root: &Path,
-) -> anyhow::Result<Option<(Plan, u32)>> {
+) -> anyhow::Result<(Plan, u32)> {
     for number in 0..32 {
         let path = workspace.join(format!("plan-{number}.json"));
         if let Some(plan) = read_optional::<Plan>(&path)? {
@@ -405,14 +550,7 @@ fn load_or_confirm_plan(
                     && plan.bridge_manifest == bundle.bridge_manifest,
                 "the source or candidate changed since bridge preparation"
             );
-            return Ok(Some((plan, number)));
-        }
-        if !native::confirm(&format!(
-            "Prepare ALCOMD3 3.4.0 data for ALCOMD {} in the {} Windows scope? The selected old installation and this account's original data will be preserved.",
-            bundle.version,
-            scope.label()
-        )) {
-            return Ok(None);
+            return Ok((plan, number));
         }
         let reader = format!("migration/{}", bundle.migration_reader);
         let output = run_bridge_tool(
@@ -425,19 +563,9 @@ fn load_or_confirm_plan(
             ],
         )?;
         let inventory: serde_json::Value = serde_json::from_slice(&output)?;
-        let credentials = inventory["repositoryCredentials"]
+        let _credentials = inventory["repositoryCredentials"]
             .as_u64()
             .context("missing credential inventory count")?;
-        if credentials > 0
-            && !native::confirm(
-                "Move the v3 repository authentication into this Windows account's Credential Manager?",
-            )
-        {
-            return Ok(None);
-        }
-        let retain_discord = native::confirm(
-            "Allow ALCOMD to continue Discord Rich Presence if it was enabled in v3? Its existing privacy choices are preserved.",
-        );
         let plan = Plan {
             requester: requester.to_owned(),
             scope,
@@ -447,11 +575,11 @@ fn load_or_confirm_plan(
             product_manifest: bundle.product_manifest.to_owned(),
             bridge_manifest: bundle.bridge_manifest.to_owned(),
             journal_id: uuid::Uuid::new_v4(),
-            transfer_credentials: credentials > 0,
-            retain_discord,
+            transfer_credentials: true,
+            retain_discord: true,
         };
         assets::publish_bytes(&path, &serde_json::to_vec(&plan)?)?;
-        return Ok(Some((plan, number)));
+        return Ok((plan, number));
     }
     anyhow::bail!("too many abandoned Windows bridge attempts")
 }

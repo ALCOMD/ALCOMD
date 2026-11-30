@@ -126,6 +126,117 @@ pub fn read(bytes: &[u8]) -> Result<Collections> {
     Ok(output)
 }
 
+/// Proves that the existing reader did not omit any persistent source records.
+/// A successful migration is a separate prerequisite before the caller may clean this file.
+/// This source module is also compiled by the importer bin, which does not clean data.
+#[allow(dead_code)]
+pub fn fully_understood_for_cleanup(bytes: &[u8]) -> Result<bool> {
+    let parsed = read(bytes)?;
+    let header = bytes.get(..PAGE_SIZE).context("missing database header")?;
+    let (collections, _) = document(&header[COLLECTIONS_OFFSET..], 0)?;
+    if collections
+        .keys()
+        .any(|name| !matches!(name.as_str(), "projects" | "unityVersions"))
+    {
+        return Ok(false);
+    }
+    let known: BTreeSet<usize> = ["projects", "unityVersions"]
+        .into_iter()
+        .map(|name| collection_id(&collections, name, bytes))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let last = u32_at(header, 64)? as usize;
+    for (index, page) in bytes.chunks_exact(PAGE_SIZE).enumerate().skip(1) {
+        if index > last {
+            // LiteDB may reserve trailing pages, but this reader did not inspect them.
+            if page.iter().any(|byte| *byte != 0) {
+                return Ok(false);
+            }
+            continue;
+        }
+        if page[4] != 4 {
+            if !matches!(page[4], 2 | 3) {
+                return Ok(false);
+            }
+            continue;
+        }
+        let highest = usize::from(page[30]);
+        let has_slot = (0..=highest).any(|slot| {
+            let offset = PAGE_SIZE - 4 * (slot + 1);
+            page.get(offset + 2..offset + 4)
+                .is_some_and(|start| start != [0, 0])
+        });
+        if page[23] == 0 {
+            let footer = PAGE_SIZE - 4 * (highest + 1);
+            if has_slot || page[PAGE_HEADER..footer].iter().any(|byte| *byte != 0) {
+                return Ok(false);
+            }
+            continue;
+        }
+        if !known.contains(&(u32_at(page, 19)? as usize)) {
+            return Ok(false);
+        }
+    }
+    for project in &parsed.projects {
+        if !known_document(
+            project,
+            &[
+                "Path",
+                "UnityVersion",
+                "Favorite",
+                "CreatedAt",
+                "LastModified",
+                "vrc-get",
+            ],
+        ) {
+            return Ok(false);
+        }
+        if let Some(details) = project.get("vrc-get") {
+            let Some(details) = details.as_object() else {
+                return Ok(false);
+            };
+            if !known_document(
+                details,
+                &[
+                    "cached_unity_version",
+                    "unity_revision",
+                    "unity_path",
+                    "custom_unity_args",
+                ],
+            ) {
+                return Ok(false);
+            }
+        }
+    }
+    if parsed
+        .unity
+        .iter()
+        .any(|item| !known_document(item, &["Path", "Version", "LoadedFromHub"]))
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[allow(dead_code)]
+fn known_document(document: &Document, allowed: &[&str]) -> bool {
+    document
+        .iter()
+        .all(|(key, value)| allowed.contains(&key.as_str()) && !contains_ambiguous_null(value))
+}
+
+#[allow(dead_code)]
+fn contains_ambiguous_null(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(items) => items.iter().any(contains_ambiguous_null),
+        Value::Object(fields) => fields.values().any(contains_ambiguous_null),
+        _ => false,
+    }
+}
+
 fn collection_id(collections: &Document, name: &str, bytes: &[u8]) -> Result<Option<usize>> {
     let Some(value) = collections.get(name) else {
         return Ok(None);
@@ -323,4 +434,101 @@ fn u16_at(bytes: &[u8], offset: usize) -> Result<u16> {
             .context("truncated database header")?
             .try_into()?,
     ))
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::{PAGE_SIZE, fully_understood_for_cleanup};
+
+    fn text(value: &str) -> Vec<u8> {
+        let mut bytes = ((value.len() + 1) as u32).to_le_bytes().to_vec();
+        bytes.extend(value.as_bytes());
+        bytes.push(0);
+        bytes
+    }
+
+    fn bson(items: &[(u8, &str, Vec<u8>)]) -> Vec<u8> {
+        let mut bytes = vec![0; 4];
+        for (kind, name, value) in items {
+            bytes.push(*kind);
+            bytes.extend(name.as_bytes());
+            bytes.push(0);
+            bytes.extend(value);
+        }
+        bytes.push(0);
+        let len = bytes.len() as u32;
+        bytes[..4].copy_from_slice(&len.to_le_bytes());
+        bytes
+    }
+
+    fn document_page(page: &mut [u8], collection: u32, document: &[u8]) {
+        page[4] = 4;
+        page[19..23].copy_from_slice(&collection.to_le_bytes());
+        page[23] = 1;
+        page[33..38].fill(u8::MAX);
+        page[38..38 + document.len()].copy_from_slice(document);
+        page[PAGE_SIZE - 4..PAGE_SIZE - 2]
+            .copy_from_slice(&((6 + document.len()) as u16).to_le_bytes());
+        page[PAGE_SIZE - 2..].copy_from_slice(&32_u16.to_le_bytes());
+    }
+
+    fn fixture(project: Vec<u8>, extra_collection: bool) -> Vec<u8> {
+        let mut bytes = vec![0; PAGE_SIZE * 3];
+        let header = &mut bytes[..PAGE_SIZE];
+        header[4] = 1;
+        header[32..59].copy_from_slice(b"** This is a LiteDB file **");
+        header[59] = 8;
+        header[64..68].copy_from_slice(&2_u32.to_le_bytes());
+        let mut collections = vec![(0x10, "projects", 1_u32.to_le_bytes().to_vec())];
+        if extra_collection {
+            collections.push((0x10, "other", 1_u32.to_le_bytes().to_vec()));
+        }
+        let map = bson(&collections);
+        header[192..192 + map.len()].copy_from_slice(&map);
+        let collection = &mut bytes[PAGE_SIZE..PAGE_SIZE * 2];
+        collection[..4].copy_from_slice(&1_u32.to_le_bytes());
+        collection[4] = 2;
+        let page = &mut bytes[PAGE_SIZE * 2..];
+        page[..4].copy_from_slice(&2_u32.to_le_bytes());
+        document_page(page, 1, &project);
+        bytes
+    }
+
+    #[test]
+    fn cleanup_requires_only_read_collections_and_fields() -> anyhow::Result<()> {
+        let known = bson(&[(0x02, "Path", text("C:\\fixture"))]);
+        assert!(fully_understood_for_cleanup(&fixture(
+            known.clone(),
+            false
+        ))?);
+        assert!(!fully_understood_for_cleanup(&fixture(known, true))?);
+        let unknown = bson(&[
+            (0x02, "Path", text("C:\\fixture")),
+            (0x02, "Unmapped", text("keep")),
+        ]);
+        assert!(!fully_understood_for_cleanup(&fixture(unknown, false))?);
+        let nested = bson(&[(0x02, "unmapped", text("keep"))]);
+        let unknown_nested = bson(&[
+            (0x02, "Path", text("C:\\fixture")),
+            (0x03, "vrc-get", nested),
+        ]);
+        assert!(!fully_understood_for_cleanup(&fixture(
+            unknown_nested,
+            false
+        ))?);
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_rejects_data_pages_the_reader_skips() -> anyhow::Result<()> {
+        let known = bson(&[(0x02, "Path", text("C:\\fixture"))]);
+        let mut bytes = fixture(known.clone(), false);
+        bytes[..PAGE_SIZE][64..68].copy_from_slice(&3_u32.to_le_bytes());
+        bytes.extend(vec![0; PAGE_SIZE]);
+        let page = &mut bytes[PAGE_SIZE * 3..];
+        page[..4].copy_from_slice(&3_u32.to_le_bytes());
+        document_page(page, 99, &known);
+        assert!(!fully_understood_for_cleanup(&bytes)?);
+        Ok(())
+    }
 }

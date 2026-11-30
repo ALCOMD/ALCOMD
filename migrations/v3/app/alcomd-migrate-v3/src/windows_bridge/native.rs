@@ -2,9 +2,7 @@ use std::io;
 
 use alcomd_platform::read_windows_installation_registry_string;
 
-pub(super) use alcomd_platform::{
-    confirm_windows_installation as confirm, notify_windows_installation as notify,
-};
+pub(super) use alcomd_platform::notify_windows_installation as notify;
 
 use super::Scope;
 

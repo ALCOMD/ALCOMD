@@ -22,7 +22,7 @@ action = "inventory_children_then_delete_only_if_empty"
 template_confirmed = true
 confirmed = false
 evidence = ["alcomd3-app-paths/src/lib.rs::root_name", "alcomd3-app-paths/src/lib.rs::local_data_dir", "vrc-get-vpm/src/io/tokio.rs::new_default"]
-residue_tests = ["migration.failure-injection", "migration.zero-residue"]
+residue_tests = ["migration.failure-injection", "migration.zero-residue", "windows_bridge::cleanup::tests::cleanup_retains_unknown_and_retries_exact_files", "windows_bridge::cleanup::tests::changed_file_stops_cleanup_and_retry_finishes_only_confirmed_files", "windows_bridge::cleanup::tests::replaced_config_directory_is_retained"]
 
 [[artifact]]
 id = "v3-documents-root"
@@ -70,7 +70,7 @@ action = "delete_via_paired_uninstaller_after_bridge_handoff"
 template_confirmed = true
 confirmed = false
 evidence = ["bundle/windows-setup.iss::Files", "alcomd3.config.json::mainBinaryName"]
-residue_tests = ["installer.matrix", "migration.failure-injection", "migration.zero-residue"]
+residue_tests = ["installer.matrix", "migration.failure-injection", "migration.zero-residue", "windows_bridge::legacy::tests::uninstall_receipt_requires_both_owned_files_and_registration_to_be_gone"]
 
 [[artifact]]
 id = "v3-mcp-token-user-env"
@@ -120,7 +120,7 @@ template_confirmed = true
 confirmed = false
 contains_secrets = true
 evidence = ["vrc-get-vpm/src/environment/vpm_settings.rs"]
-residue_tests = ["migration.fixture-chain", "activity.log-redaction", "migration.zero-residue"]
+residue_tests = ["migration.fixture-chain", "activity.log-redaction", "migration.zero-residue", "windows_bridge::cleanup_schema::tests::checks_known_and_unknown_nested_fields"]
 
 [[artifact]]
 id = "v3-project-db"
@@ -132,7 +132,7 @@ action = "snapshot_parse_reconcile_then_delete_after_commit"
 template_confirmed = true
 confirmed = false
 evidence = ["vrc-get-vpm/src/environment/litedb.rs"]
-residue_tests = ["migration.fixture-chain", "migration.failure-injection", "migration.zero-residue"]
+residue_tests = ["migration.fixture-chain", "migration.failure-injection", "migration.zero-residue", "windows_bridge::cleanup::litedb::cleanup_tests::cleanup_requires_only_read_collections_and_fields", "windows_bridge::cleanup::litedb::cleanup_tests::cleanup_rejects_data_pages_the_reader_skips"]
 
 [[artifact]]
 id = "v3-gui-config"
@@ -145,7 +145,7 @@ template_confirmed = true
 confirmed = false
 contains_secrets = true
 evidence = ["vrc-get-gui/src/storage.rs", "vrc-get-gui/src/config.rs::mcpHttpToken"]
-residue_tests = ["migration.fixture-chain", "activity.log-redaction", "migration.zero-residue"]
+residue_tests = ["migration.fixture-chain", "activity.log-redaction", "migration.zero-residue", "windows_bridge::cleanup_schema::tests::checks_known_and_unknown_nested_fields"]
 
 [[artifact]]
 id = "v3-config-files"
@@ -157,7 +157,7 @@ action = "migrate_known_and_preserved_unknown_fields_then_delete_after_commit"
 template_confirmed = true
 confirmed = false
 evidence = ["vrc-get-gui/src/storage.rs", "vrc-get-vpm/src/environment.rs"]
-residue_tests = ["migration.fixture-chain", "migration.zero-residue"]
+residue_tests = ["migration.fixture-chain", "migration.zero-residue", "windows_bridge::cleanup_schema::tests::checks_known_and_unknown_nested_fields", "windows_bridge::cleanup_schema::tests::rejects_malformed_or_duplicate_json"]
 
 [[artifact]]
 id = "v3-user-templates"
@@ -297,11 +297,11 @@ kind = "runtime_data"
 location = "%LOCALAPPDATA%\\com.cqmhv.alcomd3"
 owner = "ALCOMD3 v3 Tauri WebView"
 classification = "C1"
-action = "do_not_migrate_delete_after_commit"
+action = "record_exact_directory_identity_then_delete_tree_after_v4_health"
 template_confirmed = true
 confirmed = false
 evidence = ["alcomd3.config.json::tauriIdentifier", "bundle/windows-setup.iss"]
-residue_tests = ["installer.matrix", "migration.failure-injection", "migration.zero-residue"]
+residue_tests = ["installer.matrix", "migration.failure-injection", "migration.zero-residue", "windows_bridge::cleanup::tests::webview_cache_removes_arbitrary_content_and_rejects_replaced_root"]
 
 [[artifact]]
 id = "v3-win-updater-temp"

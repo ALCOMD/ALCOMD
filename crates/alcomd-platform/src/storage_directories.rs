@@ -84,6 +84,65 @@ pub fn open_plain_file(path: &Path) -> io::Result<(std::fs::File, Vec<u8>)> {
     Ok((file, identity))
 }
 
+/// Holds an exclusively opened plain Windows file until its caller has checked
+/// the bytes and identity, then deletes that same open object by handle.
+#[cfg(windows)]
+pub struct PlainFileForDeletion {
+    file: std::fs::File,
+    identity: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl PlainFileForDeletion {
+    pub fn file(&self) -> &std::fs::File {
+        &self.file
+    }
+
+    pub fn identity(&self) -> &[u8] {
+        &self.identity
+    }
+
+    pub fn delete(self) -> io::Result<()> {
+        crate::windows::delete_open_file(self.file)
+    }
+}
+
+/// Opens a regular file without following a reparse point, including in any
+/// parent directory. The caller must verify its identity and content before
+/// calling `PlainFileForDeletion::delete`.
+#[cfg(windows)]
+pub fn open_plain_file_for_deletion(path: &Path) -> io::Result<PlainFileForDeletion> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT};
+
+    validate_path_text(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("file has no parent directory"))?;
+    let (parent, parent_identity) = resolve_plain_storage_directory(parent)?;
+    let path = parent.join(
+        path.file_name()
+            .ok_or_else(|| invalid("file has no name"))?,
+    );
+    let file = std::fs::OpenOptions::new()
+        .access_mode(GENERIC_READ | DELETE)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link_or_reparse(&metadata) {
+        return Err(invalid("file must be a plain regular file"));
+    }
+    let identity = crate::windows::file_identity_from_file(&file)?
+        .to_key()
+        .to_vec();
+    if resolve_plain_storage_directory(&parent)?.1 != parent_identity {
+        return Err(invalid("file parent changed while opening"));
+    }
+    Ok(PlainFileForDeletion { file, identity })
+}
+
 /// Opens a regular file without following a link at the leaf and identifies the open object.
 #[cfg(unix)]
 pub fn open_plain_file(path: &Path) -> io::Result<(std::fs::File, Vec<u8>)> {
@@ -256,6 +315,44 @@ mod tests {
         publish_path_no_replace(&source, &target).expect("publish");
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).expect("published"), b"new");
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deletion_handle_targets_only_a_plain_open_file() {
+        use std::io::Read;
+
+        let root = fixture();
+        std::fs::create_dir(&root).expect("directory");
+        let target = root.join("owned.json");
+        let other = root.join("other.json");
+        std::fs::write(&target, b"owned").expect("target");
+        std::fs::write(&other, b"keep").expect("other");
+        let expected = open_plain_file(&target).expect("identity").1;
+        let held = open_plain_file_for_deletion(&target).expect("exclusive plain file");
+        assert_eq!(held.identity(), expected);
+        let mut bytes = Vec::new();
+        let mut file = held.file();
+        file.read_to_end(&mut bytes).expect("read held file");
+        assert_eq!(bytes, b"owned");
+        held.delete().expect("delete held file");
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&other).expect("other retained"), b"keep");
+
+        let link = root.join("linked.json");
+        std::os::windows::fs::symlink_file(&other, &link).expect("file symlink");
+        assert!(open_plain_file_for_deletion(&link).is_err());
+        assert_eq!(
+            std::fs::read(&other).expect("link target retained"),
+            b"keep"
+        );
+        std::fs::remove_file(&link).expect("remove link");
+
+        let parent_link = root.join("linked-parent");
+        std::os::windows::fs::symlink_dir(&root, &parent_link).expect("directory symlink");
+        assert!(open_plain_file_for_deletion(&parent_link.join("other.json")).is_err());
+        std::fs::remove_dir(&parent_link).expect("remove directory link");
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 

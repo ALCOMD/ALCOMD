@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use alcomd_platform::{open_plain_file, resolve_plain_storage_directory};
+use alcomd_platform::{external_filesystem_path, open_plain_file, resolve_plain_storage_directory};
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Scope, assets, native};
+use super::{CREATE_NO_WINDOW, Scope, assets, native};
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3CA473A7-9CEA-4EB6-9949-803C3D0B8057}_is1";
 const FROZEN_EXECUTABLE: &str = "ALCOMD3.exe";
@@ -109,6 +111,42 @@ impl Installation {
     }
 }
 
+/// Invokes only the uninstaller paired with the previously confirmed current-user
+/// installation. Frozen Inno keeps user data during a silent uninstall; account
+/// data is reconciled separately by the commit-stage cleanup journal.
+pub(super) fn uninstall_current_user(approved: &Installation) -> anyhow::Result<()> {
+    if native::registry_value(Scope::CurrentUser, UNINSTALL_KEY, "Inno Setup: App Path")?.is_none()
+    {
+        return verify_uninstall_residue(false, approved);
+    }
+    ensure!(
+        detect(Scope::CurrentUser)? == *approved && !approved.running(),
+        "the confirmed v3 installation changed or is running"
+    );
+    let status = Command::new(external_filesystem_path(&approved.uninstaller).as_os_str())
+        .current_dir(external_filesystem_path(&approved.root))
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()?;
+    ensure!(
+        status.success(),
+        "the confirmed v3 uninstaller did not complete"
+    );
+    verify_uninstall_residue(
+        native::registry_value(Scope::CurrentUser, UNINSTALL_KEY, "Inno Setup: App Path")?
+            .is_some(),
+        approved,
+    )
+}
+
+fn verify_uninstall_residue(registered: bool, approved: &Installation) -> anyhow::Result<()> {
+    ensure!(
+        !registered && !approved.recovery.try_exists()? && !approved.uninstaller.try_exists()?,
+        "the confirmed v3 installation has remaining owned program entries"
+    );
+    Ok(())
+}
+
 pub(super) fn source(local: &Path) -> anyhow::Result<Option<PathBuf>> {
     let source = local.join("ALCOMD3");
     match source.symlink_metadata() {
@@ -174,4 +212,34 @@ fn file_evidence(path: &Path) -> anyhow::Result<(String, Vec<u8>, u64)> {
         "v3 file changed during fingerprinting"
     );
     Ok((digest, identity, after.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_receipt_requires_both_owned_files_and_registration_to_be_gone()
+    -> anyhow::Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("alcomd-v3-uninstall-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        let approved = Installation {
+            recovery: root.join(FROZEN_EXECUTABLE),
+            uninstaller: root.join("unins000.exe"),
+            root: root.clone(),
+            executable_identity: Vec::new(),
+            uninstaller_sha256: String::new(),
+        };
+        fs::write(&approved.recovery, b"fixture")?;
+        fs::write(&approved.uninstaller, b"fixture")?;
+        assert!(verify_uninstall_residue(false, &approved).is_err());
+        fs::remove_file(&approved.recovery)?;
+        assert!(verify_uninstall_residue(false, &approved).is_err());
+        fs::remove_file(&approved.uninstaller)?;
+        assert!(verify_uninstall_residue(true, &approved).is_err());
+        verify_uninstall_residue(false, &approved)?;
+        fs::remove_dir(root)?;
+        Ok(())
+    }
 }
