@@ -113,13 +113,14 @@ const MEMBERS: &[Member] = &[
     ("crates/alcomd-testing", "alcomd-testing", &[]),
     (
         "migrations/v3/app/alcomd-migrate-v3",
-        "alcomd-migrate-v3",
+        "alcomd-importer",
         &[
             "alcomd-client",
             "alcomd-domain",
             "alcomd-import",
             "alcomd-platform",
             "alcomd-protocol",
+            "alcomd-vpm",
         ],
     ),
     (
@@ -169,7 +170,7 @@ struct Binaries {
     extension_host: String,
     bootstrap: String,
     updater: String,
-    migration_v3: String,
+    importer: String,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -532,8 +533,8 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
         ),
         (
             "migration binary",
-            product.binaries.migration_v3.as_str(),
-            "alcomd-migrate-v3",
+            product.binaries.importer.as_str(),
+            "alcomd-importer",
         ),
     ];
     for (label, actual, expected) in values {

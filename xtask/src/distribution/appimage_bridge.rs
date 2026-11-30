@@ -87,11 +87,7 @@ pub(super) fn package(
     fs::create_dir(&copied_product)?;
     fs::create_dir(&copied_migration)?;
     bridge::copy_runtime(&migration, &copied_migration, &release)?;
-    for name in [
-        product.binaries.migration_v3.as_str(),
-        alcomd_updater::bridge::MANIFEST_NAME,
-        "bridge-payload.sig",
-    ] {
+    for name in [alcomd_updater::bridge::MANIFEST_NAME, "bridge-payload.sig"] {
         build::copy_component(&migration.join(name), &copied_migration.join(name))?;
     }
     for name in [MANIFEST_NAME, SIGNATURE_NAME] {

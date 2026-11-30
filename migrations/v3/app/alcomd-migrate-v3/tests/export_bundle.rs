@@ -36,7 +36,7 @@ impl Fixture {
         .expect("synthetic profile item");
     }
     fn run(&self, command: &str, output: Option<&Path>) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_alcomd-migrate-v3"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"));
         child.args([command, "--source-root"]).arg(self.source());
         if let Some(output) = output {
             child.arg("--output").arg(output);
@@ -48,6 +48,138 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn published_v3_select_previews_only_additive_resources() {
+    let fixture = Fixture::new();
+    let package = fixture.0.join("synthetic package");
+    fs::create_dir(&package).expect("synthetic package directory");
+    fixture.write(
+        "settings.json",
+        &json!({
+            "userRepos": [
+                {"localPath": "", "url": "https://example.org/public.json", "headers": {}},
+                {"localPath": "", "url": "https://example.org/private.json", "headers": {"Authorization": "synthetic-secret"}}
+            ],
+            "userPackageFolders": [package],
+            "defaultProjectPath": fixture.0.join("must-not-import")
+        }),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
+        .args([
+            "select",
+            "--source",
+            "alcomd3",
+            "--category",
+            "resources",
+            "--source-root",
+        ])
+        .arg(fixture.source())
+        .output()
+        .expect("preview published v3 resources");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let preview: Value = serde_json::from_slice(&output.stdout).expect("preview JSON");
+    assert_eq!(preview["repositories"], 1);
+    assert_eq!(preview["localPackages"], 1);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-secret"));
+    for category in ["settings", "theme"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
+            .args([
+                "select",
+                "--source",
+                "alcomd3",
+                "--category",
+                category,
+                "--source-root",
+            ])
+            .arg(fixture.source())
+            .output()
+            .expect("reject nonadditive v3 category");
+        assert!(!rejected.status.success());
+    }
+}
+
+#[test]
+fn published_v3_select_previews_project_without_settings() {
+    let fixture = Fixture::new();
+    let project = fixture.0.join("synthetic project");
+    fs::create_dir(&project).expect("synthetic project directory");
+    fixture.write(
+        "settings.json",
+        &json!({
+            "userProjects": [project],
+            "defaultProjectPath": fixture.0.join("excluded default directory")
+        }),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
+        .args([
+            "select",
+            "--source",
+            "alcomd3",
+            "--category",
+            "projects",
+            "--source-root",
+        ])
+        .arg(fixture.source())
+        .output()
+        .expect("preview published v3 projects");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let preview: Value = serde_json::from_slice(&output.stdout).expect("preview JSON");
+    assert_eq!(preview["projects"], 1);
+    assert_eq!(preview["unityInstallations"], 0);
+    assert!(preview.get("defaultProjectPath").is_none());
+}
+
+#[test]
+fn vrc_get_select_reads_default_vcc_data_root() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("VRChatCreatorCompanion");
+    fs::create_dir(&root).expect("shared default data root");
+    fs::write(
+        root.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "userRepos": [
+                {"localPath":"", "url":"https://example.org/alcom.json", "headers":{}},
+                {"localPath":"", "url":"https://example.org/private.json", "headers":{"Authorization":"synthetic-secret"}}
+            ],
+            "userPackageFolders": []
+        }))
+        .expect("synthetic settings"),
+    )
+    .expect("write synthetic settings");
+    let output = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
+        .args([
+            "select",
+            "--source",
+            "vrc-get",
+            "--category",
+            "resources",
+            "--source-root",
+        ])
+        .arg(&root)
+        .output()
+        .expect("preview vrc-get resources");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let preview: Value = serde_json::from_slice(&output.stdout).expect("preview JSON");
+    assert_eq!(preview["repositories"], 1);
+    assert_eq!(preview["localPackages"], 0);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-secret"));
+    for category in ["settings", "theme"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
+            .args([
+                "select",
+                "--source",
+                "vrc-get",
+                "--category",
+                category,
+                "--source-root",
+            ])
+            .arg(&root)
+            .output()
+            .expect("reject vrc-get settings or theme selection");
+        assert!(!rejected.status.success());
     }
 }
 
@@ -594,7 +726,7 @@ fn standalone_select_previews_only_confirmed_legacy_inputs() {
     });
     f.write(template_path, &legacy_template);
     let execute = |source, category: &str| {
-        Command::new(env!("CARGO_BIN_EXE_alcomd-migrate-v3"))
+        Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
             .args([
                 "select",
                 "--source",
@@ -619,13 +751,18 @@ fn standalone_select_previews_only_confirmed_legacy_inputs() {
     assert!(alcom.status.success());
     let alcom_plan: Value = serde_json::from_slice(&alcom.stdout).expect("ALCOM plan");
     assert_ne!(alcom_plan["planDigest"], first["planDigest"]);
+    let vrc_get = execute("vrc-get", "projects");
+    assert!(vrc_get.status.success());
+    let vrc_get_plan: Value = serde_json::from_slice(&vrc_get.stdout).expect("vrc-get plan");
+    assert_eq!(vrc_get_plan["projects"], 1);
+    assert_ne!(vrc_get_plan["planDigest"], alcom_plan["planDigest"]);
     assert!(execute("alcomd3-beta", "theme").status.success());
     let beta: Value =
         serde_json::from_slice(&execute("alcomd3-beta", "theme").stdout).expect("Beta theme plan");
     assert_eq!(beta["appearanceMode"], "dark");
     assert!(!execute("alcomd3-beta", "projects").status.success());
     assert!(!execute("vcc", "resources").status.success());
-    for source in ["alcom", "alcomd3-beta"] {
+    for source in ["alcom", "vrc-get", "alcomd3-beta"] {
         let output = execute(source, "templates");
         assert!(output.status.success());
         let plan: Value = serde_json::from_slice(&output.stdout).expect("legacy template preview");

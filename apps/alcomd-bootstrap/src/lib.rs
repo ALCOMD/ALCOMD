@@ -255,7 +255,7 @@ fn migrate_checked_v3(
     );
     let payload = alcomd_updater::verify_staged_payload(&request.staged_payload, request.channel)?;
     let migration_reader = payload
-        .binary("migration_v3")
+        .binary("importer")
         .context("signed migration reader missing")?;
     let daemon = payload.binary("daemon").context("signed Core missing")?;
     let mut plan = plan(request, &payload)?;

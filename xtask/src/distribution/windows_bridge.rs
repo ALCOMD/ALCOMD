@@ -85,12 +85,9 @@ pub(super) fn package(
         read_source_magic(&assets.join("installer.exe"))? == *b"MZ",
         "reviewed Windows product installer is not a Windows executable"
     );
-    let reader = format!("{}.exe", product.binaries.migration_v3);
+    let reader = format!("{}.exe", product.binaries.importer);
     let mut program = String::new();
-    for relative in release
-        .files()
-        .chain([reader.as_str(), BRIDGE_MANIFEST, BRIDGE_SIGNATURE])
-    {
+    for relative in release.files().chain([BRIDGE_MANIFEST, BRIDGE_SIGNATURE]) {
         let source = migration.join(relative);
         let digest = if let Some(digest) = release.file_sha256(relative) {
             let digest = format_digest(digest);
@@ -185,10 +182,7 @@ pub(super) fn package(
     let build_cache = root.join("target");
     alcomd_platform::prepare_storage_directory(&build_cache)?;
     let (build_root, _) = resolve_plain_storage_directory(&build_cache)?;
-    let migration_manifest = root
-        .join("migrations/v3/app")
-        .join(&product.binaries.migration_v3)
-        .join("Cargo.toml");
+    let migration_manifest = root.join("migrations/v3/app/alcomd-migrate-v3/Cargo.toml");
     let mut cargo = Command::new("cargo");
     cargo
         .args(["build", "--release", "--locked", "--target", &triple])

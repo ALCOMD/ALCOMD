@@ -36,7 +36,9 @@ pub(super) struct Arguments {
 pub(super) enum Source {
     Vcc,
     Alcom,
+    VrcGet,
     Alcomd3Beta,
+    Alcomd3,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -105,7 +107,11 @@ pub(super) fn run(arguments: Arguments) -> Result<Value> {
                 !matches!(arguments.source, Source::Alcomd3Beta),
                 "Beta has no separate Projects selection"
             );
-            let (projects, unity_installations) = crate::profile::selected_projects(&root)?;
+            let (projects, unity_installations) = if matches!(arguments.source, Source::Alcomd3) {
+                crate::profile::selected_v3_projects(&root)?
+            } else {
+                crate::profile::selected_projects(&root)?
+            };
             Selection::Projects {
                 projects,
                 unity_installations,
@@ -116,11 +122,19 @@ pub(super) fn run(arguments: Arguments) -> Result<Value> {
                 !matches!(arguments.source, Source::Alcomd3Beta),
                 "Beta has no separate supported registry resource selection"
             );
-            let (repositories, local_packages) = crate::profile::selected_resources(&root)?;
+            let (repositories, local_packages) =
+                if matches!(arguments.source, Source::Alcomd3 | Source::VrcGet) {
+                    crate::profile::selected_additive_resources(&root)?
+                } else {
+                    crate::profile::selected_resources(&root)?
+                };
             Selection::Resources {
                 repositories,
                 local_packages,
             }
+        }
+        Category::Settings if matches!(arguments.source, Source::Alcomd3 | Source::VrcGet) => {
+            anyhow::bail!("additive import does not change settings")
         }
         Category::Settings => Selection::Settings {
             patch: crate::profile::selected_settings(
@@ -128,6 +142,9 @@ pub(super) fn run(arguments: Arguments) -> Result<Value> {
                 matches!(arguments.source, Source::Alcomd3Beta),
             )?,
         },
+        Category::Theme if matches!(arguments.source, Source::Alcomd3 | Source::VrcGet) => {
+            anyhow::bail!("additive import does not change appearance")
+        }
         Category::Theme => {
             let beta = matches!(arguments.source, Source::Alcomd3Beta);
             let mode = match crate::profile::selected_theme(&root, beta)? {

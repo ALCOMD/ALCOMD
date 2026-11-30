@@ -274,7 +274,6 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             root,
             &path,
             &output,
-            &product,
             &candidate,
             args.bridge_channel.context("bridge channel is required")?,
         )?;
@@ -457,7 +456,7 @@ fn publish_file(staging: &Path, name: &str, bytes: &[u8]) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn runtime_binaries(product: &ProductConfig) -> [&str; 7] {
+fn runtime_binaries(product: &ProductConfig) -> [&str; 8] {
     let binaries = &product.binaries;
     [
         &binaries.daemon,
@@ -467,6 +466,7 @@ fn runtime_binaries(product: &ProductConfig) -> [&str; 7] {
         &binaries.extension_host,
         &binaries.bootstrap,
         &binaries.updater,
+        &binaries.importer,
     ]
 }
 
@@ -659,7 +659,7 @@ mod tests {
             fs::read(layout.join("active-runtime-v1"))?,
             format!("{}\n", candidate.version).into_bytes(),
         );
-        assert!(!source.contains(&product.binaries.migration_v3));
+        assert!(source.contains(&product.binaries.importer));
         assert!(!source.contains("AppDataFolder"));
         Ok(())
     }
@@ -768,7 +768,14 @@ mod tests {
         assert!(manifest_text.contains("Alias=\"alcomd-cli.exe\""));
         assert_eq!(manifest_text.matches("<Application ").count(), 1);
         assert!(manifest_text.contains("<Application Id=\"Desktop\""));
-        assert!(!manifest_text.contains(&product.binaries.migration_v3));
+        assert!(!manifest_text.contains(&product.binaries.importer));
+        assert!(
+            package_dir
+                .join("runtime")
+                .join(candidate.version.to_string())
+                .join(format!("{}.exe", product.binaries.importer))
+                .is_file()
+        );
         let asset = stage.path().join("ALCOMD-fixture.msix");
         let status = std::process::Command::new(&makeappx)
             .args(["pack", "/d"])
@@ -815,9 +822,7 @@ mod tests {
         let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         bridge::copy_runtime(runtime.path(), stage.path(), &verified)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
-        let reader = format!("{}.exe", product.binaries.migration_v3);
-        let reader_path = stage.path().join(&reader);
-        fs::write(&reader_path, synthetic_executable(candidate.target))?;
+        let reader = format!("{}.exe", product.binaries.importer);
         let bytes = prepare_manifest(stage.path(), &candidate, &verified, Channel::Beta)?;
         assert_eq!(
             bytes,
@@ -828,7 +833,7 @@ mod tests {
         assert_eq!(manifest["target"], "windows-x86_64");
         assert_eq!(manifest["channel"], "beta");
         let files = manifest["files"].as_array().context("bridge files")?;
-        assert_eq!(files.len(), verified.files().count() + 1);
+        assert_eq!(files.len(), verified.files().count());
         assert!(files.iter().any(|file| file["path"] == reader));
         assert!(!stage.path().join(MANIFEST_NAME).exists());
         assert!(!stage.path().join(SIGNATURE_NAME).exists());
@@ -994,9 +999,9 @@ mod tests {
         assert!(verify_fixture(root.path(), &candidate, &key).is_err());
 
         let (root, candidate) = fixture(Target::Windows)?;
-        fs::write(root.path().join("alcomd-migrate-v3.exe"), b"synthetic")?;
+        fs::write(root.path().join("extra.exe"), b"synthetic")?;
         assert!(verify_fixture(root.path(), &candidate, &key).is_err());
-        fs::remove_file(root.path().join("alcomd-migrate-v3.exe"))?;
+        fs::remove_file(root.path().join("extra.exe"))?;
         fs::create_dir(root.path().join("unowned"))?;
         assert!(verify_fixture(root.path(), &candidate, &key).is_err());
         Ok(())

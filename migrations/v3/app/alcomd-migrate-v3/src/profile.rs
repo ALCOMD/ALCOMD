@@ -186,8 +186,8 @@ pub fn read(root: &Path) -> Result<Profile> {
         hide_local_user_packages: gui.hide_local_user_packages,
         hide_official_repository: builtin.ignore_official_repository,
         hide_curated_repository: builtin.ignore_curated_repository,
-        project_directory: existing_storage_path(settings.default_project_path)?,
-        backup_directory: existing_storage_path(settings.project_backup_path)?,
+        project_directory: migrated_storage_path(settings.default_project_path, "Projects")?,
+        backup_directory: migrated_storage_path(settings.project_backup_path, "Backups")?,
         hub_path: optional_path(settings.path_to_unity_hub)?,
         default_unity_launch_arguments: arguments(gui.default_unity_arguments)?,
         backup_compression: compression(gui.backup_format.as_deref()).into(),
@@ -245,6 +245,15 @@ pub(super) fn selected_projects(root: &Path) -> Result<(Vec<Project>, Vec<UnityI
     ))
 }
 
+pub(super) fn selected_v3_projects(root: &Path) -> Result<(Vec<Project>, Vec<UnityInstallation>)> {
+    let wal = read_file(root, "vcc-log.liteDb", 0)?;
+    ensure!(
+        wal.is_none_or(|data| data.is_empty()),
+        "uncheckpointed database source"
+    );
+    selected_projects(root)
+}
+
 pub(super) fn selected_theme(root: &Path, beta: bool) -> Result<&'static str> {
     if beta
         && let Some(theme) =
@@ -281,6 +290,30 @@ pub(super) fn selected_resources(root: &Path) -> Result<(Vec<Repository>, Vec<St
         credentials.iter().all(Option::is_none),
         "selected repositories require an explicit credential transfer"
     );
+    Ok((
+        repositories,
+        unique_paths(data.user_package_folders.unwrap_or_default())?,
+    ))
+}
+
+/// Select only records that can be registered without transferring v3 credentials.
+pub(super) fn selected_additive_resources(root: &Path) -> Result<(Vec<Repository>, Vec<String>)> {
+    let data =
+        json::<ResourceSubset>(root, "settings.json")?.context("no additive resource settings")?;
+    ensure!(
+        data.user_repos.is_some() || data.user_package_folders.is_some(),
+        "no recognized additive resource selection"
+    );
+    let (repositories, credentials) = repositories(
+        data.user_repos.unwrap_or_default(),
+        &BTreeSet::new(),
+        BTreeMap::new(),
+    )?;
+    let repositories = repositories
+        .into_iter()
+        .zip(credentials)
+        .filter_map(|(repository, credential)| credential.is_none().then_some(repository))
+        .collect();
     Ok((
         repositories,
         unique_paths(data.user_package_folders.unwrap_or_default())?,
@@ -779,6 +812,31 @@ fn existing_storage_path(path: Option<String>) -> Result<Option<String>> {
     }
 }
 
+fn migrated_storage_path(path: Option<String>, default_leaf: &str) -> Result<Option<String>> {
+    let Some(path) = existing_storage_path(path)? else {
+        return Ok(None);
+    };
+    let default = dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .context("v3 default storage location is unavailable")?
+        .join("ALCOMD3")
+        .join(default_leaf);
+    storage_path_except_default(path, &default)
+}
+
+fn storage_path_except_default(path: String, default: &Path) -> Result<Option<String>> {
+    let selected = alcomd_platform::resolve_plain_storage_directory(Path::new(&path))?.1;
+    match std::fs::symlink_metadata(default) {
+        Ok(metadata) if metadata.is_dir() => {
+            let default_id = alcomd_platform::resolve_plain_storage_directory(default)?.1;
+            Ok((selected != default_id).then_some(path))
+        }
+        Ok(_) => anyhow::bail!("v3 default storage path is not a directory"),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Some(path)),
+        Err(error) => Err(error).context("could not inspect v3 default storage directory"),
+    }
+}
+
 fn arguments(values: Option<Vec<String>>) -> Result<Option<Vec<String>>> {
     if let Some(values) = &values {
         ensure!(
@@ -819,5 +877,36 @@ fn timestamp(document: &litedb::Document, field: &str) -> Result<Option<u64>> {
             .as_u64()
             .map(Some)
             .context("invalid database clock field"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_preserves_only_existing_nondefault_storage_paths() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "alcomd-v3-storage-path-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let default = root.join("ALCOMD3/Projects");
+        let custom = root.join("custom projects");
+        std::fs::create_dir_all(&default)?;
+        std::fs::create_dir_all(&custom)?;
+
+        let missing = root.join("missing projects").to_string_lossy().into_owned();
+        assert_eq!(existing_storage_path(Some(missing))?, None);
+
+        let default_text = default.to_string_lossy().into_owned();
+        assert_eq!(storage_path_except_default(default_text, &default)?, None);
+
+        let custom_text = custom.to_string_lossy().into_owned();
+        assert_eq!(
+            storage_path_except_default(custom_text.clone(), &default)?,
+            Some(custom_text)
+        );
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 }

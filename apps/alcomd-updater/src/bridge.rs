@@ -79,7 +79,7 @@ pub mod appimage {
 ///
 /// The caller supplies a complete runtime previously authenticated by
 /// `distribution::verify_release` and stages its files alongside the independently built
-/// migration executable. The ordinary product manifest and signature are excluded.
+/// importer executable. The ordinary product manifest and signature are excluded.
 pub fn prepare_manifest(
     root: &Path,
     candidate: &Candidate,
@@ -95,10 +95,10 @@ pub fn prepare_manifest(
     let product: Product = toml::from_str(PRODUCT)?;
     let migration = product
         .binaries
-        .get("migration_v3")
+        .get("importer")
         .context("migration binary is missing from product identity")?;
     let migration = format!("{migration}{}", candidate.target.executable_suffix());
-    let expected: BTreeSet<&str> = runtime.files().chain([migration.as_str()]).collect();
+    let expected: BTreeSet<&str> = runtime.files().collect();
     let (root, identity) = alcomd_platform::resolve_plain_storage_directory(root)?;
     let mut observed = BTreeSet::new();
     collect_files(&root, &root, 0, &mut observed, None)?;
@@ -108,7 +108,7 @@ pub fn prepare_manifest(
                 .iter()
                 .map(String::as_str)
                 .eq(expected.iter().copied()),
-        "bridge staging must contain the signed product files and only the migration reader"
+        "bridge staging must contain exactly the signed product files"
     );
 
     let mut total = 0;
@@ -122,12 +122,10 @@ pub fn prepare_manifest(
             check_executable_header(&mut file, candidate.target, false)?;
         }
         let digest = hash_exact(file, size)?;
-        if path != migration {
-            ensure!(
-                runtime.file_sha256(&path) == Some(&digest),
-                "bridge file does not match the signed product runtime"
-            );
-        }
+        ensure!(
+            runtime.file_sha256(&path) == Some(&digest),
+            "bridge file does not match the signed product runtime"
+        );
         files.push(SignedFile {
             path,
             size,

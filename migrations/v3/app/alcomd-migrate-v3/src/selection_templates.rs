@@ -61,7 +61,8 @@ pub(super) fn run(
 ) -> Result<Value> {
     let selected = match source {
         Source::Vcc => Selected::Vcc(crate::templates::inventory_vcc(root)?),
-        Source::Alcom | Source::Alcomd3Beta => {
+        Source::Alcomd3 => Selected::Legacy(crate::templates::inventory(root)?),
+        Source::Alcom | Source::VrcGet | Source::Alcomd3Beta => {
             Selected::Legacy(crate::templates::inventory_legacy(root)?)
         }
     };
@@ -89,11 +90,17 @@ pub(super) fn run(
         approved == digest,
         "source no longer matches the approved selection"
     );
+    let automatic_stage = staging.is_none() && !archives.is_empty();
+    let default_stage = automatic_stage
+        .then(|| default_staging(&digest))
+        .transpose()?;
     let stage = if archives.is_empty() {
         ensure!(staging.is_none(), "this selection has no template archives");
         None
     } else {
-        let staging = staging.context("template archives require a staging directory")?;
+        let staging = staging
+            .or(default_stage.as_deref())
+            .context("template archives require a staging directory")?;
         Some(stage_archives(
             root, identity, staging, &selected, &archives,
         )?)
@@ -108,7 +115,52 @@ pub(super) fn run(
         let mut core = AlcomdClient::connect(config).await?;
         apply(&mut core, &selected, &digest, stage.as_deref()).await
     })?;
+    if automatic_stage {
+        cleanup_stage(
+            stage.as_deref().context("missing template staging")?,
+            &archives,
+        )?;
+    }
     Ok(json!({"planDigest": digest, "merged": {"templatesConfirmed": count}}))
+}
+
+fn default_staging(digest: &str) -> Result<PathBuf> {
+    let database =
+        alcomd_platform::state_database_location(&alcomd_platform::DataConfig::default())?;
+    let data = database
+        .parent()
+        .context("missing current account data directory")?;
+    let parent = data
+        .parent()
+        .context("missing current account storage root")?;
+    let staging = alcomd_platform::prepare_storage_directory(
+        &parent.join("selective-import-template-staging"),
+    )?;
+    Ok(staging.join(format!("{digest}.templates")))
+}
+
+fn cleanup_stage(stage: &Path, archives: &[&str]) -> Result<()> {
+    let (stage, identity) = alcomd_platform::resolve_plain_storage_directory(stage)?;
+    let folder = stage.join("templates");
+    let (_, folder_identity) = alcomd_platform::resolve_plain_storage_directory(&folder)?;
+    ensure!(
+        fs::read_dir(&stage)?.count() == 1 && fs::read_dir(&folder)?.count() == archives.len(),
+        "template staging changed after import"
+    );
+    for relative in archives {
+        let path = stage.join(relative);
+        alcomd_platform::open_plain_file(&path)?;
+        fs::remove_file(path)?;
+    }
+    ensure!(
+        alcomd_platform::resolve_plain_storage_directory(&stage)?.1 == identity
+            && alcomd_platform::resolve_plain_storage_directory(&folder)?.1 == folder_identity,
+        "template staging was replaced after import"
+    );
+    fs::remove_dir(folder)?;
+    fs::remove_dir(&stage)?;
+    alcomd_platform::sync_directory(stage.parent().context("missing staging parent")?)?;
+    Ok(())
 }
 
 fn stage_archives(
@@ -329,6 +381,22 @@ async fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_template_stage_cleans_only_owned_files() -> Result<()> {
+        let fixture = crate::Stage::create(&std::env::temp_dir().canonicalize()?)?;
+        let source = fixture.path.join("source");
+        let project = vcc_project(&source)?;
+        let identity = alcomd_platform::resolve_plain_storage_directory(&source)?.1;
+        let selected = Selected::Vcc(crate::templates::inventory_vcc(&source)?);
+        let archives = selected.archives();
+        let destination = fixture.path.join("prepared");
+        stage_archives(&source, &identity, &destination, &selected, &archives)?;
+        cleanup_stage(&destination, &archives)?;
+        assert!(!destination.exists());
+        assert!(project.join("Assets/example.txt").exists());
+        Ok(())
+    }
 
     fn vcc_project(source: &Path) -> Result<PathBuf> {
         let project = source.join("Templates/示例 Project");

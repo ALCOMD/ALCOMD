@@ -28,7 +28,7 @@ static SELECTION_IPC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_ne
 
 /// Read a stopped ALCOMD3 3.4.0 data root into v4 migration staging.
 #[derive(Parser)]
-#[command(name = "alcomd-migrate-v3", version, about)]
+#[command(name = "alcomd-importer", version, about)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,

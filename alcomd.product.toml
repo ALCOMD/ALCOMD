@@ -33,7 +33,7 @@ api = "alcomd-api"
 extension_host = "alcomd-extension-host"
 bootstrap = "alcomd-bootstrap"
 updater = "alcomd-updater"
-migration_v3 = "alcomd-migrate-v3"
+importer = "alcomd-importer"
 
 [formats]
 repository_list_extension = "alcomdrepositories"

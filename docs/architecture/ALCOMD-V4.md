@@ -78,9 +78,9 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 | `alcomd-extension-host` | 第一方与第三方后台扩展沙箱宿主 |
 | `alcomd-bootstrap` | 安装、更新、迁移、替换与卸载协调器 |
 | `alcomd-updater` | 下载并验证完整产品更新，调用 bootstrap 完成原子替换 |
-| `alcomd-migrate-v3` | 只在 v3 升级期间释放的一次性迁移程序 |
+| `alcomd-importer` | 内置的手动来源导入器，也供 v3 替换升级读取来源资料 |
 
-`alcomd-migrate-v3` 不进入普通 v4 安装结果。
+`alcomd-importer` 随完整 v4 产品签名和安装。用户手动选择来源目录后只读解析，由 Core 执行业务写入；正常启动不自动导入。
 
 安装器部署完整 ALCOMD 产品，而不是孤立的 `alcomd-gui`。正式发行由未来的
 `cargo xtask dist --target <target>` 收集、验证并打包全部 release-blocker 组件，并按发布策略
@@ -573,7 +573,7 @@ v4 正常运行时不读写 VCC `settings.json`，不与 VCC 双向同步，不�
 - Windows 3.4.0 更新器发现、验证并启动签名 bridge。macOS 和 AppImage 由用户主动启动独立 bridge，DEB 由包管理器交接。每个系统用户单独迁移自己的资料。
 - 更早的公开 v3.x 必须先通过原有更新链升级到 3.4.0，不得直接进入 v4 迁移。
 - 3.4.0 已将更新 JSON 源切换到 `https://alcomd.cqmhv.com/api/v1/updates/stable.json` 与 `https://alcomd.cqmhv.com/api/v1/updates/beta.json`。
-- Bridge 运行 `alcomd-bootstrap`，由独立 `alcomd-migrate-v3` 生成原生数据包，Core 写入暂存环境并重新打开对账。经签名候选健康验收后才发布 v4 状态。产品部署与正式安装登记由 M12 接线。
+- Bridge 运行 `alcomd-bootstrap`，由同源签名的 `alcomd-importer` 生成原生数据包，Core 写入暂存环境并重新打开对账。经签名候选健康验收后才发布 v4 状态。产品部署与正式安装登记由 M12 接线。
 
 v4 首次发布直接初始化 State1 和 Config1。项目备份是普通 ZIP，恢复使用 Core 主机的绝对文件路径。具体合同和验收见 [M11 实施计划](../exec-plans/M11-v3-migration-and-zip.md)。
 

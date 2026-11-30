@@ -29,7 +29,7 @@ impl Fixture {
     }
 
     fn preview(&self, client: &str, config: &str) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_alcomd-migrate-v3"))
+        Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
             .args(["preview-mcp-client", "--fixture-root"])
             .arg(&self.0)
             .args([
@@ -45,7 +45,7 @@ impl Fixture {
     }
 
     fn patch(&self, client: &str, config: &str, plan: Option<&str>) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-migrate-v3"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-importer"));
         command
             .args(["patch-mcp-client", "--fixture-root"])
             .arg(&self.0)
@@ -68,7 +68,7 @@ impl Fixture {
     }
 
     fn rollback(&self, plan: &str) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_alcomd-migrate-v3"))
+        Command::new(env!("CARGO_BIN_EXE_alcomd-importer"))
             .args(["rollback-mcp-client", "--fixture-root"])
             .arg(&self.0)
             .args(["--journal", "transaction", "--plan-digest", plan])

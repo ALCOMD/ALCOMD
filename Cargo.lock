@@ -200,6 +200,7 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "tempfile",
  "toml 1.1.4+spec-1.1.0",
  "uuid",
 ]
@@ -211,6 +212,33 @@ dependencies = [
  "serde",
  "sha2 0.11.0",
  "uuid",
+]
+
+[[package]]
+name = "alcomd-importer"
+version = "4.0.0-alpha.0"
+dependencies = [
+ "alcomd",
+ "alcomd-client",
+ "alcomd-domain",
+ "alcomd-import",
+ "alcomd-platform",
+ "alcomd-protocol",
+ "alcomd-vpm",
+ "anyhow",
+ "chrono",
+ "clap",
+ "dirs",
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "toml 1.1.4+spec-1.1.0",
+ "url",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -240,32 +268,6 @@ dependencies = [
  "sha2 0.11.0",
  "tokio",
  "tokio-rustls",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "alcomd-migrate-v3"
-version = "4.0.0-alpha.0"
-dependencies = [
- "alcomd",
- "alcomd-client",
- "alcomd-domain",
- "alcomd-import",
- "alcomd-platform",
- "alcomd-protocol",
- "alcomd-vpm",
- "anyhow",
- "chrono",
- "clap",
- "flate2",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tokio",
- "toml 1.1.4+spec-1.1.0",
- "url",
  "uuid",
  "zip",
 ]

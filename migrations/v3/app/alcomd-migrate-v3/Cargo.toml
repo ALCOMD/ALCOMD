@@ -1,5 +1,5 @@
 [package]
-name = "alcomd-migrate-v3"
+name = "alcomd-importer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-default-run = "alcomd-migrate-v3"
+default-run = "alcomd-importer"
 
 [features]
 windows-bridge = []
@@ -20,6 +20,7 @@ required-features = ["windows-bridge"]
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+dirs = "=6.0.0"
 alcomd-client.workspace = true
 alcomd-import.workspace = true
 alcomd-domain.workspace = true

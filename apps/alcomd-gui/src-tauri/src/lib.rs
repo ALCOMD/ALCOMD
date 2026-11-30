@@ -17,6 +17,7 @@ mod portable_cli;
 mod product_updates;
 mod repository_links;
 mod rpc_clients;
+mod selective_import;
 mod unity_windows;
 mod window_state;
 
@@ -1828,6 +1829,7 @@ pub fn run() {
             repository_links::gui_register_vcc_links,
             portable_cli::gui_portable_cli,
             product_updates::gui_product_update,
+            selective_import::gui_selective_import,
             window_state::gui_window_state_configure,
             gui_system_status,
             gui_state_check,

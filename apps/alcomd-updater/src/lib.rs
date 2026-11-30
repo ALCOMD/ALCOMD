@@ -68,10 +68,11 @@ const RUNTIME_BINARY_ROLES: &[&str] = &[
     "extension_host",
     "bootstrap",
     "updater",
+    "importer",
 ];
 
 fn bridge_binary_roles() -> impl Iterator<Item = &'static str> {
-    RUNTIME_BINARY_ROLES.iter().copied().chain(["migration_v3"])
+    RUNTIME_BINARY_ROLES.iter().copied()
 }
 
 /// Immutable authority for one host-specific, digest-checked and signed staging directory.

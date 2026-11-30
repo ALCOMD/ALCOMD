@@ -213,18 +213,27 @@ impl VerifiedRuntime {
         self.file_digests.get(relative)
     }
 
-    /// Checks that the independently verified bridge has this exact runtime
-    /// and that its only additional file is the temporary migration reader.
+    /// Returns the signed, host-specific relative path of a product binary.
+    pub fn binary(&self, role: &str) -> Option<std::path::PathBuf> {
+        let product: Product = toml::from_str(PRODUCT).ok()?;
+        let base = product.binaries.get(role)?;
+        let name = format!("{base}{}", std::env::consts::EXE_SUFFIX);
+        self.file_digests
+            .contains_key(&name)
+            .then(|| std::path::PathBuf::from(name))
+    }
+
+    /// Checks that the independently verified bridge contains the exact signed runtime.
     pub fn verify_bridge_pair(&self, bridge: &crate::VerifiedPayload) -> anyhow::Result<()> {
         let reader = bridge
             .binaries
-            .get("migration_v3")
+            .get("importer")
             .and_then(|path| path.to_str())
             .context("verified bridge has no migration reader")?;
         ensure!(
             bridge.file_digests.contains_key(reader)
-                && !self.file_digests.contains_key(reader)
-                && bridge.file_digests.len() == self.file_digests.len() + 1
+                && self.file_digests.contains_key(reader)
+                && bridge.file_digests.len() == self.file_digests.len()
                 && self
                     .file_digests
                     .iter()
@@ -639,17 +648,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bridge_pair_accepts_only_the_exact_runtime_and_reader() {
+    fn bridge_pair_accepts_only_the_exact_runtime() {
         let runtime = VerifiedRuntime {
             manifest_sha256: [0; 32],
-            file_digests: BTreeMap::from([("runtime".to_owned(), [1; 32])]),
+            file_digests: BTreeMap::from([
+                ("runtime".to_owned(), [1; 32]),
+                ("reader".to_owned(), [2; 32]),
+            ]),
         };
         let mut bridge = crate::VerifiedPayload {
             root: "unused".into(),
             identity: vec![],
             manifest_sha256: [0; 32],
             version: Version::new(4, 0, 0),
-            binaries: BTreeMap::from([("migration_v3".to_owned(), "reader".into())]),
+            binaries: BTreeMap::from([("importer".to_owned(), "reader".into())]),
             file_digests: BTreeMap::from([
                 ("runtime".to_owned(), [1; 32]),
                 ("reader".to_owned(), [2; 32]),
@@ -657,7 +669,7 @@ mod tests {
         };
         runtime
             .verify_bridge_pair(&bridge)
-            .expect("identical runtime paired with the migration reader");
+            .expect("identical runtime paired with the bridge");
 
         bridge.file_digests.insert("extra".to_owned(), [3; 32]);
         assert!(runtime.verify_bridge_pair(&bridge).is_err());
