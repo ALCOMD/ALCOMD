@@ -81,6 +81,7 @@
 | `projects.applyUnityMigration` | 已提供 · 确认迁移对话框中已审阅的计划 | 已提供 · project apply-unity-migration；或 project migrate-unity 确认后提交 | 已提供 · alcomd_apply_project_unity_migration |
 | `projects.create` | 已提供 · 项目列表打开创建对话框，选择模板、Unity 版本和目录 | 已提供 · project create | 已提供 · alcomd_create_project；同一原生方法绑定用户选择的默认目录或绝对目录 |
 | `projects.get` | 已提供 · 从项目列表进入项目详情 | 已提供 · project get | 已提供 · alcomd_get_project；读取完整项目快照 |
+| `projects.initializeVpm` | 已提供 · 缺少 VPM 清单的项目使用「迁移」按钮 | 已提供 · project initialize-vpm | 已提供 · alcomd_initialize_project_vpm |
 | `projects.inspect` | 已提供 · 项目列表 → 检查项目，选择精确根目录或向上查找 | 已提供 · project inspect | 已提供 · alcomd_inspect_project |
 | `projects.list` | 已提供 · 项目列表或网格，支持筛选、排序和加载余页 | 已提供 · project list；筛选、排序、视图序号和游标 | 已提供 · alcomd_list_projects；筛选、排序、视图序号和原游标 |
 | `projects.planCopy` | 已提供 · 项目操作菜单输入副本目录并预演 | 已提供 · project copy --dry-run | 已提供 · alcomd_plan_project_copy；同一原生方法绑定副本目标 |

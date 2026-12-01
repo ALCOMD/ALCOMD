@@ -84,6 +84,7 @@
                 {"name": "get", "aliases": ["info"]},
                 {"name": "register", "aliases": ["add"]},
                 {"name": "refresh", "aliases": []},
+                {"name": "initialize-vpm", "aliases": []},
                 {"name": "set-favorite", "aliases": []},
                 {"name": "unregister", "aliases": ["remove"]}
             ]
