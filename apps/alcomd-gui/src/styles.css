@@ -118,7 +118,12 @@ md-linear-progress {
     outline-offset: 3px;
 }
 
-.app-shell { min-height: 100vh; overflow: hidden; }
+.app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+}
 
 .visually-hidden {
     position: absolute;
@@ -133,8 +138,8 @@ md-linear-progress {
 
 .app-body {
     display: grid;
+    flex: 1;
     grid-template-columns: 260px minmax(0, 1fr);
-    height: 100vh;
     min-height: 0;
     background: var(--md-sys-color-surface-container-low);
 }

@@ -1,0 +1,61 @@
+.window-title-bar {
+    --window-title-bar-height: 40px;
+    display: flex;
+    align-items: stretch;
+    min-height: var(--window-title-bar-height);
+    color: var(--md-sys-color-on-surface);
+    background: var(--md-sys-color-surface-container-low);
+    user-select: none;
+}
+
+.window-title-bar-drag {
+    /* WebView2 additionally supports native dragging with a pen or touch. */
+    app-region: drag;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding-inline: 14px 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.window-title-bar-drag > * { pointer-events: none; }
+.window-title-bar-drag > img { flex: none; }
+
+.window-title-bar-drag > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.window-title-bar-controls {
+    display: flex;
+    flex: none;
+}
+
+.window-title-bar .window-title-bar-button {
+    --alcomd-icon-button-size: var(--window-title-bar-height);
+    --md-icon-button-state-layer-shape: 0px;
+    --md-icon-button-icon-color: var(--md-sys-color-on-surface-variant);
+    --md-focus-ring-outward-offset: -3px;
+}
+
+.window-title-bar .window-title-bar-button--close {
+    --md-icon-button-hover-icon-color: var(--md-sys-color-error);
+    --md-icon-button-hover-state-layer-color: var(--md-sys-color-error);
+    --md-icon-button-pressed-icon-color: var(--md-sys-color-error);
+    --md-icon-button-pressed-state-layer-color: var(--md-sys-color-error);
+}
+
+.window-title-bar .window-title-bar-button--close:hover {
+    --md-icon-button-focus-icon-color: var(--md-sys-color-error);
+}
+
+.window-caption-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    pointer-events: none;
+}

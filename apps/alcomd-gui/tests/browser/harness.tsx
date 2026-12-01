@@ -2003,6 +2003,36 @@ if (query.has("vcc-settings-fixture")) {
     });
     Object.defineProperty(window, "isTauri", { value: true });
 }
+if (query.has("window-title-bar")) {
+    const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    mockWindows("main");
+    let maximized = false;
+    let fullscreen = false;
+    const resize = () => void getCurrentWindow().emit("tauri://resize", { width: 1200, height: 800 });
+    mockIPC((command) => {
+        switch (command) {
+            case "plugin:window|is_decorated": return false;
+            case "plugin:window|title": return "ALCOMD3";
+            case "plugin:window|is_maximized": return maximized;
+            case "plugin:window|is_fullscreen": return fullscreen;
+            case "plugin:window|toggle_maximize":
+                maximized = !maximized;
+                resize();
+                break;
+            case "plugin:window|minimize":
+            case "plugin:window|close":
+                window.resourceRequests.push({ method: command, params: {} });
+                break;
+        }
+    }, { shouldMockEvents: true });
+    window.addEventListener("fixture-window-fullscreen", () => {
+        fullscreen = !fullscreen;
+        resize();
+    });
+    Object.defineProperty(window, "isTauri", { value: true });
+}
+
 const productUpdateFixture = query.get("product-update-fixture");
 if (productUpdateFixture !== null) {
     const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
