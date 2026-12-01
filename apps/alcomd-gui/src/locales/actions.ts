@@ -25,14 +25,7 @@ export const actionMessages: TranslationTable = {
     "Include prerelease versions": { "zh-CN": "包含预发布版本", "ja-JP": "プレリリース版を含める" },
     "Refresh all projects": { "zh-CN": "刷新全部项目", "ja-JP": "すべてのプロジェクトを更新" },
     "Refreshing all projects": { "zh-CN": "正在刷新全部项目", "ja-JP": "すべてのプロジェクトを更新中" },
-    "{updated} updated · {unchanged} unchanged · {failed} failed · {registered} registered": {
-        "zh-CN": "已更新 {updated} 个 · 无变化 {unchanged} 个 · 失败 {failed} 个 · 新登记 {registered} 个",
-        "ja-JP": "更新 {updated} 件 · 変更なし {unchanged} 件 · 失敗 {failed} 件 · 新規登録 {registered} 件"
-    },
-    "The default project directory could not be fully scanned.": {
-        "zh-CN": "未能完整扫描默认项目目录。",
-        "ja-JP": "既定のプロジェクトフォルダーを最後までスキャンできませんでした。"
-    },
+    "Refresh failed": { "zh-CN": "刷新失败", "ja-JP": "更新に失敗しました" },
     "Enable extension": { "zh-CN": "启用扩展", "ja-JP": "拡張機能を有効化" },
     "Read active Unity sessions": { "zh-CN": "读取正在运行的 Unity 会话", "ja-JP": "実行中の Unity セッションを読み取る" },
     "Observe which registered projects are open in Unity.": { "zh-CN": "读取已在 Unity 中打开的登记项目。", "ja-JP": "Unity で開いている登録済みプロジェクトを確認します。" },

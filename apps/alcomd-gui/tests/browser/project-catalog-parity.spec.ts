@@ -46,16 +46,27 @@ test("custom package install sends a range and an explicit stable-only override 
     } }]);
 });
 
-test("toolbar refresh ignores the search filter and presents the partial result", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Fprojects&state=ready&projectsRefreshIncomplete=1");
+test("successful toolbar refresh ignores the search filter and stays silent", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fprojects&state=ready");
     await page.getByRole("searchbox", { name: "Search projects" }).fill("a search with no matching projects");
     await expect(page.getByText("No matching projects", { exact: true })).toBeVisible();
     const projectListReads = await page.evaluate(() => window.projectListReads);
-    await page.getByRole("button", { name: "Refresh all projects", exact: true }).click();
+    const refreshButton = page.getByRole("button", { name: "Refresh all projects", exact: true });
+    await refreshButton.click();
     await expect.poll(() => page.evaluate(() => window.resourceRequests.filter((r) => r.method === "projects.refreshAll").map((r) => r.params)))
         .toEqual([{ idempotencyKey: expect.any(String) }]);
     await expect.poll(() => page.evaluate(() => window.projectListReads)).toBeGreaterThan(projectListReads);
-    const notifications = page.getByRole("region", { name: "Notifications", exact: true });
-    await expect(notifications).toContainText("1 updated · 2 unchanged · 1 failed · 1 registered");
-    await expect(notifications).toContainText("The default project directory could not be fully scanned.");
+    await expect(refreshButton).toBeEnabled();
+    await expect(page.getByRole("region", { name: "Notifications", exact: true })).toBeHidden();
 });
+
+for (const failure of ["project", "discovery", "request"]) {
+    test(`toolbar refresh shows a single failure message for a ${failure} failure`, async ({ page }) => {
+        await page.goto(`/browser-harness.html?route=%2Fprojects&state=ready&projectRefreshFailure=${failure}`);
+        await page.getByRole("button", { name: "Refresh all projects", exact: true }).click();
+        const notification = page.getByRole("region", { name: "Notifications", exact: true });
+        await expect(notification).toBeVisible();
+        await expect(notification).toHaveAttribute("data-outcome", "error");
+        await expect(notification).toHaveText("Refresh failed");
+    });
+}

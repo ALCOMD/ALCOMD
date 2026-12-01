@@ -10,7 +10,7 @@ const controllers = new WeakMap<GuiRpcClient, AppNotifications>();
 interface ActionFeedback { action: string; success?: boolean }
 const ACTIONS = {
     projectRegister: { action: "Add existing project", success: true },
-    projectsRefreshAll: { action: "Refresh all projects", success: true },
+    projectsRefreshAll: { action: "Refresh all projects" },
     projectUnregister: { action: "Remove project from list", success: true },
     projectSetFavorite: { action: "Change project favorite" },
     repositoryRegister: { action: "Add repository", success: true },
@@ -69,7 +69,6 @@ export interface AppNotification {
     method?: string;
     error?: RpcError;
     summary?: { succeeded: number; failed: number };
-    projectRefreshSummary?: Pick<ProjectRefreshAllResult, "updated" | "unchanged" | "failed" | "registered" | "discoveryIncomplete">;
     operationId?: string;
     origin?: HTMLElement;
 }
@@ -100,29 +99,31 @@ export class AppNotifications {
                     : Object.hasOwn(TEMPLATE_TASKS, method) ? TEMPLATE_TASKS[method as keyof typeof TEMPLATE_TASKS] : undefined;
                 methods.set(key, !feedback && !taskTitle ? value.bind(target) : async (...args: unknown[]) => {
                     const origin = activeNotificationDialog();
+                    const isProjectRefresh = method === "projectsRefreshAll";
                     try {
                         const result: unknown = await Reflect.apply(value, target, args);
                         if (Object.hasOwn(TEMPLATE_TASKS, method) && typeof result === "object" && result !== null && "operationId" in result && typeof result.operationId === "string") {
                             this.track({ operationId: result.operationId, title: taskTitle! }, "replayed" in result && result.replayed === true);
                         }
                         this.clear(method);
-                        if (feedback?.success) {
+                        if (isProjectRefresh) {
+                            const { failed, discoveryIncomplete } = result as ProjectRefreshAllResult;
+                            if (failed > 0 || discoveryIncomplete) {
+                                this.defer({ key: method, method, action: ACTIONS.projectsRefreshAll.action, outcome: "error", origin });
+                            }
+                        } else if (feedback?.success) {
                             let summary: AppNotification["summary"];
-                            let projectRefreshSummary: AppNotification["projectRefreshSummary"];
                             if (method === "repositoriesRefreshAll" || method === "repositoryListImportFile") {
                                 const items = (result as RepositoryRefreshAllResult | RepositoryListImportResult).items;
                                 const failed = items.filter((item) => ["failed", "unknown", "unprocessed"].includes(item.status)).length;
                                 summary = { succeeded: items.length - failed, failed };
-                            } else if (method === "projectsRefreshAll") {
-                                const { updated, unchanged, failed, registered, discoveryIncomplete } = result as ProjectRefreshAllResult;
-                                projectRefreshSummary = { updated, unchanged, failed, registered, discoveryIncomplete };
                             }
-                            const incomplete = summary?.failed || projectRefreshSummary?.failed || projectRefreshSummary?.discoveryIncomplete;
-                            this.defer({ key: method, method, action: feedback.action, outcome: incomplete ? "error" : "success", origin, summary, projectRefreshSummary });
+                            this.defer({ key: method, method, action: feedback.action, outcome: summary?.failed ? "error" : "success", origin, summary });
                         }
                         return result;
                     } catch (caught: unknown) {
-                        this.defer({ key: method, method, action: feedback?.action ?? taskTitle!, outcome: "error", origin, error: normalizeRequestError(caught) });
+                        this.defer({ key: method, method, action: feedback?.action ?? taskTitle!, outcome: "error", origin,
+                            error: isProjectRefresh ? undefined : normalizeRequestError(caught) });
                         throw caught;
                     }
                 });

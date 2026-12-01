@@ -943,11 +943,13 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     projectsRefreshAll(idempotencyKey: string): ReturnType<GuiRpcClient["projectsRefreshAll"]> {
         window.resourceRequests.push({ method: "projects.refreshAll", params: { idempotencyKey } });
-        const failed = query.has("projectsRefreshIncomplete");
+        const failure = query.get("projectRefreshFailure");
+        if (failure === "request") return Promise.reject({ code: "daemon_unavailable" });
+        const projectFailed = failure === "project";
         return this.value({
-            updated: 1, unchanged: 2, failed: failed ? 1 : 0,
-            failures: failed ? [{ projectId: "00000000-0000-4000-8000-000000000101", code: "project_inaccessible" }] : [],
-            registered: 1, discoveryIncomplete: failed, replayed: false,
+            updated: 0, unchanged: projectFailed ? 0 : 1, failed: projectFailed ? 1 : 0,
+            failures: projectFailed ? [{ projectId: "00000000-0000-4000-8000-000000000101", code: "project_inaccessible" }] : [],
+            registered: 0, discoveryIncomplete: failure === "discovery", replayed: false,
         });
     }
     projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): ReturnType<GuiRpcClient["projectInitializeVpm"]> {

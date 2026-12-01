@@ -41,20 +41,13 @@ export function AppNotificationOutlet({ notifications, navigate }: { notificatio
         document.addEventListener("visibilitychange", visibility);
         return () => { document.removeEventListener("focusin", focus); document.removeEventListener("visibilitychange", visibility); };
     }, []);
-    const title = current === undefined ? "" : current.outcome === "error"
-        ? t("Could not complete: {action}", { action: t(current.action) })
+    const title = current === undefined ? ""
+        : current.method === "projectsRefreshAll" ? t("Refresh failed")
+        : current.outcome === "error" ? t("Could not complete: {action}", { action: t(current.action) })
         : current.outcome === "cancelled" ? t("Cancelled: {action}", { action: t(current.action) })
         : t("Completed: {action}", { action: t(current.action) });
-    let detail = "";
-    if (current?.projectRefreshSummary) {
-        const { discoveryIncomplete, ...counts } = current.projectRefreshSummary;
-        detail = t("{updated} updated · {unchanged} unchanged · {failed} failed · {registered} registered", counts);
-        if (discoveryIncomplete) detail += " " + t("The default project directory could not be fully scanned.");
-    } else if (current?.summary) {
-        detail = t("{succeeded} succeeded · {failed} failed or not completed", current.summary);
-    } else if (current?.error) {
-        detail = t(requestErrorMessage(current.error.code));
-    }
+    const detail = current?.summary ? t("{succeeded} succeeded · {failed} failed or not completed", current.summary)
+        : current?.error ? t(requestErrorMessage(current.error.code)) : "";
     const uncertain = current?.error && ["daemon_unavailable", "internal_error"].includes(current.error.code) && current.operationId === undefined;
     useEffect(() => {
         const element = root.current;
