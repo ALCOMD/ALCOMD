@@ -33,6 +33,8 @@ const PERMISSIONS: [&str; 4] = [
 pub struct DiscordImportOptions<'a> {
     pub package: &'a Path,
     pub package_sha256: &'a str,
+    /// Host role from the same verified product payload as the extension archive.
+    pub host_executable: &'a Path,
     pub publish_data_dir: &'a Path,
     pub consent_digest: Option<&'a str>,
 }
@@ -170,9 +172,7 @@ pub(super) async fn stage(
     let final_root = committed_root(options.publish_data_dir)?;
     let (stage_root, _) = resolve_plain_storage_directory(stage_root)?;
     let engine = ExtensionEngine::new(store.clone(), stage_root.join("extensions"))?
-        .with_tools_validator(
-            super::m6_runtime::PlatformExtensionRuntime::new(store.clone())?.host_executable(),
-        );
+        .with_tools_validator(options.host_executable.to_owned());
     let evidence = engine
         .inspect(
             ExtensionSourceKind::FirstPartyPackaged,

@@ -253,19 +253,20 @@ impl CheckedRequest {
         Ok(())
     }
 
-    fn discord(&self) -> Option<DiscordImportOptions<'_>> {
+    fn discord<'a>(&'a self, host_executable: &'a Path) -> Option<DiscordImportOptions<'a>> {
         self.value
             .discord
             .as_ref()
             .map(|discord| DiscordImportOptions {
                 package: &discord.package,
                 package_sha256: &discord.sha256,
+                host_executable,
                 publish_data_dir: &self.value.destination,
                 consent_digest: discord.consent_digest.as_deref(),
             })
     }
 
-    fn verify_product(&self) -> Result<()> {
+    fn verify_product(&self) -> Result<PathBuf> {
         #[cfg(windows)]
         let target = Target::Windows;
         #[cfg(target_os = "linux")]
@@ -289,7 +290,11 @@ impl CheckedRequest {
                 "extension package digest differs from product"
             );
         }
-        self.check()
+        let host = runtime
+            .binary("extension_host")
+            .context("verified product is missing its extension host")?;
+        self.check()?;
+        Ok(self.value.product_runtime.join(host))
     }
 }
 
@@ -421,8 +426,17 @@ fn tree_digest(root: &Path, publication: bool) -> Result<String> {
     Ok(format_digest(&hash.finalize()))
 }
 
-async fn state_receipt(checked: &CheckedRequest, state: &Path) -> Result<Receipt> {
-    let result = check_native_state(&checked.value.bundle, state, checked.discord()).await?;
+async fn state_receipt(
+    checked: &CheckedRequest,
+    state: &Path,
+    host_executable: &Path,
+) -> Result<Receipt> {
+    let result = check_native_state(
+        &checked.value.bundle,
+        state,
+        checked.discord(host_executable),
+    )
+    .await?;
     let (_, identity) = alcomd_platform::resolve_plain_storage_directory(state)?;
     Ok(Receipt {
         schema: 1,
@@ -458,11 +472,14 @@ pub async fn initialize_state_request(path: &Path) -> Result<serde_json::Value> 
     let _instance = DaemonInstance::acquire(&IpcConfig::default())
         .context("close Core before initializing state")?;
     let checked = checked_request(path, &default_destination()?)?;
-    checked.verify_product()?;
-    initialize_checked(&checked).await
+    let host_executable = checked.verify_product()?;
+    initialize_checked(&checked, &host_executable).await
 }
 
-async fn initialize_checked(checked: &CheckedRequest) -> Result<serde_json::Value> {
+async fn initialize_checked(
+    checked: &CheckedRequest,
+    host_executable: &Path,
+) -> Result<serde_json::Value> {
     let intent_path = checked.root.join(INTENT);
     let intent = if exists(&intent_path)? {
         let intent: Intent = serde_json::from_slice(&read_record(&intent_path)?)?;
@@ -490,10 +507,14 @@ async fn initialize_checked(checked: &CheckedRequest) -> Result<serde_json::Valu
         );
         let stage = checked.root.join(format!("initialized-{}", Uuid::new_v4()));
         // Failed attempts are retained in the private transaction root; no unverified tree is deleted.
-        import_native_state(&checked.value.bundle, &stage, checked.discord())
-            .await
-            .context("state population failed")?;
-        let receipt = state_receipt(checked, &stage).await?;
+        import_native_state(
+            &checked.value.bundle,
+            &stage,
+            checked.discord(host_executable),
+        )
+        .await
+        .context("state population failed")?;
+        let receipt = state_receipt(checked, &stage, host_executable).await?;
         checked.check()?;
         let intent = Intent {
             request_sha256: digest(&checked.bytes),
@@ -510,7 +531,7 @@ async fn initialize_checked(checked: &CheckedRequest) -> Result<serde_json::Valu
             "staged publication bytes changed"
         );
         ensure!(
-            state_receipt(checked, &intent.stage).await? == intent.receipt,
+            state_receipt(checked, &intent.stage, host_executable).await? == intent.receipt,
             "staged state differs from durable publication intent"
         );
         checked.check()?;
@@ -521,7 +542,7 @@ async fn initialize_checked(checked: &CheckedRequest) -> Result<serde_json::Valu
         )?;
     }
     // The directory identity survives the rename and proves that an independent install is never adopted.
-    let receipt = state_receipt(checked, &checked.value.destination).await?;
+    let receipt = state_receipt(checked, &checked.value.destination, host_executable).await?;
     ensure!(
         receipt == intent.receipt,
         "published state does not belong to this initialization"
@@ -541,9 +562,9 @@ pub async fn verify_state_request(path: &Path) -> Result<serde_json::Value> {
     let _instance = DaemonInstance::acquire(&IpcConfig::default())
         .context("close Core before verifying initialized state")?;
     let checked = checked_request(path, &default_destination()?)?;
-    checked.verify_product()?;
+    let host_executable = checked.verify_product()?;
     let expected: Receipt = serde_json::from_slice(&read_record(&checked.value.receipt)?)?;
-    let actual = state_receipt(&checked, &checked.value.destination).await?;
+    let actual = state_receipt(&checked, &checked.value.destination, &host_executable).await?;
     ensure!(
         actual == expected,
         "initialized state differs from committed receipt"
@@ -561,6 +582,7 @@ mod tests {
         root: PathBuf,
         request: PathBuf,
         destination: PathBuf,
+        host_executable: PathBuf,
     }
 
     impl Fixture {
@@ -617,10 +639,15 @@ mod tests {
                     "destination":destination,"receipt":transaction.join("receipt.json")
                 }))?,
             )?;
+            let host_executable = root.join("runtime").join(format!(
+                "alcomd-extension-host{}",
+                std::env::consts::EXE_SUFFIX
+            ));
             Ok(Self {
                 root,
                 request,
                 destination,
+                host_executable,
             })
         }
 
@@ -652,13 +679,18 @@ mod tests {
     async fn initialization_publishes_verified_state_and_retries_exact_receipt() -> Result<()> {
         let fixture = Fixture::new()?;
         let request = checked_request(&fixture.request, &fixture.destination)?;
-        let receipt = initialize_checked(&request).await?;
+        let receipt = initialize_checked(&request, &fixture.host_executable).await?;
         assert_eq!(receipt["phase"], "committed");
         assert_eq!(receipt["sourceRequestSha256"], "1".repeat(64));
-        assert_eq!(receipt, initialize_checked(&request).await?);
         assert_eq!(
             receipt,
-            serde_json::to_value(state_receipt(&request, &fixture.destination).await?)?
+            initialize_checked(&request, &fixture.host_executable).await?
+        );
+        assert_eq!(
+            receipt,
+            serde_json::to_value(
+                state_receipt(&request, &fixture.destination, &fixture.host_executable).await?
+            )?
         );
         fs::create_dir(fixture.destination.join("runtime"))?;
         fs::write(
@@ -669,14 +701,21 @@ mod tests {
             fixture.destination.join("core-installation-v1"),
             b"registration",
         )?;
-        assert_eq!(receipt, initialize_checked(&request).await?);
+        assert_eq!(
+            receipt,
+            initialize_checked(&request, &fixture.host_executable).await?
+        );
         let config = fixture.destination.join("config/settings.toml");
         let original = fs::read_to_string(&config)?;
         fs::write(
             &config,
             original.replace("show_prerelease = false", "show_prerelease = true"),
         )?;
-        assert!(initialize_checked(&request).await.is_err());
+        assert!(
+            initialize_checked(&request, &fixture.host_executable)
+                .await
+                .is_err()
+        );
         Ok(())
     }
 
@@ -685,13 +724,20 @@ mod tests {
     -> Result<()> {
         let fixture = Fixture::new()?;
         let request = checked_request(&fixture.request, &fixture.destination)?;
-        let receipt = initialize_checked(&request).await?;
+        let receipt = initialize_checked(&request, &fixture.host_executable).await?;
         fs::remove_file(&request.value.receipt)?;
-        assert_eq!(initialize_checked(&request).await?, receipt);
+        assert_eq!(
+            initialize_checked(&request, &fixture.host_executable).await?,
+            receipt
+        );
         fs::rename(&fixture.destination, fixture.root.join("original"))?;
         fs::create_dir(&fixture.destination)?;
         fs::write(fixture.destination.join("sentinel"), b"preserved")?;
-        assert!(initialize_checked(&request).await.is_err());
+        assert!(
+            initialize_checked(&request, &fixture.host_executable)
+                .await
+                .is_err()
+        );
         assert_eq!(
             fs::read(fixture.destination.join("sentinel"))?,
             b"preserved"
@@ -706,13 +752,17 @@ mod tests {
         let partial = request.root.join("initialized-interrupted");
         fs::create_dir(&partial)?;
         fs::write(partial.join("evidence"), b"retained")?;
-        initialize_checked(&request).await?;
+        initialize_checked(&request, &fixture.host_executable).await?;
         assert_eq!(fs::read(partial.join("evidence"))?, b"retained");
         let independent = Fixture::new()?;
         fs::create_dir(&independent.destination)?;
         fs::write(independent.destination.join("sentinel"), b"existing")?;
         let request = checked_request(&independent.request, &independent.destination)?;
-        assert!(initialize_checked(&request).await.is_err());
+        assert!(
+            initialize_checked(&request, &independent.host_executable)
+                .await
+                .is_err()
+        );
         assert_eq!(
             fs::read(independent.destination.join("sentinel"))?,
             b"existing"

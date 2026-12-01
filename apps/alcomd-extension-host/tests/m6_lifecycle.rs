@@ -29,6 +29,8 @@ const KILL_SIGNAL_ENV: &str = "ALCOMD_TEST_M6_KILL_SIGNAL";
 mod m8_management_flow;
 #[path = "support/m9_discord_flow.rs"]
 mod m9_discord_flow;
+#[path = "support/state_initialization.rs"]
+mod state_initialization;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
