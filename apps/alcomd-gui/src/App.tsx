@@ -1,5 +1,6 @@
 import { requestErrorMessage } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
+import { WindowTitleBar } from "./WindowTitleBar";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
 import type {
     ExtensionRecord,
@@ -325,6 +326,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             <CoreEventsProvider events={events} enabled={negotiatedCapabilities !== undefined}>
             <PreloadContext.Provider value={preloads}><RoutePreloadContext.Provider value={describePreload}>
             <div className="app-shell">
+                <WindowTitleBar />
                 <div className="app-body">
                     <PrimaryNavigation
                         client={client}

@@ -83,7 +83,7 @@
                 {"name": "list", "aliases": []},
                 {"name": "get", "aliases": ["info"]},
                 {"name": "register", "aliases": ["add"]},
-                {"name": "refresh", "aliases": []},
+                {"name": "refresh-all", "aliases": []},
                 {"name": "set-favorite", "aliases": []},
                 {"name": "unregister", "aliases": ["remove"]}
             ]

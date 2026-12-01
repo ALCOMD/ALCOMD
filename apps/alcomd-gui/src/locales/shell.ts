@@ -2,6 +2,11 @@ import type { TranslationTable } from "../i18n-types";
 
 // Existing terms follow the frozen v3 resources; v4-only text is authored for this GUI.
 export const shellMessages: TranslationTable = {
+    "Window controls": { "zh-CN": "窗口控制", "ja-JP": "ウィンドウの操作" },
+    "Minimize window": { "zh-CN": "最小化窗口", "ja-JP": "ウィンドウを最小化" },
+    "Maximize window": { "zh-CN": "最大化窗口", "ja-JP": "ウィンドウを最大化" },
+    "Restore window": { "zh-CN": "还原窗口", "ja-JP": "ウィンドウを元のサイズに戻す" },
+    "Close window": { "zh-CN": "关闭窗口", "ja-JP": "ウィンドウを閉じる" },
     "{capabilities} were not negotiated by the connected daemon.": {
         "zh-CN": "已连接的核心未提供 {capabilities}。",
         "ja-JP": "接続中のコアは {capabilities} を提供していません。"

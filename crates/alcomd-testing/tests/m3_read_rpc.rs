@@ -9,6 +9,9 @@ use alcomd_platform::{DataConfig, IpcConfig};
 use alcomd_protocol::{ProjectSetFavoriteParams, ProjectType, RepositorySource};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(windows)]
+static RPC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn directory_state_is_a_fresh_root_only_projection_without_registry_mutation() {
     use alcomd_application::{
@@ -265,6 +268,9 @@ async fn operation_log_records_real_filesystem_checks_and_preserves_the_backgrou
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_and_repository_read_slice_round_trips_without_source_writes() {
+    #[cfg(windows)]
+    let _serial = RPC_TEST_LOCK.lock().await;
+
     let fixture = TestDirectory::new();
     let runtime = fixture.path().join("runtime");
     let data = fixture.path().join("data");
@@ -538,6 +544,9 @@ async fn projects_with_or_without_sdk_initialize_an_empty_vpm_manifest_over_nati
     use alcomd_protocol::{
         ManifestState, ProjectMutationParams, ProjectRegisterParams, ProjectSource,
     };
+
+    #[cfg(windows)]
+    let _serial = RPC_TEST_LOCK.lock().await;
 
     let fixture = TestDirectory::new();
     let runtime = fixture.path().join("runtime");
