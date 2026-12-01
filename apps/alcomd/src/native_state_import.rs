@@ -366,6 +366,9 @@ pub async fn import_native_state(
                 .map_err(|_| anyhow::anyhow!("repository name could not be saved"))?;
         }
     }
+    super::builtin_repositories::ensure(&store)
+        .await
+        .context("built-in repository initialization failed")?;
     if state.settings.hide_official_repository {
         hidden.push(app::VRCHAT_OFFICIAL_REPOSITORY_ID.to_owned());
     }
@@ -576,11 +579,31 @@ pub async fn check_native_state(
         );
     }
     let repos = collect_pages!(owner, store.list_repositories, repositories);
+    let implicit = super::builtin_repositories::sources()
+        .filter(|(_, url)| {
+            !expected.repositories.iter().any(|repository| {
+                matches!(&repository.source, RepositorySource::Remote { url: explicit } if explicit == url)
+            })
+        })
+        .collect::<Vec<_>>();
     ensure!(
-        repos.len() == expected.repositories.len(),
+        repos.len() == expected.repositories.len() + implicit.len(),
         "repository counts differ"
     );
+    for (id, url) in implicit {
+        let candidate = repos
+            .iter()
+            .find(|record| record.repository_id.to_string() == id)
+            .context("built-in repository is missing")?;
+        ensure!(
+            matches!(&candidate.observation.source, app::RepositorySource::Remote { url: current } if current == url)
+                && candidate.observation.source_identity_key == url.as_bytes()
+                && !candidate.credentials_configured,
+            "built-in repository source differs"
+        );
+    }
     let mut hidden = BTreeSet::new();
+    let mut explicit_ids = BTreeSet::new();
     for original in &expected.repositories {
         let candidate = repos
             .iter()
@@ -598,6 +621,10 @@ pub async fn check_native_state(
                 },
             )
             .context("repository source differs")?;
+        ensure!(
+            explicit_ids.insert(candidate.repository_id.to_string()),
+            "duplicate repository source"
+        );
         ensure!(
             candidate.credentials_configured == original.has_credentials,
             "repository credential state differs"

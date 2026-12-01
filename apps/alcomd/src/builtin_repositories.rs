@@ -2,7 +2,7 @@ use std::io;
 
 use alcomd_application::{
     AccessContext, IdempotencyKey, OperationId, RepositoryId, RepositoryObservation,
-    RepositorySource, RepositoryValidators, VRCHAT_CURATED_REPOSITORY_ID,
+    RepositoryRecord, RepositorySource, RepositoryValidators, VRCHAT_CURATED_REPOSITORY_ID,
     VRCHAT_OFFICIAL_REPOSITORY_ID, with_log_caller,
 };
 use alcomd_platform::BindError;
@@ -26,10 +26,12 @@ const DEFAULTS: [(&str, &str, &str, &str); 2] = [
     ),
 ];
 
-pub(super) async fn start(
-    store: &StateStoreHandle,
-    application: &M3ReadApplication,
-) -> Result<JoinSet<()>, BindError> {
+#[cfg(feature = "state-initializer")]
+pub(super) fn sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DEFAULTS.into_iter().map(|(id, _, _, url)| (id, url))
+}
+
+pub(super) async fn ensure(store: &StateStoreHandle) -> Result<Vec<RepositoryRecord>, BindError> {
     let access = AccessContext::local_owner();
     let mut defaults = Vec::with_capacity(DEFAULTS.len());
     for (id, declared_id, name, url) in DEFAULTS {
@@ -50,10 +52,18 @@ pub(super) async fn start(
             },
         ));
     }
-    let records = store
+    store
         .ensure_builtin_repositories(access.principal().clone(), defaults, current_time_ms()?)
         .await
-        .map_err(|error| BindError::Io(io::Error::other(error)))?;
+        .map_err(|error| BindError::Io(io::Error::other(error)))
+}
+
+pub(super) async fn start(
+    store: &StateStoreHandle,
+    application: &M3ReadApplication,
+) -> Result<JoinSet<()>, BindError> {
+    let access = AccessContext::local_owner();
+    let records = ensure(store).await?;
     let mut sync = JoinSet::new();
     for record in records {
         if record.resolver_indexed {
