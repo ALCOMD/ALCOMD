@@ -37,7 +37,46 @@ use alcomd_application::{
     UserPackageError, UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord,
     UserPackageRemoveResult, UserPackageSnapshot, UserPackageStore, UserPackageWriteResult,
 };
+use alcomd_application::{ProjectRefreshItem, ProjectRefreshProgress, ProjectRefreshStore};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, mpsc, oneshot, watch};
+
+impl ProjectRefreshStore for StateStoreHandle {
+    async fn read_project_refresh(
+        &self,
+        caller: PrincipalId,
+        key: IdempotencyKey,
+    ) -> Result<Option<ProjectRefreshProgress>, M3Error> {
+        self.request_m3(move |connection| m3::read_project_refresh(connection, &caller, &key))
+            .await
+    }
+
+    async fn record_project_refresh(
+        &self,
+        caller: PrincipalId,
+        key: IdempotencyKey,
+        progress: ProjectRefreshProgress,
+        item: Option<ProjectRefreshItem>,
+        now_ms: u64,
+    ) -> Result<ProjectRefreshProgress, M3Error> {
+        self.request_m3(move |connection| {
+            m3::record_project_refresh(connection, &caller, &key, progress, item, now_ms)
+        })
+        .await
+    }
+
+    async fn register_project_from_refresh(
+        &self,
+        caller: PrincipalId,
+        key: IdempotencyKey,
+        observation: ProjectObservation,
+        now_ms: u64,
+    ) -> Result<(), M3Error> {
+        self.request_m3(move |connection| {
+            m3::register_project_from_refresh(connection, &caller, &key, observation, now_ms)
+        })
+        .await
+    }
+}
 
 #[cfg(test)]
 mod events_sources_tests;
@@ -491,30 +530,6 @@ impl M3RegistryStore for StateStoreHandle {
         .await
     }
 
-    async fn refresh_project(
-        &self,
-        caller: PrincipalId,
-        id: ProjectId,
-        expected: Revision,
-        observation: ProjectObservation,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
-        self.request_m3(move |connection| {
-            m3::refresh_project(
-                connection,
-                &caller,
-                id,
-                expected,
-                observation,
-                &key,
-                now_ms,
-                m3::PROJECT_REFRESH,
-            )
-        })
-        .await
-    }
-
     async fn replay_project_vpm_initialization(
         &self,
         caller: PrincipalId,
@@ -538,7 +553,7 @@ impl M3RegistryStore for StateStoreHandle {
         now_ms: u64,
     ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
         self.request_m3(move |connection| {
-            m3::refresh_project(
+            m3::commit_project_vpm_initialization(
                 connection,
                 &caller,
                 id,
@@ -546,7 +561,6 @@ impl M3RegistryStore for StateStoreHandle {
                 observation,
                 &key,
                 now_ms,
-                m3::PROJECT_INITIALIZE_VPM,
             )
         })
         .await

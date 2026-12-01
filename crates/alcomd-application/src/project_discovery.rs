@@ -1,11 +1,12 @@
 //! Bounded default-directory discovery. Only the Core invokes this internal use case.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use crate::{
-    AccessContext, IdempotencyKey, M3ErrorCode, M3ReadAdapter, M3RegistryStore,
-    M7OfficialApplication, PrincipalId, ProjectId, ResourceKey, ResourceLockCoordinator,
-    m3_time_ms,
+    AccessContext, IdempotencyKey, M3Error, M3ErrorCode, M3ReadAdapter, M3RegistryStore,
+    M7OfficialApplication, PrincipalId, ProjectId, ProjectObservation, ProjectRefreshStore,
+    ResourceKey, ResourceLockCoordinator, m3_time_ms,
 };
 
 /// Maximum directory entries observed during one default-root scan, including non-projects.
@@ -173,6 +174,7 @@ pub struct ProjectDiscoveryApplication<S, R, P> {
     platform: P,
     settings: M7OfficialApplication,
     locks: Arc<ResourceLockCoordinator>,
+    scan_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl<S, R, P> ProjectDiscoveryApplication<S, R, P>
@@ -206,6 +208,7 @@ where
             platform,
             settings,
             locks,
+            scan_gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -214,12 +217,44 @@ where
         self.locks.project_recovery_notify()
     }
 
-    /// One bounded scan. Scheduling and the single-in-flight task belong to the daemon lifecycle.
+    /// One bounded scan using the existing automatic registration path.
     pub async fn scan(&self) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError> {
-        self.scan_inner().await
+        self.scan_inner(move |observation, now| async move {
+            let key = IdempotencyKey::parse(format!("project-discovery:{}", ProjectId::new()))
+                .map_err(|source| M3Error::new(M3ErrorCode::Internal).with_source(source))?;
+            self.store
+                .register_project(PrincipalId::local_owner(), observation, key, now)
+                .await
+                .map(|_| ())
+        })
+        .await
     }
 
-    async fn scan_inner(&self) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError> {
+    pub(crate) async fn scan_for_refresh(
+        &self,
+        caller: &PrincipalId,
+        key: &IdempotencyKey,
+    ) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError>
+    where
+        S: ProjectRefreshStore,
+    {
+        self.scan_inner(move |observation, now| async move {
+            self.store
+                .register_project_from_refresh(caller.clone(), key.clone(), observation, now)
+                .await
+        })
+        .await
+    }
+
+    async fn scan_inner<F>(
+        &self,
+        register: impl FnMut(ProjectObservation, u64) -> F + Send,
+    ) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError>
+    where
+        F: Future<Output = Result<(), M3Error>> + Send,
+    {
+        let mut register = register;
+        let _scan = self.scan_gate.lock().await;
         let mut report = ProjectDiscoveryReport::default();
         if self.locks.project_recovery_pending() {
             report.startup_recovery_pending = true;
@@ -303,18 +338,10 @@ where
                 report.configuration_changed = true;
                 break;
             };
-            let key = IdempotencyKey::parse(format!("project-discovery:{}", ProjectId::new()))
-                .map_err(|source| {
-                    ProjectDiscoveryError::RegistrationUnavailable.with_source(source)
-                })?;
             let now = m3_time_ms().map_err(registration_error)?;
             // Share the exact registry identity/transaction/event rules of explicit registration.
             // The short configuration fence orders acceptance before any disabling/path update.
-            match self
-                .store
-                .register_project(PrincipalId::local_owner(), observation, key, now)
-                .await
-            {
+            match register(observation, now).await {
                 Ok(_) => report.registered += 1,
                 Err(error) if error.code() == M3ErrorCode::ProjectAlreadyRegistered => {
                     report.already_registered += 1;

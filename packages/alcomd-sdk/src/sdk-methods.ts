@@ -97,7 +97,7 @@ export const SDK_METHODS = {
     "projects.planCopy": "write",
     "projects.planDeleteDirectory": "write",
     "projects.planUnityMigration": "write",
-    "projects.refresh": "write",
+    "projects.refreshAll": "write",
     "projects.register": "write",
     "projects.setFavorite": "write",
     "projects.unregister": "write",
@@ -319,7 +319,7 @@ export interface NativeRpcMethods {
     "projects.planCopy": { params: ProjectsPlanCopyParams; result: Types.ProjectsPlanCopyResult };
     "projects.planDeleteDirectory": { params: ProjectsPlanDeleteDirectoryParams; result: Types.ProjectsPlanDeleteDirectoryResult };
     "projects.planUnityMigration": { params: ProjectsPlanUnityMigrationParams; result: Types.ProjectsPlanUnityMigrationResult };
-    "projects.refresh": { params: ProjectMutationParams; result: NativeProjectWriteResult };
+    "projects.refreshAll": { params: Types.ProjectRefreshAllParams; result: Types.ProjectRefreshAllResult };
     "projects.register": { params: ProjectRegisterParams; result: NativeProjectWriteResult };
     "projects.setFavorite": { params: ProjectSetFavoriteParams; result: NativeProjectWriteResult };
     "projects.unregister": { params: ProjectMutationParams; result: Types.ProjectUnregisterResult };

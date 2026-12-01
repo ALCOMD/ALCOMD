@@ -79,7 +79,7 @@ pub fn mcp_project_catalog_capabilities(name: &str) -> Option<&'static [&'static
     use crate::*;
     Some(match name {
         "alcomd_register_project"
-        | "alcomd_refresh_project"
+        | "alcomd_refresh_all_projects"
         | "alcomd_set_project_favorite"
         | "alcomd_unregister_project" => &[CAPABILITY_PROJECTS_REGISTRY_V1],
         "alcomd_initialize_project_vpm" => &[CAPABILITY_PROJECTS_INITIALIZE_VPM_V1],

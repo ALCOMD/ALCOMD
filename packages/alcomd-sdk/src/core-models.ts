@@ -131,6 +131,17 @@ export type ProjectListSort = "name" | "type" | "unity" | "added" | "modified";
 export interface ProjectListView { search?: string; sort: ProjectListSort; descending: boolean }
 export interface ProjectsListResult { projects: ProjectSnapshot[]; nextCursor?: RegistryCursor; viewSequence?: number }
 export interface ProjectWriteResult { project: ProjectSnapshot; replayed: boolean }
+export interface ProjectRefreshAllParams { idempotencyKey: string }
+export interface ProjectRefreshAllFailure { projectId: string; code: string }
+export interface ProjectRefreshAllResult {
+    updated: number;
+    unchanged: number;
+    failed: number;
+    failures: ProjectRefreshAllFailure[];
+    registered: number;
+    discoveryIncomplete: boolean;
+    replayed: boolean;
+}
 export interface ProjectUnregisterResult { projectId: string; revision: number; unregistered: boolean; replayed: boolean }
 
 export interface ProjectCopyPlan {

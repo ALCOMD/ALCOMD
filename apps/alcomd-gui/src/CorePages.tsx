@@ -290,6 +290,7 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
 export function ProjectsPage({ client, navigate }: PageProps) {
     const coreEvents = useCoreEvents();
     const root = useRef<HTMLElement>(null);
+    const current = useActionScope(client);
     const { t, locale } = useTranslation();
     const canRegister = useCapability(capabilities.projectsRegistry);
     const canCreate = useCapability(capabilities.projectsCreate);
@@ -319,6 +320,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     });
     const [registerOpen, setRegisterOpen] = useState(false);
     const writeRequest = useGuiWrite(client, registerOpen);
+    const refreshWrite = useGuiWrite(client);
     const [createOpen, setCreateOpen] = useState(false);
     const [restoreOpen, setRestoreOpen] = useState(false);
     const addProjectMenuRef = useRef<HTMLElement>(null);
@@ -412,6 +414,15 @@ export function ProjectsPage({ client, navigate }: PageProps) {
 
     const projects = state.projects;
     const updateProject = () => { void refresh(); };
+    const refreshAllProjects = async () => {
+        try {
+            await refreshWrite("projectsRefreshAll");
+        } catch {
+            // App notifications present request failures, including unknown receipts.
+        } finally {
+            if (current()) await refresh();
+        }
+    };
 
     const updateSort = (nextSort: ProjectListSort) => {
         if (sort === nextSort) {
@@ -425,6 +436,8 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     return <>{(
         <section className="projects-page" ref={root}>
             <PageHeader className="projects-toolbar" title={t(navigationLabels.projects)}>
+                <RefreshButton disabled={!canRegister} label={t("Refresh all projects")} refreshingLabel={t("Refreshing all projects")}
+                    title={capabilityUnavailableTitle(canRegister, capabilities.projectsRegistry, t)} onClick={refreshAllProjects} />
                 <SearchField className="projects-search" label={t("Search projects")} onInput={setSearch} placeholder={t("Search...")} value={search} />
                 <Button onClick={toggleView} type="button" variant="text">
                     <Icon asset={view === "list" ? viewListIcon : viewGridIcon} slot="icon" />
@@ -589,8 +602,8 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
     const [argumentsOpen, setArgumentsOpen] = useState(false);
     const [copyOpen, setCopyOpen] = useState(false);
     const [openingDirectory, setOpeningDirectory] = useState(false);
-    const [refreshing, setRefreshing] = useState(false);
-    const [refreshError, setRefreshError] = useState<RpcError>();
+    const [initializingVpm, setInitializingVpm] = useState(false);
+    const [initializeVpmError, setInitializeVpmError] = useState<RpcError>();
     const [menuOpen, setMenuOpen] = useState(false);
     const [removalIntent, setRemovalIntent] = useState<"unregister" | "delete">("unregister");
     const [unregistering, setUnregistering] = useState(false);
@@ -641,18 +654,18 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
         }
     };
 
-    const updateProject = async (method: "projectRefresh" | "projectInitializeVpm") => {
-        if (refreshing || revision === undefined) return;
+    const initializeVpm = async () => {
+        if (initializingVpm || revision === undefined) return;
         setMenuOpen(false);
-        setRefreshing(true);
-        setRefreshError(undefined);
+        setInitializingVpm(true);
+        setInitializeVpmError(undefined);
         try {
-            const result = await writeRequest(method, projectId, revision);
+            const result = await writeRequest("projectInitializeVpm", projectId, revision);
             if (current()) onProjectChanged(result.project);
         } catch (caught) {
-            if (current()) setRefreshError(normalizeRequestError(caught));
+            if (current()) setInitializeVpmError(normalizeRequestError(caught));
         } finally {
-            if (current()) setRefreshing(false);
+            if (current()) setInitializingVpm(false);
         }
     };
 
@@ -725,7 +738,6 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
 
     const menuItems = <>
         {workspace ? <MenuItem disabled={!canManageUnity} label={t("Edit launch arguments")} onClick={() => setArgumentsOpen(true)} title={capabilityUnavailableTitle(canManageUnity, capabilities.unityManage, t)} /> : null}
-        <MenuItem disabled={!canManageProjects || refreshing || revision === undefined} label={t("Refresh project")} onClick={() => void updateProject("projectRefresh")} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
         <MenuItem disabled={!canReadProjects || !canUseDesktop || openingDirectory} label={t("Open Project Directory")} onClick={() => void openDirectory()} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t) ?? capabilityUnavailableTitle(canUseDesktop, capabilities.desktopActions, t)} />
         <MenuItem disabled={!canCopyProjects || revision === undefined} label={t("Copy Project")} onClick={beginCopy} title={capabilityUnavailableTitle(canCopyProjects, capabilities.projectsCopy, t)} />
         {workspace ? <>
@@ -743,7 +755,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
                     {unityLaunchLabel}
                 </Button>}
                 {workspace ? null : needsVpmInitialization
-                    ? <Button disabled={!canInitializeVpm || refreshing || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={() => void updateProject("projectInitializeVpm")} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
+                    ? <Button disabled={!canInitializeVpm || initializingVpm || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={initializeVpm} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
                     : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
                 {workspace ? null : <NavigationButton to={`/projects/${projectId}/backups`} disabled={!canCreateBackups} onClick={() => navigate(`/projects/${projectId}/backups`)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</NavigationButton>}
                 {launchAction === undefined ? <><IconButton className="project-more-actions" label={t("More actions for {value0}", { value0: projectName(t, locale, project) })} onClick={() => setMenuOpen(true)} ref={menuAnchorRef} type="button">
@@ -754,7 +766,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
                 </Menu>
                 </> : <SplitButton {...launchAction} menuButtonRef={menuAnchorRef} menuLabel={t("More actions for {value0}", { value0: projectName(t, locale, project) })}>{menuItems}</SplitButton>}
             </div>
-            {refreshError && <p role="alert" data-notification-error={refreshError.code}>{t(requestErrorMessage(refreshError.code))}</p>}
+            {initializeVpmError && <p role="alert" data-notification-error={initializeVpmError.code}>{t(requestErrorMessage(initializeVpmError.code))}</p>}
             {workspace ? null : unityLaunch.dialogs}
             {workspace && argumentsOpen ? <ProjectLaunchArgumentsDialog client={client} onChanged={onChanged} onClose={() => { setArgumentsOpen(false); window.requestAnimationFrame(() => menuAnchorRef.current?.focus()); }}  projectId={projectId} /> : null}
             <Dialog onClose={() => { if (!deleting) { setConfirmUnregister(false); setDeletePlan(undefined); setRemovalIntent("unregister"); } }} open={confirmUnregister} title={deletePlan === undefined ? removalIntent === "delete" ? t("Preparing permanent deletion…") : workspace ? t("Remove this project from the list?") : t("Remove this project?") : t("Permanently delete project directory?")}>
@@ -2451,7 +2463,6 @@ function humanize(t: Translate, value: string): string {
         "repository.add": "Add repository",
         "project.remove": "Remove project registration",
         "project.favorite": "Change project favorite",
-        "project.refresh": "Read project content",
         "project.add": "Add project",
         "packages.bulk": "Change packages",
         "packages.reinstall": "Reinstall packages",

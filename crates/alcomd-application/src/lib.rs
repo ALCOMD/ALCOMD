@@ -58,6 +58,7 @@ mod operation_logs;
 mod project_authority;
 mod project_create;
 mod project_discovery;
+mod project_refresh_all;
 mod repository_list;
 mod repository_refresh;
 
@@ -94,6 +95,7 @@ pub use operation_logs::*;
 pub use project_authority::*;
 pub use project_create::*;
 pub use project_discovery::*;
+pub use project_refresh_all::*;
 pub use repository_list::*;
 pub use repository_refresh::*;
 
@@ -536,7 +538,7 @@ pub struct UnregisterResult<I> {
 }
 
 /// Stable M3 failure code; messages and technical sources stay adapter-private.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum M3ErrorCode {
     PathEncodingUnsupported,
     ProjectNotFound,
@@ -814,15 +816,6 @@ pub trait M3RegistryStore: Clone + Send + Sync + 'static {
         view: ProjectListView,
         expected_sequence: Option<u64>,
     ) -> impl Future<Output = Result<ProjectViewPage, M3Error>> + Send;
-    fn refresh_project(
-        &self,
-        owner: PrincipalId,
-        id: ProjectId,
-        expected: Revision,
-        observation: ProjectObservation,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<SyncWrite<ProjectRecord>, M3Error>> + Send;
     fn replay_project_vpm_initialization(
         &self,
         _caller: PrincipalId,
@@ -1741,6 +1734,7 @@ pub struct M3Application<S: M3RegistryStore, R: M3ReadAdapter> {
     reader: R,
     locks: Arc<ResourceLockCoordinator>,
     vpm_initialization: Arc<Mutex<()>>,
+    project_refresh: Arc<Mutex<()>>,
     repository_import: Arc<Mutex<()>>,
     repository_previews: Arc<Mutex<VecDeque<RepositoryPreview>>>,
 }
@@ -1786,6 +1780,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             reader,
             locks,
             vpm_initialization: Arc::new(Mutex::new(())),
+            project_refresh: Arc::new(Mutex::new(())),
             repository_import: Arc::new(Mutex::new(())),
             repository_previews: Arc::new(Mutex::new(VecDeque::new())),
         }
@@ -1933,42 +1928,6 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             ),
         )
         .await
-    }
-
-    pub async fn refresh_project(
-        &self,
-        access: &AccessContext,
-        id: ProjectId,
-        expected: Revision,
-        key: IdempotencyKey,
-    ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
-        require_m3(access, Permission::ProjectsManage)?;
-        let _guard = self.locks.acquire(vec![ResourceKey::Project(id)]).await;
-        let current = self
-            .store
-            .get_project(access.principal().clone(), id)
-            .await?;
-        let path = current.observation.root_path;
-        let observation = log_execution_step(
-            "projects.refresh",
-            "inspect_project",
-            Some(log_path("project", path.clone())),
-            self.reader.inspect_project(path),
-            |error| error.technical_path().map(str::to_owned),
-        )
-        .await?;
-        let result = self
-            .store
-            .refresh_project(
-                access.principal().clone(),
-                id,
-                expected,
-                observation,
-                key,
-                m3_time_ms()?,
-            )
-            .await?;
-        Ok(result)
     }
 
     pub async fn set_project_favorite(

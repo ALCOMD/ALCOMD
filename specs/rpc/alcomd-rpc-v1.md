@@ -441,8 +441,8 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 | `projects.list` | `projects.read.v1` | `projects.read` | 注册项目稳定分页，可指定 Core 搜索和排序视图 |
 | `projects.get` | `projects.read.v1` | `projects.read` | 读取一个已注册 snapshot |
 | `projects.register` | `projects.registry.v1` | `projects.manage` | 校验指定的 Unity 工程根目录并登记 |
-| `projects.refresh` | `projects.registry.v1` | `projects.manage` | 刷新 normalized snapshot，不写项目 |
-| `projects.initializeVpm` | `projects.initialize-vpm.v1` | `projects.read`、`projects.manage`、`unity.read` | 为缺少 VPM 清单的已登记 Unity 工程创建空清单。请求与回执结构同 `projects.refresh` |
+| `projects.refreshAll` | `projects.registry.v1` | `projects.read` + `projects.manage` | 刷新调用者有权管理的全部已登记项目，按设置发现并登记新工程 |
+| `projects.initializeVpm` | `projects.initialize-vpm.v1` | `projects.read`、`projects.manage`、`unity.read` | 为缺少 VPM 清单的已登记 Unity 工程创建空清单 |
 | `projects.unregister` | `projects.registry.v1` | `projects.manage` | 只删 registry row，不删目录 |
 | `repositories.inspect` | `repositories.read.v1` | `repositories.read` | 读取 local/remote source，不修改 registry；远程预览可供同一连接确认登记时复用 |
 | `repositories.list` | `repositories.read.v1` | `repositories.read` | 按实际来源优先级分页，官方及精选仓库固定在前 |
@@ -455,6 +455,10 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 | `repositories.setDisplayName` | `repositories.registry.v1` | `repositories.manage` | 设置已登记仓库的本地显示名，显式 `displayName: null` 清除 |
 | `repositories.move` | `repositories.registry.v1` | 本机所有者及 `repositories.manage` | 按顺序指纹移动普通仓库 |
 | `repositories.unregister` | `repositories.registry.v1` | `repositories.manage` | 只删 registry/cache，保留 local source；Core 的内置仓库返回 `permission_denied` |
+
+`projects.refreshAll` 接收 `idempotencyKey`。Core 读取授权范围内的全部登记项目，校验目录身份，更新发生变化的登记快照。单项失败保留原快照，其余项目继续刷新。具备自动登记所需权限时，Core 只在启用自动发现的情况下扫描配置的项目目录。
+
+响应返回 `updated`、`unchanged`、`failed`、`failures`、`registered`、`discoveryIncomplete` 和 `replayed`。`failed` 是完整的失败计数，`failures` 最多列出 512 项，每项包含项目 ID 和稳定错误码。Core 保存批次进度，结果未知时复用原幂等键。已完成的同键请求重放结果。
 
 `projects.initializeVpm` 接收 `projectId`、`expectedRevision` 和 `idempotencyKey`，其中修订号为项目登记修订。
 Core 核对项目目录和 Unity 写入状态，创建仅包含空 `dependencies` 与 `locked` 的 `Packages/vpm-manifest.json`，随后返回更新后的 `project` 和 `replayed`。既有 UPM 引用及包内容保留原样。遇到结果未知的响应时，使用相同参数和幂等键重试。
@@ -512,7 +516,7 @@ Unity 安装扫描、项目复制和删除可记录检查时间。普通项目�
 revision、最后修改时间或候选权威指纹；内容变化仍按现有 revision／Plan 验证处理。
 
 同步写命令使用 M2 永久幂等 scope，但成功响应不需要 OperationId。`register` 返回注册后的
-aggregate 与 `replayed`；`refresh` 返回最新 aggregate 与 `replayed`；`unregister` 返回资源 ID、
+aggregate 与 `replayed`；`repositories.refresh` 返回更新的仓库与 `replayed`；`unregister` 返回资源 ID、
 删除前 revision + 1、`unregistered: true` 与 `replayed`。同 Principal、method、key、fingerprint
 重放 durable response；不同 fingerprint 返回 `idempotency_conflict`。外部 fetch/parse 失败发生在
 reservation 前，不消耗 key。

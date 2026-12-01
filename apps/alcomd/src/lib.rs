@@ -1575,6 +1575,16 @@ async fn dispatch_m2(
             )
             .await
         }
+        alcomd_protocol::METHOD_PROJECTS_REFRESH_ALL => {
+            m3_rpc::refresh_all_projects(
+                request,
+                state,
+                &applications.m3,
+                &applications.project_discovery,
+                access,
+            )
+            .await
+        }
         alcomd_protocol::METHOD_PROJECTS_INITIALIZE_VPM => {
             m3_rpc::initialize_vpm(request, state, &applications.m3, &applications.m5, access).await
         }

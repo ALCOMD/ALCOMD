@@ -129,7 +129,7 @@ if (typeof window !== "undefined") window.coreEvents = browserCoreEvents;
 export function withBrowserCoreEvents(client: GuiRpcClient): GuiRpcClient {
     const methods = new Map<PropertyKey, unknown>();
     const changes: Record<string, [CoreEvent["aggregateKind"], string]> = {
-        projectRegister: ["project", "project.registered"], projectRefresh: ["project", "project.refreshed"], projectSetFavorite: ["project", "project.favorite_changed"], projectUnregister: ["project", "project.unregistered"],
+        projectRegister: ["project", "project.registered"], projectSetFavorite: ["project", "project.favorite_changed"], projectUnregister: ["project", "project.unregistered"],
         repositoryRegister: ["repository", "repository.registered"], repositoryRefresh: ["repository", "repository.refreshed"], repositoryUnregister: ["repository", "repository.unregistered"],
         repositorySetDisplayName: ["repository", "repository.display-name-changed"],
         userPackageEnroll: ["user-package", "user_package.enrolled"], userPackageRefresh: ["user-package", "user_package.refreshed"], userPackageRemove: ["user-package", "user_package.removed"],

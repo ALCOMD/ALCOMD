@@ -475,6 +475,40 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cli_refresh_all_projects_returns_and_replays_the_batch_receipt() {
+    let _serial = RPC_TEST_LOCK.lock().await;
+    let (ipc, client, runtime) = isolated_configuration();
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    let daemon = alcomd_daemon::test_support::start_until(ipc, async {
+        let _ = stopped.await;
+    })
+    .await
+    .expect("start isolated Core");
+    wait_until_ready(client).await;
+
+    for replayed in [false, true] {
+        let output = run_group_cli(
+            runtime.clone(),
+            &["project", "refresh-all", "--idempotency-key", "cli-refresh"],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("refresh receipt JSON");
+        assert_eq!(output["command"], "project refresh-all");
+        assert_eq!(output["result"]["updated"], 0);
+        assert_eq!(output["result"]["failed"], 0);
+        assert_eq!(output["result"]["registered"], 0);
+        assert_eq!(output["result"]["replayed"], replayed);
+    }
+    shutdown.send(()).expect("stop isolated Core");
+    assert!(daemon.await.expect("join isolated Core").is_ok());
+}
+
 fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, project_id: &str) {
     let run = |args: &[&str]| -> serde_json::Value {
         let result = run_group_cli(runtime.clone(), args);

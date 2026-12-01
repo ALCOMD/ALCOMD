@@ -752,7 +752,7 @@ mod tests {
         let mut records = vec![
             failed(),
             OperationLogEntry {
-                action: "projects.refresh".to_owned(),
+                action: "projects.refreshAll".to_owned(),
                 ..failed()
             },
             OperationLogEntry {

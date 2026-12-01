@@ -229,6 +229,28 @@
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
         },
+        "projectRefreshAllParams": {
+            "type": "object", "additionalProperties": false, "required": ["idempotencyKey"],
+            "properties": {"idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}}
+        },
+        "projectRefreshAllResult": {
+            "type": "object", "required": ["updated", "unchanged", "failed", "failures", "registered", "discoveryIncomplete", "replayed"],
+            "properties": {
+                "updated": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                "unchanged": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                "failed": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                "failures": {"type": "array", "maxItems": 512, "items": {
+                    "type": "object", "required": ["projectId", "code"],
+                    "properties": {
+                        "projectId": {"$ref": "#/$defs/uuid"},
+                        "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 128}
+                    }
+                }},
+                "registered": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                "discoveryIncomplete": {"type": "boolean"},
+                "replayed": {"type": "boolean"}
+            }
+        },
         "projectSetFavoriteParams": {
             "type": "object", "additionalProperties": false,
             "required": ["projectId", "favorite", "expectedRevision", "idempotencyKey"],

@@ -150,21 +150,10 @@ pub(super) async fn execute(
             write_result(client.project_plan_copy(params(fields)?).await),
             "Review the project copy plan before confirming.",
         ),
-        "alcomd_refresh_project" => {
-            let query: rpc::ProjectMutationParams = confirmed(fields)?;
-            (
-                write_result(
-                    client
-                        .project_refresh(
-                            query.project_id,
-                            query.expected_revision,
-                            query.idempotency_key,
-                        )
-                        .await,
-                ),
-                "Project registration refreshed.",
-            )
-        }
+        "alcomd_refresh_all_projects" => (
+            write_result(client.projects_refresh_all(confirmed(fields)?).await),
+            "Project refresh finished. Check the result for any projects that could not be refreshed.",
+        ),
         "alcomd_initialize_project_vpm" => (
             write_result(client.project_initialize_vpm(confirmed(fields)?).await),
             "The empty VPM manifest is available. Existing packages remain under Unity Package Manager.",

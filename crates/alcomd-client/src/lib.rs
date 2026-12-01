@@ -1119,21 +1119,12 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn project_refresh(
+    pub async fn projects_refresh_all(
         &mut self,
-        project_id: String,
-        expected_revision: u64,
-        idempotency_key: String,
-    ) -> Result<alcomd_protocol::ProjectWriteResult, ClientError> {
-        self.call(
-            alcomd_protocol::METHOD_PROJECTS_REFRESH,
-            alcomd_protocol::ProjectMutationParams {
-                project_id,
-                expected_revision,
-                idempotency_key,
-            },
-        )
-        .await
+        params: alcomd_protocol::ProjectRefreshAllParams,
+    ) -> Result<alcomd_protocol::ProjectRefreshAllResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_PROJECTS_REFRESH_ALL, params)
+            .await
     }
 
     pub async fn project_set_favorite(

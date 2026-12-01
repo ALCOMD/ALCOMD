@@ -1136,16 +1136,19 @@ impl Fixture {
         )
         .expect("write isolated manifest");
         let registry = M3Application::new(self.store.clone(), VpmReader::new().expect("reader"));
-        self.project = registry
-            .refresh_project(
+        let refresh = registry
+            .refresh_registered_projects(
                 &AccessContext::local_owner(),
-                self.project.project_id,
-                self.project.revision,
-                key("refresh-isolated-graph"),
+                &key("refresh-isolated-graph"),
             )
             .await
-            .expect("refresh isolated project")
-            .value;
+            .expect("refresh isolated registry");
+        assert_eq!(refresh.summary.updated, 1);
+        self.project = registry
+            .get_project(&AccessContext::local_owner(), self.project.project_id)
+            .await
+            .expect("read refreshed project")
+            .project;
     }
 }
 

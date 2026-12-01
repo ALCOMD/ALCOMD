@@ -3,7 +3,8 @@ use alcomd_protocol as rpc;
 
 use super::{
     AccessContext, ConnectionState, DispatchAction, IdempotencyKey, M3ReadApplication, OperationId,
-    Revision, error_action, invalid, require_capability, success_action,
+    ProjectDiscoveryApplication, Revision, error_action, invalid, require_capability,
+    success_action,
 };
 
 macro_rules! require {
@@ -30,6 +31,44 @@ macro_rules! key {
             Err(_) => return invalid($request.id),
         }
     };
+}
+
+pub(super) async fn refresh_all_projects(
+    request: rpc::RequestEnvelope,
+    state: &ConnectionState,
+    application: &M3ReadApplication,
+    discovery: &ProjectDiscoveryApplication,
+    access: &AccessContext,
+) -> DispatchAction {
+    require!(request, state, rpc::CAPABILITY_PROJECTS_REGISTRY_V1);
+    let params: rpc::ProjectRefreshAllParams = parse!(request);
+    let key = key!(request, params.idempotency_key);
+    match application
+        .refresh_all_projects(access, key, discovery)
+        .await
+    {
+        Ok((summary, replayed)) => success_action(
+            request.id,
+            rpc::ProjectRefreshAllResult {
+                updated: summary.updated,
+                unchanged: summary.unchanged,
+                failed: summary.failed,
+                failures: summary
+                    .failures
+                    .into_iter()
+                    .map(|(id, code)| rpc::ProjectRefreshFailure {
+                        project_id: id.to_string(),
+                        code: m3_code(code).to_owned(),
+                    })
+                    .collect(),
+                registered: summary.registered,
+                discovery_incomplete: summary.discovery_incomplete,
+                replayed,
+            },
+            None,
+        ),
+        Err(error) => m3_error(request.id, error),
+    }
 }
 
 pub(super) async fn dispatch(
@@ -111,28 +150,6 @@ pub(super) async fn dispatch(
                     },
                     None,
                 ),
-                Err(error) => m3_error(request.id, error),
-            }
-        }
-        rpc::METHOD_PROJECTS_REFRESH => {
-            require!(request, state, rpc::CAPABILITY_PROJECTS_REGISTRY_V1);
-            let params: rpc::ProjectMutationParams = parse!(request);
-            let (id, expected, key) = match project_mutation(&params) {
-                Ok(value) => value,
-                Err(()) => return invalid(request.id),
-            };
-            match application.refresh_project(access, id, expected, key).await {
-                Ok(value) => {
-                    let project = application.project_directory_view(value.value).await;
-                    success_action(
-                        request.id,
-                        rpc::ProjectWriteResult {
-                            project: project_directory_record(project),
-                            replayed: value.replayed,
-                        },
-                        None,
-                    )
-                }
                 Err(error) => m3_error(request.id, error),
             }
         }

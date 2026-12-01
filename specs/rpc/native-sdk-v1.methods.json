@@ -1463,16 +1463,16 @@
                 "unityMigration"
             ]
         },
-        "projects.refresh": {
+        "projects.refreshAll": {
             "kind": "write",
             "capabilities": [
                 "projects.registry.v1"
             ],
-            "rustMethod": "project_refresh",
-            "requestType": "ProjectMutationParams",
-            "resultType": "ProjectWriteResult",
-            "requestSchema": "m3-project-repository.schema.json#/$defs/projectMutationParams",
-            "resultSchema": "native-sdk-v1.schema.json#/$defs/ProjectWriteResult",
+            "rustMethod": "projects_refresh_all",
+            "requestType": "ProjectRefreshAllParams",
+            "resultType": "ProjectRefreshAllResult",
+            "requestSchema": "m3-project-repository.schema.json#/$defs/projectRefreshAllParams",
+            "resultSchema": "m3-project-repository.schema.json#/$defs/projectRefreshAllResult",
             "errorProfiles": [
                 "projectRegistry"
             ]

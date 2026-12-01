@@ -161,7 +161,6 @@ export const utilityMessages: TranslationTable = {
     "Fetch repository": { "zh-CN": "获取仓库", "ja-JP": "リポジトリを取得" },
     "Remove project registration": { "zh-CN": "移除项目登记", "ja-JP": "プロジェクトの登録を解除" },
     "Change project favorite": { "zh-CN": "更改项目收藏", "ja-JP": "プロジェクトのお気に入りを変更" },
-    "Read project content": { "zh-CN": "读取项目内容", "ja-JP": "プロジェクトの内容を読み込み" },
     "Add project": { "zh-CN": "添加项目", "ja-JP": "プロジェクトを追加" },
     "Change packages": { "zh-CN": "更改软件包", "ja-JP": "パッケージの変更" },
     "Reinstall packages": { "zh-CN": "重新安装软件包", "ja-JP": "パッケージを再インストール" },

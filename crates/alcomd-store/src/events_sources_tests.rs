@@ -14,6 +14,7 @@ fn key(value: &str) -> IdempotencyKey {
 #[tokio::test]
 async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_audit_per_caller() {
     use alcomd_application as app;
+    use app::ProjectRefreshStore as _;
     struct Client {
         access: AccessContext,
         credential: app::ToolAuthentication,
@@ -166,26 +167,47 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
             .expect("favorite");
         let mut observation = record.observation.clone();
         observation.unity_revision = Some("changed".into());
-        let refresh = client
+        let mut progress = client
             .call(
                 &store,
-                store.refresh_project(
+                store.record_project_refresh(
                     principal.clone(),
-                    id,
-                    favorite.value.revision,
-                    observation,
                     key("refresh"),
+                    app::ProjectRefreshProgress::default(),
+                    Some(app::ProjectRefreshItem {
+                        cursor: RegistryCursor {
+                            registered_at_ms: record.registered_at_ms,
+                            id,
+                            authorization_binding: None,
+                        },
+                        revision: favorite.value.revision,
+                        observation: Ok(observation),
+                    }),
                     6,
                 ),
             )
             .await
-            .expect("refresh");
-        assert!(refresh.value.favorite);
+            .expect("record refreshed project");
+        assert_eq!(progress.summary.updated, 1);
+        progress.phase = app::ProjectRefreshPhase::Complete;
+        progress.cursor = None;
+        client
+            .call(
+                &store,
+                store.record_project_refresh(principal.clone(), key("refresh"), progress, None, 6),
+            )
+            .await
+            .expect("complete refresh");
+        let refresh = client
+            .call(&store, store.get_project(principal.clone(), id))
+            .await
+            .expect("read refreshed project");
+        assert!(refresh.favorite);
         let unregister = || {
             store.unregister_project(
                 principal.clone(),
                 id,
-                refresh.value.revision,
+                refresh.revision,
                 key("unregister"),
                 7,
             )
@@ -287,14 +309,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
         first
             .call(
                 &store,
-                store.refresh_project(
-                    principal.clone(),
-                    id,
-                    favorite_revision,
-                    changed.observation.clone(),
-                    key("refresh"),
-                    9
-                )
+                store.read_project_refresh(principal.clone(), key("refresh"))
             )
             .await
             .expect_err("revoked refresh replay")

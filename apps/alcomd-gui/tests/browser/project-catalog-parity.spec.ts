@@ -46,10 +46,16 @@ test("custom package install sends a range and an explicit stable-only override 
     } }]);
 });
 
-test("refresh project sends the registered identity, revision and idempotency key", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Fprojects&state=ready");
-    await selectActionMenuItem(page.getByRole("button", { name: /^More actions for/ }).first(), page.getByRole("menuitem", { name: "Refresh project" }));
-    await expect.poll(() => page.evaluate(() => window.resourceRequests.find((r) => r.method === "projects.refresh")?.params)).toEqual({
-        projectId: "00000000-0000-4000-8000-000000000101", expectedRevision: 2, idempotencyKey: expect.any(String)
-    });
+test("toolbar refresh ignores the search filter and presents the partial result", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fprojects&state=ready&projectsRefreshIncomplete=1");
+    await page.getByRole("searchbox", { name: "Search projects" }).fill("a search with no matching projects");
+    await expect(page.getByText("No matching projects", { exact: true })).toBeVisible();
+    const projectListReads = await page.evaluate(() => window.projectListReads);
+    await page.getByRole("button", { name: "Refresh all projects", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.resourceRequests.filter((r) => r.method === "projects.refreshAll").map((r) => r.params)))
+        .toEqual([{ idempotencyKey: expect.any(String) }]);
+    await expect.poll(() => page.evaluate(() => window.projectListReads)).toBeGreaterThan(projectListReads);
+    const notifications = page.getByRole("region", { name: "Notifications", exact: true });
+    await expect(notifications).toContainText("1 updated · 2 unchanged · 1 failed · 1 registered");
+    await expect(notifications).toContainText("The default project directory could not be fully scanned.");
 });

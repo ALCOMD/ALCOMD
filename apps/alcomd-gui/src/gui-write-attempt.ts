@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { GuiRpcClient } from "./rpc";
 
 type KeyedMethod =
-    | "stateCheck" | "operationCancel" | "projectRegister" | "projectRefresh" | "projectInitializeVpm" | "projectSetFavorite" | "projectUnregister"
+    | "stateCheck" | "operationCancel" | "projectRegister" | "projectsRefreshAll" | "projectInitializeVpm" | "projectSetFavorite" | "projectUnregister"
     | "projectPlanCopy" | "projectPlanDeleteDirectory" | "projectPlanUnityMigration"
     | "repositoryRegister" | "repositorySetCredentials" | "repositorySetDisplayName" | "repositoryMove"
     | "repositoryRefresh" | "repositoriesRefreshAll" | "repositoryUnregister"

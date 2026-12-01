@@ -71,7 +71,7 @@ test("the log page combines Core filters and finds actors and records beyond the
     await page.goto("/browser-harness.html?route=/logs&state=ready");
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
     const records = Array.from({ length: 103 }, (_, index) => fixtureRecord(index + 1, "GUI"));
-    records[0] = { ...fixtureRecord(1, "CLI"), action: "projects.refresh", outcome: "failed", details: "Manifest missing" };
+    records[0] = { ...fixtureRecord(1, "CLI"), action: "projects.refreshAll", outcome: "failed", details: "Manifest missing" };
     records[1] = fixtureRecord(2, "MCP");
     records[100] = { ...fixtureRecord(101, "CLI"), outcome: "failed", details: "Manifest missing" };
     records[101] = { ...fixtureRecord(102, "CLI"), details: "Manifest validated" };

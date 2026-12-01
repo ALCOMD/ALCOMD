@@ -112,7 +112,7 @@ test("normal package reads have no separate fill region or project-refresh reque
     await expect(row(page, "Avatar tools")).toContainText("1.2.3");
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(row(page, "Refreshed package")).toBeVisible();
-    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refresh"))).toEqual([]);
+    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refreshAll"))).toEqual([]);
 });
 
 test("the version column shows only the current Core installed version like v3", async ({ page }, testInfo) => {
@@ -125,7 +125,7 @@ test("the version column shows only the current Core installed version like v3",
     await expect(installed).not.toContainText("^1.2.4");
     await expect(row(page, "Remote tools").locator(".package-version-picker")).toHaveJSProperty("displayText", "Not installed");
     await page.screenshot({ path: testInfo.outputPath("v3-version-column.png") });
-    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refresh"))).toEqual([]);
+    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refreshAll"))).toEqual([]);
 });
 
 test("installed versions are present in the first painted fields without a version-list read or refresh", async ({ page }) => {
@@ -149,6 +149,6 @@ test("installed versions are present in the first painted fields without a versi
     const frames = await recording.evaluate((state) => state.frames);
     for (const frame of frames) expect(frame).toEqual(["1.2.3", "Not installed"]);
     expect(await page.evaluate(() => window.candidateRequests.some((request) => request.view.kind === "versions"))).toBe(false);
-    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refresh"))).toEqual([]);
+    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "projects.refreshAll"))).toEqual([]);
     await recording.dispose();
 });

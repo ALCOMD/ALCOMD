@@ -154,13 +154,27 @@ async fn project_catalog_parity() {
         favorite["project"]["content_revision"]
     );
     assert!(page["view_sequence"].is_u64());
-    let refreshed = success!(
-        "refresh_project",
-        json!({"project_id":id,"expected_revision":favorite["project"]["revision"],"confirm":true,"idempotency_key":"refresh"})
+    assert!(
+        call(
+            &connection,
+            &mut trace,
+            "refresh_all_projects",
+            json!({"confirm":false,"idempotency_key":"refresh"}),
+        )
+        .await
+        .is_err()
     );
-    let revision = refreshed["project"]["revision"]
+    let refresh = json!({"confirm":true,"idempotency_key":"refresh"});
+    let refreshed = success!("refresh_all_projects", refresh.clone());
+    assert_eq!(refreshed["updated"], 0);
+    assert_eq!(refreshed["unchanged"], 1);
+    assert_eq!(refreshed["failed"], 0);
+    assert_eq!(refreshed["failures"], json!([]));
+    assert_eq!(refreshed["replayed"], false);
+    assert_eq!(success!("refresh_all_projects", refresh)["replayed"], true);
+    let revision = favorite["project"]["revision"]
         .as_u64()
-        .expect("refreshed project revision");
+        .expect("project revision");
     let target = owner
         .unity_installation_register(UnityInstallationRegisterParams {
             executable_path: downgrade_editor(&root).to_string_lossy().into_owned(),
@@ -218,7 +232,7 @@ async fn project_catalog_parity() {
     );
     let candidates = success!(
         "query_project_candidates",
-        json!({"project_id":id,"expected_revision":refreshed["project"]["content_revision"],"view":{"kind":"versions","package_id":"com.example.parity","source":{"kind":"user_package","user_package_id":source_id}}})
+        json!({"project_id":id,"expected_revision":favorite["project"]["content_revision"],"view":{"kind":"versions","package_id":"com.example.parity","source":{"kind":"user_package","user_package_id":source_id}}})
     );
     assert_eq!(candidates["items"][0]["version"], "1.0.0", "{candidates}");
     let package = success!(

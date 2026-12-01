@@ -105,7 +105,7 @@ pub const METHOD_EVENTS_LIST: &str = "events.list";
 pub const METHOD_PROJECTS_LIST: &str = "projects.list";
 pub const METHOD_PROJECTS_GET: &str = "projects.get";
 pub const METHOD_PROJECTS_REGISTER: &str = "projects.register";
-pub const METHOD_PROJECTS_REFRESH: &str = "projects.refresh";
+pub const METHOD_PROJECTS_REFRESH_ALL: &str = "projects.refreshAll";
 pub const METHOD_PROJECTS_INITIALIZE_VPM: &str = "projects.initializeVpm";
 pub const METHOD_PROJECTS_SET_FAVORITE: &str = "projects.setFavorite";
 pub const METHOD_PROJECTS_UNREGISTER: &str = "projects.unregister";
@@ -1432,6 +1432,33 @@ pub struct ProjectMutationParams {
     pub project_id: String,
     pub expected_revision: u64,
     pub idempotency_key: String,
+}
+
+pub const MAX_PROJECT_REFRESH_FAILURES: usize = 512;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRefreshAllParams {
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRefreshFailure {
+    pub project_id: String,
+    pub code: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRefreshAllResult {
+    pub updated: u32,
+    pub unchanged: u32,
+    pub failed: u32,
+    pub failures: Vec<ProjectRefreshFailure>,
+    pub registered: u32,
+    pub discovery_incomplete: bool,
+    pub replayed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

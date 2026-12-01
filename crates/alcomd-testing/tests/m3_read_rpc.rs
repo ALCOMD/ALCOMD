@@ -400,10 +400,19 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         .project_id
         .clone()
         .expect("registered ID");
-    let no_op = client
-        .project_refresh(project_id.clone(), 1, "m3-project-refresh".to_owned())
+    let refresh = client
+        .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams {
+            idempotency_key: "m3-project-refresh".into(),
+        })
         .await
-        .expect("refresh project");
+        .expect("refresh all projects");
+    assert_eq!(refresh.updated, 0);
+    assert_eq!(refresh.unchanged, 1);
+    assert_eq!(refresh.failed, 0);
+    let no_op = client
+        .project_get(project_id.clone())
+        .await
+        .expect("read refreshed project");
     assert_eq!(no_op.project.revision, Some(1));
     assert_eq!(no_op.project.registered_at_ms, Some(registered_at_ms));
     assert_eq!(no_op.project.last_modified_at_ms, Some(last_modified_at_ms));

@@ -24,7 +24,7 @@ ChangeSet/risk summary，Apply 不重新规划。`N/A` 表示 transport/internal
 | `projects.list` | `projects.read.v1` | Projects | page projects | R | no | no | data/keyset | `gui.m7-core-surfaces` |
 | `projects.get` | `projects.read.v1` | Project detail | load project | R | no | no | data | `gui.m7-core-surfaces` |
 | `projects.register` | `projects.registry.v1` | Projects add dialog | register the selected Unity project root after Core validation | W | yes | no | mutation/idempotency | `gui.m7-operation-flows` |
-| `projects.refresh` | `projects.registry.v1` | Project detail | refresh registered model | W | no | no | refreshing/stale | `gui.m7-operation-flows` |
+| `projects.refreshAll` | `projects.registry.v1` | Projects toolbar | refresh all registered projects and run enabled automatic registration | W | explicit action | no | idempotency, partial failures | `gui.m7-operation-flows` |
 | `projects.setFavorite` | `projects.registry.v1` | Projects | toggle favorite | W | no | no | mutation/revision/idempotency | `gui.m7-project-action-contract` |
 | `projects.unregister` | `projects.registry.v1` | Project detail | remove registry entry | W | yes | no | mutation/stale | `gui.m7-operation-flows` |
 | `projects.create` | `projects.create.v1` | Projects / New project | create a project with an optional template ID and revision | W | explicit action | yes | idempotency, destination conflict, recovery, stale template | `gui.m7-operation-flows` |

@@ -1390,16 +1390,19 @@ async fn confirmed_install_reloads_the_content_revision_before_project_writes() 
         let version_file = f.root.join("ProjectSettings/ProjectVersion.txt");
         let original_version = fs::read(&version_file).expect("original version");
         fs::write(&version_file, b"m_EditorVersion: 2022.3.23f1\n").expect("change Unity version");
-        let refreshed = registry
-            .refresh_project(
+        let refresh = registry
+            .refresh_registered_projects(
                 &AccessContext::local_owner(),
-                f.project.project_id,
-                f.project.revision,
-                key("refresh-during-apply"),
+                &key("refresh-during-apply"),
             )
             .await
-            .expect("refresh project while the archive download is paused")
-            .value;
+            .expect("refresh projects while the archive download is paused");
+        assert_eq!(refresh.summary.updated, 1);
+        let refreshed = registry
+            .get_project(&AccessContext::local_owner(), f.project.project_id)
+            .await
+            .expect("read refreshed project")
+            .project;
         assert!(refreshed.content_revision > f.project.content_revision);
         // Restore the previewed bytes so the content revision must reject the apply.
         fs::write(version_file, original_version).expect("restore previewed Unity version");

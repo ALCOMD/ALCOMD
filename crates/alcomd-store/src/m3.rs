@@ -36,7 +36,8 @@ fn repository_target(
 }
 
 const PROJECT_REGISTER: &str = "projects.register";
-pub(super) const PROJECT_REFRESH: &str = "projects.refresh";
+const PROJECT_REFRESH_ALL: &str = app::PROJECT_REFRESH_ALL_ACTION;
+const PROJECT_REFRESH_FINGERPRINT: &str = "{}";
 pub(super) const PROJECT_INITIALIZE_VPM: &str = "projects.initializeVpm";
 const PROJECT_SET_FAVORITE: &str = "projects.setFavorite";
 const PROJECT_UNREGISTER: &str = "projects.unregister";
@@ -896,6 +897,19 @@ pub(super) fn list_project_view(
     })
 }
 
+fn project_initialization_owner(
+    db: &Connection,
+    caller: &PrincipalId,
+) -> Result<PrincipalId, M3Error> {
+    super::m8_workflows::require(
+        db,
+        caller,
+        &[app::Permission::ProjectsRead, app::Permission::UnityRead],
+    )
+    .map_err(|cause| M3Error::new(M3ErrorCode::PermissionDenied).with_source(cause))?;
+    project_resource_owner(db, caller, app::Permission::ProjectsManage)
+}
+
 pub(super) fn replay_project_vpm_initialization(
     db: &Connection,
     caller: &PrincipalId,
@@ -903,7 +917,7 @@ pub(super) fn replay_project_vpm_initialization(
     expected: Revision,
     key: &IdempotencyKey,
 ) -> Result<Option<SyncWrite<ProjectRecord>>, M3Error> {
-    let owner = project_refresh_owner(db, caller, PROJECT_INITIALIZE_VPM)?;
+    let owner = project_initialization_owner(db, caller)?;
     load_project(db, &owner, id)?;
     let fingerprint = aggregate_fingerprint(id, expected)?;
     existing_response::<SyncWrite<ProjectRecord>>(
@@ -921,24 +935,7 @@ pub(super) fn replay_project_vpm_initialization(
     })
 }
 
-fn project_refresh_owner(
-    db: &Connection,
-    caller: &PrincipalId,
-    method: &str,
-) -> Result<PrincipalId, M3Error> {
-    if method == PROJECT_INITIALIZE_VPM {
-        super::m8_workflows::require(
-            db,
-            caller,
-            &[app::Permission::ProjectsRead, app::Permission::UnityRead],
-        )
-        .map_err(|cause| M3Error::new(M3ErrorCode::PermissionDenied).with_source(cause))?;
-    }
-    project_resource_owner(db, caller, app::Permission::ProjectsManage)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn refresh_project(
+pub(super) fn commit_project_vpm_initialization(
     connection: &mut Connection,
     caller: &PrincipalId,
     id: ProjectId,
@@ -946,15 +943,14 @@ pub(super) fn refresh_project(
     observation: ProjectObservation,
     key: &IdempotencyKey,
     now_ms: u64,
-    method: &'static str,
 ) -> Result<SyncWrite<ProjectRecord>, M3Error> {
     let fingerprint = aggregate_fingerprint(id, expected)?;
     let transaction = begin(connection)?;
-    let owner = project_refresh_owner(&transaction, caller, method)?;
+    let owner = project_initialization_owner(&transaction, caller)?;
     if let Some(mut response) = existing_response::<SyncWrite<ProjectRecord>>(
         &transaction,
         caller,
-        method,
+        PROJECT_INITIALIZE_VPM,
         key,
         &fingerprint,
     )? {
@@ -969,21 +965,55 @@ pub(super) fn refresh_project(
     if current.observation.path_identity_key != observation.path_identity_key {
         return Err(M3Error::new(M3ErrorCode::ProjectNotFound));
     }
-    if method == PROJECT_INITIALIZE_VPM
-        && (current.observation.vpm_manifest != app::ManifestState::Missing
-            || observation.vpm_manifest != app::ManifestState::Valid
-            || !observation.direct_dependencies.is_empty()
-            || !observation.locked_dependencies.is_empty())
+    if current.observation.vpm_manifest != app::ManifestState::Missing
+        || observation.vpm_manifest != app::ManifestState::Valid
+        || !observation.direct_dependencies.is_empty()
+        || !observation.locked_dependencies.is_empty()
     {
         return Err(M3Error::new(M3ErrorCode::InvalidInput));
     }
-    let changed = current.observation != observation;
-    let (next_revision, content_revision) = if changed {
-        let next = current.revision.checked_next().ok_or_else(internal)?;
-        (next, next)
-    } else {
-        (current.revision, current.content_revision)
+    let (record, changed) =
+        update_project_observation(&transaction, &owner, current, observation, now_ms)?;
+    committed(
+        &transaction,
+        caller,
+        now_ms,
+        CommittedStep::succeeded(
+            PROJECT_INITIALIZE_VPM,
+            if changed { "updated" } else { "no_changes" },
+            Some(project_target(id, &record.observation.root_path)),
+        ),
+    )
+    .map_err(sql_failure)?;
+    let response = SyncWrite {
+        value: record,
+        replayed: false,
     };
+    save_response(
+        &transaction,
+        caller,
+        PROJECT_INITIALIZE_VPM,
+        key,
+        &fingerprint,
+        &response,
+        now_ms,
+    )?;
+    transaction.commit().map_err(sql_failure)?;
+    Ok(response)
+}
+
+fn update_project_observation(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    mut current: ProjectRecord,
+    observation: ProjectObservation,
+    now_ms: u64,
+) -> Result<(ProjectRecord, bool), M3Error> {
+    if current.observation == observation {
+        return Ok((current, false));
+    }
+    let id = current.project_id;
+    let next_revision = current.revision.checked_next().ok_or_else(internal)?;
     transaction
         .execute(
             "UPDATE projects SET root_path=?1, project_type=?2, unity_version=?3,
@@ -996,7 +1026,7 @@ pub(super) fn refresh_project(
                 observation.unity_revision,
                 json(&observation)?,
                 integer(next_revision.get())?,
-                integer(content_revision.get())?,
+                integer(next_revision.get())?,
                 integer(now_ms)?,
                 owner.as_str(),
                 id.to_string()
@@ -1004,52 +1034,170 @@ pub(super) fn refresh_project(
         )
         .map_err(sql_failure)?;
 
-    if changed {
-        insert_event(
-            &transaction,
-            &owner,
-            "project",
-            &id.to_string(),
-            next_revision,
-            "project.refreshed",
-            now_ms,
-        )?;
-    }
-    committed(
-        &transaction,
-        caller,
-        now_ms,
-        CommittedStep::succeeded(
-            method,
-            if changed { "updated" } else { "no_changes" },
-            Some(project_target(id, &observation.root_path)),
-        ),
-    )
-    .map_err(sql_failure)?;
-    let record = ProjectRecord {
-        project_id: id,
-        observation,
-        revision: next_revision,
-        content_revision,
-        registered_at_ms: current.registered_at_ms,
-        last_modified_at_ms: current.last_modified_at_ms,
-        favorite: current.favorite,
-    };
-    let response = SyncWrite {
-        value: record,
-        replayed: false,
-    };
-    save_response(
-        &transaction,
-        caller,
-        method,
-        key,
-        &fingerprint,
-        &response,
+    insert_event(
+        transaction,
+        owner,
+        "project",
+        &id.to_string(),
+        next_revision,
+        "project.refreshed",
         now_ms,
     )?;
+    current.observation = observation;
+    current.revision = next_revision;
+    current.content_revision = next_revision;
+    Ok((current, true))
+}
+
+fn authorize_project_refresh(db: &Connection, caller: &PrincipalId) -> Result<(), M3Error> {
+    super::m8_workflows::require(
+        db,
+        caller,
+        &[
+            app::Permission::ProjectsRead,
+            app::Permission::ProjectsManage,
+        ],
+    )
+    .map_err(|cause| M3Error::new(M3ErrorCode::PermissionDenied).with_source(cause))
+}
+
+pub(super) fn read_project_refresh(
+    db: &Connection,
+    caller: &PrincipalId,
+    key: &IdempotencyKey,
+) -> Result<Option<app::ProjectRefreshProgress>, M3Error> {
+    authorize_project_refresh(db, caller)?;
+    existing_response(
+        db,
+        caller,
+        PROJECT_REFRESH_ALL,
+        key,
+        PROJECT_REFRESH_FINGERPRINT,
+    )
+}
+
+fn save_project_refresh(
+    transaction: &Transaction<'_>,
+    caller: &PrincipalId,
+    key: &IdempotencyKey,
+    progress: &app::ProjectRefreshProgress,
+    now_ms: u64,
+) -> Result<(), M3Error> {
+    // Each checkpoint is a complete synchronous response record. The payload tracks whether
+    // the batch itself has finished, without introducing a new table or operation type.
+    transaction
+        .execute(
+            "INSERT INTO idempotency_records (
+                principal_id, method, idempotency_key, request_fingerprint, state,
+                operation_id, response_json, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, 'completed', NULL, ?5, ?6)
+             ON CONFLICT (principal_id, method, idempotency_key)
+             DO UPDATE SET response_json=excluded.response_json",
+            params![
+                caller.as_str(),
+                PROJECT_REFRESH_ALL,
+                key.as_str(),
+                PROJECT_REFRESH_FINGERPRINT,
+                json(progress)?,
+                integer(now_ms)?
+            ],
+        )
+        .map_err(sql_failure)?;
+    Ok(())
+}
+
+pub(super) fn record_project_refresh(
+    db: &mut Connection,
+    caller: &PrincipalId,
+    key: &IdempotencyKey,
+    mut progress: app::ProjectRefreshProgress,
+    item: Option<app::ProjectRefreshItem>,
+    now_ms: u64,
+) -> Result<app::ProjectRefreshProgress, M3Error> {
+    let transaction = begin(db)?;
+    authorize_project_refresh(&transaction, caller)?;
+    if let Some(item) = item {
+        let owner = app::workflow_resource_owner(caller);
+        let id = item.cursor.id;
+        let outcome = match item.observation {
+            Ok(observation) => match load_project(&transaction, &owner, id) {
+                Ok(current) if current.revision != item.revision => {
+                    Err(M3ErrorCode::RevisionConflict)
+                }
+                Ok(current)
+                    if current.observation.path_identity_key != observation.path_identity_key =>
+                {
+                    Err(M3ErrorCode::ProjectNotFound)
+                }
+                Ok(current) => Ok(update_project_observation(
+                    &transaction,
+                    &owner,
+                    current,
+                    observation,
+                    now_ms,
+                )?
+                .1),
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        M3ErrorCode::ProjectNotFound | M3ErrorCode::ProjectNotRegistered
+                    ) =>
+                {
+                    Err(error.code())
+                }
+                Err(error) => return Err(error),
+            },
+            Err(code) => Err(code),
+        };
+        match outcome {
+            Ok(true) => progress.summary.updated += 1,
+            Ok(false) => progress.summary.unchanged += 1,
+            Err(code) => {
+                progress.summary.failed += 1;
+                if progress.summary.failures.len() < app::MAX_PROJECT_REFRESH_FAILURES {
+                    progress.summary.failures.push((id, code));
+                }
+            }
+        }
+        progress.cursor = Some(item.cursor);
+    } else if matches!(progress.phase, app::ProjectRefreshPhase::Complete) {
+        committed(
+            &transaction,
+            caller,
+            now_ms,
+            CommittedStep::succeeded(PROJECT_REFRESH_ALL, "completed", None),
+        )
+        .map_err(sql_failure)?;
+    }
+    save_project_refresh(&transaction, caller, key, &progress, now_ms)?;
     transaction.commit().map_err(sql_failure)?;
-    Ok(response)
+    Ok(progress)
+}
+
+pub(super) fn register_project_from_refresh(
+    db: &mut Connection,
+    caller: &PrincipalId,
+    key: &IdempotencyKey,
+    observation: ProjectObservation,
+    now_ms: u64,
+) -> Result<(), M3Error> {
+    let transaction = begin(db)?;
+    let mut progress = read_project_refresh(&transaction, caller, key)?.ok_or_else(internal)?;
+    if !matches!(progress.phase, app::ProjectRefreshPhase::Discovery) {
+        return Err(internal());
+    }
+    let owner = app::workflow_resource_owner(caller);
+    insert_project(
+        &transaction,
+        &owner,
+        caller,
+        observation,
+        now_ms,
+        Some(now_ms),
+    )?;
+    progress.summary.registered += 1;
+    save_project_refresh(&transaction, caller, key, &progress, now_ms)?;
+    transaction.commit().map_err(sql_failure)
 }
 
 #[allow(clippy::too_many_arguments)]

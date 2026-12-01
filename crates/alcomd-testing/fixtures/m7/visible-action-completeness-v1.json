@@ -10,7 +10,7 @@
         {"id":"shell.navigate-extensions","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
         {"id":"shell.navigate-task-center","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
         {"id":"shell.navigate-about","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
-        {"id":"projects.refresh","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
+        {"id":"projects.refreshAll","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
         {"id":"projects.change-view","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
         {"id":"projects.search","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},
         {"id":"projects.sort","ownerMilestone":"M7","classification":"implemented","releaseBlocker":false},

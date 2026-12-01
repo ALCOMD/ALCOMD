@@ -85,7 +85,7 @@
 | `projects.planCopy` | 已提供 · 项目操作菜单输入副本目录并预演 | 已提供 · project copy --dry-run | 已提供 · alcomd_plan_project_copy；同一原生方法绑定副本目标 |
 | `projects.planDeleteDirectory` | 已提供 · 项目操作菜单选择删除目录并预演 | 已提供 · project delete-directory --dry-run | 已提供 · alcomd_plan_project_delete_directory |
 | `projects.planUnityMigration` | 已提供 · 项目选择另一 Unity 安装，预演迁移 | 已提供 · project migrate-unity --dry-run | 已提供 · alcomd_plan_project_unity_migration |
-| `projects.refresh` | 已提供 · 项目操作菜单 → 刷新项目 | 已提供 · project refresh | 已提供 · alcomd_refresh_project |
+| `projects.refreshAll` | 已提供 · 项目页工具栏 → 刷新全部项目 | 已提供 · project refresh-all | 已提供 · alcomd_refresh_all_projects |
 | `projects.register` | 已提供 · 项目列表选择现有目录登记 | 已提供 · project register | 已提供 · alcomd_register_project；返回原登记快照 |
 | `projects.setFavorite` | 已提供 · 项目行或卡片的收藏按钮 | 已提供 · project set-favorite | 已提供 · alcomd_set_project_favorite |
 | `projects.unregister` | 已提供 · 项目操作菜单从列表移除登记 | 已提供 · project unregister | 已提供 · alcomd_unregister_project |

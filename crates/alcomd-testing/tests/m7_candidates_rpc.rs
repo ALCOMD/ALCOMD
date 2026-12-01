@@ -431,14 +431,13 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         "m_EditorVersion: 2022.3.23f1\n",
     )
     .expect("external project edit");
-    client
-        .project_refresh(
-            project_id.clone(),
-            1,
-            "candidate-project-refresh".to_owned(),
-        )
+    let refresh = client
+        .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams {
+            idempotency_key: "candidate-project-refresh".into(),
+        })
         .await
-        .expect("refresh project");
+        .expect("refresh all projects");
+    assert_eq!(refresh.updated, 1);
     assert_eq!(
         remote_code(
             client

@@ -1049,14 +1049,17 @@ async fn package_removal_flow(http: bool) {
     changed["dependencies"]["com.example.fixture"]["version"] = json!("^1.0.0");
     std::fs::write(p.join("Packages/vpm-manifest.json"), changed.to_string())
         .expect("authorized disposable external edit");
-    let refreshed = owner
-        .project_refresh(
-            id.clone(),
-            first.revision.expect("revision"),
-            "refresh-fixture".into(),
-        )
+    let refresh = owner
+        .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams {
+            idempotency_key: "refresh-fixture".into(),
+        })
         .await
-        .expect("current registry refresh")
+        .expect("current registry refresh");
+    assert_eq!(refresh.updated, 1);
+    let refreshed = owner
+        .project_get(id.clone())
+        .await
+        .expect("read refreshed project")
         .project;
     assert!(refreshed.revision > first.revision);
     error(

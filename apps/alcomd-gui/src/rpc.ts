@@ -3,7 +3,7 @@ import type { ProjectSource, ProjectTarget } from "@alcomd/sdk";
 import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExportParams, ProjectTemplatesExportResult, ProjectTemplatesListResult, ProjectTemplatesSaveParams, ProjectTemplatesSaveResult, ProjectTemplatesRemoveParams, ProjectTemplatesRemoveResult } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
 import type { NativeRpcMethods } from "@alcomd/sdk";
-import type { ProjectInventoryParams, ProjectInventoryResult, ProjectTemplateEditParams, ProjectTemplateGetParams, ProjectTemplateGetResult } from "@alcomd/sdk";
+import type { ProjectInventoryParams, ProjectInventoryResult, ProjectRefreshAllParams, ProjectRefreshAllResult, ProjectTemplateEditParams, ProjectTemplateGetParams, ProjectTemplateGetResult } from "@alcomd/sdk";
 import type { ProjectCandidateRequest, ProjectCandidatePage, ExtensionResult, ExtensionPermissionsListResult, ExtensionUiCloseParams, ExtensionUiCloseResult, ExtensionUiDispatchParams, ExtensionUiDispatchResult, ExtensionUiOpenParams, ExtensionUiOpenResult, ExtensionUiRefreshParams, ExtensionUiSnapshotResult, RpcError } from "@alcomd/sdk";
 import type { UnityHubOpenResult } from "@alcomd/sdk";
 import type { RepositoryCredentials, RepositoryListCancelParams, RepositoryListCancelResult, RepositoryListExportResult, RepositoryListImportParams, RepositoryListImportResult, RepositoryListInspection, RepositoryListPreview, RepositoryRefreshAllParams, RepositoryRefreshAllResult, RepositoryMoveParams, RepositoryMoveResult, RepositorySetDisplayNameParams } from "@alcomd/sdk";
@@ -62,7 +62,7 @@ export interface GuiRpcClient {
     unityHubOpen(expectedRevision: number, expectedTargetToken: string | null): Promise<UnityHubOpenResult>;
     openUnityHubDownload(): Promise<void>;
     projectRegister(source: ProjectSource, idempotencyKey: string): Promise<ProjectWriteResult>;
-    projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
+    projectsRefreshAll(idempotencyKey: string): Promise<ProjectRefreshAllResult>;
     projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
     projectSetFavorite(projectId: string, favorite: boolean, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult>;
     projectUnregister(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectUnregisterResult>;
@@ -342,8 +342,9 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_project_register", { params: { source, idempotencyKey } });
     }
 
-    projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult> {
-        return invokeTyped("gui_project_refresh", { projectId, expectedRevision, idempotencyKey });
+    projectsRefreshAll(idempotencyKey: string): Promise<ProjectRefreshAllResult> {
+        const params: ProjectRefreshAllParams = { idempotencyKey };
+        return invokeTyped("gui_projects_refresh_all", { params });
     }
     projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): Promise<ProjectWriteResult> {
         return invokeTyped("gui_project_initialize_vpm", { params: { projectId, expectedRevision, idempotencyKey } });

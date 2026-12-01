@@ -1471,6 +1471,54 @@ fn m3_schema_freezes_project_repository_contract() {
 }
 
 #[test]
+fn project_refresh_all_accepts_one_key_and_returns_a_bounded_summary() {
+    use alcomd_protocol::*;
+    let contract = schema("m3-project-repository");
+    let definitions = &contract["$defs"];
+    assert_eq!(METHOD_PROJECTS_REFRESH_ALL, "projects.refreshAll");
+    assert_eq!(
+        definitions["projectRefreshAllParams"]["required"],
+        json!(["idempotencyKey"])
+    );
+    assert_eq!(
+        definitions["projectRefreshAllResult"]["properties"]["failures"]["maxItems"],
+        json!(MAX_PROJECT_REFRESH_FAILURES)
+    );
+    assert!(
+        serde_json::from_value::<ProjectRefreshAllParams>(json!({
+            "idempotencyKey": "refresh-key",
+            "projectIds": []
+        }))
+        .is_err()
+    );
+    let project_id = "00000000-0000-4000-8000-000000000101";
+    assert_eq!(
+        serde_json::to_value(ProjectRefreshAllResult {
+            updated: 2,
+            unchanged: 3,
+            failed: 1,
+            failures: vec![ProjectRefreshFailure {
+                project_id: project_id.into(),
+                code: "project_inaccessible".into(),
+            }],
+            registered: 4,
+            discovery_incomplete: true,
+            replayed: false,
+        })
+        .expect("project refresh result wire"),
+        json!({
+            "updated": 2,
+            "unchanged": 3,
+            "failed": 1,
+            "failures": [{"projectId": project_id, "code": "project_inaccessible"}],
+            "registered": 4,
+            "discoveryIncomplete": true,
+            "replayed": false
+        })
+    );
+}
+
+#[test]
 fn repository_refresh_all_uses_one_key_and_reports_each_registered_source() {
     use alcomd_protocol::*;
     let contract = schema("m3-project-repository");

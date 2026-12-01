@@ -386,7 +386,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             if (forward ? entry.sequence <= params.afterSequence!
                 : entry.sequence >= (params.beforeSequence ?? Number.POSITIVE_INFINITY)) return false;
             if ((actor && actor !== entry.actor) || (outcome && outcome !== entry.outcome)) return false;
-            const kind = entry.action === "projects.refresh" ? "read"
+            const kind = entry.action === "projects.refreshAll" ? "read"
                 : entry.action === "projects.register" ? (entry.actor === "Core" ? "passive" : "write") : undefined;
             if (type && type !== kind) return false;
             return !query || [entry.actor, entry.action, entry.step, entry.outcome, kind, entry.target?.name, entry.target?.path, entry.details]
@@ -941,9 +941,14 @@ class DeterministicGuiClient implements GuiRpcClient {
         window.resourceRequests.push({ method: "projects.register", params: { source, idempotencyKey } });
         return this.value({ project: project(), replayed: false });
     }
-    projectRefresh(projectId: string, expectedRevision: number, idempotencyKey: string): ReturnType<GuiRpcClient["projectRefresh"]> {
-        window.resourceRequests.push({ method: "projects.refresh", params: { projectId, expectedRevision, idempotencyKey } });
-        return this.value({ project: project(), replayed: false });
+    projectsRefreshAll(idempotencyKey: string): ReturnType<GuiRpcClient["projectsRefreshAll"]> {
+        window.resourceRequests.push({ method: "projects.refreshAll", params: { idempotencyKey } });
+        const failed = query.has("projectsRefreshIncomplete");
+        return this.value({
+            updated: 1, unchanged: 2, failed: failed ? 1 : 0,
+            failures: failed ? [{ projectId: "00000000-0000-4000-8000-000000000101", code: "project_inaccessible" }] : [],
+            registered: 1, discoveryIncomplete: failed, replayed: false,
+        });
     }
     projectInitializeVpm(projectId: string, expectedRevision: number, idempotencyKey: string): ReturnType<GuiRpcClient["projectInitializeVpm"]> {
         window.resourceRequests.push({ method: "projects.initializeVpm", params: { projectId, expectedRevision, idempotencyKey } });

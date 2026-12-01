@@ -107,7 +107,7 @@ impl OperationLogEntry {
         use OperationLogType::{Maintenance, Open, Passive, Read, Write};
         match self.action.as_str() {
             "projects.register" if self.actor == "Core" => Some(Passive),
-            "projects.refresh" | "repositories.refresh" | "packages.userPackages.refresh" => {
+            "projects.refreshAll" | "repositories.refresh" | "packages.userPackages.refresh" => {
                 Some(Read)
             }
             "unity.launch" | "unity.hub.open" => Some(Open),

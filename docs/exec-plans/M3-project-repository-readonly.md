@@ -297,7 +297,7 @@ projects.inspect
 projects.list
 projects.get
 projects.register        # 仅 state.db；待同步幂等决策批准
-projects.refresh         # 仅 state.db snapshot；不写项目
+projects.refreshAll      # 现行合同刷新登记快照，并按设置发现新项目
 projects.unregister      # 仅 state.db；不删目录
 
 repositories.inspect
@@ -308,6 +308,8 @@ repositories.register   # source descriptor + initial successful snapshot
 repositories.refresh
 repositories.unregister # 不删 local source 文件
 ```
+
+项目刷新以现行 [RPC 合同](../../specs/rpc/alcomd-rpc-v1.md) 为准，该合同已取代本阶段的单项刷新设计。
 
 如果审批决定移除 registry command，则同时移除对应 capability/method/Schema。`inspect` 是无状态
 query；`list/get/packages` 只读成功快照。所有列表使用稳定排序、opaque/exclusive cursor、默认

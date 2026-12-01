@@ -398,6 +398,110 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn full_refresh_resumes_registered_projects_and_discovers_only_when_enabled() {
+        let fixture = Fixture::new();
+        let first = fixture.0.join("Projects/First");
+        let missing = fixture.0.join("Projects/Missing");
+        project(&first);
+        project(&missing);
+        let (store, settings) = fixture.applications().await;
+        let discovery = app::ProjectDiscoveryApplication::new(
+            store.clone(),
+            reader(),
+            PlatformProjectDiscovery,
+            settings.clone(),
+        );
+        assert_eq!(discovery.scan().await.expect("initial scan").registered, 2);
+        let access = app::AccessContext::local_owner();
+        settings
+            .update_settings(
+                &access,
+                1,
+                ConfigUpdate {
+                    projects: Some(ConfigProjectUpdate {
+                        auto_discover: false,
+                    }),
+                    ..empty_update()
+                },
+            )
+            .await
+            .expect("disable discovery");
+
+        let candidate = fixture.0.join("Projects/Candidate");
+        let original = project(&candidate);
+        fs::remove_file(missing.join("ProjectSettings/ProjectVersion.txt"))
+            .expect("break one fixture");
+        let version = first.join("ProjectSettings/ProjectVersion.txt");
+        fs::write(&version, b"m_EditorVersion: 2022.3.24f1\n")
+            .expect("edit first project externally");
+        let refresh = app::M3Application::new(store.clone(), reader());
+        let interrupted_key = key("refresh-resume");
+        let checkpoint = refresh
+            .refresh_registered_projects(&access, &interrupted_key)
+            .await
+            .expect("persist registered refresh before discovery");
+        assert_eq!(
+            (checkpoint.summary.updated, checkpoint.summary.failed),
+            (1, 1)
+        );
+        assert_eq!(
+            checkpoint.summary.failures[0].1,
+            app::M3ErrorCode::ProjectNotFound
+        );
+
+        let refresh = app::M3Application::new(store, reader());
+        let (disabled, replayed) = refresh
+            .refresh_all_projects(&access, interrupted_key, &discovery)
+            .await
+            .expect("resume with discovery disabled");
+        assert!(!replayed);
+        assert_eq!(
+            (disabled.updated, disabled.failed, disabled.registered),
+            (1, 1, 0)
+        );
+        assert!(!disabled.discovery_incomplete);
+
+        settings
+            .update_settings(
+                &access,
+                2,
+                ConfigUpdate {
+                    projects: Some(ConfigProjectUpdate {
+                        auto_discover: true,
+                    }),
+                    ..empty_update()
+                },
+            )
+            .await
+            .expect("enable discovery");
+        let batch_key = key("refresh-and-discover");
+        let (first_call, second_call) = tokio::join!(
+            refresh.refresh_all_projects(&access, batch_key.clone(), &discovery),
+            refresh.refresh_all_projects(&access, batch_key, &discovery)
+        );
+        let (result, replayed) = first_call.expect("refresh and discover");
+        assert!(!replayed);
+        assert_eq!(
+            (
+                result.updated,
+                result.unchanged,
+                result.failed,
+                result.registered
+            ),
+            (0, 1, 1, 1)
+        );
+        let (result, replayed) = second_call.expect("recover concurrent receipt");
+        assert!(replayed);
+        assert_eq!(
+            (result.unchanged, result.failed, result.registered),
+            (1, 1, 1)
+        );
+        for (path, bytes) in original {
+            assert_eq!(fs::read(path).expect("source project untouched"), bytes);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn discovery_waits_for_project_publication_and_keeps_its_registered_identity() {
         let fixture = Fixture::new();
         let path = fixture.0.join("Projects/Published");

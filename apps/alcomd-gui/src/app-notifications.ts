@@ -3,14 +3,14 @@ import type { Operation } from "./core-models";
 import type { RpcError } from "@alcomd/sdk";
 import type { GuiRpcClient } from "./rpc";
 import { normalizeRequestError } from "./request-errors";
-import type { RepositoryListImportResult, RepositoryRefreshAllResult } from "@alcomd/sdk";
+import type { ProjectRefreshAllResult, RepositoryListImportResult, RepositoryRefreshAllResult } from "@alcomd/sdk";
 
 const controllers = new WeakMap<GuiRpcClient, AppNotifications>();
 
 interface ActionFeedback { action: string; success?: boolean }
 const ACTIONS = {
     projectRegister: { action: "Add existing project", success: true },
-    projectRefresh: { action: "Refresh", success: true },
+    projectsRefreshAll: { action: "Refresh all projects", success: true },
     projectUnregister: { action: "Remove project from list", success: true },
     projectSetFavorite: { action: "Change project favorite" },
     repositoryRegister: { action: "Add repository", success: true },
@@ -69,6 +69,7 @@ export interface AppNotification {
     method?: string;
     error?: RpcError;
     summary?: { succeeded: number; failed: number };
+    projectRefreshSummary?: Pick<ProjectRefreshAllResult, "updated" | "unchanged" | "failed" | "registered" | "discoveryIncomplete">;
     operationId?: string;
     origin?: HTMLElement;
 }
@@ -107,12 +108,17 @@ export class AppNotifications {
                         this.clear(method);
                         if (feedback?.success) {
                             let summary: AppNotification["summary"];
+                            let projectRefreshSummary: AppNotification["projectRefreshSummary"];
                             if (method === "repositoriesRefreshAll" || method === "repositoryListImportFile") {
                                 const items = (result as RepositoryRefreshAllResult | RepositoryListImportResult).items;
                                 const failed = items.filter((item) => ["failed", "unknown", "unprocessed"].includes(item.status)).length;
                                 summary = { succeeded: items.length - failed, failed };
+                            } else if (method === "projectsRefreshAll") {
+                                const { updated, unchanged, failed, registered, discoveryIncomplete } = result as ProjectRefreshAllResult;
+                                projectRefreshSummary = { updated, unchanged, failed, registered, discoveryIncomplete };
                             }
-                            this.defer({ key: method, method, action: feedback.action, outcome: summary?.failed ? "error" : "success", origin, summary });
+                            const incomplete = summary?.failed || projectRefreshSummary?.failed || projectRefreshSummary?.discoveryIncomplete;
+                            this.defer({ key: method, method, action: feedback.action, outcome: incomplete ? "error" : "success", origin, summary, projectRefreshSummary });
                         }
                         return result;
                     } catch (caught: unknown) {

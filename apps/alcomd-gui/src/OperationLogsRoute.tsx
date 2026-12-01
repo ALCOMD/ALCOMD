@@ -236,7 +236,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
 const label = (t: Translate, map: Readonly<Record<string, string>>, key: string) => t((Object.hasOwn(map, key) ? map[key] : undefined) ?? key);
 const actions = {
     "projects.register": "Add project",
-    "projects.refresh": "Read project content",
+    "projects.refreshAll": "Refresh all projects",
     "projects.initializeVpm": "Initialize VPM",
     "projects.unregister": "Remove project registration",
     "projects.setFavorite": "Change project favorite",

@@ -607,10 +607,8 @@ enum ProjectCommand {
         #[arg(long)]
         idempotency_key: String,
     },
-    Refresh {
-        project_id: String,
-        #[arg(long)]
-        expected_revision: u64,
+    /// Refresh registered projects and discover new projects when automatic discovery is enabled.
+    RefreshAll {
         #[arg(long)]
         idempotency_key: String,
     },
@@ -1512,13 +1510,9 @@ async fn execute(
                 };
                 serde_json::to_value(client.project_register(alcomd_protocol::ProjectRegisterParams { source, idempotency_key }).await?)
             }
-            ProjectCommand::Refresh {
-                project_id,
-                expected_revision,
-                idempotency_key,
-            } => serde_json::to_value(
+            ProjectCommand::RefreshAll { idempotency_key } => serde_json::to_value(
                 client
-                    .project_refresh(project_id, expected_revision, idempotency_key)
+                    .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams { idempotency_key })
                     .await?,
             ),
             ProjectCommand::InitializeVpm {
@@ -2024,7 +2018,7 @@ impl Command {
                 ProjectCommand::List { .. } => "project list",
                 ProjectCommand::Get { .. } => "project get",
                 ProjectCommand::Register { .. } => "project register",
-                ProjectCommand::Refresh { .. } => "project refresh",
+                ProjectCommand::RefreshAll { .. } => "project refresh-all",
                 ProjectCommand::InitializeVpm { .. } => "project initialize-vpm",
                 ProjectCommand::SetFavorite { .. } => "project set-favorite",
                 ProjectCommand::Unregister { .. } => "project unregister",

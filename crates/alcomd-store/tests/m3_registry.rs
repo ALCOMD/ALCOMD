@@ -6,7 +6,8 @@ use std::time::Duration;
 use alcomd_application::{
     AccessContext, CandidateStore, DependencyIdentity, IdempotencyKey, M3ErrorCode,
     M3RegistryStore, M4ErrorCode, M4Store, ManifestState, PrincipalId, ProjectObservation,
-    ProjectType, RepositoryArchivePinStore, RepositoryId, RepositoryObservation,
+    ProjectRecord, ProjectRefreshItem, ProjectRefreshProgress, ProjectRefreshStore, ProjectType,
+    RegistryCursor, RepositoryArchivePinStore, RepositoryId, RepositoryObservation,
     RepositoryPackageLinks, RepositoryPackageSourcePin, RepositoryPackageVersion, RepositorySource,
     RepositoryValidators, ResolverCatalogSource, ResolverPackageMetadata, Revision, StateStore,
     VRCHAT_CURATED_REPOSITORY_ID, VRCHAT_OFFICIAL_REPOSITORY_ID,
@@ -418,6 +419,34 @@ fn repository(identity: u8, refreshed_at_ms: u64) -> RepositoryObservation {
     }
 }
 
+async fn record_observation(
+    store: &StateStoreHandle,
+    owner: &PrincipalId,
+    project: &ProjectRecord,
+    observation: ProjectObservation,
+    refresh_key: &str,
+    now: u64,
+) -> ProjectRefreshProgress {
+    store
+        .record_project_refresh(
+            owner.clone(),
+            key(refresh_key),
+            ProjectRefreshProgress::default(),
+            Some(ProjectRefreshItem {
+                cursor: RegistryCursor {
+                    registered_at_ms: project.registered_at_ms,
+                    id: project.project_id,
+                    authorization_binding: None,
+                },
+                revision: project.revision,
+                observation: Ok(observation),
+            }),
+            now,
+        )
+        .await
+        .expect("record project refresh observation")
+}
+
 #[tokio::test]
 async fn project_registry_is_revisioned_evented_and_idempotent() {
     let directory = TestDirectory::new();
@@ -438,61 +467,56 @@ async fn project_registry_is_revisioned_evented_and_idempotent() {
     assert_eq!(replay.value, first.value);
     assert_eq!(replay.value.last_modified_at_ms, Some(10));
 
+    let no_op_progress = record_observation(
+        &store,
+        &owner,
+        &first.value,
+        project(1),
+        "project-refresh-noop",
+        30,
+    )
+    .await;
+    assert_eq!(no_op_progress.summary.unchanged, 1);
     let no_op = store
-        .refresh_project(
-            owner.clone(),
-            first.value.project_id,
-            first.value.revision,
-            project(1),
-            key("project-refresh-noop"),
-            30,
-        )
+        .get_project(owner.clone(), first.value.project_id)
         .await
-        .expect("no-op refresh");
-    assert_eq!(no_op.value.revision.get(), 1);
-    assert_eq!(no_op.value, first.value);
+        .expect("read unchanged project");
+    assert_eq!(no_op.revision.get(), 1);
+    assert_eq!(no_op, first.value);
     assert!(
-        serde_json::to_value(&no_op.value.observation)
+        serde_json::to_value(&no_op.observation)
             .expect("serialize refreshed project")
             .get("observed_at_ms")
             .is_none()
     );
-    assert_eq!(no_op.value.last_modified_at_ms, Some(10));
+    assert_eq!(no_op.last_modified_at_ms, Some(10));
     let no_op_replay = store
-        .refresh_project(
-            owner.clone(),
-            first.value.project_id,
-            first.value.revision,
-            project(1),
-            key("project-refresh-noop"),
-            35,
-        )
+        .read_project_refresh(owner.clone(), key("project-refresh-noop"))
         .await
-        .expect("refresh replay returns the original successful observation");
-    assert!(no_op_replay.replayed);
-    assert_eq!(no_op_replay.value, no_op.value);
+        .expect("read refresh checkpoint")
+        .expect("refresh checkpoint exists");
+    assert_eq!(no_op_replay.summary.unchanged, 1);
+    assert_eq!(no_op_replay.cursor, no_op_progress.cursor);
     let mut changed = project(1);
     changed.project_type = ProjectType::Worlds;
+    let progress = record_observation(
+        &store,
+        &owner,
+        &no_op,
+        changed,
+        "project-refresh-change",
+        40,
+    )
+    .await;
+    assert_eq!(progress.summary.updated, 1);
     let refreshed = store
-        .refresh_project(
-            owner.clone(),
-            first.value.project_id,
-            no_op.value.revision,
-            changed,
-            key("project-refresh-change"),
-            40,
-        )
-        .await
-        .expect("changed refresh");
-    assert_eq!(refreshed.value.revision.get(), 2);
-    assert_eq!(refreshed.value.content_revision, refreshed.value.revision);
-    assert_eq!(refreshed.value.last_modified_at_ms, Some(10));
-    let read_back = store
         .get_project(owner.clone(), first.value.project_id)
         .await
         .expect("read current project");
-    assert_eq!(read_back.last_modified_at_ms, Some(10));
-    assert_eq!(read_back, refreshed.value);
+    assert_eq!(refreshed.revision.get(), 2);
+    assert_eq!(refreshed.content_revision, refreshed.revision);
+    assert_eq!(refreshed.last_modified_at_ms, Some(10));
+    assert_eq!(refreshed.observation.project_type, ProjectType::Worlds);
     let events = store
         .list_events(owner.clone(), 0, 100)
         .await
@@ -511,7 +535,7 @@ async fn project_registry_is_revisioned_evented_and_idempotent() {
         .unregister_project(
             owner.clone(),
             first.value.project_id,
-            refreshed.value.revision,
+            refreshed.revision,
             key("project-remove"),
             50,
         )
@@ -522,7 +546,7 @@ async fn project_registry_is_revisioned_evented_and_idempotent() {
         .unregister_project(
             owner,
             first.value.project_id,
-            refreshed.value.revision,
+            refreshed.revision,
             key("project-remove"),
             60,
         )
@@ -639,23 +663,23 @@ async fn project_favorite_is_revisioned_idempotent_and_preserved_by_refresh() {
         .expect_err("stale same-value request conflicts");
     assert_eq!(stale_no_op.code(), M3ErrorCode::RevisionConflict);
 
+    let progress = record_observation(
+        &store,
+        &owner,
+        &favorite.value,
+        project(7),
+        "favorite-refresh",
+        40,
+    )
+    .await;
+    assert_eq!(progress.summary.unchanged, 1);
     let refreshed = store
-        .refresh_project(
-            owner.clone(),
-            registered.project_id,
-            favorite.value.revision,
-            project(7),
-            key("favorite-refresh"),
-            40,
-        )
+        .get_project(owner.clone(), registered.project_id)
         .await
-        .expect("refresh project");
-    assert!(refreshed.value.favorite);
-    assert_eq!(
-        refreshed.value.content_revision,
-        registered.content_revision
-    );
-    assert_eq!(refreshed.value.last_modified_at_ms, Some(10));
+        .expect("read current project");
+    assert!(refreshed.favorite);
+    assert_eq!(refreshed.content_revision, registered.content_revision);
+    assert_eq!(refreshed.last_modified_at_ms, Some(10));
     let events = store
         .list_events(owner.clone(), 0, 100)
         .await
@@ -673,7 +697,7 @@ async fn project_favorite_is_revisioned_idempotent_and_preserved_by_refresh() {
         .unregister_project(
             owner.clone(),
             registered.project_id,
-            refreshed.value.revision,
+            refreshed.revision,
             key("favorite-remove"),
             50,
         )
