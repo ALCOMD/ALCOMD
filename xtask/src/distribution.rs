@@ -2,7 +2,6 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use alcomd_updater::Channel;
 use alcomd_updater::distribution::{
     Candidate, MANIFEST_NAME, SIGNATURE_DOMAIN, SIGNATURE_NAME, Target, WindowsCrtDigests,
     format_digest, prepare_fixture, prepare_release, verify_fixture, verify_release,
@@ -13,8 +12,6 @@ use ed25519_dalek::{Signer, SigningKey};
 
 use crate::{ProductConfig, read_toml};
 
-mod appimage_bridge;
-mod bridge;
 mod build;
 mod dmg;
 mod inno;
@@ -22,8 +19,8 @@ mod msi;
 pub(super) mod msix;
 mod native_package;
 mod package;
+mod product_bridge;
 mod webview2;
-mod windows_bridge;
 
 const FIXTURE_KEY: [u8; 32] = [37; 32];
 
@@ -31,11 +28,11 @@ const FIXTURE_KEY: [u8; 32] = [37; 32];
 #[command(
     bin_name = "cargo xtask dist",
     about = "Prepare and verify an offline v4 runtime candidate",
-    group(ArgGroup::new("action").args(["build", "prepare", "check", "package_layout", "package", "prepare_bridge", "package_windows_bridge", "package_appimage_bridge"]).required(true)),
+    group(ArgGroup::new("action").args(["build", "prepare", "check", "package_layout", "package", "package_bridge"]).required(true)),
     group(ArgGroup::new("package_action").args(["package_layout", "package"])),
-    group(ArgGroup::new("msix_identity_action").args(["build", "package_layout", "package"])),
-    group(ArgGroup::new("bridge_action").args(["prepare_bridge", "package_windows_bridge", "package_appimage_bridge"])),
-    group(ArgGroup::new("bridge_package").args(["package_windows_bridge", "package_appimage_bridge"]))
+    group(ArgGroup::new("msix_identity_action").args(["build", "package_layout", "package", "package_bridge"])),
+    group(ArgGroup::new("bridge_action").args(["package_bridge"])),
+    group(ArgGroup::new("bridge_package").args(["package_bridge"]))
 )]
 struct Arguments {
     #[arg(long, value_enum)]
@@ -79,46 +76,19 @@ struct Arguments {
     /// SHA-256 of the exact AppImage outer runtime.
     #[arg(long, requires = "appimage_runtime")]
     appimage_runtime_sha256: Option<String>,
-    /// Prepare a v3 migration payload from the verified, complete release runtime.
-    #[arg(long, requires_all = ["staging", "bridge_output", "bridge_channel"], conflicts_with = "fixture")]
-    prepare_bridge: bool,
-    /// Assemble a standalone unsigned Windows launcher for the frozen v3 updater.
-    #[arg(long, requires_all = ["staging", "bridge_output", "bridge_channel", "signed_bridge", "bridge_installer", "bridge_installer_sha256", "bridge_current_user_health", "bridge_all_users_health"], conflicts_with = "fixture")]
-    package_windows_bridge: bool,
-    /// Assemble an unsigned standalone Linux AppImage bridge archive.
-    #[arg(long, requires_all = ["staging", "bridge_output", "bridge_channel", "signed_bridge", "bridge_appimage", "bridge_appimage_offer", "bridge_appimage_health"], conflicts_with = "fixture")]
-    package_appimage_bridge: bool,
-    /// New migration staging directory or standalone bridge output.
+    /// Assemble a self-contained source-agnostic product bridge.
+    #[arg(long, requires_all = ["staging", "format", "bridge_output", "bridge_installer", "bridge_installer_sha256"], conflicts_with = "fixture")]
+    package_bridge: bool,
+    /// New output directory for the product bridge and its build receipt.
     #[arg(long, requires = "bridge_action")]
     bridge_output: Option<PathBuf>,
-    /// Channel of the existing v1 bridge payload.
-    #[arg(long, value_enum, requires = "bridge_action")]
-    bridge_channel: Option<Channel>,
-    /// Exact signed migration input prepared separately from the ordinary product.
-    #[arg(long, requires = "bridge_package")]
-    signed_bridge: Option<PathBuf>,
-    /// Complete product AppImage authenticated by the v4 update declaration.
-    #[arg(long, requires = "package_appimage_bridge")]
-    bridge_appimage: Option<PathBuf>,
-    /// Live signed v4 update declaration for the complete AppImage.
-    #[arg(long, requires = "package_appimage_bridge")]
-    bridge_appimage_offer: Option<PathBuf>,
-    /// Directory containing signed AppImage-scope health evidence.
-    #[arg(long, requires = "package_appimage_bridge")]
-    bridge_appimage_health: Option<PathBuf>,
-    /// Complete Windows Inno product installer.
-    #[arg(long, requires = "package_windows_bridge")]
+    /// Complete ordinary product installer included in the bridge.
+    #[arg(long, requires = "bridge_action")]
     bridge_installer: Option<PathBuf>,
-    /// Reviewed digest of the complete Inno installer.
-    #[arg(long, requires = "package_windows_bridge")]
+    /// Reviewed digest of the complete ordinary installer.
+    #[arg(long, requires = "bridge_action")]
     bridge_installer_sha256: Option<String>,
-    /// Current-user health.json and health.sig directory.
-    #[arg(long, requires = "package_windows_bridge")]
-    bridge_current_user_health: Option<PathBuf>,
-    /// All-users health.json and health.sig directory.
-    #[arg(long, requires = "package_windows_bridge")]
-    bridge_all_users_health: Option<PathBuf>,
-    #[arg(long, value_enum, requires = "package_action")]
+    #[arg(long, value_enum, requires = "msix_identity_action")]
     format: Option<package::Format>,
     /// New directory for the layout or for the assembled asset and receipt.
     #[arg(long, requires = "package_action")]
@@ -219,63 +189,22 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         (None, None) => None,
         _ => anyhow::bail!("supply both --windows-crt-sha256 and --windows-crt-companion-sha256"),
     };
-    if args.package_appimage_bridge {
-        let output = std::path::absolute(args.bridge_output.context("bridge output is required")?)?;
-        let paths = appimage_bridge::Inputs {
-            runtime: path,
-            migration: args.signed_bridge.context("signed bridge is required")?,
-            image: args
-                .bridge_appimage
-                .context("complete AppImage is required")?,
-            offer: args
-                .bridge_appimage_offer
-                .context("signed AppImage offer is required")?,
-            health: args
-                .bridge_appimage_health
-                .context("AppImage health is required")?,
-        };
-        appimage_bridge::package(
+    if args.package_bridge {
+        product_bridge::package(
             root,
-            &output,
+            &std::path::absolute(args.bridge_output.context("bridge output is required")?)?,
             &product,
             &candidate,
-            args.bridge_channel.context("bridge channel is required")?,
-            &paths,
-        )?;
-    } else if args.package_windows_bridge {
-        let output = std::path::absolute(args.bridge_output.context("bridge output is required")?)?;
-        let paths = windows_bridge::Inputs {
-            runtime: path,
-            migration: args.signed_bridge.context("signed bridge is required")?,
-            installer: args
-                .bridge_installer
-                .context("bridge installer is required")?,
-            installer_sha256: args
-                .bridge_installer_sha256
-                .context("reviewed installer digest is required")?,
-            current_user_health: args
-                .bridge_current_user_health
-                .context("current-user health is required")?,
-            all_users_health: args
-                .bridge_all_users_health
-                .context("all-users health is required")?,
-        };
-        windows_bridge::package(
-            root,
-            &output,
-            &product,
-            &candidate,
-            args.bridge_channel.context("bridge channel is required")?,
-            &paths,
-        )?;
-    } else if args.prepare_bridge {
-        let output = std::path::absolute(args.bridge_output.context("bridge output is required")?)?;
-        bridge::export(
-            root,
-            &path,
-            &output,
-            &candidate,
-            args.bridge_channel.context("bridge channel is required")?,
+            &product_bridge::Inputs {
+                runtime: path,
+                installer: args
+                    .bridge_installer
+                    .context("bridge installer is required")?,
+                installer_sha256: args
+                    .bridge_installer_sha256
+                    .context("bridge installer digest is required")?,
+                format: args.format.context("bridge installer format is required")?,
+            },
         )?;
     } else if args.package_layout || args.package {
         let output = std::path::absolute(args.output.context("package output is required")?)?;
@@ -566,46 +495,6 @@ mod tests {
         assert!(args.package && !args.package_layout);
     }
 
-    #[test]
-    fn windows_bridge_packaging_requires_both_reviewed_health_inputs() -> anyhow::Result<()> {
-        let mut base = vec![
-            "dist",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--staging",
-            "runtime",
-            "--source-sha",
-            "source",
-            "--bridge-output",
-            "output",
-            "--bridge-channel",
-            "beta",
-        ];
-        let preparation =
-            Arguments::try_parse_from(base.iter().copied().chain(["--prepare-bridge"]))?;
-        assert!(preparation.prepare_bridge);
-        base.extend([
-            "--package-windows-bridge",
-            "--signed-bridge",
-            "migration",
-            "--bridge-installer",
-            "setup.exe",
-            "--bridge-installer-sha256",
-            "digest",
-            "--bridge-current-user-health",
-            "current-user",
-        ]);
-        assert!(Arguments::try_parse_from(&base).is_err());
-        base.extend(["--bridge-all-users-health", "all-users"]);
-        assert!(Arguments::try_parse_from(&base)?.package_windows_bridge);
-        assert!(Arguments::try_parse_from(base.iter().copied().chain(["--fixture"])).is_err());
-        assert!(
-            Arguments::try_parse_from(base.into_iter().chain(["--discord-sha256", "digest"]))
-                .is_err()
-        );
-        Ok(())
-    }
-
     fn fixture(target: Target) -> anyhow::Result<(tempfile::TempDir, Candidate)> {
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
         let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
@@ -616,6 +505,35 @@ mod tests {
         };
         create_fixture(root.path(), &product, &candidate)?;
         Ok((root, candidate))
+    }
+
+    #[test]
+    fn product_bridge_packaging_requires_reviewed_installer() -> anyhow::Result<()> {
+        let base = [
+            "dist",
+            "--target",
+            "x86_64-pc-windows-msvc",
+            "--staging",
+            "runtime",
+            "--source-sha",
+            "source",
+            "--bridge-output",
+            "output",
+            "--package-bridge",
+            "--format",
+            "inno",
+            "--bridge-installer",
+            "setup.exe",
+        ];
+        assert!(Arguments::try_parse_from(base).is_err());
+        assert!(
+            Arguments::try_parse_from(
+                base.into_iter()
+                    .chain(["--bridge-installer-sha256", "digest"])
+            )?
+            .package_bridge
+        );
+        Ok(())
     }
 
     #[test]
@@ -808,42 +726,6 @@ mod tests {
             build::copy_component(asset, &output)?;
             println!("Retained isolated packaging fixture: {}", output.display());
         }
-        Ok(())
-    }
-
-    #[test]
-    fn bridge_manifest_covers_verified_runtime_files_and_the_migration_reader() -> anyhow::Result<()>
-    {
-        use alcomd_updater::bridge::prepare_manifest;
-
-        let (runtime, candidate) = fixture(Target::Windows)?;
-        let key = SigningKey::from_bytes(&FIXTURE_KEY).verifying_key();
-        let verified = verify_fixture(runtime.path(), &candidate, &key)?;
-        let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
-        bridge::copy_runtime(runtime.path(), stage.path(), &verified)?;
-        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
-        let reader = format!("{}.exe", product.binaries.importer);
-        let bytes = prepare_manifest(stage.path(), &candidate, &verified, Channel::Beta)?;
-        assert_eq!(
-            bytes,
-            prepare_manifest(stage.path(), &candidate, &verified, Channel::Beta)?
-        );
-        let manifest: serde_json::Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(manifest["schema"], 1);
-        assert_eq!(manifest["target"], "windows-x86_64");
-        assert_eq!(manifest["channel"], "beta");
-        let files = manifest["files"].as_array().context("bridge files")?;
-        assert_eq!(files.len(), verified.files().count());
-        assert!(files.iter().any(|file| file["path"] == reader));
-        assert!(!stage.path().join(MANIFEST_NAME).exists());
-        assert!(!stage.path().join(SIGNATURE_NAME).exists());
-
-        let foreign_manifest = stage.path().join(MANIFEST_NAME);
-        fs::write(&foreign_manifest, b"unexpected release metadata")?;
-        assert!(prepare_manifest(stage.path(), &candidate, &verified, Channel::Beta).is_err());
-        fs::remove_file(foreign_manifest)?;
-        fs::write(stage.path().join("LICENSE"), b"changed signed file")?;
-        assert!(prepare_manifest(stage.path(), &candidate, &verified, Channel::Beta).is_err());
         Ok(())
     }
 

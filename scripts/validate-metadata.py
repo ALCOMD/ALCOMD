@@ -170,7 +170,7 @@ def main() -> int:
         "extension_host": "alcomd-extension-host",
         "bootstrap": "alcomd-bootstrap",
         "updater": "alcomd-updater",
-        "migration_v3": "alcomd-migrate-v3",
+        "importer": "alcomd-importer",
     }
     require(product["binaries"] == expected_binaries, "Unexpected product binary identity")
 
@@ -722,7 +722,7 @@ def main() -> int:
         "crates/alcomd-extensions",
         "crates/alcomd-import",
         "crates/alcomd-testing",
-        "migrations/v3/app/alcomd-migrate-v3",
+        "migrations/v3/app/alcomd-importer",
         "xtask",
     }
     require(
@@ -996,7 +996,12 @@ def main() -> int:
         "crates/alcomd-testing/fixtures/m4/version-range-vectors.json",
         "crates/alcomd-testing/fixtures/m4/archive-path-vectors.json",
         "crates/alcomd-testing/fixtures/m4/changeset-golden.json",
-        "migrations/v3/schemas/migration-bundle-v1.schema.json",
+        "specs/installation/state-bundle-v1.schema.json",
+        "specs/installation/state-input-v1.schema.json",
+        "specs/installation/state-initialize-request-v1.schema.json",
+        "specs/installation/state-initialize-receipt-v1.schema.json",
+        "specs/installation/product-bridge-request-v1.schema.json",
+        "specs/installation/product-bridge-receipt-v1.schema.json",
     ]:
         load_json(relative)
 

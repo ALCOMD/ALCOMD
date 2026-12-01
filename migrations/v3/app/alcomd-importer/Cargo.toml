@@ -8,19 +8,15 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 default-run = "alcomd-importer"
-
-[features]
-windows-bridge = []
+autobins = false
 
 [[bin]]
-name = "alcomd-v3-windows-bridge"
-path = "src/bin/windows_bridge.rs"
-required-features = ["windows-bridge"]
+name = "alcomd-importer"
+path = "src/bin/importer.rs"
 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-dirs = "=6.0.0"
 alcomd-client.workspace = true
 alcomd-import.workspace = true
 alcomd-domain.workspace = true

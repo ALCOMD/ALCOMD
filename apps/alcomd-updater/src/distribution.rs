@@ -24,7 +24,6 @@ pub const SIGNATURE_DOMAIN: &[u8] = b"ALCOMD product payload v1\0";
 pub const WINDOWS_CRT_COMPANION_FILE: &str = "vcruntime140_1.dll";
 pub const WINDOWS_UPDATE_STAGE_PREFIX: &str = ".update-";
 /// Installation-root sibling used by a verified, inactive Windows bridge.
-pub const WINDOWS_FRESH_STAGE_PREFIX: &str = "-bridge-";
 const LICENSE: &str = "LICENSE";
 const NOTICES: &str = "THIRD_PARTY_NOTICES.md";
 const DISCORD_PACKAGE: &str = "extensions/discord.alcomdextension";
@@ -221,26 +220,6 @@ impl VerifiedRuntime {
         self.file_digests
             .contains_key(&name)
             .then(|| std::path::PathBuf::from(name))
-    }
-
-    /// Checks that the independently verified bridge contains the exact signed runtime.
-    pub fn verify_bridge_pair(&self, bridge: &crate::VerifiedPayload) -> anyhow::Result<()> {
-        let reader = bridge
-            .binaries
-            .get("importer")
-            .and_then(|path| path.to_str())
-            .context("verified bridge has no migration reader")?;
-        ensure!(
-            bridge.file_digests.contains_key(reader)
-                && self.file_digests.contains_key(reader)
-                && bridge.file_digests.len() == self.file_digests.len()
-                && self
-                    .file_digests
-                    .iter()
-                    .all(|(path, digest)| bridge.file_digests.get(path) == Some(digest)),
-            "the verified bridge does not pair with the product runtime"
-        );
-        Ok(())
     }
 
     /// Verifies a regular file copied to a separate entry point against the signed runtime file.
@@ -452,62 +431,6 @@ fn signed_manifest(
     Ok(payload)
 }
 
-/// Checks that the AppImage offer's product manifest and an authenticated bridge agree before launch.
-pub fn verify_appimage_bridge_release(
-    manifest_directory: &Path,
-    expected_digest: [u8; 32],
-    bridge: &crate::VerifiedPayload,
-) -> anyhow::Result<()> {
-    let (root, identity) = alcomd_platform::resolve_plain_storage_directory(manifest_directory)?;
-    let bytes = read_limited(&root.join(MANIFEST_NAME), MANIFEST_LIMIT)?;
-    let signature = read_limited(&root.join(SIGNATURE_NAME), 128)?;
-    let manifest_sha256: [u8; 32] = Sha256::digest(&bytes).into();
-    ensure!(
-        manifest_sha256 == expected_digest,
-        "the AppImage release binds a different product manifest"
-    );
-    let payload = signed_manifest(
-        &bytes,
-        &signature,
-        Target::Linux,
-        bridge.version(),
-        None,
-        Purpose::Release,
-        &release_trust()?,
-    )?;
-    let product = toml::from_str(PRODUCT)?;
-    let mut file_digests = BTreeMap::new();
-    let mut total = 0;
-    ensure!(
-        payload.files.len() <= MAX_FILES,
-        "the product manifest contains too many files"
-    );
-    for file in payload.files {
-        check_payload_size(&mut total, file.size)?;
-        ensure!(
-            file_digests
-                .insert(file.path, decode_hex(&file.sha256)?)
-                .is_none(),
-            "duplicate product manifest file"
-        );
-    }
-    validate_layout(
-        &product,
-        Target::Linux,
-        Purpose::Release,
-        &file_digests.keys().cloned().collect(),
-    )?;
-    ensure!(
-        alcomd_platform::resolve_plain_storage_directory(&root)?.1 == identity,
-        "product manifest directory changed"
-    );
-    VerifiedRuntime {
-        manifest_sha256,
-        file_digests,
-    }
-    .verify_bridge_pair(bridge)
-}
-
 fn observe(root: &Path) -> anyhow::Result<BTreeSet<String>> {
     let mut paths = BTreeSet::new();
     collect_files(root, root, 0, &mut paths, Some(DIRECTORIES))?;
@@ -641,46 +564,4 @@ pub fn format_digest(bytes: &[u8]) -> String {
         write!(formatted, "{byte:02x}").expect("writing to a String cannot fail");
     }
     formatted
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bridge_pair_accepts_only_the_exact_runtime() {
-        let runtime = VerifiedRuntime {
-            manifest_sha256: [0; 32],
-            file_digests: BTreeMap::from([
-                ("runtime".to_owned(), [1; 32]),
-                ("reader".to_owned(), [2; 32]),
-            ]),
-        };
-        let mut bridge = crate::VerifiedPayload {
-            root: "unused".into(),
-            identity: vec![],
-            manifest_sha256: [0; 32],
-            version: Version::new(4, 0, 0),
-            binaries: BTreeMap::from([("importer".to_owned(), "reader".into())]),
-            file_digests: BTreeMap::from([
-                ("runtime".to_owned(), [1; 32]),
-                ("reader".to_owned(), [2; 32]),
-            ]),
-        };
-        runtime
-            .verify_bridge_pair(&bridge)
-            .expect("identical runtime paired with the bridge");
-
-        bridge.file_digests.insert("extra".to_owned(), [3; 32]);
-        assert!(runtime.verify_bridge_pair(&bridge).is_err());
-        bridge.file_digests.remove("extra");
-
-        bridge.file_digests.insert("runtime".to_owned(), [3; 32]);
-        assert!(runtime.verify_bridge_pair(&bridge).is_err());
-        bridge.file_digests.insert("runtime".to_owned(), [1; 32]);
-
-        bridge.file_digests.remove("reader");
-        bridge.file_digests.insert("extra".to_owned(), [2; 32]);
-        assert!(runtime.verify_bridge_pair(&bridge).is_err());
-    }
 }

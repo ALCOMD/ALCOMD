@@ -42,6 +42,7 @@ const MEMBERS: &[Member] = &[
             "alcomd-platform",
             "alcomd-protocol",
             "alcomd-store",
+            "alcomd-updater",
             "alcomd-vpm",
         ],
     ),
@@ -64,7 +65,7 @@ const MEMBERS: &[Member] = &[
     (
         "apps/alcomd-bootstrap",
         "alcomd-bootstrap",
-        &["alcomd-import", "alcomd-platform", "alcomd-updater"],
+        &["alcomd-platform", "alcomd-updater"],
     ),
     (
         "apps/alcomd-updater",
@@ -112,7 +113,7 @@ const MEMBERS: &[Member] = &[
     ("crates/alcomd-import", "alcomd-import", &[]),
     ("crates/alcomd-testing", "alcomd-testing", &[]),
     (
-        "migrations/v3/app/alcomd-migrate-v3",
+        "migrations/v3/app/alcomd-importer",
         "alcomd-importer",
         &[
             "alcomd-client",
@@ -593,6 +594,65 @@ fn check_workspace(
             errors.push(format!(
                 "{path} local dependencies differ: expected {expected:?}, found {actual_local_dependencies:?}"
             ));
+        }
+
+        if *path == "apps/alcomd" {
+            let feature = manifest
+                .get("features")
+                .and_then(|features| features.get("state-initializer"))
+                .and_then(toml::Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .collect::<BTreeSet<_>>()
+                })
+                .unwrap_or_default();
+            let required = ["dep:alcomd-import", "dep:alcomd-updater", "dep:uuid"]
+                .into_iter()
+                .collect();
+            if feature != required
+                || manifest
+                    .get("features")
+                    .and_then(|features| features.get("default"))
+                    .is_some()
+            {
+                errors.push(
+                    "state initialization must remain an explicit non-default build feature"
+                        .to_owned(),
+                );
+            }
+            for dependency in ["alcomd-import", "alcomd-updater", "uuid"] {
+                if manifest["dependencies"][dependency]
+                    .get("optional")
+                    .and_then(toml::Value::as_bool)
+                    != Some(true)
+                {
+                    errors.push(format!(
+                        "state initializer dependency {dependency} must be optional"
+                    ));
+                }
+            }
+            let initializer = manifest
+                .get("bin")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|binary| {
+                    binary.get("name").and_then(toml::Value::as_str)
+                        == Some("alcomd-state-initializer")
+                });
+            if initializer
+                .and_then(|binary| binary.get("required-features"))
+                .and_then(toml::Value::as_array)
+                .is_none_or(|features| {
+                    features.len() != 1 || features[0].as_str() != Some("state-initializer")
+                })
+            {
+                errors.push(
+                    "state initializer must not be built with the ordinary product".to_owned(),
+                );
+            }
         }
 
         if *path == "crates/alcomd-domain" {

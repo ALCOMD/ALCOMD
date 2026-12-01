@@ -13,7 +13,7 @@ readonly EXPECTED_BINARIES=(
     alcomd-extension-host
     alcomd-gui
     alcomd-mcp
-    alcomd-migrate-v3
+    alcomd-importer
     alcomd-sdk-bridge
     alcomd-updater
 )

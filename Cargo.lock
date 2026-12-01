@@ -50,6 +50,7 @@ dependencies = [
  "alcomd-platform",
  "alcomd-protocol",
  "alcomd-store",
+ "alcomd-updater",
  "alcomd-vpm",
  "anyhow",
  "clap",
@@ -58,6 +59,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -88,7 +90,6 @@ dependencies = [
 name = "alcomd-bootstrap"
 version = "4.0.0-alpha.0"
 dependencies = [
- "alcomd-import",
  "alcomd-platform",
  "alcomd-updater",
  "anyhow",
@@ -228,7 +229,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "dirs",
  "flate2",
  "semver",
  "serde",

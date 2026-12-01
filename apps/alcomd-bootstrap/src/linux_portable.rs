@@ -45,7 +45,6 @@ pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
     let runtime = embedded_runtime(Path::new(&mount))?;
     let verified = verify_installed_release(&runtime, Target::Linux, &version)?;
     let data = DataConfig::default();
-    super::linux_bridge::check_startup(&data)?;
     if update::resume_from_image(&data, &image, &verified)? {
         return update::relaunch_image(image.path(), arguments);
     }

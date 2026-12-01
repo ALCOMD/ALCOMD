@@ -12,8 +12,6 @@ const MAX_RUNTIME_PATH_BYTES: usize = 4096;
 pub const PRODUCT_PAYLOAD_MANIFEST_NAME: &str = "product-payload.json";
 /// Required app-local runtime DLL on Windows.
 pub const WINDOWS_CRT_FILE: &str = "vcruntime140.dll";
-/// Machine-owned record that leaves account initialization to the bridge.
-pub const WINDOWS_BRIDGE_ACCOUNT_RECORD: &str = "account-migration-v1";
 /// App-local DLL names permitted by the Windows product layout.
 pub const WINDOWS_PRODUCT_SIDECARS: &[&str] =
     &[WINDOWS_CRT_FILE, "vcruntime140_1.dll", "WebView2Loader.dll"];
@@ -117,11 +115,6 @@ pub use registration::{
     windows_machine_installation_root, windows_machine_runtime_bootstrap,
     windows_managed_installation, windows_msi_core_bootstrap,
     windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
-};
-#[cfg(windows)]
-pub use registration::{
-    WINDOWS_BRIDGE_EMPTY_PROFILE_PROOF, approve_windows_empty_bridge_profile,
-    check_windows_bridge_profile_for_startup, windows_empty_bridge_activation_proof,
 };
 #[cfg(windows)]
 pub use registration::{

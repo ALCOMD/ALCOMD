@@ -1,5 +1,5 @@
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 /// ALCOMD per-user core daemon.
@@ -18,10 +18,6 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    #[command(hide = true)]
-    ImportNativeState(NativeStage),
-    #[command(hide = true)]
-    CheckNativeState(NativeStage),
     #[cfg(any(windows, target_os = "linux"))]
     #[command(hide = true)]
     CheckInstallationData,
@@ -31,33 +27,6 @@ enum Command {
         #[arg(long)]
         serve: bool,
     },
-}
-
-#[derive(Debug, Args)]
-struct NativeStage {
-    #[arg(long)]
-    bundle: PathBuf,
-    #[arg(long)]
-    data_dir: PathBuf,
-    #[arg(long, requires_all = ["discord_sha256", "publish_data_dir"])]
-    discord_package: Option<PathBuf>,
-    #[arg(long, requires = "discord_package")]
-    discord_sha256: Option<String>,
-    #[arg(long, requires = "discord_package")]
-    publish_data_dir: Option<PathBuf>,
-    #[arg(long, requires = "discord_package")]
-    discord_consent_digest: Option<String>,
-}
-
-impl NativeStage {
-    fn discord_options(&self) -> Option<alcomd::DiscordImportOptions<'_>> {
-        Some(alcomd::DiscordImportOptions {
-            package: self.discord_package.as_deref()?,
-            package_sha256: self.discord_sha256.as_deref()?,
-            publish_data_dir: self.publish_data_dir.as_deref()?,
-            consent_digest: self.discord_consent_digest.as_deref(),
-        })
-    }
 }
 
 #[tokio::main]
@@ -81,15 +50,7 @@ async fn main() -> anyhow::Result<()> {
             .context("installed product is unavailable or undergoing maintenance")?
     };
     if let Some(command) = arguments.command {
-        let receipt = match command {
-            Command::ImportNativeState(stage) => {
-                alcomd::import_native_state(&stage.bundle, &stage.data_dir, stage.discord_options())
-                    .await?
-            }
-            Command::CheckNativeState(stage) => {
-                alcomd::check_native_state(&stage.bundle, &stage.data_dir, stage.discord_options())
-                    .await?
-            }
+        match command {
             #[cfg(any(windows, target_os = "linux"))]
             Command::CheckInstallationData => {
                 alcomd::check_installation_data(&alcomd_platform::DataConfig::default())?;
@@ -108,9 +69,7 @@ async fn main() -> anyhow::Result<()> {
                 alcomd::register_installation(data, serve.then(shutdown_signal)).await?;
                 return Ok(());
             }
-        };
-        println!("{}", serde_json::to_string(&receipt)?);
-        return Ok(());
+        }
     }
     let config = arguments
         .runtime_dir
@@ -130,4 +89,17 @@ async fn shutdown_signal() {
     tokio::signal::ctrl_c()
         .await
         .expect("failed to wait for Ctrl+C");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_daemon_never_exposes_state_initialization_commands() {
+        // This also runs when Cargo unifies the initializer feature into the package build.
+        for command in ["import", "check", "initialize", "verify"] {
+            assert!(Arguments::try_parse_from(["alcomd", command]).is_err());
+        }
+    }
 }

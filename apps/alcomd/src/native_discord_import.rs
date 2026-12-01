@@ -28,7 +28,7 @@ const PERMISSIONS: [&str; 4] = [
     UNITY_SESSION_PERMISSION,
 ];
 
-/// Verified distribution evidence and user consent supplied by the native migration bridge.
+/// Verified distribution evidence and user consent supplied by the one-time state initializer.
 #[derive(Clone, Copy)]
 pub struct DiscordImportOptions<'a> {
     pub package: &'a Path,
@@ -120,7 +120,7 @@ async fn verified_package(
                 .optional
                 .iter()
                 .any(|value| value == permission)),
-        "signed package does not match the Discord migration contract"
+        "signed package does not match the Discord initialization contract"
     );
     let integration = manifest.background_integration();
     ensure!(
@@ -213,7 +213,7 @@ pub(super) async fn stage(
                 installation_terms_accepted: false,
                 required_permissions_accepted: false,
             }),
-            IdempotencyKey::parse("migration:discord:install")?,
+            IdempotencyKey::parse("initialize:discord:install")?,
             now_ms,
         )
         .await?;
@@ -239,7 +239,7 @@ pub(super) async fn stage(
     engine.cleanup(operation, pending).await?;
     store.complete_operation(operation, now_ms).await?;
     store
-        .migration_extension_value(
+        .initialization_extension_value(
             EXTENSION_ID.into(),
             package.package_digest,
             SETTINGS_KEY.into(),
@@ -255,7 +255,7 @@ pub(super) async fn stage(
                 owner,
                 EXTENSION_ID.into(),
                 record.revision,
-                IdempotencyKey::parse("migration:discord:enable")?,
+                IdempotencyKey::parse("initialize:discord:enable")?,
                 now_ms,
                 VerifiedExtensionActivation {
                     package_digest: package.package_digest,
@@ -319,7 +319,7 @@ pub(super) async fn check(
         "staged Discord package differs from the verified distribution"
     );
     let saved = store
-        .migration_extension_value(
+        .initialization_extension_value(
             EXTENSION_ID.into(),
             package.package_digest,
             SETTINGS_KEY.into(),

@@ -10,18 +10,17 @@ publish.workspace = true
 default-run = "alcomd-bootstrap"
 
 [features]
-appimage-bridge = []
+product-bridge = []
 
 [[bin]]
-name = "alcomd-v3-appimage-bridge"
-required-features = ["appimage-bridge"]
+name = "alcomd-product-bridge"
+required-features = ["product-bridge"]
 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
 alcomd-updater.workspace = true
 alcomd-platform.workspace = true
-alcomd-import.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

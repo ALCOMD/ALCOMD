@@ -97,10 +97,18 @@ mod events_rpc;
 mod hub_platform;
 mod idle_shutdown;
 mod logs_rpc;
+#[cfg(feature = "state-initializer")]
 mod native_discord_import;
+#[cfg(feature = "state-initializer")]
 mod native_state_import;
+#[cfg(feature = "state-initializer")]
 pub use native_discord_import::DiscordImportOptions;
+#[cfg(feature = "state-initializer")]
 pub use native_state_import::{check_native_state, import_native_state};
+#[cfg(feature = "state-initializer")]
+mod state_initializer;
+#[cfg(feature = "state-initializer")]
+pub use state_initializer::{initialize_state_request, verify_state_request};
 mod external_write_rpc;
 mod m3_rpc;
 mod m4_rpc;
@@ -364,8 +372,6 @@ async fn initialize_daemon_with_adapters(
     #[cfg(feature = "test-kill-gates")] vpm_reader: Option<alcomd_vpm::VpmReader>,
 ) -> Result<(IpcListener, Arc<Applications>), BindError> {
     let instance = DaemonInstance::acquire(&ipc)?;
-    #[cfg(windows)]
-    alcomd_platform::check_windows_bridge_profile_for_startup(&std::env::current_exe()?, &data)?;
     let candidate = alcomd_platform::state_database_location(&data)?;
     preflight_data_layout(&candidate)?;
     let database = alcomd_platform::state_database_path(&data)?;

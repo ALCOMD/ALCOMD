@@ -5,7 +5,7 @@ use std::path::Path;
 use alcomd_platform::WINDOWS_PRODUCT_SIDECARS;
 use alcomd_updater::distribution::{
     Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
-    WINDOWS_FRESH_STAGE_PREFIX, WINDOWS_UPDATE_STAGE_PREFIX, format_digest,
+    WINDOWS_UPDATE_STAGE_PREFIX, format_digest,
 };
 use anyhow::{Context, ensure};
 
@@ -113,7 +113,7 @@ pub(super) fn export(
         add_file(&mut files, &installed)?;
         writeln!(
             uninstall_files,
-            "Type: files; Name: \"{{app}}\\{installed}\"; Check: IsBridgeInstallation"
+            "Type: files; Name: \"{{app}}\\{installed}\"; Check: IsRebuiltRegistration"
         )?;
     }
     for directory in runtime_directories.iter().rev() {
@@ -125,7 +125,7 @@ pub(super) fn export(
     for directory in ["bin", "runtime"] {
         writeln!(
             uninstall_files,
-            "Type: dirifempty; Name: \"{{app}}\\{directory}\"; Check: IsBridgeInstallation"
+            "Type: dirifempty; Name: \"{{app}}\\{directory}\"; Check: IsRebuiltRegistration"
         )?;
     }
 
@@ -190,11 +190,6 @@ pub(super) fn export(
         .replace("@CRT_DIGEST@", &format_digest(crt_digest))
         .replace("@SOURCE_SHA@", &candidate.source_commit)
         .replace("@MANIFEST_NAME@", MANIFEST_NAME)
-        .replace("@FRESH_STAGE_PREFIX@", WINDOWS_FRESH_STAGE_PREFIX)
-        .replace(
-            "@MACHINE_BRIDGE_ACCOUNT@",
-            alcomd_platform::WINDOWS_BRIDGE_ACCOUNT_RECORD,
-        )
         .replace("@UPDATE_STAGE_PREFIX@", WINDOWS_UPDATE_STAGE_PREFIX)
         .replace("@RUNTIME_FILE_COUNT@", &runtime_file_count.to_string())
         .replace(

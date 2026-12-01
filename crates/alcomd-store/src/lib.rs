@@ -155,7 +155,7 @@ impl Drop for StoreInner {
 impl StateStoreHandle {
     /// Read or seed a verified installed namespace before the extension has run.
     /// Offline native import may insert a missing value or reuse identical bytes.
-    pub async fn migration_extension_value(
+    pub async fn initialization_extension_value(
         &self,
         extension_id: String,
         package_digest: [u8; 32],
@@ -164,7 +164,7 @@ impl StateStoreHandle {
     ) -> Result<Option<Vec<u8>>, M6Error> {
         self.request_worker(
             move |connection| {
-                m6::migration_extension_value(
+                m6::initialization_extension_value(
                     connection,
                     &extension_id,
                     package_digest,

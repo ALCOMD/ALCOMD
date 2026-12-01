@@ -1,13 +1,10 @@
 use std::path::PathBuf;
 
-use alcomd_bootstrap::{
-    HealthReport, InstallScope, MigrationOutcome, MigrationRequest, migrate_v3, rollback_v3,
-};
 use alcomd_updater::Channel;
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-#[command(version, about = "ALCOMD product migration coordinator")]
+#[command(version, about = "ALCOMD product runtime coordinator")]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -15,16 +12,6 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Migrate published v3 state or continue an interrupted migration.
-    MigrateV3(Box<MigrateArguments>),
-    /// Discard uncommitted outputs of an existing migration.
-    RollbackV3 {
-        #[arg(long)]
-        work_directory: PathBuf,
-    },
-    #[cfg(target_os = "linux")]
-    /// Migrate this account using a separate AppImage or a package-manager installed DEB.
-    BridgeLinuxV3(Box<LinuxBridgeArguments>),
     #[cfg(windows)]
     /// Initialize the current user's Core and publish its installed runtime registration.
     RegisterInstalledCore(InstallCoreArguments),
@@ -56,16 +43,6 @@ enum Command {
     VerifyInstalledUninstall {
         #[arg(long)]
         source_sha: String,
-    },
-    #[cfg(windows)]
-    #[command(hide = true)]
-    VerifyWindowsBridgeCommit {
-        #[arg(long)]
-        work_directory: PathBuf,
-        #[arg(long, value_enum)]
-        scope: alcomd_bootstrap::WindowsInstallScope,
-        #[arg(long)]
-        manifest_sha256: String,
     },
     #[cfg(windows)]
     #[command(hide = true)]
@@ -250,64 +227,6 @@ impl UpdateArguments {
     }
 }
 
-#[derive(Debug, Args)]
-struct MigrateArguments {
-    #[arg(long)]
-    source_root: PathBuf,
-    #[arg(long)]
-    recovery_executable: PathBuf,
-    #[arg(long)]
-    work_directory: PathBuf,
-    #[arg(long)]
-    destination: PathBuf,
-    #[arg(long)]
-    staged_payload: PathBuf,
-    #[arg(long, value_enum)]
-    channel: Channel,
-    #[arg(long, value_enum)]
-    install_scope: InstallScope,
-    #[arg(long, requires = "health_signature")]
-    health_report: Option<PathBuf>,
-    #[arg(long, requires = "health_report")]
-    health_signature: Option<PathBuf>,
-    /// Store this user's repository authentication in this user's credential vault.
-    #[arg(long)]
-    transfer_credentials: bool,
-    /// Consent to migrate the enabled Discord integration for this exact package digest.
-    #[arg(long)]
-    discord_consent_digest: Option<String>,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Debug, Args)]
-struct LinuxBridgeArguments {
-    #[command(flatten)]
-    migration: MigrateArguments,
-    /// The retained original v3.4.0 DEB used to restore the old application through apt or dpkg.
-    #[arg(long)]
-    recovery_package: Option<PathBuf>,
-}
-
-impl From<MigrateArguments> for MigrationRequest {
-    fn from(args: MigrateArguments) -> Self {
-        Self {
-            source_root: args.source_root,
-            recovery_executable: args.recovery_executable,
-            work_directory: args.work_directory,
-            destination: args.destination,
-            staged_payload: args.staged_payload,
-            channel: args.channel,
-            install_scope: args.install_scope,
-            transfer_credentials: args.transfer_credentials,
-            discord_consent_digest: args.discord_consent_digest,
-            health_report: args
-                .health_report
-                .zip(args.health_signature)
-                .map(|(report, signature)| HealthReport { report, signature }),
-        }
-    }
-}
-
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let managed = alcomd_platform::windows_managed_installation(&std::env::current_exe()?)?;
@@ -319,39 +238,17 @@ fn main() -> anyhow::Result<()> {
         managed.is_none() || matches!(command, Command::StartInstalledCore),
         "managed Windows installations support only the installed Core launcher"
     );
-    let arguments = match command {
-        Command::MigrateV3(arguments) => arguments,
-        Command::RollbackV3 { work_directory } => {
-            rollback_v3(&work_directory)?;
-            println!("Uncommitted migration staging discarded");
-            return Ok(());
-        }
-        #[cfg(target_os = "linux")]
-        Command::BridgeLinuxV3(arguments) => {
-            let request = MigrationRequest::from(arguments.migration);
-            let outcome =
-                alcomd_bootstrap::bridge_linux_v3(&request, arguments.recovery_package.as_deref())?;
-            let committed = !matches!(outcome, MigrationOutcome::AwaitingHealth(_));
-            report_migration_outcome(outcome)?;
-            if committed {
-                return alcomd_bootstrap::start_linux_bridge_desktop(request.install_scope);
-            }
-            return Ok(());
-        }
+    match command {
         #[cfg(windows)]
-        Command::RegisterInstalledCore(arguments) => {
-            return alcomd_bootstrap::register_installed_core(
-                arguments.source_sha,
-                arguments.data_dir.as_deref(),
-            );
-        }
+        Command::RegisterInstalledCore(arguments) => alcomd_bootstrap::register_installed_core(
+            arguments.source_sha,
+            arguments.data_dir.as_deref(),
+        ),
         #[cfg(windows)]
-        Command::UnregisterInstalledCore(arguments) => {
-            return alcomd_bootstrap::unregister_installed_core(
-                arguments.source_sha,
-                arguments.data_dir.as_deref(),
-            );
-        }
+        Command::UnregisterInstalledCore(arguments) => alcomd_bootstrap::unregister_installed_core(
+            arguments.source_sha,
+            arguments.data_dir.as_deref(),
+        ),
         #[cfg(windows)]
         Command::WindowsInstallRoot {
             action,
@@ -373,7 +270,7 @@ fn main() -> anyhow::Result<()> {
                     release_windows_installation_root(machine, &root)?
                 }
             }
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::CheckInstallConflicts {
@@ -395,11 +292,11 @@ fn main() -> anyhow::Result<()> {
                 };
                 std::process::exit(exit);
             }
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::VerifyInstalledUninstall { source_sha } => {
-            return alcomd_bootstrap::verify_installed_machine_uninstall(source_sha);
+            alcomd_bootstrap::verify_installed_machine_uninstall(source_sha)
         }
         #[cfg(windows)]
         Command::CoordinateWindowsScopeSource {
@@ -421,38 +318,24 @@ fn main() -> anyhow::Result<()> {
                 approved_plan.as_deref(),
             )?;
             println!("{result}");
-            return Ok(());
-        }
-        #[cfg(windows)]
-        Command::VerifyWindowsBridgeCommit {
-            work_directory,
-            scope,
-            manifest_sha256,
-        } => {
-            return alcomd_bootstrap::verify_windows_bridge_commit(
-                &work_directory,
-                scope,
-                &manifest_sha256,
-            );
+            Ok(())
         }
         #[cfg(windows)]
         Command::WindowsScopePlanFingerprint(plan) => {
             let digest = alcomd_bootstrap::windows_scope_plan_fingerprint(plan)?;
             println!("{digest}");
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::CoordinateWindowsScopeDestination {
             action,
             plan,
             source_root,
-        } => {
-            return alcomd_bootstrap::coordinate_windows_scope_destination(
-                action,
-                plan,
-                source_root.as_deref(),
-            );
-        }
+        } => alcomd_bootstrap::coordinate_windows_scope_destination(
+            action,
+            plan,
+            source_root.as_deref(),
+        ),
         #[cfg(windows)]
         Command::WindowsScopeAccountSid { expected } => {
             let sid = alcomd_platform::windows_current_account_sid()?;
@@ -462,7 +345,7 @@ fn main() -> anyhow::Result<()> {
                 "Windows scope conversion requires the original non-elevated account"
             );
             println!("{sid}");
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::RequestWindowsMachineScopeSource {
@@ -471,48 +354,40 @@ fn main() -> anyhow::Result<()> {
             destination_version,
             staged_runtime,
             approved_plan,
-        } => {
-            return alcomd_bootstrap::request_windows_machine_scope_source(
-                action,
-                &source_version,
-                &destination_version,
-                &std::path::absolute(staged_runtime)?,
-                &approved_plan,
-            );
-        }
+        } => alcomd_bootstrap::request_windows_machine_scope_source(
+            action,
+            &source_version,
+            &destination_version,
+            &std::path::absolute(staged_runtime)?,
+            &approved_plan,
+        ),
         #[cfg(windows)]
         Command::CompleteWindowsScopeAccount {
             requester_sid,
             source_sha,
-        } => {
-            return alcomd_bootstrap::complete_windows_scope_account(&requester_sid, source_sha);
-        }
+        } => alcomd_bootstrap::complete_windows_scope_account(&requester_sid, source_sha),
         #[cfg(windows)]
         Command::RemoveRetiredWindowsScope {
             source,
             requester_sid,
             uninstaller,
             approved_plan,
-        } => {
-            return alcomd_bootstrap::remove_retired_windows_scope(
-                source,
-                &requester_sid,
-                &std::path::absolute(uninstaller)?,
-                &approved_plan,
-            );
-        }
+        } => alcomd_bootstrap::remove_retired_windows_scope(
+            source,
+            &requester_sid,
+            &std::path::absolute(uninstaller)?,
+            &approved_plan,
+        ),
         #[cfg(windows)]
         Command::VerifyRetiredWindowsScopeUninstall {
             source_sha,
             approved_plan,
             machine,
-        } => {
-            return alcomd_bootstrap::verify_retired_windows_scope_uninstall(
-                source_sha,
-                &approved_plan,
-                machine,
-            );
-        }
+        } => alcomd_bootstrap::verify_retired_windows_scope_uninstall(
+            source_sha,
+            &approved_plan,
+            machine,
+        ),
         #[cfg(windows)]
         Command::ApplyMachineUpdateWorker {
             transfer,
@@ -533,12 +408,10 @@ fn main() -> anyhow::Result<()> {
                     alcomd_platform::WindowsElevatedProcess::MACHINE_UPDATE_DISK_FULL_EXIT_CODE,
                 );
             }
-            return outcome;
+            outcome
         }
         #[cfg(windows)]
-        Command::ResumeMachineUpdateWorker => {
-            return alcomd_bootstrap::resume_machine_update_worker();
-        }
+        Command::ResumeMachineUpdateWorker => alcomd_bootstrap::resume_machine_update_worker(),
         #[cfg(windows)]
         Command::StageInstalledUpdate(arguments) => {
             let [envelope, asset, replay_directory] = arguments.absolute_paths()?;
@@ -549,7 +422,7 @@ fn main() -> anyhow::Result<()> {
                 arguments.channel,
             )?;
             println!("Verified update staged at {}", staged.display());
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::ApplyInstalledUpdate { update, desktop } => {
@@ -568,7 +441,7 @@ fn main() -> anyhow::Result<()> {
                 apply()?;
             }
             println!("Windows product update applied");
-            return Ok(());
+            Ok(())
         }
         #[cfg(windows)]
         Command::ResumeInstalledUpdate { desktop } => {
@@ -580,10 +453,10 @@ fn main() -> anyhow::Result<()> {
                 alcomd_bootstrap::resume_installed_update()?;
             }
             println!("Windows product update resumed");
-            return Ok(());
+            Ok(())
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        Command::StartInstalledCore => return alcomd_bootstrap::start_installed_core(),
+        Command::StartInstalledCore => alcomd_bootstrap::start_installed_core(),
         #[cfg(target_os = "linux")]
         Command::StartPortable { arguments } => {
             return alcomd_bootstrap::start_portable(&arguments);
@@ -611,17 +484,5 @@ fn main() -> anyhow::Result<()> {
         Command::ResumePortableUpdate { desktop } => {
             return alcomd_bootstrap::resume_portable_update(desktop);
         }
-    };
-    report_migration_outcome(migrate_v3(&(*arguments).into())?)
-}
-
-fn report_migration_outcome(outcome: MigrationOutcome) -> anyhow::Result<()> {
-    match outcome {
-        MigrationOutcome::AwaitingHealth(challenge) => {
-            println!("{}", serde_json::to_string(&challenge)?)
-        }
-        MigrationOutcome::Committed => println!("Native v4 state committed"),
-        MigrationOutcome::AlreadyCommitted => println!("Native v4 state was already committed"),
     }
-    Ok(())
 }

@@ -1,0 +1,81 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://alcomd.vrclearn.com/schema/installation/state-initialize-receipt-v1.json",
+    "title": "ALCOMD state-initialize-receipt v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "schema",
+        "transactionId",
+        "requestSha256",
+        "sourceRequestSha256",
+        "bundleManifestSha256",
+        "productManifestSha256",
+        "destination",
+        "destinationIdentity",
+        "stateSha256",
+        "records",
+        "dataSchema",
+        "configSchema",
+        "phase"
+    ],
+    "properties": {
+        "schema": {
+            "const": 1
+        },
+        "transactionId": {
+            "type": "string",
+            "format": "uuid"
+        },
+        "requestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "sourceRequestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "bundleManifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "productManifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "destination": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "destinationIdentity": {
+            "type": "array",
+            "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+            },
+            "minItems": 1
+        },
+        "stateSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "records": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+            }
+        },
+        "dataSchema": {
+            "const": 1
+        },
+        "configSchema": {
+            "const": 1
+        },
+        "phase": {
+            "const": "committed"
+        }
+    }
+}

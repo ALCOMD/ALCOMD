@@ -1,27 +1,23 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://alcomd.vrclearn.com/schema/migration/v3/state-v1.json",
-    "title": "Native state from an isolated v3 migration",
+    "$id": "https://alcomd.vrclearn.com/schema/installation/state-input-v1.json",
+    "title": "ALCOMD current-format initial state",
     "type": "object",
     "additionalProperties": false,
     "required": [
         "schema",
-        "sourceVersion",
         "projects",
         "unityInstallations",
         "repositories",
         "localPackages",
         "templates",
         "settings",
-        "extensions",
+        "discordConfigured",
         "discord"
     ],
     "properties": {
         "schema": {
             "const": 1
-        },
-        "sourceVersion": {
-            "const": "3.4.0"
         },
         "projects": {
             "type": "array",
@@ -491,33 +487,6 @@
                 }
             }
         },
-        "extensions": {
-            "type": "array",
-            "maxItems": 2,
-            "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                    "id",
-                    "enabled",
-                    "visible"
-                ],
-                "properties": {
-                    "id": {
-                        "enum": [
-                            "mcp",
-                            "discord"
-                        ]
-                    },
-                    "enabled": {
-                        "type": "boolean"
-                    },
-                    "visible": {
-                        "type": "boolean"
-                    }
-                }
-            }
-        },
         "discord": {
             "type": "object",
             "additionalProperties": false,
@@ -546,6 +515,9 @@
                     "maxLength": 1024
                 }
             }
+        },
+        "discordConfigured": {
+            "type": "boolean"
         }
     }
 }

@@ -383,7 +383,7 @@ fn export_product_appimage(
     let app = layout.join("AppDir");
     let bootstrap = &product.binaries.bootstrap;
     let launcher = format!(
-        "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{bootstrap}\"\nif [ \"${{1-}}\" = --bridge-v3 ]; then\n    shift\n    exec \"$worker\" bridge-linux-v3 --install-scope appimage \"$@\"\nfi\nexec \"$worker\" start-portable -- \"$@\"\n"
+        "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{bootstrap}\"\nexec \"$worker\" start-portable -- \"$@\"\n"
     );
     publish_file(&app, "AppRun", launcher.as_bytes())?;
     let id = &product.identity.linux_desktop_id;
@@ -470,4 +470,33 @@ fn publish_deb_control(layout: &Path, control: &str) -> anyhow::Result<()> {
     let metadata = layout.join("deb-root/DEBIAN");
     fs::create_dir(&metadata)?;
     publish_file(&metadata, "control", control.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn product_appimage_launcher_starts_portable_without_bridge_route() -> anyhow::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .context("xtask must have a repository root")?;
+        let product: ProductConfig =
+            toml::from_str(&fs::read_to_string(root.join("alcomd.product.toml"))?)?;
+        let layout = tempfile::tempdir_in(root)?;
+        fs::create_dir(layout.path().join("AppDir"))?;
+        let runtime = "usr/lib/alcomd/runtime/4.0.0";
+        export_product_appimage(root, layout.path(), &product, runtime)?;
+
+        let launcher = fs::read_to_string(layout.path().join("AppDir/AppRun"))?;
+        assert_eq!(
+            launcher,
+            format!(
+                "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{}\"\nexec \"$worker\" start-portable -- \"$@\"\n",
+                product.binaries.bootstrap
+            )
+        );
+        assert!(!launcher.contains("bridge-v3"));
+        Ok(())
+    }
 }

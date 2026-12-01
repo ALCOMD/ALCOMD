@@ -1,12 +1,16 @@
 # 项目状态
 
-最后更新：2026-11-30
+最后更新：2026-12-01
 
 ## 当前阶段
+
+**2026-12-01：3.5.0 交接合同与原 v3 仓库开发已获批准，当前工作树已实现主要交接代码。** 自动迁移唯一来源改为 3.5.0，旧资料转换、恢复和旧实例清理归其交接程序；v4 保留手动导入及独立桥接包中的现行格式初始化器。旧自动命令、旧打包入口和普通 v4 的旧事务首启门禁已移除，由 Core 启动锁及目标外暂存、无覆盖原子发布替代。源交接程序最终 57 项库测试、2 项 CLI 测试、严格 Clippy、helper/GUI 编译检查及此前 5 项前端回归通过，最终 Windows helper 静态 CRT 与系统 DLL 门禁通过；跨账号收尾、无来源账号显式确认和已核对阶段恢复已接线，Core 健康判定严格核对完整性与外键结果。v4 受影响包严格 Clippy、架构、元数据与格式检查通过，新 Inno 模板实际编译通过。完整工作区回归在磁盘不足恢复后为 1,126 passed / 7 failed / 24 ignored；端点争用项单独串行复验通过，仍有既有 CLI `plan get` 与 `expectedRevision` Schema 必填断言两处确定失败，本轮未改这些合同或断言。Mac 受控清理代码在所有者追加授权后完成，受保护持久缓存、清单删除、源 helper 删除后的恢复和空根收尾已接线；隔离夹具、平台权限矩阵与实际 Mac 专属模块交叉类型检查通过，原生清理尚未验收，未知及漂移对象保留并记录。下述旧候选不作为新合同证据。Linux/macOS 完整原生链、同源签名实包和真实冻结版升级仍未验收。未提交、推送、发布或修改真实端点与签名材料，M12 未完成。[获批合同与实施记录](exec-plans/M12-v35-handoff-contract.md)
 
 **M12 正在补齐 Windows MSI 与微软商店 MSIX。** 4.0.0 首发要求三平台六格式。新增格式面向 Windows 11 x86_64，MSI 支持当前用户与全用户，商店 MSIX 使用同一账号资料目录。WinGet 社区源计划复用官网 MSI，商店版由 `msstore` 源获取。公开发行待同源实包、商店认证和审批。[实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md#windows-msi-与微软商店-msix)
 
 本轮继续在 M12 内处理 v3 与 v4 独立共存、v4 内置手动选择性导入和冻结 v3 应用内更新交接。内置导入器、GUI 入口、三种来源及默认目录规则已接线；定向验证见 [阶段检查](exec-plans/M12-full-product-distribution.md#2026-11-30-独立共存与主动导入阶段检查)。旧实例[清理范围](exec-plans/M12-full-product-distribution.md#2026-11-30-已批准的冻结版应用内更新清理范围)已获批，当前用户范围接入旧卸载器、逐项资料清理及指定 WebView 缓存目录清理；全用户旧程序等待其他账号迁移后卸载。新签名实包、跨账号完成证明与原生端到端矩阵尚未执行，因此当前里程碑未完成。
+
+所有者进一步明确：独立安装的 v3 和 v4 相互无关；v4 通用手动导入当前支持 v3、ALCOM 和 VCC，自动迁入及 v3 清理仅属于从 v3 应用内发起的独立桥接安装器。当前工作树已将普通导入器、Core、Bootstrap 与桥接专用程序分开，并调整签名桥接清单；Windows 定向测试与检查通过。Linux 原生构建、同源签名实包及三平台交接仍未验收。[职责边界与阶段验证](exec-plans/M12-full-product-distribution.md#2026-11-30-桥接安装器与普通-v4-职责分离)
 
 单应用 MSIX 候选 `f3c9f243` 已验签并快进。三种 Windows 工程包同源组装，三平台 Hosted CI、各 768 项 Chromium、四项 CodeQL 和 WinGet 清单结构均通过。Win11 验收了两种范围的静默 MSI 首装、CLI 冷启动、修复和卸载保全。同源 WACK XML 整体通过，留有一项可选进程启动 API 检查。开发 MSIX 已侧载，包内和包外 CLI 冷启动仍超时。Partner Center 已保留 `ALCOMD` MSIX 草稿及 Store ID `9N7ZJ7RDNP44`。MSI 版本升级、Win11 跨渠道切换和私有商店认证仍待完成。[Windows 工程包证据](exec-plans/M12-full-product-distribution.md#2026-11-29-单应用-msix-工程候选) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503564) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503187)
 

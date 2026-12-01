@@ -1,16 +1,16 @@
-//! Native state exchanged between a migration producer and the v4 staging importer.
+//! Current-format state exchanged with the isolated state initializer.
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Derives an owner-authorized vault reference from a migration transaction.
+/// Derives an owner-authorized vault reference from an initialization transaction.
 /// The index is zero-based among source repositories that carry credentials.
 #[must_use]
-pub fn migration_credential_reference(transfer_id: uuid::Uuid, index: u32) -> uuid::Uuid {
+pub fn credential_transfer_reference(transfer_id: uuid::Uuid, index: u32) -> uuid::Uuid {
     use sha2::{Digest, Sha256};
 
     let mut hash = Sha256::new();
-    hash.update(b"alcomd:migration-credential:v1\0");
+    hash.update(b"alcomd:credential-transfer:v1\0");
     hash.update(transfer_id.as_bytes());
     hash.update(index.to_be_bytes());
     let digest = hash.finalize();
@@ -25,14 +25,13 @@ pub fn migration_credential_reference(transfer_id: uuid::Uuid, index: u32) -> uu
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeState {
     pub schema: u32,
-    pub source_version: String,
     pub projects: Vec<Project>,
     pub unity_installations: Vec<UnityInstallation>,
     pub repositories: Vec<Repository>,
     pub local_packages: Vec<String>,
     pub templates: Vec<Template>,
     pub settings: Settings,
-    pub extensions: Vec<ExtensionPreference>,
+    pub discord_configured: bool,
     pub discord: DiscordPreference,
 }
 
@@ -52,7 +51,6 @@ impl NativeState {
             ("localPackages", self.local_packages.len()),
             ("templates", self.templates.len()),
             ("settings", 1),
-            ("extensions", self.extensions.len()),
             ("discord", 1),
         ])
     }
@@ -185,14 +183,6 @@ pub enum TemplateSource {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionPreference {
-    pub id: String,
-    pub enabled: bool,
-    pub visible: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiscordPreference {
     pub enabled: bool,
     pub project_name: bool,
@@ -203,16 +193,16 @@ pub struct DiscordPreference {
 
 #[cfg(test)]
 mod tests {
-    use super::migration_credential_reference;
+    use super::credential_transfer_reference;
 
     #[test]
     fn vault_references_are_deterministic_and_bound_to_the_transfer_and_index() {
         let first = uuid::Uuid::from_u128(1);
         let second = uuid::Uuid::from_u128(2);
-        let reference = migration_credential_reference(first, 0);
-        assert_eq!(reference, migration_credential_reference(first, 0));
-        assert_ne!(reference, migration_credential_reference(first, 1));
-        assert_ne!(reference, migration_credential_reference(second, 0));
+        let reference = credential_transfer_reference(first, 0);
+        assert_eq!(reference, credential_transfer_reference(first, 0));
+        assert_ne!(reference, credential_transfer_reference(first, 1));
+        assert_ne!(reference, credential_transfer_reference(second, 0));
         assert_eq!(reference.get_version_num(), 8);
         assert_eq!(reference.get_variant(), uuid::Variant::RFC4122);
     }

@@ -203,7 +203,7 @@ fn compile(
     }
     cargo.args(["build", "--release", "--locked", "--target", target]);
     for package in binaries.iter().copied().filter(|name| *name != gui_binary) {
-        cargo.args(["--package", package]);
+        cargo.args(["--package", package, "--bin", package]);
     }
     run(cargo, root, build_root, "Rust runtime build")?;
 

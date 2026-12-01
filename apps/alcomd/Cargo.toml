@@ -10,6 +10,16 @@ publish.workspace = true
 
 [features]
 test-kill-gates = ["alcomd-application/test-kill-gates", "alcomd-extensions/test-kill-gates", "alcomd-vpm/test-kill-gates", "alcomd-store/test-kill-gates"]
+state-initializer = ["dep:alcomd-import", "dep:alcomd-updater", "dep:uuid"]
+
+[[bin]]
+name = "alcomd"
+path = "src/main.rs"
+
+[[bin]]
+name = "alcomd-state-initializer"
+path = "src/bin/state_initializer.rs"
+required-features = ["state-initializer"]
 
 [dependencies]
 getrandom.workspace = true
@@ -17,7 +27,9 @@ anyhow.workspace = true
 clap.workspace = true
 tokio.workspace = true
 alcomd-application.workspace = true
-alcomd-import.workspace = true
+alcomd-import = { workspace = true, optional = true }
+alcomd-updater = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 alcomd-platform.workspace = true
 alcomd-protocol.workspace = true
 alcomd-store.workspace = true

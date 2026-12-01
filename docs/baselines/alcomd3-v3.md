@@ -6,10 +6,13 @@
 
 从 `docs/baselines/source-lock.toml` 读取。`alcomd3_v3_audit_source` 锁定审计源、冻结时分支
 上下文与 commit API 证据，
-`alcomd3_v3_migration_entry_release` 单独锁定唯一迁移入口版本，
-`alcomd3_v3_migration_assets` 锁定实际安装与迁移测试资产。锁定输入不代表功能审计完成。
+`alcomd3_v3_migration_entry_release` 和 `alcomd3_v3_migration_assets` 锁定原 3.4.0 方案的来源及真实测试资产，作为历史证据保留。2026-12-01 已将现行自动迁移入口改为尚未发布的 3.5.0；这些旧锁定值不代表当前入口，不能伪造或改成尚不存在的 3.5.0 资产。锁定输入不代表功能审计完成。
 
 ## v4 迁移入口
+
+现行决定为 3.5.0 唯一自动迁移来源，旧版本先升级 3.5.0。3.5.0 负责旧格式转换、恢复及清理；v4 桥接仅部署普通 v4 并初始化现行格式资料，手动导入三来源保留。参见 [A-013](../decisions/accepted.md)及[交接合同提案](../exec-plans/M12-v35-handoff-contract.md)。3.5.0 真实来源与发行资产尚未冻结，等待其实现、发布与逐资产核验。
+
+下述记录为原 3.4.0 方案的冻结事实及已替代的设计，不授权继续实现或发布 3.4.0 → v4 自动迁移。
 
 本节旧域名来自冻结 v3.4.0 配置；2026-11-05 所有者确认当前组织站点/服务基址为
 `https://alcomd.vrclearn.com/`，入口衔接待 M11 验证，不回写冻结来源。

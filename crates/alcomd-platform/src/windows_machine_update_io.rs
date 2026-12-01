@@ -191,6 +191,20 @@ impl WindowsElevatedProcess {
     }
 
     fn wait_up_to(&self, timeout_millis: u32) -> io::Result<()> {
+        match self.exit_status_up_to(timeout_millis)? {
+            0 => Ok(()),
+            ERROR_DISK_FULL => Err(io::Error::from_raw_os_error(ERROR_DISK_FULL as i32)),
+            _ => Err(io::Error::other("Windows maintenance did not complete")),
+        }
+    }
+
+    /// Waits for this exact elevated child and returns its application exit status.
+    /// A timeout reports an unknown outcome and never terminates the worker.
+    pub fn wait_status(self) -> io::Result<u32> {
+        self.exit_status_up_to(MAINTENANCE_WAIT_MILLIS)
+    }
+
+    fn exit_status_up_to(&self, timeout_millis: u32) -> io::Result<u32> {
         let handle = self.0.as_raw_handle().cast();
         // SAFETY: the owned process handle remains live until both calls return.
         match unsafe { WaitForSingleObject(handle, timeout_millis) } {
@@ -200,11 +214,7 @@ impl WindowsElevatedProcess {
                 if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 {
                     return Err(io::Error::last_os_error());
                 }
-                match code {
-                    0 => Ok(()),
-                    ERROR_DISK_FULL => Err(io::Error::from_raw_os_error(code as i32)),
-                    _ => Err(io::Error::other("Windows maintenance did not complete")),
-                }
+                Ok(code)
             }
             WAIT_TIMEOUT => Err(io::Error::new(
                 io::ErrorKind::TimedOut,

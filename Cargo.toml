@@ -19,7 +19,7 @@ members = [
     "crates/alcomd-extensions",
     "crates/alcomd-import",
     "crates/alcomd-testing",
-    "migrations/v3/app/alcomd-migrate-v3",
+    "migrations/v3/app/alcomd-importer",
     "xtask",
 ]
 default-members = [

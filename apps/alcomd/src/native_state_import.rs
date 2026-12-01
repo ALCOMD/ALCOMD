@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alcomd_application as app;
 use alcomd_application::{
-    ConfigStore, M3ReadAdapter, M3RegistryStore, M5UnityPlatform, M5UnityStore, ProjectCreateStore,
-    StateStore, UserPackageStore,
+    ConfigStore, M3ReadAdapter, M3RegistryStore, M5UnityPlatform, M5UnityStore,
+    ProjectCreateAdapter, ProjectCreateStore, StateStore, UserPackageStore,
 };
 use alcomd_import::{NativeState, RepositorySource, TemplateSource};
 use anyhow::{Context, Result, bail, ensure};
@@ -51,7 +51,6 @@ macro_rules! collect_pages {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
     schema: u32,
-    source_version: String,
     created_at: String,
     records: BTreeMap<String, usize>,
     files: Vec<BundleFile>,
@@ -110,9 +109,7 @@ fn validate_bundle(root: &Path) -> Result<(NativeState, BTreeSet<String>)> {
     )?)
     .map_err(|_| anyhow::anyhow!("invalid native bundle manifest"))?;
     ensure!(
-        manifest.schema == 1
-            && !manifest.source_version.is_empty()
-            && manifest.created_at.len() <= 40,
+        manifest.schema == 1 && manifest.created_at.len() <= 40,
         "unsupported native bundle"
     );
     ensure!(
@@ -147,7 +144,7 @@ fn validate_bundle(root: &Path) -> Result<(NativeState, BTreeSet<String>)> {
     }
     let mut state = state.context("native state is missing")?;
     ensure!(
-        state.schema == manifest.schema && state.source_version == manifest.source_version,
+        state.schema == manifest.schema,
         "state and bundle versions differ"
     );
     let counts = state.counts();
@@ -193,7 +190,7 @@ pub async fn import_native_state(
         destination.is_absolute() && destination.file_name().is_some(),
         "native stage must be a new absolute directory"
     );
-    let explicit_discord = explicit_discord(&state)?;
+    let explicit_discord = state.discord_configured;
     let counts = state.counts();
     std::fs::create_dir(destination).context("native stage must not already exist")?;
     let (destination, _) = alcomd_platform::resolve_plain_storage_directory(destination)?;
@@ -331,7 +328,7 @@ pub async fn import_native_state(
             }
         };
         // The staged account already owns the imported vault records. Bind those exact
-        // references and defer downloads to ordinary repository refresh after migration.
+        // references and defer downloads to ordinary repository refresh after initialization.
         let key = key("repository", index)?;
         let registered = match credential_reference {
             Some(reference) => {
@@ -502,7 +499,7 @@ pub async fn check_native_state(
     discord: Option<DiscordImportOptions<'_>>,
 ) -> Result<serde_json::Value> {
     let (expected, _) = validate_bundle(bundle)?;
-    let explicit_discord = explicit_discord(&expected)?;
+    let explicit_discord = expected.discord_configured;
     let (_, identity) = alcomd_platform::resolve_plain_storage_directory(destination)?;
     let database = destination.join("state.db");
     let config = destination.join("config/settings.toml");
@@ -665,18 +662,116 @@ pub async fn check_native_state(
         templates.len() == expected.templates.len(),
         "template counts differ"
     );
-    for original in &expected.templates {
-        ensure!(
-            templates
+    let check_root = bundle
+        .parent()
+        .context("template check needs a private parent")?
+        .join(format!(".template-check-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&check_root)?;
+    let (_, check_identity) = alcomd_platform::resolve_plain_storage_directory(&check_root)?;
+    let actual_templates = alcomd_vpm::ProjectCreateEngine::new(
+        store.clone(),
+        alcomd_vpm::VpmReader::new()?,
+        destination.join("package-cache"),
+    )?;
+    let expected_templates = alcomd_vpm::ProjectCreateEngine::new(
+        store.clone(),
+        alcomd_vpm::VpmReader::new()?,
+        check_root.join("package-cache"),
+    )?;
+    let template_check = async {
+        for original in &expected.templates {
+            let actual = templates
                 .iter()
-                .any(|record| record.declaration.name == original.name
-                    && original
-                        .id
-                        .as_ref()
-                        .is_none_or(|id| id == &record.declaration.id)),
-            "template identity differs"
-        );
+                .find(|record| {
+                    record.declaration.name == original.name
+                        && original
+                            .id
+                            .as_ref()
+                            .is_none_or(|id| id == &record.declaration.id)
+                })
+                .context("template identity differs")?;
+            actual_templates
+                .template_attachments(&actual.declaration)
+                .map_err(|_| anyhow::anyhow!("saved template archive is invalid"))?;
+            let (source, base) = match &original.source {
+                TemplateSource::ProjectArchive { archive_path, .. } => (
+                    app::ProjectTemplateSource::File {
+                        source_file: attachment_path(bundle, archive_path)?
+                            .to_str()
+                            .context("unsupported template path")?
+                            .into(),
+                    },
+                    None,
+                ),
+                TemplateSource::Manual {
+                    base_template,
+                    unity_range,
+                    dependencies,
+                    unity_packages,
+                } => {
+                    ensure!(
+                        unity_packages.is_empty(),
+                        "unsupported Unity package overrides"
+                    );
+                    let base = store
+                        .project_template_get(owner.clone(), base_template.clone())
+                        .await
+                        .map_err(|_| anyhow::anyhow!("template base unavailable"))?;
+                    // Copy and verify each actual base into the isolated check store without mutating product data.
+                    let export =
+                        check_root.join(format!("base-{}.alcomdtemplate", uuid::Uuid::new_v4()));
+                    let operation = app::OperationId::new();
+                    let export_text = export.to_str().context("unsupported check path")?;
+                    actual_templates.export_template(&base.declaration, export_text, operation)?;
+                    actual_templates.finish_template_export(export_text, operation)?;
+                    let checked_base = expected_templates.prepare_template(
+                        app::ProjectTemplateSource::File {
+                            source_file: export_text.into(),
+                        },
+                        None,
+                        None,
+                    )?;
+                    (
+                        app::ProjectTemplateSource::Manual {
+                            id: original
+                                .id
+                                .clone()
+                                .context("manual template identifier missing")?,
+                            name: original.name.clone(),
+                            unity_version: unity_range.clone(),
+                            dependencies: dependencies
+                                .iter()
+                                .map(
+                                    |(package_id, version_range)| app::ProjectTemplateDependency {
+                                        package_id: package_id.clone(),
+                                        version_range: version_range.clone(),
+                                    },
+                                )
+                                .collect(),
+                            base_template: app::ProjectTemplateRef {
+                                id: base_template.clone(),
+                                revision: base.revision,
+                            },
+                        },
+                        Some(checked_base),
+                    )
+                }
+            };
+            let expected = expected_templates.prepare_template(source, None, base)?;
+            ensure!(
+                actual.declaration == expected,
+                "template declaration or content differs"
+            );
+        }
+        Result::<()>::Ok(())
     }
+    .await;
+    ensure!(
+        alcomd_platform::resolve_plain_storage_directory(&check_root)?.1 == check_identity,
+        "template check directory changed"
+    );
+    std::fs::remove_dir_all(&check_root)?;
+    template_check?;
     let counts = expected.counts();
     let fields = settings_update(expected.settings, hidden.into_iter().collect())?;
     let appearance = fields.appearance.expect("native appearance fields");
@@ -718,22 +813,6 @@ pub async fn check_native_state(
         "native stage changed during check"
     );
     Ok(receipt(counts))
-}
-
-fn explicit_discord(state: &NativeState) -> Result<bool> {
-    let mut ids = BTreeSet::new();
-    for preference in &state.extensions {
-        ensure!(
-            ids.insert(preference.id.as_str()),
-            "duplicate extension preference"
-        );
-        match preference.id.as_str() {
-            "discord" if preference.visible => {}
-            "mcp" if preference.enabled && preference.visible => {}
-            _ => bail!("saved extension preference requires an equivalent current control"),
-        }
-    }
-    Ok(ids.contains("discord"))
 }
 
 fn same_path(left: &str, right: &str) -> bool {

@@ -46,12 +46,12 @@ impl Fixture {
         )
         .expect("fixture Unity package manifest");
         let state = json!({
-            "schema": 1, "sourceVersion": "3.4.0",
+            "schema": 1,
             "projects": [{"path": project, "favorite": true, "registeredAtMs": 1234, "lastModifiedAtMs": activity, "unityLaunchArguments": ["-logFile", "Launcher Output.log"]}],
             "unityInstallations": [],
             "repositories": [{"source": {"kind": "remote", "url": "https://example.invalid/vpm.json"},
                 "declaredId": "com.example.fixture", "displayName": "Offline fixture", "hidden": true, "hasCredentials": false}],
-            "localPackages": [], "templates": templates, "extensions": [],
+            "localPackages": [], "templates": templates, "discordConfigured": false,
             "discord": {"enabled": false, "projectName": true, "unityVersion": true, "editorCount": true, "customText": ""},
             "settings": {"locale": "zh-CN", "appearanceMode": "dark", "appearanceMotion": "reduced", "fullscreen": false,
                 "handleVccLinks": true, "showPrerelease": false, "hideLocalUserPackages": false,
@@ -62,7 +62,7 @@ impl Fixture {
             serde_json::from_value::<NativeState>(state.clone()).expect("valid native fixture");
         let bytes = serde_json::to_vec(&state).expect("encode fixture state");
         let manifest = json!({
-            "schema": 1, "sourceVersion": "3.4.0", "createdAt": "2026-11-21T00:00:00Z",
+            "schema": 1, "createdAt": "2026-11-21T00:00:00Z",
                 "records": typed.counts(), "files": [{"path": "state.json", "size": bytes.len(), "sha256": digest_hex(&bytes)}]
         });
         let bundle = self.0.join(folder);
@@ -136,6 +136,19 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
     assert_ne!(
         record.declaration.archive_sha256,
         base.declaration.archive_sha256
+    );
+    let stored_archive = fixture.0.join("native/templates").join(format!(
+        "{}.alcomdtemplate",
+        record.declaration.archive_sha256
+    ));
+    let mut corrupted = fs::read(&stored_archive).expect("current template bytes");
+    corrupted.push(0);
+    fs::write(&stored_archive, corrupted).expect("alter only the saved template archive");
+    drop(store);
+    assert!(
+        check_native_state(&bundle, &fixture.0.join("native"), None)
+            .await
+            .is_err()
     );
     assert_eq!(
         fs::read(bundle.join("state.json")).expect("transfer bytes"),

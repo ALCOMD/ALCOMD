@@ -7,7 +7,7 @@ use alcomd_updater::{
         AcceptedUpdate, MAX_UPDATE_RESPONSE_BYTES, UpdateFormat, UpdateRequest, UpdateStream,
         download_update, product_update_origin, verify_and_record_update, verify_update,
     },
-    read_limited, verify_staged_payload,
+    read_limited,
 };
 use clap::{Parser, Subcommand};
 
@@ -20,13 +20,6 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Verify a signed bridge payload for this platform and channel.
-    VerifyStaging {
-        #[arg(long)]
-        staging: PathBuf,
-        #[arg(long, value_enum)]
-        channel: Channel,
-    },
     /// Verify a signed v4 update response and its local asset without contacting a server.
     VerifyProductUpdate {
         #[arg(long)]
@@ -70,10 +63,6 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     let Arguments { command } = Arguments::parse();
     match command {
-        Command::VerifyStaging { staging, channel } => {
-            let verified = verify_staged_payload(&staging, channel)?;
-            println!("Verified staged product {}", verified.version());
-        }
         Command::VerifyProductUpdate {
             envelope,
             asset,

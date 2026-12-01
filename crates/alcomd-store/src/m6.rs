@@ -1546,7 +1546,7 @@ pub(super) fn data_set(
 }
 
 /// Imports bytes into the verified package's installed namespace without creating a guest lease.
-pub(super) fn migration_extension_value(
+pub(super) fn initialization_extension_value(
     connection: &mut Connection,
     extension_id: &str,
     package_digest: [u8; 32],

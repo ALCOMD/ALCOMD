@@ -1,0 +1,106 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://alcomd.vrclearn.com/schema/installation/state-initialize-request-v1.json",
+    "title": "ALCOMD state-initialize-request v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "schema",
+        "transactionId",
+        "bundle",
+        "bundleManifestSha256",
+        "productManifestSha256",
+        "destination",
+        "receipt",
+        "installScope",
+        "sourceRequestSha256",
+        "productRuntime"
+    ],
+    "properties": {
+        "schema": {
+            "const": 1
+        },
+        "transactionId": {
+            "type": "string",
+            "format": "uuid"
+        },
+        "bundle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "bundleManifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "productManifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "destination": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "receipt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "installScope": {
+            "enum": [
+                "windows-current-user",
+                "windows-all-users",
+                "appimage",
+                "deb",
+                "macos"
+            ]
+        },
+        "sourceRequestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "productRuntime": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "discord": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "package",
+                        "sha256"
+                    ],
+                    "properties": {
+                        "package": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32768
+                        },
+                        "sha256": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "consentDigest": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{64}$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

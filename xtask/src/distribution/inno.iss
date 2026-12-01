@@ -46,7 +46,6 @@ const
   ShortcutSnapshot = 'previous-start-menu-v1';
   UpdateInstalled = 'installed-v1';
   PreviousShortcutFile = 'previous-start-menu.lnk';
-  MachineBridgeAccount = '@MACHINE_BRIDGE_ACCOUNT@';
   CandidateShortcutFile = 'candidate-start-menu.lnk';
   MissingFile = 2;
   MissingPath = 3;
@@ -77,8 +76,7 @@ type
 
 var
   ProgramLease: Integer;
-  CommittingUpdate, UpdateEntriesReady, Repairing, RebuildUninstallRegistration, CompletingBridge: Boolean;
-  BridgeJournal, BridgeStage, BridgeExtracted, BridgeIntent, BridgeProof: String;
+  CommittingUpdate, UpdateEntriesReady, Repairing, RebuildUninstallRegistration: Boolean;
   ConvertingScope, ScopeSourceRetired: Boolean;
   InstallationIncomplete: Boolean;
   PreviousVersion, PreviousDigest, UpdateJournal, UpdateStage: String;
@@ -309,7 +307,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = wpSelectDir) and (CommittingUpdate or CompletingBridge or
+  Result := (PageID = wpSelectDir) and (CommittingUpdate or
     not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode)));
 end;
 
@@ -472,9 +470,6 @@ function PrepareRepair(Root: String): Boolean;
 function ApplyRepair(Root: String): Boolean;
   forward;
 
-function PrepareFreshBridge(Root: String; var NeedsRestart: Boolean): String;
-  forward;
-
 function PrepareScopeConversion(Root: String; var NeedsRestart: Boolean): String;
   forward;
 
@@ -487,7 +482,7 @@ var
   ScopeReserved: Boolean;
 begin
   Result := 'An incompatible ALCOMD installation was found or could not be ruled out. Check Windows Settings > Apps > Installed apps, then run this installer again.';
-  if not CheckProductChannels(not WizardSilent and not CommittingUpdate and not CompletingBridge) then
+  if not CheckProductChannels(not WizardSilent and not CommittingUpdate) then
     Exit;
   Result := 'Use an ALCOMD installation folder on a local fixed drive with a protected parent.';
   Root := RemoveBackslashUnlessRoot(WizardDirValue);
@@ -516,11 +511,6 @@ begin
       Result := PrerequisiteError;
     Exit;
   end;
-  if CompletingBridge then begin
-    Result := PrepareFreshBridge(Root, NeedsRestart);
-    Exit;
-  end;
-
   if (IsAdminInstallMode and ConflictWithLoadedProfile) or
     (not IsAdminInstallMode and MachineInstallationPresent) then begin
     Result := PrepareScopeConversion(Root, NeedsRestart);
@@ -537,12 +527,6 @@ begin
     end;
     Exit;
   end;
-  if not EntryIsMissing(AddBackslash(ExtractFileDir(Root)) +
-    '.@INSTALL_DIRECTORY@@FRESH_STAGE_PREFIX@@MANIFEST_DIGEST@') then begin
-    Result := 'An ALCOMD migration is staged. Resume it with the migration bridge.';
-    Exit;
-  end;
-
   Result := 'An existing ALCOMD installation was found or could not be ruled out.';
   if (not IsAdminInstallMode and MachineInstallationPresent) or
     RegKeyExists(InstallRegistryRoot, UninstallKey) then
@@ -599,72 +583,36 @@ end;
 
 function InitializeSetup: Boolean;
 var
-  Digest, FreshDigest, FinishDigest, Commit, Scope, Root, Parent, Prefix, Destination, Extracted: String;
-  PrerequisiteError: String;
-  NeedsRestart: Boolean;
+  Digest, Commit, Scope, Root, Destination, Extracted: String;
 begin
   Digest := ExpandConstant('{param:ALCOMDStage|}');
-  FreshDigest := ExpandConstant('{param:ALCOMDStageFresh|}');
-  FinishDigest := ExpandConstant('{param:ALCOMDFinishFresh|}');
-  BridgeJournal := ExpandConstant('{param:ALCOMDBridgeJournal|}');
   Commit := ExpandConstant('{param:ALCOMDCommit|}');
   Scope := ExpandConstant('{param:ALCOMDScope|}');
   PreviousVersion := ExpandConstant('{param:ALCOMDPrevious|}');
   PreviousDigest := ExpandConstant('{param:ALCOMDPreviousDigest|}');
   CommittingUpdate := Commit <> '';
-  CompletingBridge := FinishDigest <> '';
-  Result := (Digest = '') and (FreshDigest = '') and (FinishDigest = '') and
-    (BridgeJournal = '') and (Commit = '') and (Scope = '') and
+  Result := (Digest = '') and (Commit = '') and (Scope = '') and
     (PreviousVersion = '') and (PreviousDigest = '');
   if Result then
     Exit;
-  // Bind private update modes to the requested scope before accessing either installation.
+  // Private ordinary-update modes bind scope before touching either installation.
   if ((Scope = '') and IsAdminInstallMode) or
     ((Scope <> '') and ((Scope <> 'all-users') or not IsAdminInstallMode)) then
     Exit;
   if CommittingUpdate then begin
-    Result := (Digest = '') and (FreshDigest = '') and (FinishDigest = '') and
-      (BridgeJournal = '') and
-      (Commit = '@MANIFEST_DIGEST@') and PlainVersion(PreviousVersion) and
+    Result := (Digest = '') and (Commit = '@MANIFEST_DIGEST@') and PlainVersion(PreviousVersion) and
       (PreviousVersion <> '@APP_VERSION@') and LowerDigest(PreviousDigest);
     Exit;
   end;
-  if CompletingBridge then begin
-    Result := (Digest = '') and (FreshDigest = '') and (FinishDigest = '@MANIFEST_DIGEST@') and
-      (BridgeJournal <> '') and (Pos('"', BridgeJournal) = 0) and
-      (PreviousVersion = '') and (PreviousDigest = '');
-    Exit;
-  end;
   Root := DefaultProductRoot('');
-  Parent := ExtractFileDir(Root);
-  if (BridgeJournal <> '') or (PreviousVersion <> '') or (PreviousDigest <> '') or UpdateScopeConflicts then
+  if (PreviousVersion <> '') or (PreviousDigest <> '') or UpdateScopeConflicts then
     Exit;
   if not CheckProductChannels(False) then
     Exit;
-  if FreshDigest <> '' then begin
-    // The migration bridge checks the complete installer before requesting an
-    // inactive sibling copy. This path creates neither an install nor a selector.
-    if (Digest <> '') or (FreshDigest <> '@MANIFEST_DIGEST@') or
-      not EntryIsMissing(Root) or not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode)) or
-      RegKeyExists(InstallRegistryRoot, UninstallKey) or
-      not PlainDirectoryChain(Parent, True) or not ForceDirectories(Parent) or
-      not PlainDirectoryChain(Parent, False) then
-      Exit;
-    PrerequisiteError := EnsureWebView2(NeedsRestart);
-    if PrerequisiteError <> '' then begin
-      Log(PrerequisiteError);
-      Exit;
-    end;
-    Prefix := '@FRESH_STAGE_PREFIX@';
-    Digest := FreshDigest;
-  end else begin
-    if (Digest <> '@MANIFEST_DIGEST@') or not CheckPreparedRoot(Root) or not OwnedUninstallRoot(Root) or
-      not PlainDirectoryChain(Root, False) then
-      Exit;
-    Prefix := '@UPDATE_STAGE_PREFIX@';
-  end;
-  // Both success and failure leave the normal Inno installation path unused.
-  Destination := ProductStagePath(Root, Prefix, Digest);
+  if (Digest <> '@MANIFEST_DIGEST@') or not CheckPreparedRoot(Root) or not OwnedUninstallRoot(Root) or
+    not PlainDirectoryChain(Root, False) then
+    Exit;
+  Destination := ProductStagePath(Root, '@UPDATE_STAGE_PREFIX@', Digest);
   if not EntryIsMissing(Destination) then
     Exit;
   ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\*');
@@ -685,17 +633,17 @@ end;
 
 function IsInitialActivation: Boolean;
 begin
-  Result := IsFreshInstallation and not ConvertingScope and not CompletingBridge;
+  Result := IsFreshInstallation and not ConvertingScope;
 end;
 
 function IsUpdateInstallation: Boolean;
 begin
-  Result := CommittingUpdate or ConvertingScope or CompletingBridge or RebuildUninstallRegistration;
+  Result := CommittingUpdate or ConvertingScope or RebuildUninstallRegistration;
 end;
 
-function IsBridgeInstallation: Boolean;
+function IsRebuiltRegistration: Boolean;
 begin
-  Result := CompletingBridge or RebuildUninstallRegistration;
+  Result := RebuildUninstallRegistration;
 end;
 
 function CreateFreshIcon: Boolean;
@@ -857,7 +805,7 @@ begin
   Path := Path + Entry;
   if Length(Path) > 32766 then
     Exit;
-  if not (CompletingBridge or EntryIsMissing(Receipt)) or not WriteShellReceipt(Receipt, Claim, '') then
+  if not EntryIsMissing(Receipt) or not WriteShellReceipt(Receipt, Claim, '') then
     Exit;
   Result := WritePath(Path, ValueType);
   if not Result then
@@ -1319,163 +1267,6 @@ begin
   end;
 end;
 
-function BridgeRegistrationMatches(Root: String): Boolean;
-var
-  RegistryRoot: Cardinal;
-  Registered, Version: String;
-  Names: TArrayOfString;
-  Index: Integer;
-begin
-  Result := False;
-  RegistryRoot := InstallRegistryRoot;
-  if not RegKeyExists(RegistryRoot, UninstallKey) then begin
-    Result := True;
-    Exit;
-  end;
-  if not RegGetSubkeyNames(RegistryRoot, UninstallKey, Names) or (GetArrayLength(Names) <> 0) then
-    Exit;
-  // The installer writes App Path before InstallLocation and DisplayVersion.
-  if not RegValueExists(RegistryRoot, UninstallKey, 'Inno Setup: App Path') then begin
-    if not RegGetValueNames(RegistryRoot, UninstallKey, Names) then
-      Exit;
-    for Index := 0 to GetArrayLength(Names) - 1 do
-      if Names[Index] <> 'Inno Setup: Setup Version' then
-        Exit;
-    Result := True;
-    Exit;
-  end;
-  if not RegQueryStringValue(RegistryRoot, UninstallKey, 'Inno Setup: App Path', Registered) or
-    (CompareText(Registered, Root) <> 0) then
-    Exit;
-  if RegValueExists(RegistryRoot, UninstallKey, 'InstallLocation') and not OwnedUninstallRoot(Root) then
-    Exit;
-  if RegValueExists(RegistryRoot, UninstallKey, 'DisplayVersion') then
-    if not RegQueryStringValue(RegistryRoot, UninstallKey, 'DisplayVersion', Version) or
-      (Version <> '@APP_VERSION@') then
-      Exit;
-  Result := True;
-end;
-
-function BridgeRootIsPlain(Root: String): Boolean;
-var
-  Entry: TFindRec;
-begin
-  Result := False;
-  if not PlainDirectoryChain(Root, False) or not FindFirst(AddBackslash(Root) + '*', Entry) then
-    Exit;
-  try
-    repeat
-      if (Entry.Name <> '.') and (Entry.Name <> '..') and
-        (Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0) then
-        Exit;
-    until not FindNext(Entry);
-    Result := True;
-  finally
-    FindClose(Entry);
-  end;
-end;
-
-function PrepareFreshBridge(Root: String; var NeedsRestart: Boolean): String;
-var
-  Worker, Arguments, Scope, Runtime, Bin: String;
-  ExitCode, Remaining: Integer;
-  Verified: Boolean;
-begin
-  Result := 'The ALCOMD migration or staged installation could not be verified.';
-  if UpdateScopeConflicts then
-    Exit;
-  BridgeStage := AddBackslash(ExtractFileDir(Root)) + '.@INSTALL_DIRECTORY@@FRESH_STAGE_PREFIX@@MANIFEST_DIGEST@';
-  if BridgeExtracted = '' then begin
-    ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\*');
-    BridgeExtracted := ExpandConstant('{tmp}\') + '{app}\runtime\@APP_VERSION@';
-  end;
-  Remaining := @RUNTIME_FILE_COUNT@;
-  Worker := BridgeStage + '\@BOOTSTRAP_FILE@';
-  if not RuntimeMatchesStage(BridgeStage, BridgeExtracted, 0, Remaining) or (Remaining <> 0) or
-    not PlainFileMatches(Worker, '@BOOTSTRAP_DIGEST@') then
-    Exit;
-  Scope := 'current-user';
-  if IsAdminInstallMode then
-    Scope := 'all-users';
-  Arguments := 'verify-windows-bridge-commit --scope ' + Scope +
-    ' --manifest-sha256 @MANIFEST_DIGEST@ --work-directory "' + BridgeJournal + '"';
-  Verified := ExecAsOriginalUser(Worker, Arguments, BridgeStage, SW_HIDE, ewWaitUntilTerminated, ExitCode);
-  if not Verified or (ExitCode <> 0) then
-    Exit;
-
-  Result := 'The prepared migration installation could not be resumed safely.';
-  BridgeIntent := BridgeStage + '.commit';
-  BridgeProof := '@MANIFEST_DIGEST@|' + GetSHA256OfUnicodeString(BridgeJournal) + #10;
-  if EntryIsMissing(BridgeIntent) then begin
-    if not EntryIsMissing(Root) or RegKeyExists(InstallRegistryRoot, UninstallKey) then
-      Exit;
-  end else if not RecordMatches(BridgeIntent, BridgeProof) then begin
-    Log('The migration activation attempt does not match the existing intent.');
-    Exit;
-  end;
-  if not BridgeRegistrationMatches(Root) then begin
-    Log('The original uninstall registration cannot be reused.');
-    Exit;
-  end;
-  if not EntryIsMissing(Root + '\' + ActiveRuntime) then begin
-    Log('The installation already has an activation record.');
-    Exit;
-  end;
-  if not EntryIsMissing(Root) and not BridgeRootIsPlain(Root) then begin
-    Log('The prepared installation root is not a plain directory.');
-    Exit;
-  end;
-  Result := EnsureWebView2(NeedsRestart);
-  if Result <> '' then
-    Exit;
-  Result := 'The prepared migration installation could not be resumed safely.';
-  if not PublishRecord(BridgeIntent, BridgeProof) then
-    Exit;
-  if not ReservePreparedRoot(Root) then
-    Exit;
-
-  // A complete runtime crosses into the installation root in a single rename.
-  // The staged proof and signed worker survive any subsequent Inno rollback.
-  Runtime := Root + '\runtime\@APP_VERSION@';
-  if not PlainDirectoryChain(ExtractFileDir(Runtime), True) or
-    not ForceDirectories(ExtractFileDir(Runtime)) then
-    Exit;
-  if EntryIsMissing(Runtime) and not PublishStagedRuntime(BridgeStage, Runtime) then
-    Exit;
-  RepairStage := BridgeStage;
-  UpdateStage := BridgeStage;
-  UpdateJournal := ExtractFileDir(BridgeStage);
-  Bin := Root + '\bin';
-  if not RepairFilesMatch(Root, False) then begin
-    Log('The previously published migration files do not match the signed stage.');
-    Exit;
-  end;
-  if not CopyRuntimeFile(Bin, '@CLI_FILE@') or not CopyRuntimeFile(Bin, '@CRT_FILE@') or
-    not RepairFilesMatch(Root, True) then begin
-    Log('The stable command entry could not be completed or reverified.');
-    Exit;
-  end;
-
-  if not EntryIsMissing(BridgeIntent + '.installed') then begin
-    if not RecordMatches(BridgeIntent + '.installed', BridgeProof) or not OwnedUninstallRoot(Root) then
-      Exit;
-    // This pass only completes the shell entries and selector. Inno must not
-    // recreate the uninstall key and discard the entry ownership receipts.
-    Repairing := True;
-  end;
-  Result := '';
-end;
-
-procedure CleanFreshBridgeStage;
-var
-  Remaining: Integer;
-begin
-  Remaining := @RUNTIME_FILE_COUNT@;
-  if RuntimeMatchesStage(BridgeStage, BridgeExtracted, 0, Remaining) and (Remaining = 0) then
-    if not DelTree(BridgeStage, True, True, True) then
-      Log('Could not remove the verified ALCOMD bridge staging directory.');
-end;
-
 function SyncUninstallRegistration: Boolean;
 var
   Root, Access, Handle: Cardinal;
@@ -1515,7 +1306,7 @@ begin
     Exit;
   end;
   Claim := Digest + '|' + Destination;
-  if not (CompletingBridge or EntryIsMissing(Receipt)) or not WriteShellReceipt(Receipt, Claim, '') then
+  if not EntryIsMissing(Receipt) or not WriteShellReceipt(Receipt, Claim, '') then
     Exit;
   // RenameFile leaves an existing destination intact.
   if not RenameFile(Source, Destination) then begin
@@ -1554,31 +1345,6 @@ begin
   SuppressibleMsgBox(MessageText, mbError, MB_OK, IDOK);
 end;
 
-procedure FinishFreshBridge;
-var
-  Root: String;
-begin
-  Root := ExpandConstant('{app}');
-  if not RecordMatches(BridgeIntent + '.installed', BridgeProof) or
-    not OwnedUninstallRoot(Root) or not RepairFilesMatch(Root, True) or not InstallCliPath then begin
-    ReportIncompleteInstallation('ALCOMD could not finish publishing the migrated installation.');
-    Exit;
-  end;
-  PublishStartMenuEntry;
-  if not PublishProductProtocol('', False) or not SyncUninstallRegistration or
-    (IsAdminInstallMode and not PublishRecord(Root + '\' + MachineBridgeAccount, '1' + #10)) or
-    not PublishRecord(Root + '\' + ActiveRuntime, '@APP_VERSION@' + #10) then begin
-    ReportIncompleteInstallation('ALCOMD could not activate the migrated installation. Retry with the same bridge.');
-    Exit;
-  end;
-  InstallationIncomplete := False;
-  if RecordMatches(BridgeIntent + '.installed', BridgeProof) then
-    DeleteFile(BridgeIntent + '.installed');
-  if RecordMatches(BridgeIntent, BridgeProof) then
-    DeleteFile(BridgeIntent);
-  CleanFreshBridgeStage;
-end;
-
 function GetCustomSetupExitCode: Integer;
 begin
   // Inno treats exceptions raised after copying files as nonfatal.
@@ -1614,16 +1380,6 @@ begin
       else
         ReportIncompleteInstallation('Could not finish Windows scope conversion. Retry with the same installer.');
     end;
-    Exit;
-  end;
-  if CompletingBridge then begin
-    if CurStep = ssPostInstall then begin
-      InstallationIncomplete := True;
-      if not OwnedUninstallRoot(ExpandConstant('{app}')) or not RepairFilesMatch(ExpandConstant('{app}'), True) or
-        not SyncUninstallRegistration or not PublishRecord(BridgeIntent + '.installed', BridgeProof) then
-        ReportIncompleteInstallation('ALCOMD could not persist the migrated program installation.');
-    end else if CurStep = ssDone then
-      FinishFreshBridge;
     Exit;
   end;
   if CurStep <> ssPostInstall then
@@ -1692,8 +1448,6 @@ begin
       if (RetiredUninstallDigest <> '') and
         PlainFileMatches(Root + '\' + ScopeTransition, RetiredUninstallDigest) then
         DeleteFile(Root + '\' + ScopeTransition);
-      if IsAdminInstallMode and RecordMatches(Root + '\' + MachineBridgeAccount, '1' + #10) then
-        DeleteFile(Root + '\' + MachineBridgeAccount);
       if RecordMatches(UninstallRootGuardPath, '@MANIFEST_DIGEST@' + #10) and
         RunRootWorker('release', Root) then begin
         if not IsAdminInstallMode and

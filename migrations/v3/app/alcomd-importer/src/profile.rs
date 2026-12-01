@@ -1,47 +1,24 @@
-//! Maps selected fields from the published 3.4.0 profile to native staging values.
+//! Reads only the records selected for manual import from a supported source.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
-use alcomd_import::{
-    DiscordPreference, ExtensionPreference, NativeState, Project, Repository, RepositorySource,
-    Settings, UnityInstallation,
-};
+use alcomd_import::{Project, Repository, RepositorySource, UnityInstallation};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use url::Url;
 
-use crate::{SOURCE_VERSION, litedb, templates};
+use crate::litedb;
 
 const JSON_BYTES: u64 = 8 * 1024 * 1024;
 const DATABASE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_RECORDS: usize = 16_384;
 
-pub struct Profile {
-    pub native: NativeState,
-    pub credentials: Vec<Option<Headers>>,
-    pub template_files: Vec<templates::Archive>,
-    pub skipped_templates: usize,
-}
-
 #[derive(Serialize)]
 pub struct Headers {
     headers: BTreeMap<String, String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Vpm {
-    user_projects: Vec<String>,
-    unity_editors: Vec<String>,
-    user_package_folders: Vec<String>,
-    user_repos: Vec<RemoteSetting>,
-    path_to_unity_hub: Option<String>,
-    default_project_path: Option<String>,
-    project_backup_path: Option<String>,
-    show_prerelease_packages: bool,
 }
 
 #[derive(Deserialize)]
@@ -56,167 +33,9 @@ struct RemoteSetting {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Gui {
-    gui_hidden_repositories: BTreeSet<String>,
-    hide_local_user_packages: bool,
-    fullscreen: bool,
-    language: Option<String>,
-    backup_format: Option<String>,
-    use_alcom_for_vcc_protocol: Option<bool>,
-    default_unity_arguments: Option<Vec<String>>,
-    gui_animation: Option<bool>,
-    unity_discord_sharing_enabled: Option<bool>,
-    unity_discord_display_options: Option<V3Discord>,
-    favorite_templates: Vec<String>,
-    last_used_template: Option<String>,
-    sidebar_extensions: Vec<SidebarPreference>,
-    extensions: BTreeMap<String, ExtensionState>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SidebarPreference {
-    id: String,
-    enabled: Option<bool>,
-    visible: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct ExtensionState {
-    enabled: Option<bool>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct V3Discord {
-    project_name: Option<bool>,
-    unity_version: Option<bool>,
-    editor_count: Option<bool>,
-    custom_text: String,
-}
-
-#[derive(Default, Deserialize)]
 #[serde(default)]
 struct Theme {
     theme: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct RepositoryPreferences {
-    display_names: BTreeMap<String, String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct BuiltinRepositoryPreferences {
-    ignore_official_repository: bool,
-    ignore_curated_repository: bool,
-}
-
-pub fn read(root: &Path) -> Result<Profile> {
-    let (root, root_id) =
-        alcomd_platform::resolve_plain_storage_directory(root).context("invalid source profile")?;
-    let settings: Option<Vpm> = json(&root, "settings.json")?;
-    let database = read_file(&root, "vcc.liteDb", DATABASE_BYTES)?;
-    ensure!(
-        settings.is_some() || database.is_some(),
-        "no published profile records found"
-    );
-    let wal = read_file(&root, "vcc-log.liteDb", 0)?;
-    ensure!(
-        wal.is_none_or(|data| data.is_empty()),
-        "uncheckpointed database source"
-    );
-    let gui: Gui = match json(&root, "config/gui-config.json")? {
-        Some(gui) => gui,
-        None => json(&root, "vrc-get/gui-config.json")?.unwrap_or_default(),
-    };
-    let theme: Theme = json(&root, "config/theme-config.json")?.unwrap_or_default();
-    let repo_settings: RepositoryPreferences =
-        json(&root, "config/repositories.json")?.unwrap_or_default();
-    let builtin: BuiltinRepositoryPreferences =
-        json(&root, "config/repository-settings.json")?.unwrap_or_default();
-    let settings = settings.unwrap_or_default();
-    let collections = database
-        .as_deref()
-        .map(litedb::read)
-        .transpose()?
-        .unwrap_or_default();
-
-    let projects = projects(collections.projects, settings.user_projects)?;
-    let unity_installations = unity_installations(collections.unity, settings.unity_editors)?;
-    let (repositories, credentials) = repositories(
-        settings.user_repos,
-        &gui.gui_hidden_repositories,
-        repo_settings.display_names,
-    )?;
-    let inventory = templates::inventory(&root)?;
-    let extensions = extensions(&gui);
-    let discord_extension_enabled = extensions
-        .iter()
-        .find(|item| item.id == "discord")
-        .is_none_or(|item| item.enabled);
-    let options = gui.unity_discord_display_options.unwrap_or_default();
-    ensure!(
-        options.custom_text.len() <= 1024 && options.custom_text.chars().all(|c| !c.is_control()),
-        "invalid Discord preference"
-    );
-    let discord = DiscordPreference {
-        enabled: discord_extension_enabled && gui.unity_discord_sharing_enabled.unwrap_or(false),
-        project_name: options.project_name.unwrap_or(true),
-        unity_version: options.unity_version.unwrap_or(true),
-        editor_count: options.editor_count.unwrap_or(true),
-        custom_text: options.custom_text,
-    };
-    let local_packages = unique_paths(settings.user_package_folders)?;
-    let settings = Settings {
-        locale: locale(gui.language.as_deref())?.into(),
-        appearance_mode: appearance(theme.theme.as_deref())?.into(),
-        appearance_motion: if gui.gui_animation.unwrap_or(true) {
-            "full"
-        } else {
-            "reduced"
-        }
-        .into(),
-        fullscreen: gui.fullscreen,
-        handle_vcc_links: gui.use_alcom_for_vcc_protocol.unwrap_or(true),
-        show_prerelease: settings.show_prerelease_packages,
-        hide_local_user_packages: gui.hide_local_user_packages,
-        hide_official_repository: builtin.ignore_official_repository,
-        hide_curated_repository: builtin.ignore_curated_repository,
-        project_directory: migrated_storage_path(settings.default_project_path, "Projects")?,
-        backup_directory: migrated_storage_path(settings.project_backup_path, "Backups")?,
-        hub_path: optional_path(settings.path_to_unity_hub)?,
-        default_unity_launch_arguments: arguments(gui.default_unity_arguments)?,
-        backup_compression: compression(gui.backup_format.as_deref()).into(),
-        favorite_template_ids: gui.favorite_templates,
-        last_selected_template_id: gui.last_used_template,
-    };
-    let (_, current_root) = alcomd_platform::resolve_plain_storage_directory(&root)
-        .context("source profile became unavailable")?;
-    ensure!(
-        current_root == root_id,
-        "source profile changed during read"
-    );
-    Ok(Profile {
-        native: NativeState {
-            schema: 1,
-            source_version: SOURCE_VERSION.into(),
-            projects,
-            unity_installations,
-            repositories,
-            local_packages,
-            templates: inventory.templates,
-            settings,
-            extensions,
-            discord,
-        },
-        credentials,
-        template_files: inventory.attachments,
-        skipped_templates: inventory.skipped_derived,
-    })
 }
 
 #[derive(Default, Deserialize)]
@@ -697,49 +516,6 @@ fn has_credential(text: &str, auth: &Headers) -> bool {
     })
 }
 
-fn extensions(gui: &Gui) -> Vec<ExtensionPreference> {
-    let mut found = BTreeMap::new();
-    for item in &gui.sidebar_extensions {
-        let id = match item.id.as_str() {
-            "unity-discord-status" => "discord",
-            id => id,
-        };
-        if matches!(id, "discord" | "mcp") {
-            found.insert(
-                id,
-                (item.enabled.unwrap_or(true), item.visible.unwrap_or(true)),
-            );
-        }
-    }
-    for id in ["discord", "mcp"] {
-        let discord = id == "discord";
-        let stored = gui.extensions.get(id).or_else(|| {
-            if discord {
-                gui.extensions.get("unity-discord-status")
-            } else {
-                None
-            }
-        });
-        let stored_policy = discord
-            && (gui.unity_discord_sharing_enabled.is_some()
-                || gui.unity_discord_display_options.is_some());
-        if stored.is_some() || stored_policy {
-            let preference = found.entry(id).or_insert((true, true));
-            if let Some(enabled) = stored.and_then(|config| config.enabled) {
-                preference.0 = enabled;
-            }
-        }
-    }
-    found
-        .into_iter()
-        .map(|(id, (enabled, visible))| ExtensionPreference {
-            id: id.into(),
-            enabled,
-            visible,
-        })
-        .collect()
-}
-
 fn locale(value: Option<&str>) -> Result<&'static str> {
     Ok(match value {
         None | Some("" | "en" | "en-US") => "en-US",
@@ -812,31 +588,6 @@ fn existing_storage_path(path: Option<String>) -> Result<Option<String>> {
     }
 }
 
-fn migrated_storage_path(path: Option<String>, default_leaf: &str) -> Result<Option<String>> {
-    let Some(path) = existing_storage_path(path)? else {
-        return Ok(None);
-    };
-    let default = dirs::document_dir()
-        .or_else(dirs::home_dir)
-        .context("v3 default storage location is unavailable")?
-        .join("ALCOMD3")
-        .join(default_leaf);
-    storage_path_except_default(path, &default)
-}
-
-fn storage_path_except_default(path: String, default: &Path) -> Result<Option<String>> {
-    let selected = alcomd_platform::resolve_plain_storage_directory(Path::new(&path))?.1;
-    match std::fs::symlink_metadata(default) {
-        Ok(metadata) if metadata.is_dir() => {
-            let default_id = alcomd_platform::resolve_plain_storage_directory(default)?.1;
-            Ok((selected != default_id).then_some(path))
-        }
-        Ok(_) => anyhow::bail!("v3 default storage path is not a directory"),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Some(path)),
-        Err(error) => Err(error).context("could not inspect v3 default storage directory"),
-    }
-}
-
 fn arguments(values: Option<Vec<String>>) -> Result<Option<Vec<String>>> {
     if let Some(values) = &values {
         ensure!(
@@ -877,36 +628,5 @@ fn timestamp(document: &litedb::Document, field: &str) -> Result<Option<u64>> {
             .as_u64()
             .map(Some)
             .context("invalid database clock field"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn migration_preserves_only_existing_nondefault_storage_paths() -> Result<()> {
-        let root = std::env::temp_dir().join(format!(
-            "alcomd-v3-storage-path-test-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let default = root.join("ALCOMD3/Projects");
-        let custom = root.join("custom projects");
-        std::fs::create_dir_all(&default)?;
-        std::fs::create_dir_all(&custom)?;
-
-        let missing = root.join("missing projects").to_string_lossy().into_owned();
-        assert_eq!(existing_storage_path(Some(missing))?, None);
-
-        let default_text = default.to_string_lossy().into_owned();
-        assert_eq!(storage_path_except_default(default_text, &default)?, None);
-
-        let custom_text = custom.to_string_lossy().into_owned();
-        assert_eq!(
-            storage_path_except_default(custom_text.clone(), &default)?,
-            Some(custom_text)
-        );
-        std::fs::remove_dir_all(root)?;
-        Ok(())
     }
 }

@@ -28,10 +28,9 @@ mod unity_hub_open;
 mod unity_registration;
 
 pub use core_installation::{
-    CORE_EXECUTABLE_NAME, PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_BRIDGE_ACCOUNT_RECORD,
-    WINDOWS_CRT_FILE, WINDOWS_PRODUCT_SIDECARS, core_installation_registration,
-    open_owned_installation_record, registered_core_executable,
-    validate_installation_record_parent,
+    CORE_EXECUTABLE_NAME, PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE,
+    WINDOWS_PRODUCT_SIDECARS, core_installation_registration, open_owned_installation_record,
+    registered_core_executable, validate_installation_record_parent,
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
@@ -67,11 +66,6 @@ pub use core_installation::{
 };
 #[cfg(windows)]
 pub use core_installation::{
-    WINDOWS_BRIDGE_EMPTY_PROFILE_PROOF, approve_windows_empty_bridge_profile,
-    check_windows_bridge_profile_for_startup, windows_empty_bridge_activation_proof,
-};
-#[cfg(windows)]
-pub use core_installation::{
     WINDOWS_SCOPE_DESTINATION_COMMIT_RECORD, WINDOWS_SCOPE_DESTINATION_RECORD,
     WindowsScopeTransitionDestination,
 };
@@ -88,13 +82,14 @@ pub use linux_portable_origin::{PORTABLE_ORIGIN_FILE, PortableImage, PortableOri
 pub use storage_directories::linux_filesystem_is_full;
 #[cfg(windows)]
 pub use storage_directories::windows_available_storage;
-#[cfg(windows)]
 pub use storage_directories::{PlainFileForDeletion, open_plain_file_for_deletion};
 pub use storage_directories::{
     default_storage_directories, normalize_storage_directory, open_plain_file,
     prepare_storage_directory, publish_path_no_replace, resolve_plain_project_directory,
-    resolve_plain_storage_directory,
+    resolve_plain_storage_directory, sync_plain_file, validate_state_publication_parent,
 };
+#[cfg(target_os = "macos")]
+pub use storage_directories::{open_macos_bundle_file_for_deletion, remove_macos_bundle_directory};
 pub use unity_hub_open::{UnityHubLaunchError, UnityHubLaunchErrorKind, UnityHubProcessLauncher};
 
 pub use unity_hub::{

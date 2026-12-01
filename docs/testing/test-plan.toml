@@ -733,11 +733,13 @@ description = "覆盖 loopback 绑定、动态端口、Host/Origin、DNS Rebindi
 
 [[test]]
 id = "updater.bridge-contract"
-stage = "M11"
+stage = "M12"
 kind = "contract"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "planned"
-description = "验证 3.4.0 更新 API 发现、验签并启动完整 v4 bridge installer 的 JSON、频道、版本推进、资产摘要、签名和失败保持 v3 可恢复；3.4.0 不执行完整替换迁移。"
+description = "验证 3.5.0 独立交接声明与资产的双重验签、用途、来源、频道、时间、反重放、摘要及失败恢复；三平台同源签名实包另行验收。"
+
+evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
 [[test]]
 id = "migration.native-staging"
@@ -746,7 +748,7 @@ kind = "integration"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "以隔离资料验证 3.4.0 数据解析、签名载荷、原生暂存、重开对账及缺少平台健康证据时的回滚。"
-evidence = ["migrations/v3/app/alcomd-migrate-v3/tests", "apps/alcomd/src/native_state_import_tests.rs", "apps/alcomd-bootstrap/src/tests.rs", "apps/alcomd-updater/src/tests.rs"]
+evidence = ["docs/exec-plans/M11-v3-migration-and-zip.md"]
 
 [[test]]
 id = "migration.selective-templates"
@@ -755,7 +757,7 @@ kind = "integration"
 platforms = ["all"]
 status = "implemented"
 description = "选择性导入 VCC 工程目录及旧 ALCOM 和 ALCOMD3 Beta 模板。验证现行归档、Core 任务、同键重试、源变化和已有同标识模板的保全。"
-evidence = ["migrations/v3/app/alcomd-migrate-v3/src/selection_templates.rs", "migrations/v3/app/alcomd-migrate-v3/tests/export_bundle.rs"]
+evidence = ["migrations/v3/app/alcomd-importer/src/selection_templates.rs", "migrations/v3/app/alcomd-importer/tests/export_bundle.rs"]
 
 [[test]]
 id = "migration.windows-published-fixture"
@@ -1124,7 +1126,7 @@ kind = "fault-injection"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "blocked"
 description = "Windows 双范围及 Linux AppImage、DEB 已完成系统级检查点故障验收。macOS 场景延期，包括终止、重启、磁盘满、权限失败及签名验证失败。"
-evidence = ["apps/alcomd-bootstrap/src/tests.rs", "apps/alcomd-updater/src/tests.rs", "docs/exec-plans/M11-v3-migration-and-zip.md"]
+evidence = ["docs/exec-plans/M11-v3-migration-and-zip.md"]
 
 [[test]]
 id = "migration.zero-residue"
@@ -2063,15 +2065,17 @@ kind = "fault-injection"
 platforms = ["all"]
 status = "implemented"
 description = "隔离环境用配对快照确认 Codex、Claude Code、Cursor 的精确旧条目；验证只删除该条目、其他配置字节保全、第三方冲突拒绝与中断后逐字节回滚。"
-evidence = ["migrations/v3/app/alcomd-migrate-v3/tests/external_mcp_preview.rs"]
+evidence = ["docs/exec-plans/M11-v3-migration-and-zip.md", "docs/exec-plans/M12-v35-handoff-contract.md"]
 
 [[test]]
 id = "updater.bridge-recovery"
-stage = "M11"
+stage = "M12"
 kind = "fault-injection"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "blocked"
-description = "v3.4.0 启动完整 v4 bridge installer 后，在各平台 bridge/bootstrap 的每个故障点证明 v3 数据不丢且 3.4.0 可重启；不得把 v3.4.0 当作迁移执行器。"
+description = "3.5.0 交接程序在每个持久阶段中断后，使用已保留且重新验签的同一资产恢复；核对来源保全、无回执恢复、目标独立资料拒绝覆盖和精确退休。旧 3.4.0 的验收不作为新合同通过证据。"
+
+evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
 [[test]]
 id = "contracts.first-release"
@@ -2080,3 +2084,119 @@ kind = "contract"
 platforms = ["all"]
 status = "implemented"
 description = "在 cargo xtask check 核对自有首发版本号、实际 RPC 与 capability 唯一性、SDK 目录、操作矩阵、WIT 引用以及有效文档链接。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup::tests::changed_file_stops_cleanup_and_retry_finishes_only_confirmed_files"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup::tests::cleanup_retains_unknown_and_retries_exact_files"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup::tests::replaced_config_directory_is_retained"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup::tests::webview_cache_removes_arbitrary_content_and_rejects_replaced_root"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup_schema::tests::checks_known_and_unknown_nested_fields"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::cleanup_schema::tests::rejects_malformed_or_duplicate_json"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::source::litedb::cleanup_tests::cleanup_rejects_data_pages_the_reader_skips"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "alcomd3-handoff::source::litedb::cleanup_tests::cleanup_requires_only_read_collections_and_fields"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+description = "在原 v3 仓库执行同名隔离夹具，核对旧资料精确清理、漂移拒绝与重试；迁出 v4 后保留原断言。"
+
+[[test]]
+id = "handoff.retirement-receipt"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "planned"
+description = "原 v3 交接程序只在同账号 Core 重开及初始化复核后退休确切旧程序；核对程序与卸载登记实际消失。"
+
+[[test]]
+id = "handoff.state-initialization"
+stage = "M12"
+kind = "integration"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+
+description = "现行资料初始化器验证无覆盖发布、发布后丢回执恢复、目录替换拒绝、已有独立资料保全及请求/附件漂移拒绝；普通 Core 入口不接受初始化命令。Windows 定向测试通过，其余平台的原生锁竞争和磁盘故障另行验收。"
+
+evidence = ["apps/alcomd/src/state_initializer.rs", "apps/alcomd/src/main.rs"]
+
+[[test]]
+id = "handoff.macos-publication-contract"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+
+description = "可移植合同回归覆盖固定系统目标与对象身份、签名产品绑定、管理员授权转义、仅执行摘要匹配的 root 私有副本和拒绝额外操作；保留可写自定义目录。实际 Apple 授权与原子发布未执行。"
+
+evidence = ["apps/alcomd-bootstrap/src/product_bridge/macos_publication.rs"]
+
+[[test]]
+id = "handoff.macos-retirement-worker-contract"
+stage = "M12"
+kind = "unit"
+platforms = ["all"]
+status = "implemented"
+
+description = "原 v3 隔离夹具核对受保护缓存准备、源 helper 删除后的恢复、同摘要对象替换、请求改写、父目录漂移和未知残留保全；平台权限矩阵拒绝 root 在组可写父目录中删除应用根名称。实际 Apple 授权、文件描述符删除与原生故障注入尚未执行。"
+
+evidence = ["docs/exec-plans/M12-v35-handoff-contract.md", "crates/alcomd-platform/src/storage_directories.rs"]
+
+[[test]]
+id = "handoff.native-platforms"
+stage = "M12"
+kind = "migration"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "blocked"
+
+description = "先验收真实 3.4.0 升级 3.5.0，再以同源签名桥接验证 3.5.0 到 v4 的完整资料、凭据、每持久阶段故障恢复、跨账号最后收尾与精确残留对账。当前未签发新候选或运行真实提权/卸载；macOS 原生验收延期。旧候选不替代新合同。"
+
+evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
