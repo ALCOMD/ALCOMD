@@ -564,7 +564,25 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
     ]);
     let plan_id = plan["planId"].as_str().expect("reviewed plan");
     assert_eq!(plan["projectRevision"], content_revision);
-    assert_eq!(run(&["plan", "get", "package", plan_id])["plan"], plan);
+    let logs = run(&["logs", "read"]);
+    let logged_plan = logs["entries"]
+        .as_array()
+        .expect("operation log entries")
+        .iter()
+        .filter(|entry| entry["step"] == "planned")
+        .filter_map(|entry| {
+            serde_json::from_str::<serde_json::Value>(entry["details"].as_str()?).ok()
+        })
+        .find(|details| details["planId"] == plan_id)
+        .expect("reviewed plan details in the operation log");
+    assert_eq!(logged_plan["action"], plan["action"]);
+    assert_eq!(logged_plan["projectId"], project_id);
+    assert_eq!(logged_plan["projectRevision"], content_revision);
+    assert_eq!(
+        logged_plan["mutations"][0]["packageId"],
+        "com.example.parity"
+    );
+    assert_eq!(logged_plan["mutations"][0]["toVersion"], "1.0.0");
     let applied = run(&[
         "package",
         "apply-plan",

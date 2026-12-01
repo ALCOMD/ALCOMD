@@ -1562,7 +1562,11 @@ fn m4_schema_freezes_methods_capabilities_and_bounded_changeset() {
     );
     assert_eq!(
         definitions["applyPlanParams"]["required"],
-        json!(["planId", "expectedRevision", "idempotencyKey"])
+        json!(["planId", "idempotencyKey"])
+    );
+    assert_eq!(
+        definitions["applyPlanParams"]["properties"]["expectedRevision"]["$ref"],
+        "#/$defs/revision"
     );
     assert_eq!(
         definitions["plan"]["properties"]["state"]["enum"],
