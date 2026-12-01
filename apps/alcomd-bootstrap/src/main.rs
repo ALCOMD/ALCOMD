@@ -458,31 +458,29 @@ fn main() -> anyhow::Result<()> {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         Command::StartInstalledCore => alcomd_bootstrap::start_installed_core(),
         #[cfg(target_os = "linux")]
-        Command::StartPortable { arguments } => {
-            return alcomd_bootstrap::start_portable(&arguments);
-        }
+        Command::StartPortable { arguments } => alcomd_bootstrap::start_portable(&arguments),
         #[cfg(target_os = "linux")]
         Command::PortableCli { action } => {
             println!(
                 "{}",
                 serde_json::to_string(&alcomd_bootstrap::portable_cli(action)?)?
             );
-            return Ok(());
+            Ok(())
         }
         #[cfg(target_os = "linux")]
         Command::ApplyPortableUpdate { update, desktop } => {
             let [envelope, asset, replay_directory] = update.absolute_paths()?;
-            return alcomd_bootstrap::apply_portable_update(
+            alcomd_bootstrap::apply_portable_update(
                 &envelope,
                 &asset,
                 &replay_directory,
                 update.channel,
                 desktop,
-            );
+            )
         }
         #[cfg(target_os = "linux")]
         Command::ResumePortableUpdate { desktop } => {
-            return alcomd_bootstrap::resume_portable_update(desktop);
+            alcomd_bootstrap::resume_portable_update(desktop)
         }
     }
 }

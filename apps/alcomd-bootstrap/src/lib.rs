@@ -9,7 +9,9 @@ use std::process::Command;
 use anyhow::Context;
 
 mod command;
-pub(crate) use command::{run_command, run_command_with_exit_code};
+pub(crate) use command::run_command;
+#[cfg(windows)]
+pub(crate) use command::run_command_with_exit_code;
 #[cfg(target_os = "linux")]
 mod linux_portable;
 #[cfg(target_os = "linux")]

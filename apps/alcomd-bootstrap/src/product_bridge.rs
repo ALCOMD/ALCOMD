@@ -319,13 +319,38 @@ fn install(
                 scope.as_ref(),
             ],
         )?;
-        let executable =
-            alcomd_platform::registered_core_executable(&alcomd_platform::DataConfig::default())?
-                .context("installed product did not register this account's Core")?;
-        return Ok(executable
-            .parent()
-            .context("installed Core has no runtime")?
-            .to_owned());
+        let data = alcomd_platform::DataConfig::default();
+        let bootstrap = alcomd_platform::windows_inno_core_bootstrap(&data)?
+            .context("installed product has no account Bootstrap")?;
+        let (installed, identity) = resolve_plain_storage_directory(
+            bootstrap
+                .parent()
+                .context("installed Bootstrap has no runtime")?,
+        )?;
+        let verified = verify_runtime(&installed, Target::Windows, false)?;
+        ensure!(
+            format_digest(&verified.manifest_sha256) == bundle.product_manifest_sha256,
+            "installed product differs from the requested product"
+        );
+        let manifest = bundle
+            .files
+            .iter()
+            .find(|file| {
+                file.path == format!("runtime/{}", alcomd_updater::distribution::MANIFEST_NAME)
+            })
+            .context("embedded product manifest is absent")?;
+        let source = installed_source_commit(
+            &installed,
+            bundle.product_manifest_sha256,
+            manifest.bytes.len().try_into()?,
+        )?;
+        recheck()?;
+        let status = windows_registration_command(&bootstrap, &installed, &source).status()?;
+        ensure!(status.success(), "installed Core registration failed");
+        let executable = alcomd_platform::registered_core_executable(&data)?
+            .context("installed product did not register this account's Core")?;
+        verify_registered_runtime(&installed, &identity, &executable)?;
+        return Ok(installed);
     }
     #[cfg(target_os = "linux")]
     {
@@ -432,19 +457,12 @@ fn install(
         command
             .spawn()
             .context("cannot activate installed portable Core")?;
-        let installed =
-            alcomd_platform::linux_portable_runtime(&alcomd_platform::DataConfig::default())?;
-        let started = std::time::Instant::now();
-        loop {
-            if verify_runtime(&installed, Target::Linux, true).is_ok() {
-                return Ok(installed);
-            }
-            ensure!(
-                started.elapsed() < std::time::Duration::from_secs(5),
-                "portable product did not become ready"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
+        let data = alcomd_platform::DataConfig::default();
+        let installed = alcomd_platform::linux_portable_runtime(&data)?;
+        wait_for_portable_core_registration(&data, &installed, || {
+            verify_runtime(&installed, Target::Linux, true).map(|_| ())
+        })?;
+        return Ok(installed);
     }
     #[cfg(target_os = "macos")]
     {
@@ -454,6 +472,76 @@ fn install(
     {
         let _ = (bundle, request, installer);
         anyhow::bail!("unsupported product deployment host")
+    }
+}
+
+#[cfg(windows)]
+fn installed_source_commit(
+    runtime: &Path,
+    expected_manifest_sha256: &str,
+    manifest_limit: u64,
+) -> anyhow::Result<String> {
+    let bytes = alcomd_updater::read_limited(
+        &runtime.join(alcomd_updater::distribution::MANIFEST_NAME),
+        manifest_limit,
+    )?;
+    ensure!(
+        digest(&bytes) == expected_manifest_sha256,
+        "installed product manifest changed after verification"
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes)?;
+    Ok(manifest["sourceCommit"]
+        .as_str()
+        .context("verified product manifest has no source commit")?
+        .to_owned())
+}
+
+#[cfg(windows)]
+fn windows_registration_command(bootstrap: &Path, runtime: &Path, source: &str) -> Command {
+    let mut command = Command::new(bootstrap);
+    command
+        .current_dir(runtime)
+        .args(["register-installed-core", "--source-sha", source])
+        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL");
+    command
+}
+
+#[cfg(windows)]
+fn verify_registered_runtime(
+    installed: &Path,
+    identity: &[u8],
+    executable: &Path,
+) -> anyhow::Result<()> {
+    let (registered, registered_identity) = resolve_plain_storage_directory(
+        executable
+            .parent()
+            .context("installed Core has no runtime")?,
+    )?;
+    ensure!(
+        registered == installed
+            && registered_identity == identity
+            && resolve_plain_storage_directory(installed)?.1 == identity,
+        "another runtime owns the Core registration"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_portable_core_registration(
+    data: &alcomd_platform::DataConfig,
+    installed: &Path,
+    mut verify: impl FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        if verify().is_ok() && alcomd_platform::check_linux_core_registration(data, installed)? {
+            return Ok(());
+        }
+        ensure!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "portable product did not become ready"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
 
@@ -1153,6 +1241,16 @@ fn digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    mod windows_registration {
+        include!("product_bridge/windows_registration_tests.rs");
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux_registration {
+        include!("product_bridge/linux_registration_tests.rs");
+    }
 
     #[test]
     fn embedded_paths_cannot_escape_the_product_root() {
