@@ -21,7 +21,25 @@ export interface RepositorySetDisplayNameParams {
     displayName: string | null;
 }
 export interface RepositoryListInspection { format: RepositoryListFormat; entries: RepositoryListEntry[]; ignoredLines: number; fingerprint: string }
-export interface RepositoryListImportParams { path: string; expectedFingerprint: string; idempotencyKey: string; overwriteExisting?: boolean }
+export interface RepositoryListImportPreviewParams {
+    path: string;
+    expectedFingerprint: string;
+    idempotencyKey: string;
+    overwriteExisting?: boolean;
+    previousPreviewId?: string;
+    packageLine?: number;
+    packageOffset?: number;
+}
+export interface RepositoryListImportPreviewItem {
+    line: number;
+    status: "ready" | "update" | "existing" | "failed" | "unprocessed";
+    name?: string;
+    packageCount?: number;
+    packages?: string[];
+    code?: string;
+}
+export interface RepositoryListImportPreview { previewId: string; items: RepositoryListImportPreviewItem[] }
+export interface RepositoryListImportParams { previewId: string; idempotencyKey: string }
 export type RepositoryListImportItem =
     | { line: number; status: "added" | "existing" | "updated" | "unprocessed" }
     | { line: number; status: "failed" | "unknown"; code: string };

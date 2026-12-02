@@ -667,10 +667,10 @@ enum RepositoryCommand {
         #[arg(long)]
         idempotency_key: String,
     },
-    InspectListFile {
-        path: String,
-    },
-    ImportListFile {
+    /// Read a repository exchange file on the Core machine.
+    InspectListFile { path: String },
+    /// Download and review repositories from an inspected file.
+    PreviewListImport {
         path: String,
         #[arg(long)]
         expected_fingerprint: String,
@@ -678,8 +678,23 @@ enum RepositoryCommand {
         idempotency_key: String,
         #[arg(long,num_args=0..=1,default_missing_value="true",require_equals=true)]
         overwrite_existing: Option<bool>,
+        /// Retry failed items in this preview, or read a package page.
+        #[arg(long)]
+        previous_preview_id: Option<String>,
+        /// File line whose preview packages are requested.
+        #[arg(long, requires_all = ["previous_preview_id", "package_offset"])]
+        package_line: Option<u32>,
+        /// Zero-based offset in the selected preview row's packages.
+        #[arg(long, requires = "package_line")]
+        package_offset: Option<u32>,
     },
-    /// Stop admitting new registrations for the selected import.
+    /// Apply the reviewed repository import preview.
+    ImportListFile {
+        preview_id: String,
+        #[arg(long)]
+        idempotency_key: String,
+    },
+    /// Stop admitting new items for a preparation or registration request.
     CancelListRegistration {
         #[arg(long)]
         idempotency_key: String,
@@ -711,9 +726,7 @@ enum RepositoryCommand {
         limit: Option<u32>,
     },
     #[command(visible_alias = "info")]
-    Get {
-        repository_id: String,
-    },
+    Get { repository_id: String },
     Packages {
         #[arg(long, value_parser = parse_cursor::<alcomd_protocol::PackageCursor>)]
         cursor: Option<alcomd_protocol::PackageCursor>,
@@ -1543,10 +1556,36 @@ async fn execute(
             RepositoryCommand::SetDisplayName {repository_id,display_name,expected_revision,idempotency_key,..} => serde_json::to_value(client.repository_set_display_name(alcomd_protocol::RepositorySetDisplayNameParams{repository_id,display_name,expected_revision,idempotency_key}).await?),
             RepositoryCommand::RefreshAll {idempotency_key} => serde_json::to_value(client.repositories_refresh_all(alcomd_protocol::RepositoryRefreshAllParams{idempotency_key}).await?),
             RepositoryCommand::InspectListFile {path} => serde_json::to_value(client.repository_list_inspect_file(path).await?),
-            RepositoryCommand::ImportListFile {path,expected_fingerprint,idempotency_key,overwrite_existing} => {
-                eprintln!("Import repository configuration from {} with fingerprint {}.",path.escape_debug(),expected_fingerprint.escape_debug());
+            RepositoryCommand::PreviewListImport {
+                path,
+                expected_fingerprint,
+                idempotency_key,
+                overwrite_existing,
+                previous_preview_id,
+                package_line,
+                package_offset,
+            } => serde_json::to_value(
+                client.repository_list_preview_import(alcomd_protocol::RepositoryListImportPreviewParams {
+                    path,
+                    expected_fingerprint,
+                    idempotency_key,
+                    overwrite_existing,
+                    previous_preview_id,
+                    package_line,
+                    package_offset,
+                }).await?,
+            ),
+            RepositoryCommand::ImportListFile { preview_id, idempotency_key } => {
+                if !options.yes && options.output_mode == OutputMode::Human {
+                    eprintln!("Apply reviewed repository import preview {preview_id:?}.");
+                }
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.repository_list_import_file(alcomd_protocol::RepositoryListImportParams{path,expected_fingerprint,idempotency_key,overwrite_existing}).await?)
+                serde_json::to_value(
+                    client.repository_list_import_file(alcomd_protocol::RepositoryListImportParams {
+                        preview_id,
+                        idempotency_key,
+                    }).await?,
+                )
             }
             RepositoryCommand::CancelListRegistration {idempotency_key} => serde_json::to_value(client.repository_list_cancel_registration(alcomd_protocol::RepositoryListCancelParams{idempotency_key}).await?),
             RepositoryCommand::PreviewListExport {format} => serde_json::to_value(client.repository_configuration_preview_export(format.into()).await?),
@@ -2040,6 +2079,7 @@ impl Command {
                 RepositoryCommand::SetDisplayName { .. } => "repository set-display-name",
                 RepositoryCommand::RefreshAll { .. } => "repository refresh-all",
                 RepositoryCommand::InspectListFile { .. } => "repository inspect-list-file",
+                RepositoryCommand::PreviewListImport { .. } => "repository preview-list-import",
                 RepositoryCommand::ImportListFile { .. } => "repository import-list-file",
                 RepositoryCommand::CancelListRegistration { .. } => {
                     "repository cancel-list-registration"
@@ -2848,6 +2888,76 @@ mod tests {
         assert!(
             Arguments::try_parse_from(["alcomd-cli", "--json", "--ndjson", "system", "status"])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn repository_list_preview_and_apply_have_distinct_arguments() {
+        let path = "C:/Fixtures/Repository configuration.alcomdrepositories";
+        let preparation = [
+            "alcomd-cli",
+            "repository",
+            "preview-list-import",
+            path,
+            "--expected-fingerprint",
+            "fingerprint",
+            "--idempotency-key",
+            "prepare",
+            "--overwrite-existing=false",
+        ];
+        let preview = Arguments::try_parse_from(preparation.into_iter().chain([
+            "--previous-preview-id",
+            "preview-id",
+            "--package-line",
+            "3",
+            "--package-offset",
+            "8",
+        ]))
+        .expect("repository package page options");
+        assert!(matches!(
+            preview.command,
+            Command::Repository {
+                command: RepositoryCommand::PreviewListImport {
+                    overwrite_existing: Some(false),
+                    package_line: Some(3),
+                    package_offset: Some(8),
+                    ..
+                }
+            }
+        ));
+        assert!(
+            Arguments::try_parse_from(preparation.into_iter().chain(["--package-offset", "8"]))
+                .is_err()
+        );
+        let apply = Arguments::try_parse_from([
+            "alcomd-cli",
+            "repository",
+            "import-list-file",
+            "preview-id",
+            "--idempotency-key",
+            "apply",
+            "--yes",
+        ])
+        .expect("confirmed repository preview apply");
+        assert!(matches!(
+            apply.command,
+            Command::Repository {
+                command: RepositoryCommand::ImportListFile { preview_id, .. }
+            } if preview_id == "preview-id"
+        ));
+        assert!(apply.yes);
+        assert!(
+            Arguments::try_parse_from([
+                "alcomd-cli",
+                "repository",
+                "import-list-file",
+                path,
+                "--expected-fingerprint",
+                "fingerprint",
+                "--idempotency-key",
+                "apply",
+            ])
+            .is_err()
         );
     }
 

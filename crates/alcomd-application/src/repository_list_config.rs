@@ -1,4 +1,5 @@
 //! Configuration exchange uses existing repository registration and settings authority.
+use super::review::{ReviewedRepository, configuration_digest};
 use super::*;
 use crate::{ConfigPackageSettingsUpdate, ConfigRepositoryPackages, ConfigUpdate, RepositoryId};
 use std::collections::{BTreeMap, HashSet};
@@ -67,7 +68,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             .await
     }
 
-    async fn attach_configuration(
+    pub(super) async fn attach_configuration(
         &self,
         access: &AccessContext,
         mut records: Vec<RepositoryListRecord>,
@@ -97,6 +98,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         Ok(records)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn import_configuration<R: M3ReadAdapter>(
         &self,
         access: &AccessContext,
@@ -105,6 +107,8 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         key: IdempotencyKey,
         mut stop: tokio::sync::watch::Receiver<bool>,
         overwrite_existing: bool,
+        reviewed: &BTreeMap<u32, ReviewedRepository>,
+        reviewed_configuration: [u8; 32],
     ) -> Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError>
     where
         S: M3RegistryStore,
@@ -124,7 +128,14 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             _ = stop.wait_for(|stopped| *stopped) => return Ok(inspection.entries.iter().map(|entry| (entry.line,RepositoryBatchItem::Unprocessed)).collect()),
             guard = registry.repository_import.lock() => guard,
         };
+        let original_settings = official.get_settings(access).await.map_err(config_error)?;
         let before = self.snapshot(access).await?;
+        let configured = self
+            .attach_configuration(access, before.repositories.clone())
+            .await?;
+        if configuration_digest(&configured)? != reviewed_configuration {
+            return Err(RepositoryListError("repository_list_changed"));
+        }
         let mut jobs = tokio::task::JoinSet::new();
         let permits = Arc::new(tokio::sync::Semaphore::new(DOWNLOAD_CONCURRENCY));
         // Reads may overlap; serialize admission to the store and stop further
@@ -140,6 +151,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
                 .iter()
                 .find(|record| record.source == source)
                 .cloned();
+            let evidence = reviewed[&entry.line];
             let registry = registry.clone();
             let access = access.clone();
             let permits = Arc::clone(&permits);
@@ -147,9 +159,26 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             let mut stopped = stop.clone();
             let operation_key = key.as_str().to_owned();
             let admission = async move {
-                if existing.is_some() && !overwrite_existing {
-                    return (entry.line, RepositoryBatchItem::Existing, None);
-                }
+                let downloaded = match (evidence, &existing) {
+                    (ReviewedRepository::New(digest), None) => Some(digest),
+                    (
+                        ReviewedRepository::Update {
+                            id,
+                            revision,
+                            downloaded,
+                        },
+                        Some(record),
+                    ) if id.to_string() == record.repository_id && revision == record.revision => {
+                        downloaded
+                    }
+                    _ => {
+                        return (
+                            entry.line,
+                            RepositoryBatchItem::Failed(M3ErrorCode::RevisionConflict),
+                            None,
+                        );
+                    }
+                };
                 let permit = tokio::select! {
                     biased;
                     _ = stopped.wait_for(|value| *value) => None,
@@ -178,7 +207,16 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
                     )
                     .await
                     {
-                        Ok(crate::RepositoryReadOutcome::Fresh(observation)) => Some(observation),
+                        Ok(crate::RepositoryReadOutcome::Fresh(observation)) => {
+                            if repository_evidence_digest(&observation).ok() != downloaded {
+                                return (
+                                    entry.line,
+                                    RepositoryBatchItem::Failed(M3ErrorCode::RevisionConflict),
+                                    None,
+                                );
+                            }
+                            Some(observation)
+                        }
                         Ok(crate::RepositoryReadOutcome::NotModified(_)) => {
                             return (
                                 entry.line,
@@ -262,23 +300,29 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
                     match update {
                         Ok(false) => {}
                         Ok(true) => {
-                            let current = registry.get_repository(&access, id_value).await;
-                            let result = match current {
-                                Ok(current) => registry
-                                    .set_repository_credentials(
+                            let revision = match evidence {
+                                ReviewedRepository::Update { revision, .. } => {
+                                    crate::Revision::new(revision)
+                                }
+                                ReviewedRepository::New(_) => None,
+                            };
+                            let result = match (revision, downloaded) {
+                                (Some(revision), Some(downloaded)) => registry
+                                    .set_reviewed_repository_credentials(
                                         &access,
                                         id_value,
-                                        current.revision,
+                                        revision,
                                         entry.credentials,
                                         IdempotencyKey::parse(format!(
                                             "config-auth:{operation_key}:{}",
                                             entry.line
                                         ))
                                         .expect("bounded import key"),
+                                        Some(downloaded),
                                     )
                                     .await
                                     .map(|_| ()),
-                                Err(error) => Err(error),
+                                _ => Err(M3Error::new(M3ErrorCode::RevisionConflict)),
                             };
                             if let Err(error) = result {
                                 *uncertain = matches!(
@@ -334,6 +378,47 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         }
         let current = self.snapshot(access).await?;
         let config = official.get_settings(access).await.map_err(config_error)?;
+        if config.settings.packages.hidden_repository_ids
+            != original_settings.settings.packages.hidden_repository_ids
+            || config.settings.packages.hidden_repository_packages
+                != original_settings
+                    .settings
+                    .packages
+                    .hidden_repository_packages
+        {
+            return Err(RepositoryListError("repository_list_changed"));
+        }
+        let before_by_id: BTreeMap<_, _> = before
+            .repositories
+            .iter()
+            .map(|record| (&record.repository_id, record))
+            .collect();
+        let remaining = current
+            .repositories
+            .iter()
+            .filter(|record| before_by_id.contains_key(&record.repository_id));
+        if !remaining
+            .map(|record| {
+                (
+                    &record.repository_id,
+                    record.order_key,
+                    &record.configuration.display_name,
+                )
+            })
+            .eq(before.repositories.iter().map(|record| {
+                (
+                    &record.repository_id,
+                    record.order_key,
+                    &record.configuration.display_name,
+                )
+            }))
+            || current.repositories.iter().any(|record| {
+                !before_by_id.contains_key(&record.repository_id)
+                    && !imported.contains_key(&record.repository_id)
+            })
+        {
+            return Err(RepositoryListError("repository_list_changed"));
+        }
         let mut hidden = config.settings.packages.hidden_repository_ids.clone();
         let mut package_groups = config.settings.packages.hidden_repository_packages.clone();
         let ids: HashSet<_> = imported.keys().cloned().collect();

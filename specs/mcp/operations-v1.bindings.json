@@ -114,20 +114,38 @@
             ]
         },
         {
+            "method": "repositories.previewListImport",
+            "name": "alcomd_preview_repository_import",
+            "title": "Preview repositories before import",
+            "description": "Download and parse repositories from an inspected exchange file without registering them. Return the preview ID, repository names, package summaries, and per-line outcomes. Supply previous_preview_id to retry failed items, or also supply package_line and package_offset to read a package page.",
+            "effect": "read",
+            "permissions": [
+                "repositories.read",
+                "repositories.manage"
+            ],
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": true
+            }
+        },
+        {
             "method": "repositories.importListFile",
             "name": "alcomd_import_repository_file",
             "title": "Import a repository list file",
-            "description": "Import the reviewed file with its fingerprint and selected overwrite behavior.",
+            "description": "Apply the successful items from the reviewed repository preview after explicit user confirmation.",
             "effect": "apply",
             "permissions": [
+                "repositories.read",
                 "repositories.manage"
             ]
         },
         {
             "method": "repositories.cancelListRegistration",
             "name": "alcomd_cancel_repository_import",
-            "title": "Cancel repository registration",
-            "description": "Cancel the outstanding repository list registration identified by the original idempotency key.",
+            "title": "Stop repository import preparation or registration",
+            "description": "Stop admitting new items in the preparation or registration stage identified by that stage's idempotency key.",
             "effect": "apply",
             "permissions": [
                 "repositories.manage"

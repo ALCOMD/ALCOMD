@@ -92,13 +92,14 @@
 | `repositories.cancelListRegistration` | 已提供 · 导入对话框按导入键停止后续登记 | 已提供 · repository cancel-list-registration | 已提供 · alcomd_cancel_repository_import |
 | `repositories.exportListFile` | 已提供 · 导出对话框确认预览、格式和目标文件 | 已提供 · repository export-list-file | 已提供 · alcomd_export_repository_file |
 | `repositories.get` | 已提供 · 打开仓库详情 | 已提供 · repository get | 已提供 · alcomd_get_repository |
-| `repositories.importListFile` | 已提供 · 导入对话框确认原文件指纹及覆盖选项 | 已提供 · repository import-list-file | 已提供 · alcomd_import_repository_file |
+| `repositories.importListFile` | 已提供 · 确认已解析的仓库预览后提交预览 ID | 已提供 · repository import-list-file | 已提供 · alcomd_import_repository_file |
 | `repositories.inspect` | 已提供 · 添加对话框检查本地或远程来源，可指定请求头 | 已提供 · repository inspect | 已提供 · alcomd_inspect_repository |
 | `repositories.inspectListFile` | 已提供 · 选择仓库文件，查看逐行结果 | 已提供 · repository inspect-list-file | 已提供 · alcomd_inspect_repository_file |
 | `repositories.list` | 已提供 · 资源页按 Core 顺序列出仓库 | 已提供 · repository list | 已提供 · alcomd_list_repositories |
 | `repositories.move` | 已提供 · 仓库列表按顺序指纹移动选中仓库 | 已提供 · repository move | 已提供 · alcomd_move_repository |
 | `repositories.packages` | 已提供 · 仓库详情查看完整的包版本分页 | 已提供 · repository packages | 已提供 · alcomd_list_repository_packages |
 | `repositories.previewListExport` | 已提供 · 导出对话框预览选定格式 | 已提供 · repository preview-list-export | 已提供 · alcomd_preview_repository_export |
+| `repositories.previewListImport` | 已提供 · 确认清单后只读下载并预览仓库和软件包 | 已提供 · repository preview-list-import | 已提供 · alcomd_preview_repository_import |
 | `repositories.refresh` | 已提供 · 仓库详情刷新原目标 | 已提供 · repository refresh | 已提供 · alcomd_refresh_repository |
 | `repositories.refreshAll` | 已提供 · 资源页刷新全部仓库 | 已提供 · repository refresh-all | 已提供 · alcomd_refresh_all_repositories |
 | `repositories.register` | 已提供 · 确认同一调用者检查过的预览 ID | 已提供 · repository register | 已提供 · alcomd_register_repository |

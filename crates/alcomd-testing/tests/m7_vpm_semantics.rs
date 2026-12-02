@@ -19,6 +19,38 @@ const C: &str = "com.example.orphan";
 const D: &str = "com.example.new";
 const L: &str = "com.example.local";
 type Packages = M4Application<StateStoreHandle, PackageEngine<StateStoreHandle>>;
+type RepositoryLists =
+    RepositoryListApplication<StateStoreHandle, alcomd_vpm::RepositoryListFileAdapter>;
+type RepositoryRegistry = M3Application<StateStoreHandle, VpmReader>;
+
+fn import_review(
+    path: String,
+    fingerprint: String,
+    label: &str,
+    overwrite_existing: bool,
+) -> ImportReviewRequest {
+    ImportReviewRequest {
+        path,
+        fingerprint,
+        key: key(label),
+        overwrite_existing,
+        previous: None,
+        package_page: None,
+    }
+}
+
+async fn apply_configuration_fixture(
+    lists: &RepositoryLists,
+    access: &AccessContext,
+    registry: &RepositoryRegistry,
+    request: ImportReviewRequest,
+) -> Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError> {
+    let apply_key = key(&format!("apply-{}", request.key.as_str()));
+    let preview = lists.preview_import(access, registry, request).await?;
+    lists
+        .apply_import(access, registry, preview.id, apply_key)
+        .await
+}
 struct Fixture {
     directory: PathBuf,
     root: PathBuf,
@@ -341,17 +373,85 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
     .with_settings(target.config.clone());
     let target_registry = M3Application::new(target.store.clone(), target.reader.clone());
     let path = output.to_string_lossy().into_owned();
-    let outcomes = target_lists
-        .import(
+    let request = import_review(
+        path.clone(),
+        inspection.fingerprint.clone(),
+        "import-configuration",
+        true,
+    );
+    let review = target_lists
+        .preview_import(&access, &target_registry, request)
+        .await
+        .expect("prepare configuration");
+    assert_eq!(review.items[0].status, ImportReviewStatus::Ready);
+    assert_eq!(
+        target
+            .store
+            .repository_list_snapshot(PrincipalId::local_owner())
+            .await
+            .expect("read before confirmation")
+            .repositories
+            .len(),
+        1
+    );
+    let Some(RepositorySource::Local { path: manifest }) = &inspection.entries[0].source else {
+        panic!("expected owned local repository fixture");
+    };
+    let original = fs::read(manifest).expect("read local repository");
+    let mut changed: Value = serde_json::from_slice(&original).expect("local manifest JSON");
+    changed["name"] = json!("Manifest changed after review");
+    fs::write(
+        manifest,
+        serde_json::to_vec(&changed).expect("updated manifest"),
+    )
+    .expect("change manifest");
+    assert_eq!(
+        target_lists
+            .apply_import(
+                &access,
+                &target_registry,
+                review.id,
+                key("apply-with-changed-manifest")
+            )
+            .await
+            .expect("per-row drift result"),
+        vec![(
+            1,
+            RepositoryBatchItem::Failed(M3ErrorCode::RevisionConflict)
+        )]
+    );
+    fs::write(manifest, original).expect("restore owned manifest");
+    let review = target_lists
+        .preview_import(
             &access,
             &target_registry,
-            path.clone(),
-            inspection.fingerprint,
-            key("import-configuration"),
+            import_review(
+                path.clone(),
+                inspection.fingerprint,
+                "reprepare-configuration",
+                true,
+            ),
         )
+        .await
+        .expect("review original manifest again");
+    let apply_key = key("import-configuration-apply");
+    let outcomes = target_lists
+        .apply_import(&access, &target_registry, review.id, apply_key.clone())
         .await
         .expect("apply configuration");
     assert_eq!(outcomes, vec![(1, RepositoryBatchItem::Added)]);
+    let reopened = RepositoryListApplication::new(
+        target.store.clone(),
+        alcomd_vpm::RepositoryListFileAdapter::new(target.directory.join("configuration-data")),
+    )
+    .with_settings(target.config.clone());
+    assert_eq!(
+        reopened
+            .apply_import(&access, &target_registry, review.id, apply_key)
+            .await
+            .expect("durable receipt without cached preview"),
+        outcomes
+    );
     let snapshot = target
         .store
         .repository_list_snapshot(PrincipalId::local_owner())
@@ -442,17 +542,19 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
         .candidate_settings()
         .await
         .expect("before add-only settings");
-    let skipped = target_lists
-        .import_with_options(
-            &access,
-            &target_registry,
+    let skipped = apply_configuration_fixture(
+        &target_lists,
+        &access,
+        &target_registry,
+        import_review(
             path.clone(),
             inspected.fingerprint.clone(),
-            key("keep-existing-configuration"),
+            "keep-existing-configuration",
             false,
-        )
-        .await
-        .expect("add-only skips existing source");
+        ),
+    )
+    .await
+    .expect("add-only skips existing source");
     assert_eq!(skipped, vec![(1, RepositoryBatchItem::Existing)]);
     assert_eq!(
         target_registry
@@ -470,16 +572,19 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
             .expect("kept settings"),
         kept_settings
     );
-    let results = target_lists
-        .import(
-            &access,
-            &target_registry,
+    let results = apply_configuration_fixture(
+        &target_lists,
+        &access,
+        &target_registry,
+        import_review(
             path.clone(),
             inspected.fingerprint,
-            key("restore-existing-configuration"),
-        )
-        .await
-        .expect("restore existing configuration");
+            "restore-existing-configuration",
+            true,
+        ),
+    )
+    .await
+    .expect("restore existing configuration");
     assert_eq!(results, vec![(1, RepositoryBatchItem::Updated)]);
     let before = target_registry
         .get_repository(&access, target_id)
@@ -490,16 +595,14 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
         .inspect(&access, path.clone())
         .await
         .expect("repeat preview");
-    target_lists
-        .import(
-            &access,
-            &target_registry,
-            path,
-            inspected.fingerprint,
-            key("repeat-configuration"),
-        )
-        .await
-        .expect("same configuration is harmless");
+    apply_configuration_fixture(
+        &target_lists,
+        &access,
+        &target_registry,
+        import_review(path, inspected.fingerprint, "repeat-configuration", true),
+    )
+    .await
+    .expect("same configuration is harmless");
     assert_eq!(
         target_registry
             .get_repository(&access, target_id)
@@ -544,17 +647,14 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
         .await
         .expect("add-only preview");
     assert_eq!(
-        lists
-            .import_with_options(
-                &access,
-                &registry,
-                path,
-                inspected.fingerprint,
-                key("add-only-new-source"),
-                false
-            )
-            .await
-            .expect("add-only import"),
+        apply_configuration_fixture(
+            &lists,
+            &access,
+            &registry,
+            import_review(path, inspected.fingerprint, "add-only-new-source", false)
+        )
+        .await
+        .expect("add-only import"),
         vec![(1, RepositoryBatchItem::Added)]
     );
     let after = add_only
@@ -642,34 +742,47 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     );
     assert_eq!(
         lists
-            .import(
+            .preview_import(
                 &limited,
                 &registry,
-                path.clone(),
-                inspected.fingerprint.clone(),
-                key("denied-configuration")
+                import_review(
+                    path.clone(),
+                    inspected.fingerprint.clone(),
+                    "denied-configuration",
+                    true
+                )
             )
             .await
             .err(),
         Some(RepositoryListError("permission_denied"))
     );
-    let stopped = key("stopped-configuration");
-    lists
-        .cancel_registration(&access, &stopped)
-        .expect("early stop");
-    assert_eq!(
-        lists
-            .import(
-                &access,
-                &registry,
-                path.clone(),
-                inspected.fingerprint.clone(),
-                stopped
-            )
-            .await
-            .expect("stopped"),
-        vec![(1, RepositoryBatchItem::Unprocessed)]
+    let stopped = import_review(
+        path.clone(),
+        inspected.fingerprint.clone(),
+        "stopped-configuration",
+        true,
     );
+    lists
+        .cancel_registration(&access, &stopped.key)
+        .expect("early stop");
+    let stopped = lists
+        .preview_import(&access, &registry, stopped)
+        .await
+        .expect("stopped review");
+    assert_eq!(stopped.items[0].status, ImportReviewStatus::Unprocessed);
+    let review = lists
+        .preview_import(
+            &access,
+            &registry,
+            import_review(
+                path,
+                inspected.fingerprint,
+                "prepare-configuration-before-drift",
+                true,
+            ),
+        )
+        .await
+        .expect("review before drift");
     let mut changed: Value = serde_json::from_slice(&bytes).expect("export JSON");
     changed["repositories"][0]["configuration"]["displayName"] = json!("Changed after preview");
     fs::write(
@@ -679,13 +792,7 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     .expect("changed fixture");
     assert_eq!(
         lists
-            .import(
-                &access,
-                &registry,
-                path,
-                inspected.fingerprint,
-                key("changed-configuration")
-            )
+            .apply_import(&access, &registry, review.id, key("changed-configuration"))
             .await
             .err(),
         Some(RepositoryListError("repository_list_changed"))

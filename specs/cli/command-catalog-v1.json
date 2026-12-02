@@ -96,6 +96,7 @@
                 {"name": "set-display-name", "aliases": []},
                 {"name": "refresh-all", "aliases": []},
                 {"name": "inspect-list-file", "aliases": []},
+                {"name": "preview-list-import", "aliases": []},
                 {"name": "import-list-file", "aliases": []},
                 {"name": "cancel-list-registration", "aliases": []},
                 {"name": "preview-list-export", "aliases": []},

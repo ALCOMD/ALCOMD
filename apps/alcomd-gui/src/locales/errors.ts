@@ -48,7 +48,7 @@ export const errorMessages: TranslationTable = {
     "This action cannot preserve the source's embedded credentials or authentication headers. Handle this source separately.": { "zh-CN": "此操作无法保留来源中的凭据或认证请求头，请单独处理此来源。", "ja-JP": "この操作では取得元に埋め込まれた認証情報や認証ヘッダーを保持できません。この取得元を別途扱ってください。" },
     "The repository metadata needs refreshing. Refresh it before reviewing package changes.": { "zh-CN": "仓库元数据需要更新，请先刷新仓库再审阅软件包变更。", "ja-JP": "リポジトリの情報を更新する必要があります。更新してからパッケージ変更を確認してください。" },
     "The repository list is invalid. Use UTF-8 and stay within 1 MiB and 4,096 entries.": { "zh-CN": "仓库列表无效。请使用 UTF-8，且不超过 1 MiB、4,096 条记录。", "ja-JP": "リポジトリ一覧が無効です。UTF-8を使用し、1 MiB、4,096件以内にしてください。" },
-    "The repository list changed after preview. Preview it again before exporting.": { "zh-CN": "仓库列表已在预览后变化，请重新预览后再导出。", "ja-JP": "プレビュー後にリポジトリ一覧が変更されました。再度プレビューしてからエクスポートしてください。" },
+    "The repository list preview is no longer current. Preview the list again before continuing.": { "zh-CN": "存储库列表预览已失效，请重新预览后再继续。", "ja-JP": "リポジトリ一覧のプレビューが無効になりました。再度プレビューしてから続行してください。" },
     "The destination already exists and was kept. Choose a new file name.": { "zh-CN": "目标已存在，原有内容已保留。请选择新的文件名。", "ja-JP": "保存先は既に存在し、元の内容は保持されています。新しいファイル名を選んでください。" },
     "This save location is not allowed. Choose a new file outside Core data and registered projects.": { "zh-CN": "此保存位置不可用，请选择核心数据和已登记项目之外的新文件。", "ja-JP": "この保存先は許可されていません。コアのデータや登録済みプロジェクトの外に新しいファイルを作成してください。" },
     "The list file could not be read or written. Check its location and access permissions.": { "zh-CN": "无法读取或写入列表文件，请核对位置和访问权限。", "ja-JP": "一覧ファイルを読み取りまたは書き込みできません。場所とアクセス権を確認してください。" },

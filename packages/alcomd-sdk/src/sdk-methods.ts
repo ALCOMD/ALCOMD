@@ -111,6 +111,7 @@ export const SDK_METHODS = {
     "repositories.move": "write",
     "repositories.packages": "read",
     "repositories.previewListExport": "read",
+    "repositories.previewListImport": "read",
     "repositories.refresh": "write",
     "repositories.refreshAll": "write",
     "repositories.register": "write",
@@ -333,6 +334,7 @@ export interface NativeRpcMethods {
     "repositories.move": { params: Types.RepositoryMoveParams; result: Types.RepositoryMoveResult };
     "repositories.packages": { params: RepositoryPackagesParams; result: Types.RepositoryPackagesResult };
     "repositories.previewListExport": { params: RepositoryListPreviewParams; result: Types.RepositoryListPreview };
+    "repositories.previewListImport": { params: Types.RepositoryListImportPreviewParams; result: Types.RepositoryListImportPreview };
     "repositories.refresh": { params: RepositoryMutationParams; result: NativeRepositoryWriteResult };
     "repositories.refreshAll": { params: Types.RepositoryRefreshAllParams; result: Types.RepositoryRefreshAllResult };
     "repositories.register": { params: RepositoryRegisterParams; result: NativeRepositoryWriteResult };

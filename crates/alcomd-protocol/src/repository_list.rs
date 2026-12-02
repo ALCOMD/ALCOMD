@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const METHOD_REPOSITORIES_INSPECT_LIST_FILE: &str = "repositories.inspectListFile";
+pub const METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT: &str = "repositories.previewListImport";
 pub const METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT: &str = "repositories.previewListExport";
 pub const METHOD_REPOSITORIES_EXPORT_LIST_FILE: &str = "repositories.exportListFile";
 pub const CAPABILITY_REPOSITORIES_LIST_FILES_V1: &str = "repositories.list-files.v1";
@@ -36,12 +37,57 @@ pub struct RepositoryConfiguration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RepositoryListImportParams {
+pub struct RepositoryListImportPreviewParams {
     pub path: String,
     pub expected_fingerprint: String,
     pub idempotency_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite_existing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_preview_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_offset: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryListImportPreviewStatus {
+    Ready,
+    Update,
+    Existing,
+    Failed,
+    Unprocessed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryListImportPreviewItem {
+    pub line: u32,
+    pub status: RepositoryListImportPreviewStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub packages: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryListImportPreview {
+    pub preview_id: String,
+    pub items: Vec<RepositoryListImportPreviewItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryListImportParams {
+    pub preview_id: String,
+    pub idempotency_key: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

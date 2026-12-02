@@ -1561,6 +1561,7 @@ async fn dispatch_m2(
         _ if matches!(
             request.method.as_str(),
             alcomd_protocol::METHOD_REPOSITORIES_INSPECT_LIST_FILE
+                | alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT
                 | alcomd_protocol::METHOD_REPOSITORIES_IMPORT_LIST_FILE
                 | alcomd_protocol::METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION
                 | alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT

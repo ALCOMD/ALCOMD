@@ -1233,6 +1233,17 @@ impl AlcomdClient {
         .await
     }
 
+    pub async fn repository_list_preview_import(
+        &mut self,
+        params: alcomd_protocol::RepositoryListImportPreviewParams,
+    ) -> Result<alcomd_protocol::RepositoryListImportPreview, ClientError> {
+        self.call(
+            alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT,
+            params,
+        )
+        .await
+    }
+
     pub async fn repository_list_cancel_registration(
         &mut self,
         params: alcomd_protocol::RepositoryListCancelParams,

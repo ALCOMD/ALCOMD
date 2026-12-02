@@ -441,6 +441,34 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         Some("Restored by native RPC")
     );
     let import_key = "native-rpc-apply";
+    let prepared = actor
+        .repository_list_preview_import(alcomd_protocol::RepositoryListImportPreviewParams {
+            path,
+            expected_fingerprint: inspection.fingerprint,
+            idempotency_key: "native-rpc-preview".into(),
+            overwrite_existing: None,
+            previous_preview_id: None,
+            package_line: None,
+            package_offset: None,
+        })
+        .await
+        .expect("prepare without applying");
+    assert!(
+        prepared
+            .items
+            .iter()
+            .any(|item| item.status == alcomd_protocol::RepositoryListImportPreviewStatus::Update)
+    );
+    assert!(
+        client
+            .settings_get()
+            .await
+            .expect("settings before confirmation")
+            .settings
+            .packages
+            .hidden_repository_ids
+            .is_empty()
+    );
     let cancel = alcomd_protocol::RepositoryListCancelParams {
         idempotency_key: import_key.into(),
     };
@@ -451,19 +479,26 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             .expect("the local owner can request an early stop for its own import")
             .stopped
     );
+    let application = alcomd_protocol::RepositoryListImportParams {
+        preview_id: prepared.preview_id,
+        idempotency_key: import_key.into(),
+    };
     let imported = actor
-        .repository_list_import_file(alcomd_protocol::RepositoryListImportParams {
-            path,
-            expected_fingerprint: inspection.fingerprint,
-            idempotency_key: import_key.into(),
-            overwrite_existing: None,
-        })
+        .repository_list_import_file(application.clone())
         .await
         .expect("default native overwrite");
     assert!(
         imported
             .items
             .contains(&alcomd_protocol::RepositoryListImportItem::Updated { line: 1 })
+    );
+    assert_eq!(
+        actor
+            .repository_list_import_file(application)
+            .await
+            .expect("same-key receipt")
+            .items,
+        imported.items
     );
     assert!(
         !actor

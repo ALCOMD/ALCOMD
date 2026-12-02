@@ -13,7 +13,7 @@ pub const REPOSITORY_LIST_MAX_BYTES: usize = 1024 * 1024;
 pub const REPOSITORY_LIST_MAX_ENTRIES: usize = 4096;
 pub const DOWNLOAD_CONCURRENCY: usize = 64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum RepositoryBatchItem {
     Added,
     Existing,
@@ -172,6 +172,7 @@ pub struct RepositoryListApplication<S, F> {
     store: S,
     files: F,
     imports: Arc<Mutex<ImportControls>>,
+    reviews: Arc<Mutex<review::ImportReviews>>,
     settings: Option<crate::M7OfficialApplication>,
 }
 
@@ -181,6 +182,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             store,
             files,
             imports: Arc::new(Mutex::new(ImportControls::default())),
+            reviews: Arc::new(Mutex::new(review::ImportReviews::default())),
             settings: None,
         }
     }
@@ -202,83 +204,6 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             entry.credentials = None;
         }
         Ok(result)
-    }
-
-    pub async fn import<R: M3ReadAdapter>(
-        &self,
-        access: &AccessContext,
-        registry: &M3Application<S, R>,
-        path: String,
-        expected_fingerprint: String,
-        key: IdempotencyKey,
-    ) -> Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError>
-    where
-        S: M3RegistryStore,
-    {
-        self.import_with_options(access, registry, path, expected_fingerprint, key, true)
-            .await
-    }
-
-    pub async fn import_with_options<R: M3ReadAdapter>(
-        &self,
-        access: &AccessContext,
-        registry: &M3Application<S, R>,
-        path: String,
-        expected_fingerprint: String,
-        key: IdempotencyKey,
-        overwrite_existing: bool,
-    ) -> Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError>
-    where
-        S: M3RegistryStore,
-    {
-        require(access, true)?;
-        require_import_manage(access)?;
-        let (_control, stop) =
-            ImportGuard::start(&self.imports, (access.principal().clone(), key.clone()))?;
-        // Classify duplicates in the file here. The registry checks currently
-        // registered URLs just before admission and reports their line as existing.
-        let inspection = self
-            .files
-            .inspect(path, RepositoryListSnapshot::default())
-            .await?;
-        if inspection.fingerprint != expected_fingerprint {
-            return Err(RepositoryListError("repository_list_changed"));
-        }
-        if inspection.format == RepositoryListFormat::Native {
-            return self
-                .import_configuration(access, registry, inspection, key, stop, overwrite_existing)
-                .await;
-        }
-        let (lines, urls): (Vec<_>, Vec<_>) = inspection
-            .entries
-            .into_iter()
-            .filter_map(|entry| {
-                if let (
-                    RepositoryListEntryStatus::Candidate,
-                    Some(RepositorySource::Remote { url }),
-                ) = (entry.status, entry.source)
-                {
-                    Some((entry.line, (url, entry.credentials)))
-                } else {
-                    None
-                }
-            })
-            .unzip();
-        if lines.is_empty() {
-            return Ok(Vec::new());
-        }
-        let items = registry
-            .register_repository_list_with_credentials(access, urls, key, Some(stop))
-            .await
-            .map_err(|error| {
-                RepositoryListError(match error.code() {
-                    M3ErrorCode::PermissionDenied => "permission_denied",
-                    M3ErrorCode::RepositorySourceInvalid => "repository_list_invalid",
-                    M3ErrorCode::StoreUnavailable => "store_unavailable",
-                    _ => "internal_error",
-                })
-            })?;
-        Ok(lines.into_iter().zip(items).collect())
     }
 
     pub fn cancel_registration(
@@ -481,3 +406,10 @@ fn require(
 
 #[path = "repository_list_config.rs"]
 mod configuration;
+#[path = "repository_list_review.rs"]
+mod review;
+pub(crate) use review::repository_evidence_digest;
+pub use review::{
+    ImportReviewItem, ImportReviewRequest, ImportReviewResult, ImportReviewStatus,
+    RepositoryImportReceipt, RepositoryImportReceipts,
+};

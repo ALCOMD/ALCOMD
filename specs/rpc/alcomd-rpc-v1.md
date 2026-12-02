@@ -1059,6 +1059,7 @@ P6 snake_case wire 的直接替换，不接受旧字段或混合格式，不增�
 | Method | Params / Result | Access |
 | --- | --- | --- |
 | repositories.inspectListFile | inspectListFileParams / inspectListFileResult | 已认证 local-owner + repositories.read |
+| repositories.previewListImport | previewListImportParams / previewListImportResult | 已认证 local-owner + repositories.read + repositories.manage |
 | repositories.importListFile | importListFileParams / importListFileResult | 已认证 local-owner + repositories.read + repositories.manage |
 | repositories.cancelListRegistration | cancelListRegistrationParams / cancelListRegistrationResult | 已认证 local-owner + repositories.manage |
 | repositories.previewListExport | previewListExportParams / previewListExportResult | repositories.read |
@@ -1070,13 +1071,17 @@ P6 snake_case wire 的直接替换，不接受旧字段或混合格式，不增�
 保留行号和稳定原因。含 userinfo 或无法完整表达的认证项不降级为匿名 URL。不返回或记录原始无效行和认证秘密。
 `inspectListFile` 只读解析并返回文件精确
 字节的 SHA-256 fingerprint，不登记、不下载。
-GUI 确认一次后，将选定路径、预览 fingerprint 与本次幂等键交给 `importListFile`。
-Core 复用相同读取和解析边界，文件内容变化时返回 `repository_list_changed`，下载和登记均未开始。
-Core 跳过已登记项，在共享的 64 路下载额度内滚动下载和解析其余候选，按原列表顺序登记。每个不同的有效来源返回一项，
-包括已登记项。结果含原文件行号与 added、existing、failed、unknown 或 unprocessed 状态，
-失败或未知项带有界错误码。结果最多 4096 项，继续受 RPC 帧限制。
-`cancelListRegistration` 按本次幂等键请求停止接纳新条目。`stopped: true` 表示 Core 已记录停止，
-包括停止请求先于导入请求到达的情况。已开始项按原流程完成，原导入请求返回逐项结果。
+确认文件清单后调用 `previewListImport`。Core 复验文件指纹，在共享的 64 路下载额度内下载并解析仓库，
+返回 `previewId` 和按原行号排列的逐项预览。预览不写登记、配置或凭据。条目状态为 `ready`、`update`、
+`existing`、`failed` 或 `unprocessed`。每项可带仓库名、完整包数量、包名摘要和稳定错误码。单项最多返回
+8 个包名。提供 `previousPreviewId`、`packageLine` 与从零开始的 `packageOffset` 可读取对应仓库的后续包页，
+同一请求中页号和偏移必须成对提供。仅提供 `previousPreviewId` 时只重试前次失败项。
+
+再次确认后，以 `{previewId, idempotencyKey}` 调用 `importListFile`。Core 复核当前权限、文件指纹及本次导入相关证据，
+只登记或更新预览中可写的条目。变化或过期需要重新预览，使用 `repository_list_changed` 表示预览失效。
+回执按原文件行号报告 `added`、`updated`、`existing`、`failed`、`unknown` 或 `unprocessed`，失败或未知项带有界错误码。
+预览和写入结果均最多 4096 项，继续受 RPC 帧限制。重用同一确认键恢复丢失的写入回执。
+`cancelListRegistration` 按准备或写入阶段的键停止接纳新项。`stopped: true` 表示 Core 已记录停止，包括停止先于请求到达。
 
 旧兼容导出预览基于 Core 一致的用户仓库快照，范围独立于 GUI 当前页，排除 VRChat 官方及精选内置仓库。
 fingerprint 绑定输出字节数、范围、修订、内部凭据引用及排除项。执行时变化在创建文件前返回
@@ -1099,9 +1104,9 @@ GUI 默认显式发送 native，兼容按钮发送 legacy。native 预览/导出
 `inspectListFile` 按内容识别，native 结果带 `format: native`，每项可带 `configuration`，
 source 另支持 `{kind: local, path}`；认证仍仅预览 `credentialsConfigured`，不返回值。
 native 导入按来源映射本机 ID 并恢复已有项，保留文件未包含的仓库，逐项结果新增 `updated`。
-`importListFile` 可选 `overwriteExisting` 默认 true；false 时只新增并将新来源追加，已有配置和认证保持。
-原有 TXT 请求和响应省略新增字段，追加、指纹及逐项状态语义保持；native 指纹只绑定实际输出配置，
-不绑定无关索引刷新修订。配置保存不宣称跨 SQLite/设置文件原子性，未完整保存返回
+`previewListImport` 的 `overwriteExisting` 默认 true。false 时只新增并将新来源追加，已有配置和认证保持。
+VCC TXT 继续使用追加语义。native 导出指纹只绑定实际输出配置，不绑定无关索引刷新修订。
+配置保存不宣称跨 SQLite/设置文件原子性，未完整保存返回
 `repository_list_configuration_failed`，已生效项保留并要求核对后重新预览。
 
 ## M7 实现依据整改：创建版本与兼容语义（2026-11-05已批准）

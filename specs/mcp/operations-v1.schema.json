@@ -3474,17 +3474,22 @@
             ]
         },
         {
-            "name": "alcomd_import_repository_file",
-            "title": "Import a repository list file",
-            "description": "Import the reviewed file with its fingerprint and selected overwrite behavior.",
+            "name": "alcomd_preview_repository_import",
+            "title": "Preview repositories before import",
+            "description": "Download and parse repositories from an inspected exchange file without registering them. Return the preview ID, repository names, package summaries, and per-line outcomes. Supply previous_preview_id to retry failed items, or also supply package_line and package_offset to read a package page.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": true
+            },
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
                     "path",
                     "expected_fingerprint",
-                    "idempotency_key",
-                    "confirm"
+                    "idempotency_key"
                 ],
                 "properties": {
                     "path": {
@@ -3500,9 +3505,38 @@
                         "type": "boolean",
                         "default": true
                     },
-                    "confirm": {
-                        "const": true
+                    "previous_preview_id": {
+                        "$ref": "#/$defs/m7-repository-list.uuid"
+                    },
+                    "package_line": {
+                        "$ref": "#/$defs/m7-repository-list.line"
+                    },
+                    "package_offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
                     }
+                },
+                "if": {
+                    "anyOf": [
+                        {
+                            "required": [
+                                "package_line"
+                            ]
+                        },
+                        {
+                            "required": [
+                                "package_offset"
+                            ]
+                        }
+                    ]
+                },
+                "then": {
+                    "required": [
+                        "previous_preview_id",
+                        "package_line",
+                        "package_offset"
+                    ]
                 },
                 "$defs": {
                     "m7-repository-list.absolutePath": {
@@ -3513,6 +3547,194 @@
                     "m7-repository-list.fingerprint": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "m7-repository-list.idempotencyKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                    },
+                    "m7-repository-list.uuid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "m7-repository-list.line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1048576
+                    }
+                }
+            },
+            "outputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "data": {
+                        "$ref": "#/$defs/m7-repository-list.previewListImportResult"
+                    },
+                    "error": {
+                        "$ref": "#/$defs/toolError"
+                    }
+                },
+                "oneOf": [
+                    {
+                        "required": [
+                            "data"
+                        ]
+                    },
+                    {
+                        "required": [
+                            "error"
+                        ]
+                    }
+                ],
+                "$defs": {
+                    "m7-repository-list.previewListImportResult": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "preview_id",
+                            "items"
+                        ],
+                        "properties": {
+                            "preview_id": {
+                                "$ref": "#/$defs/m7-repository-list.uuid"
+                            },
+                            "items": {
+                                "type": "array",
+                                "maxItems": 4096,
+                                "items": {
+                                    "$ref": "#/$defs/m7-repository-list.previewListImportItem"
+                                }
+                            }
+                        }
+                    },
+                    "m7-repository-list.uuid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "m7-repository-list.previewListImportItem": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "line",
+                            "status"
+                        ],
+                        "properties": {
+                            "line": {
+                                "$ref": "#/$defs/m7-repository-list.line"
+                            },
+                            "status": {
+                                "enum": [
+                                    "ready",
+                                    "update",
+                                    "existing",
+                                    "failed",
+                                    "unprocessed"
+                                ]
+                            },
+                            "name": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "package_count": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                            },
+                            "packages": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                }
+                            },
+                            "code": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*$",
+                                "maxLength": 128
+                            }
+                        }
+                    },
+                    "m7-repository-list.line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1048576
+                    },
+                    "toolError": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "code": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "message": {
+                                "type": "string",
+                                "maxLength": 1024
+                            },
+                            "retryable": {
+                                "type": "boolean"
+                            },
+                            "diagnostic_id": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "details": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "subreason": {
+                                        "type": "string",
+                                        "maxLength": 128
+                                    }
+                                },
+                                "required": [
+                                    "subreason"
+                                ]
+                            }
+                        },
+                        "required": [
+                            "code",
+                            "message",
+                            "retryable"
+                        ]
+                    }
+                }
+            },
+            "effect": "read",
+            "requiredPermissions": [
+                "repositories.read",
+                "repositories.manage"
+            ]
+        },
+        {
+            "name": "alcomd_import_repository_file",
+            "title": "Import a repository list file",
+            "description": "Apply the successful items from the reviewed repository preview after explicit user confirmation.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "preview_id",
+                    "idempotency_key",
+                    "confirm"
+                ],
+                "properties": {
+                    "preview_id": {
+                        "$ref": "#/$defs/m7-repository-list.uuid"
+                    },
+                    "idempotency_key": {
+                        "$ref": "#/$defs/m7-repository-list.idempotencyKey"
+                    },
+                    "confirm": {
+                        "const": true
+                    }
+                },
+                "$defs": {
+                    "m7-repository-list.uuid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "m7-repository-list.idempotencyKey": {
                         "type": "string",
@@ -3656,13 +3878,14 @@
             },
             "effect": "apply",
             "requiredPermissions": [
+                "repositories.read",
                 "repositories.manage"
             ]
         },
         {
             "name": "alcomd_cancel_repository_import",
-            "title": "Cancel repository registration",
-            "description": "Cancel the outstanding repository list registration identified by the original idempotency key.",
+            "title": "Stop repository import preparation or registration",
+            "description": "Stop admitting new items in the preparation or registration stage identified by that stage's idempotency key.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -7982,6 +8205,7 @@
                                     "repository_list_configuration_failed",
                                     "repository_list_import_incomplete",
                                     "repository_list_invalid",
+                                    "repository_list_io_error",
                                     "user_package_already_enrolled",
                                     "user_package_limit_exceeded",
                                     "user_package_manifest_invalid",

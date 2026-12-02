@@ -2431,6 +2431,9 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
         "previewListExportParams",
         "exportListFileParams",
         "inspectListFileResult",
+        "previewListImportParams",
+        "previewListImportItem",
+        "previewListImportResult",
         "importListFileParams",
         "importListFileResult",
         "cancelListRegistrationParams",
@@ -2458,7 +2461,19 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
     );
     assert_eq!(
         contract["$defs"]["importListFileParams"]["required"],
-        json!(["path", "expectedFingerprint", "idempotencyKey"])
+        json!(["previewId", "idempotencyKey"])
+    );
+    assert_eq!(
+        METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT,
+        "repositories.previewListImport"
+    );
+    assert_eq!(
+        contract["$defs"]["previewListImportParams"]["then"]["required"],
+        json!(["previousPreviewId", "packageLine", "packageOffset"])
+    );
+    assert_eq!(
+        contract["$defs"]["previewListImportItem"]["properties"]["packages"]["maxItems"],
+        8
     );
     assert_eq!(
         contract["$defs"]["importListFileResult"]["properties"]["items"]["maxItems"],
@@ -2474,13 +2489,39 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
     );
     assert_eq!(
         serde_json::to_value(RepositoryListImportParams {
-            overwrite_existing: None,
-            path: "C:/list.txt".to_owned(),
-            expected_fingerprint: "a".repeat(64),
+            preview_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             idempotency_key: "import-key".to_owned(),
         })
         .expect("import params wire"),
+        json!({"previewId":"00000000-0000-0000-0000-000000000001","idempotencyKey":"import-key"})
+    );
+    assert!(serde_json::from_value::<RepositoryListImportParams>(
         json!({"path":"C:/list.txt","expectedFingerprint":"a".repeat(64),"idempotencyKey":"import-key"})
+    ).is_err());
+    assert_eq!(
+        serde_json::to_value(RepositoryListImportPreviewParams {
+            path: "C:/list.txt".to_owned(),
+            expected_fingerprint: "a".repeat(64),
+            idempotency_key: "preview-key".to_owned(),
+            overwrite_existing: Some(false),
+            previous_preview_id: Some("00000000-0000-0000-0000-000000000001".to_owned()),
+            package_line: Some(4),
+            package_offset: Some(8),
+        })
+        .expect("import preview params wire"),
+        json!({"path":"C:/list.txt","expectedFingerprint":"a".repeat(64),"idempotencyKey":"preview-key","overwriteExisting":false,"previousPreviewId":"00000000-0000-0000-0000-000000000001","packageLine":4,"packageOffset":8})
+    );
+    assert_eq!(
+        serde_json::to_value(RepositoryListImportPreviewItem {
+            line: 4,
+            status: RepositoryListImportPreviewStatus::Ready,
+            name: Some("Example Repository".to_owned()),
+            package_count: Some(1),
+            packages: Some(vec!["com.example.package".to_owned()]),
+            code: None,
+        })
+        .expect("import preview result wire"),
+        json!({"line":4,"status":"ready","name":"Example Repository","packageCount":1,"packages":["com.example.package"]})
     );
     assert_eq!(
         serde_json::to_value(RepositoryListCancelResult { stopped: true }).expect("cancel wire"),

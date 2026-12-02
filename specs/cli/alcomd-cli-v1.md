@@ -100,3 +100,11 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 
 `settings update`、`unity hub-open` 和 `repository export-list-file` 要求 `--idempotency-key`。同一次操作的回执丢失时，发送原参数和原键。Hub 使用 `--expected-revision` 及设置中观察到的 `--expected-target-token`，目标为 null 时省略 token。仓库导出传入目标路径、`--expected-fingerprint`，默认原生格式，显式 `--format vcc-txt` 使用 VCC 交换格式。
+
+## 导入仓库清单
+
+1. `repository inspect-list-file <PATH>` 解析 Core 所在机器上的原生配置文件或 VCC TXT，返回文件指纹和逐行结果。
+2. `repository preview-list-import <PATH> --expected-fingerprint <FINGERPRINT> --idempotency-key <KEY>` 下载并解析仓库，返回 `previewId`、仓库名称、软件包摘要及逐行结果。用 `--overwrite-existing=false` 保留已有配置。重试失败项时提供 `--previous-preview-id <ID>`，并为新的准备请求指定新键。查看某行的后续包列表时，同时传入 `--previous-preview-id <ID>`、`--package-line <LINE>` 和从零开始的 `--package-offset <OFFSET>`。
+3. `repository import-list-file <PREVIEW_ID> --idempotency-key <KEY>` 提交已审阅的添加和更新项。交互模式下核对预览 ID 并确认，自动化调用显式提供 `--yes`。回执丢失时重用原预览 ID 和提交键。
+
+`repository cancel-list-registration --idempotency-key <KEY>` 用准备或登记阶段各自的键停止接纳新条目。

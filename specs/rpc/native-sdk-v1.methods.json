@@ -258,6 +258,7 @@
             "repository_list_configuration_failed",
             "repository_list_import_incomplete",
             "repository_list_invalid",
+            "repository_list_io_error",
             "store_unavailable"
         ],
         "repositoryRegistry": [
@@ -1656,6 +1657,20 @@
             "resultType": "RepositoryListPreview",
             "requestSchema": "m7-repository-list.schema.json#/$defs/previewListExportParams",
             "resultSchema": "m7-repository-list.schema.json#/$defs/previewListExportResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.previewListImport": {
+            "kind": "read",
+            "capabilities": [
+                "repositories.list-import.v1"
+            ],
+            "rustMethod": "repository_list_preview_import",
+            "requestType": "RepositoryListImportPreviewParams",
+            "resultType": "RepositoryListImportPreview",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/previewListImportParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/previewListImportResult",
             "errorProfiles": [
                 "repositoryList"
             ]

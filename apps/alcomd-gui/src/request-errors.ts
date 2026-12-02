@@ -149,7 +149,7 @@ export function requestErrorMessage(code: string): string {
         case "repository_list_import_incomplete":
             return "Some repository configuration could not be applied. Completed changes are kept. Review the repository list before importing again.";
         case "repository_list_changed":
-            return "The repository list changed after preview. Preview it again before exporting.";
+            return "The repository list preview is no longer current. Preview the list again before continuing.";
         case "repository_list_target_exists":
             return "The destination already exists and was kept. Choose a new file name.";
         case "repository_list_target_invalid":

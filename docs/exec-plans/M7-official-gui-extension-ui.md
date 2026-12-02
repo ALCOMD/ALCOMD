@@ -1250,6 +1250,23 @@ list、register、refresh、unregister，尚无列表文件读写合同。GUI �
 该修订合同已明确获准，先同步本节及 RPC Schema，再实施，不再追加纯文档审批。
 独立共享提醒框组件同样已批准；各信息性质使用合适承载，避免一律浮动或重复反馈。
 
+### 仓库导入的下载后预览（公共 RPC 修订已获批准）
+
+按 v3 的操作顺序补齐两个确认点。打开原生仓库配置文件或 VCC TXT 后，先展示清单来源、认证标记和无效行。用户继续后，Core 下载并解析候选仓库，GUI 逐项展示仓库名、来源、可展开的包列表、重复与失败原因。用户可以只重试失败项或取消。最后一次确认才允许 Core 登记成功项并应用已审阅的配置。
+
+| RPC | 修订合同 |
+| --- | --- |
+| `repositories.inspectListFile` | 保持只读的文件解析和现有文件指纹。 |
+| `repositories.previewListImport` | 新增。输入 `path`、`expectedFingerprint`、`idempotencyKey` 和可选 `overwriteExisting`。返回短期 `previewId` 和按原始行号排列的有界预览，包括可添加、可更新、已存在、失败及未处理条目。传入 `previousPreviewId` 可重试尚未成功准备的条目，另传 `packageLine` 和 `packageOffset` 可分页读该行的包名。认证仍只显示清单上的认证标记。 |
+| `repositories.importListFile` | 原位修订为 `{previewId, idempotencyKey}`。仅提交该预览中可添加和可更新的条目，失败项不参与写入。回执继续返回逐项结果，同键可读回已完成结果。当前直接下载并登记的请求形状退出生产。 |
+| `repositories.cancelListRegistration` | 沿用原字段，在准备和登记阶段均可按该阶段的键停止接纳新项。关闭预览不会登记任何条目。 |
+
+Core 将预览绑定到调用者、当前权限、文件指纹、覆盖选项及已审阅的仓库证据。确认时复核权限、文件和相关影响范围，重读待写入的仓库并核对预览证据。文件、仓库内容或目标配置发生影响本次导入的变化时，拒绝对应的未审阅写入并要求重新预览。完成回执存入现有幂等表。提交中断且没有完成回执时，同键报告导入结果待核对。预览有容量和有效期，保留现有文件规模、并发额度、凭据边界和原生配置的应用语义。此变更破坏未发布的 v1 导入请求形状。GUI、CLI、MCP、Rust 与 TypeScript SDK 同步接入，沿用现有 capability 和权限，无数据库 Schema、Extension API 或生产依赖变更。
+
+验收覆盖原生配置和 VCC TXT、GUI 菜单与文件关联入口、解析后展示仓库和包、取消和失败重试期间零业务写入、确认后只登记已审阅的有效项、过期和越权拒绝、文件与仓库漂移、原生覆盖设置及同键恢复。使用合成文件和隔离源，验证真实 IPC 与 Chromium。
+
+本地复验通过 63 项 Chromium、2 项 Windows 仓库 RPC、33 项 VPM 语义、1 项真实 MCP OAuth 导入、54 项协议 Schema、15 项 CLI 单测和 7 项 Node SDK 测试。仓库文件或清单内容变化会阻止未审阅写入，清空预览缓存后同键仍能取回已完成回执。原生 GUI 人工操作及三平台 Hosted 未执行。
+
 ### 目标与现状证据
 
 建议 H2-B 收口 Resources 内 Repositories、User Packages、Templates 三个既有分区，以及它们

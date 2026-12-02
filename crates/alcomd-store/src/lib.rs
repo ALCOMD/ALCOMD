@@ -425,6 +425,34 @@ impl alcomd_application::RepositoryListStore for StateStoreHandle {
     }
 }
 
+impl alcomd_application::RepositoryImportReceipts for StateStoreHandle {
+    async fn repository_import_receipt(
+        &self,
+        caller: PrincipalId,
+        key: IdempotencyKey,
+        fingerprint: String,
+    ) -> Result<Option<alcomd_application::RepositoryImportReceipt>, M3Error> {
+        let access = m3::RepositoryAccess::new(caller)?;
+        self.request_m3(move |db| m3::repository_import_receipt(db, &access, &key, &fingerprint))
+            .await
+    }
+
+    async fn save_repository_import_receipt(
+        &self,
+        caller: PrincipalId,
+        key: IdempotencyKey,
+        fingerprint: String,
+        receipt: alcomd_application::RepositoryImportReceipt,
+        now_ms: u64,
+    ) -> Result<(), M3Error> {
+        let access = m3::RepositoryAccess::new(caller)?;
+        self.request_m3(move |db| {
+            m3::save_repository_import_receipt(db, &access, &key, &fingerprint, receipt, now_ms)
+        })
+        .await
+    }
+}
+
 impl M3RegistryStore for StateStoreHandle {
     async fn replay_repository_write(
         &self,

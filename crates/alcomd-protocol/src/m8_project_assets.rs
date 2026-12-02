@@ -12,9 +12,9 @@ pub fn mcp_operation_tool_capability(name: &str) -> Option<&'static str> {
         "alcomd_inspect_repository_file"
         | "alcomd_preview_repository_export"
         | "alcomd_export_repository_file" => crate::CAPABILITY_REPOSITORIES_LIST_FILES_V1,
-        "alcomd_import_repository_file" | "alcomd_cancel_repository_import" => {
-            crate::CAPABILITY_REPOSITORIES_LIST_IMPORT_V1
-        }
+        "alcomd_preview_repository_import"
+        | "alcomd_import_repository_file"
+        | "alcomd_cancel_repository_import" => crate::CAPABILITY_REPOSITORIES_LIST_IMPORT_V1,
         "alcomd_list_repositories"
         | "alcomd_inspect_repository"
         | "alcomd_get_repository"

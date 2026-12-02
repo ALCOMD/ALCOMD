@@ -2111,6 +2111,19 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         credentials: Option<RepositoryCredentials>,
         key: IdempotencyKey,
     ) -> Result<SyncWrite<RepositoryRecord>, M3Error> {
+        self.set_reviewed_repository_credentials(access, id, expected, credentials, key, None)
+            .await
+    }
+
+    async fn set_reviewed_repository_credentials(
+        &self,
+        access: &AccessContext,
+        id: RepositoryId,
+        expected: Revision,
+        credentials: Option<RepositoryCredentials>,
+        key: IdempotencyKey,
+        reviewed: Option<[u8; 32]>,
+    ) -> Result<SyncWrite<RepositoryRecord>, M3Error> {
         require_repository_credentials(access)?;
         if builtin_repository(id).is_some() {
             return Err(M3Error::new(M3ErrorCode::PermissionDenied));
@@ -2137,13 +2150,22 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             .store
             .repository_credential_reference(owner.clone(), id)
             .await?;
-        let reference = match credentials {
-            Some(credentials) => {
-                let record = self.store.get_repository(owner.clone(), id).await?;
-                self.read_repository_preview(record.observation.source, Some(credentials.clone()))
-                    .await?;
-                Some(self.stage_repository_credentials(credentials).await?)
+        if credentials.is_some() || reviewed.is_some() {
+            let record = self.store.get_repository(owner.clone(), id).await?;
+            if record.revision != expected {
+                return Err(M3Error::new(M3ErrorCode::RevisionConflict));
             }
+            let observed = self
+                .read_repository_preview(record.observation.source, credentials.clone())
+                .await?;
+            if let Some(reviewed) = reviewed
+                && repository_list::repository_evidence_digest(&observed)? != reviewed
+            {
+                return Err(M3Error::new(M3ErrorCode::RevisionConflict));
+            }
+        }
+        let reference = match credentials {
+            Some(credentials) => Some(self.stage_repository_credentials(credentials).await?),
             None => None,
         };
         let result = self
@@ -2432,19 +2454,19 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
     where
         S: RepositoryListStore,
     {
-        self.register_repository_list_with_credentials(
+        self.register_reviewed_repository_list(
             access,
-            urls.into_iter().map(|url| (url, None)).collect(),
+            urls.into_iter().map(|url| (url, None, None)).collect(),
             key,
             stop,
         )
         .await
     }
 
-    pub async fn register_repository_list_with_credentials(
+    async fn register_reviewed_repository_list(
         &self,
         access: &AccessContext,
-        urls: Vec<(String, Option<RepositoryCredentials>)>,
+        urls: Vec<(String, Option<RepositoryCredentials>, Option<[u8; 32]>)>,
         key: IdempotencyKey,
         mut stop: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Vec<RepositoryBatchItem>, M3Error>
@@ -2465,7 +2487,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         let entries = urls
             .into_iter()
             .enumerate()
-            .map(|(index, (url, credentials))| {
+            .map(|(index, (url, credentials, evidence))| {
                 if url.len() > 2048 {
                     return Err(invalid());
                 }
@@ -2475,7 +2497,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                 }
                 let key = IdempotencyKey::parse(format!("list:{}:{index}", key.as_str()))
                     .map_err(|_| invalid())?;
-                Ok((url, key, credentials))
+                Ok((url, key, credentials, evidence))
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -2516,17 +2538,25 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                     .as_ref()
                     .is_some_and(|stop| *stop.borrow() || stop.has_changed().is_err())
             {
-                let (url, _, credentials) = &entries[admitted];
+                let (url, _, credentials, reviewed) = &entries[admitted];
                 if known.contains(url) {
                     observations.insert(admitted, None);
                 } else {
                     let reader = self.reader.clone();
                     let source = RepositorySource::Remote { url: url.clone() };
                     let credentials = credentials.clone();
+                    let reviewed = *reviewed;
                     let task = downloads.spawn(async move {
-                        reader
+                        let result = reader
                             .inspect_repository_authenticated(source, None, credentials)
-                            .await
+                            .await?;
+                        if let (Some(reviewed), RepositoryReadOutcome::Fresh(value)) =
+                            (reviewed, &result)
+                            && repository_list::repository_evidence_digest(value)? != reviewed
+                        {
+                            return Err(M3Error::new(M3ErrorCode::RevisionConflict));
+                        }
+                        Ok(result)
                     });
                     download_indices.insert(task.id(), admitted);
                 }

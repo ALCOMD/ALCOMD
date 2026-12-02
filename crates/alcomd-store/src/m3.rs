@@ -42,6 +42,7 @@ pub(super) const PROJECT_INITIALIZE_VPM: &str = "projects.initializeVpm";
 const PROJECT_SET_FAVORITE: &str = "projects.setFavorite";
 const PROJECT_UNREGISTER: &str = "projects.unregister";
 const REPOSITORY_REGISTER: &str = "repositories.register";
+const REPOSITORY_IMPORT: &str = "repositories.importListFile";
 const REPOSITORY_REFRESH: &str = "repositories.refresh";
 const REPOSITORY_UNREGISTER: &str = "repositories.unregister";
 const REPOSITORY_SET_CREDENTIALS: &str = "repositories.setCredentials";
@@ -376,6 +377,68 @@ fn save_response<T: Serialize>(
         )
         .map_err(sql_failure)?;
     Ok(())
+}
+
+pub(super) fn repository_import_receipt(
+    db: &Connection,
+    access: &RepositoryAccess,
+    key: &IdempotencyKey,
+    fingerprint: &str,
+) -> Result<Option<app::RepositoryImportReceipt>, M3Error> {
+    let scope = access.scope();
+    scope.require_permission(db, app::Permission::RepositoriesRead)?;
+    scope.require_permission(db, app::Permission::RepositoriesManage)?;
+    let receipt: Option<app::RepositoryImportReceipt> =
+        existing_response(db, scope.caller(), REPOSITORY_IMPORT, key, fingerprint)?;
+    if receipt.as_ref().is_some_and(|value| value.native) {
+        scope.require_permission(db, app::Permission::SettingsRead)?;
+        scope.require_permission(db, app::Permission::SettingsManage)?;
+    }
+    Ok(receipt)
+}
+
+pub(super) fn save_repository_import_receipt(
+    db: &mut Connection,
+    access: &RepositoryAccess,
+    key: &IdempotencyKey,
+    fingerprint: &str,
+    receipt: app::RepositoryImportReceipt,
+    now_ms: u64,
+) -> Result<(), M3Error> {
+    let tx = begin(db)?;
+    let previous = repository_import_receipt(&tx, access, key, fingerprint)?;
+    let scope = access.scope();
+    if receipt.native {
+        scope.require_permission(&tx, app::Permission::SettingsRead)?;
+        scope.require_permission(&tx, app::Permission::SettingsManage)?;
+    }
+    let caller = scope.caller();
+    match (previous, receipt.is_complete()) {
+        (None, false) => save_response(
+            &tx,
+            caller,
+            REPOSITORY_IMPORT,
+            key,
+            fingerprint,
+            &receipt,
+            now_ms,
+        )?,
+        (Some(previous), true) if !previous.is_complete() && previous.native == receipt.native => {
+            tx.execute(
+                "UPDATE idempotency_records SET response_json=?1
+                WHERE principal_id=?2 AND method=?3 AND idempotency_key=?4",
+                params![
+                    json(&receipt)?,
+                    caller.as_str(),
+                    REPOSITORY_IMPORT,
+                    key.as_str()
+                ],
+            )
+            .map_err(sql_failure)?;
+        }
+        _ => return Err(M3Error::new(M3ErrorCode::IdempotencyConflict)),
+    }
+    tx.commit().map_err(sql_failure)
 }
 
 fn insert_event(

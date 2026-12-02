@@ -13,13 +13,43 @@
             "type": "object", "additionalProperties": false, "required": ["path"],
             "properties": {"path": {"$ref": "#/$defs/absolutePath"}}
         },
-        "importListFileParams": {
+        "previewListImportParams": {
             "type": "object", "additionalProperties": false, "required": ["path", "expectedFingerprint", "idempotencyKey"],
             "properties": {
                 "path": {"$ref": "#/$defs/absolutePath"},
                 "expectedFingerprint": {"$ref": "#/$defs/fingerprint"},
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
-                "overwriteExisting": {"type": "boolean", "default": true}
+                "overwriteExisting": {"type": "boolean", "default": true},
+                "previousPreviewId": {"$ref": "#/$defs/uuid"},
+                "packageLine": {"$ref": "#/$defs/line"},
+                "packageOffset": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+            },
+            "if": {"anyOf": [{"required": ["packageLine"]}, {"required": ["packageOffset"]}]},
+            "then": {"required": ["previousPreviewId", "packageLine", "packageOffset"]}
+        },
+        "previewListImportItem": {
+            "type": "object", "additionalProperties": false, "required": ["line", "status"],
+            "properties": {
+                "line": {"$ref": "#/$defs/line"},
+                "status": {"enum": ["ready", "update", "existing", "failed", "unprocessed"]},
+                "name": {"type": "string", "maxLength": 128},
+                "packageCount": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                "packages": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 128}},
+                "code": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 128}
+            }
+        },
+        "previewListImportResult": {
+            "type": "object", "additionalProperties": false, "required": ["previewId", "items"],
+            "properties": {
+                "previewId": {"$ref": "#/$defs/uuid"},
+                "items": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/previewListImportItem"}}
+            }
+        },
+        "importListFileParams": {
+            "type": "object", "additionalProperties": false, "required": ["previewId", "idempotencyKey"],
+            "properties": {
+                "previewId": {"$ref": "#/$defs/uuid"},
+                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
         },
         "importListFileResult": {

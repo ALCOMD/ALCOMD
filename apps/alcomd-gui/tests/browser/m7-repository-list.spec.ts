@@ -11,8 +11,11 @@ async function openList(page: Page, action: "Import list" | "Export list" | "Com
 async function requests(page: Page, method: string) {
     return page.evaluate((name) => window.resourceRequests.filter((entry) => entry.method === name), method);
 }
-function expectedImport() {
-    return { method: "repositories.importListFile", params: { path: "C:/fixture/repositories.txt", expectedFingerprint: "a".repeat(64), idempotencyKey: expect.any(String) } };
+const importPreviewId = "00000000-0000-4000-8000-000000000120";
+const retriedPreviewId = "00000000-0000-4000-8000-000000000121";
+
+function expectedImport(previewId = importPreviewId) {
+    return { method: "repositories.importListFile", params: { previewId, idempotencyKey: expect.any(String) } };
 }
 async function review(page: Page, candidateCount = 3) {
     const host = await openList(page, "Import list");
@@ -22,6 +25,9 @@ async function review(page: Page, candidateCount = 3) {
     await expect(host.getByText("Duplicate", { exact: true })).toBeVisible();
     await expect(host.getByText("Invalid", { exact: true })).toBeVisible();
     await expect(host.getByText("Unsupported", { exact: true })).toBeVisible();
+    expect(await requests(page, "repositories.previewListImport")).toEqual([]);
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByRole("button", { name: `Add ${candidateCount} repositories`, exact: true })).toBeEnabled();
     await expect(host.getByRole("checkbox")).toHaveCount(0);
     expect(await requests(page, "repositories.inspect")).toEqual([]);
@@ -394,7 +400,7 @@ test("long preview content scrolls independently of actions and closing restores
     await host.getByRole("button", { name: "Select", exact: true }).click();
     for (const name of ["Cancel", "Select", "Confirm"]) await expect(host.getByRole("button", { name, exact: true })).toBeInViewport();
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
-    for (const name of ["Back", "Add 3 repositories"]) await expect(host.getByRole("button", { name, exact: true })).toBeInViewport();
+    for (const name of ["Back", "Continue"]) await expect(host.getByRole("button", { name, exact: true })).toBeInViewport();
     await expect(host.locator(".file-picker")).toHaveCount(0);
     await host.getByRole("button", { name: "Back", exact: true }).click();
     await host.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -410,14 +416,14 @@ test("a typed repository list path must be reviewed again when it changes", asyn
     const input = host.getByLabel("Repository list file", { exact: true });
     await input.fill("C:/fixture/typed.txt");
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(host.getByRole("button", { name: "Add 3 repositories", exact: true })).toBeEnabled();
+    await expect(host.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
     await expect(input).toHaveCount(0);
     await host.getByRole("button", { name: "Back", exact: true }).click();
     await expect(input).toHaveValue("C:/fixture/typed.txt");
     await input.fill("C:/fixture/changed.txt");
-    await expect(host.getByRole("button", { name: "Add 3 repositories", exact: true })).toHaveCount(0);
+    await expect(host.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(host.getByRole("button", { name: "Add 3 repositories", exact: true })).toBeEnabled();
+    await expect(host.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
     expect(await requests(page, "repositories.inspectListFile")).toEqual([
         { method: "repositories.inspectListFile", params: { path: "C:/fixture/typed.txt" } },
         { method: "repositories.inspectListFile", params: { path: "C:/fixture/changed.txt" } }
@@ -425,9 +431,13 @@ test("a typed repository list path must be reviewed again when it changes", asyn
     expect(await requests(page, "repositories.importListFile")).toEqual([]);
 });
 
-test("one confirmation adds every candidate once without downloading a preview", async ({ page }) => {
+test("source confirmation prepares the package review and the final confirmation imports exactly once", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/repositories&list-import=success");
     const host = await review(page);
+    await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
+    expect(await requests(page, "repositories.previewListImport")).toEqual([{
+        method: "repositories.previewListImport", params: { path: "C:/fixture/repositories.txt", expectedFingerprint: "a".repeat(64), idempotencyKey: expect.any(String) }
+    }]);
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(host.getByText("Added: 3 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
@@ -436,6 +446,54 @@ test("one confirmation adds every candidate once without downloading a preview",
     expect(await requests(page, "repositories.inspect")).toEqual([]);
     await expect.poll(async () => (await requests(page, "repositories.list")).length).toBe(readsBefore + 1);
     expect(await requests(page, "repositories.unregister")).toEqual([]);
+});
+
+test("expanded package review loads the next page and cancellation leaves the registry intact", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/repositories&list-preview-pages=1");
+    const host = await review(page);
+    const first = host.locator(".repository-list-items > li").filter({ hasText: "Parsed repository 1" });
+    await first.getByText("2 packages", { exact: true }).click();
+    await expect(first.getByText("com.example.package.1", { exact: true })).toBeVisible();
+    await first.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect(first.getByText("com.example.package.2", { exact: true })).toBeVisible();
+    const pages = await requests(page, "repositories.previewListImport");
+    expect(pages[1]).toMatchObject({ params: { previousPreviewId: importPreviewId, packageLine: 1, packageOffset: 1 } });
+    await host.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(host).toBeHidden();
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+});
+
+test("retry prepares failed repositories only and submits the replacement preview", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/repositories&list-preview=retry");
+    const host = await review(page, 2);
+    await expect(host.getByText(requestErrorMessage("repository_unavailable"), { exact: true })).toBeVisible();
+    await host.getByRole("button", { name: "Retry failed repositories", exact: true }).click();
+    await expect(host.getByText("Parsed repository 2", { exact: true })).toBeVisible();
+    expect(await requests(page, "repositories.previewListImport")).toMatchObject([
+        { params: { path: "C:/fixture/repositories.txt" } },
+        { params: { path: "C:/fixture/repositories.txt", previousPreviewId: importPreviewId } }
+    ]);
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
+    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport(retriedPreviewId)]);
+});
+
+test("cancelling a pending preview stops its phase key without importing", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/repositories&list-preview=hold");
+    const host = await openList(page, "Import list");
+    await host.getByRole("button", { name: "Select", exact: true }).click();
+    await host.getByRole("button", { name: "Confirm", exact: true }).click();
+    await host.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(host.getByText("Downloading repository previews…", { exact: true })).toBeVisible();
+    const [preparation] = await requests(page, "repositories.previewListImport");
+    const { idempotencyKey } = preparation!.params as { idempotencyKey: string };
+    await host.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect.poll(() => requests(page, "repositories.cancelListRegistration")).toEqual([
+        { method: "repositories.cancelListRegistration", params: { idempotencyKey } }
+    ]);
+    await page.evaluate(() => window.dispatchEvent(new Event("test-list-preview-ready")));
+    await expect(host).toBeHidden();
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
 });
 
 test("large lists are sent to Core in one file request and reload once", async ({ page }) => {
@@ -515,8 +573,8 @@ test("cancelled list file picker performs no inspection or registration", async 
 
 test("an already registered source is skipped and the batch continues", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/repositories&list-import=duplicate");
-    const host = await review(page);
-    await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
+    const host = await review(page, 2);
+    await host.getByRole("button", { name: "Add 2 repositories", exact: true }).click();
     await expect(host.getByText("Added: 2 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
     await expect(host.getByText("Already added", { exact: true })).toBeVisible();
     expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
@@ -528,7 +586,7 @@ test("lists with no candidates cannot start registration", async ({ page }) => {
     await host.getByRole("button", { name: "Select", exact: true }).click();
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(host.getByText("Invalid", { exact: true })).toBeVisible();
-    await expect(host.getByRole("button", { name: "Add 0 repositories", exact: true })).toBeDisabled();
+    await expect(host.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
     expect(await requests(page, "repositories.importListFile")).toEqual([]);
 });
 
@@ -625,9 +683,13 @@ test("native configuration import reviews existing settings, local sources and p
     await expect(host.getByText("My repository · Disabled · 1 packages disabled",{exact:true})).toBeVisible();
     await expect(host.getByText("C:/local/repository.json",{exact:true})).toBeVisible();
     await expect(host.getByRole("checkbox",{name:"Overwrite existing repository configuration",exact:true})).toBeChecked();
+    await host.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
     await host.getByRole("button",{name:"Apply 2 repository configurations",exact:true}).click();
     await expect(host.getByText("Added: 1 · Updated: 1 · Failed: 0 · Unknown: 0 · Not processed: 0",{exact:true})).toBeVisible();
-    expect(await requests(page,"repositories.importListFile")).toEqual([{method:"repositories.importListFile",params:{path:"C:/fixture/repositories.alcomdrepositories",expectedFingerprint:"a".repeat(64),idempotencyKey:expect.any(String),overwriteExisting:true}}]);
+    expect(await requests(page, "repositories.previewListImport")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: true } }]);
+    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
 });
 
 test("native import can keep existing configuration and add only new sources",async ({page})=>{
@@ -638,7 +700,11 @@ test("native import can keep existing configuration and add only new sources",as
     await host.getByRole("checkbox",{name:"Overwrite existing repository configuration",exact:true}).uncheck();
     await expect(host.getByText("1 new repositories will be added. Existing repository configuration is kept.",{exact:true})).toBeVisible();
     await expect(host.getByText("Update configuration",{exact:true})).toHaveCount(0);
+    await host.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(host.getByText("Already added", { exact: true })).toBeVisible();
+    expect(await requests(page, "repositories.importListFile")).toEqual([]);
     await host.getByRole("button",{name:"Apply 1 repository configurations",exact:true}).click();
     await expect(host.getByText("Added: 1 · Updated: 0 · Failed: 0 · Unknown: 0 · Not processed: 0",{exact:true})).toBeVisible();
-    expect(await requests(page,"repositories.importListFile")).toEqual([{method:"repositories.importListFile",params:{path:"C:/fixture/repositories.alcomdrepositories",expectedFingerprint:"a".repeat(64),idempotencyKey:expect.any(String),overwriteExisting:false}}]);
+    expect(await requests(page, "repositories.previewListImport")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: false } }]);
+    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
 });

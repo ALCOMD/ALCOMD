@@ -1352,6 +1352,78 @@ async fn frozen_sdk_oauth_repository_registry_confirmation_and_replay() {
         source.requests.lock().await.len(),
         requests_before_refresh + 1
     );
+
+    let list_path = root.join("repository-import.txt");
+    std::fs::write(
+        &list_path,
+        format!("{}{}\n", source.base, source.index_path),
+    )
+    .expect("isolated repository exchange file");
+    let before_import = owner
+        .repositories_list(None, None)
+        .await
+        .expect("registry before import");
+    let inspected = data(
+        call(
+            &writer,
+            &mut trace,
+            "inspect_repository_file",
+            json!({"path":list_path}),
+        )
+        .await
+        .expect("parse the repository exchange file"),
+    );
+    let prepared = data(
+        call(
+            &writer,
+            &mut trace,
+            "preview_repository_import",
+            json!({"path":list_path,"expected_fingerprint":inspected["fingerprint"],"idempotency_key":"prepare-review"}),
+        )
+        .await
+        .expect("preview downloaded repository and packages"),
+    );
+    assert_eq!(prepared["items"][0]["name"], "M8 VPM fixture");
+    assert_eq!(prepared["items"][0]["status"], "ready");
+    assert_eq!(prepared["items"][0]["package_count"], 1);
+    let mut apply =
+        json!({"preview_id":prepared["preview_id"],"idempotency_key":"apply-reviewed-file"});
+    assert!(
+        call(&writer, &mut trace, "import_repository_file", apply.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        owner
+            .repositories_list(None, None)
+            .await
+            .expect("registry after unconfirmed import"),
+        before_import
+    );
+    apply["confirm"] = json!(true);
+    let applied = data(
+        call(&writer, &mut trace, "import_repository_file", apply.clone())
+            .await
+            .expect("apply the confirmed repository file preview"),
+    );
+    assert_eq!(applied["items"], json!([{"line":1,"status":"added"}]));
+    assert_eq!(
+        data(
+            call(&writer, &mut trace, "import_repository_file", apply)
+                .await
+                .expect("read back the original import receipt")
+        ),
+        applied
+    );
+    assert_eq!(
+        owner
+            .repositories_list(None, None)
+            .await
+            .expect("registry after confirmation")
+            .repositories
+            .len(),
+        before_import.repositories.len() + 1
+    );
     owner
         .mcp_client_revoke(McpClientMutationParams {
             client_id: a.client_id.clone(),

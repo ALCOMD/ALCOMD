@@ -157,6 +157,10 @@ pub(super) async fn execute(
             let p: rpc::RepositoryListInspectParams = parse(fields)?;
             data(client.repository_list_inspect_file(p.path).await, writing)
         }
+        "alcomd_preview_repository_import" => data(
+            client.repository_list_preview_import(parse(fields)?).await,
+            writing,
+        ),
         "alcomd_import_repository_file" => data(
             client.repository_list_import_file(parse(fields)?).await,
             writing,

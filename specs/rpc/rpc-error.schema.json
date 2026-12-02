@@ -179,6 +179,7 @@
                 "repository_list_configuration_failed",
                 "repository_list_import_incomplete",
                 "repository_list_invalid",
+                "repository_list_io_error",
                 "user_package_already_enrolled",
                 "user_package_limit_exceeded",
                 "user_package_manifest_invalid",

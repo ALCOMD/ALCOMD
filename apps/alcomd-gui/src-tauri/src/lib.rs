@@ -485,6 +485,19 @@ async fn gui_repository_list_inspect_file(
 }
 
 #[tauri::command]
+async fn gui_repository_list_preview_import(
+    params: alcomd_protocol::RepositoryListImportPreviewParams,
+) -> Result<alcomd_protocol::RepositoryListImportPreview, RpcError> {
+    let mut client = None;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.repository_list_preview_import(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
 async fn gui_repository_list_import_file(
     params: alcomd_protocol::RepositoryListImportParams,
 ) -> Result<alcomd_protocol::RepositoryListImportResult, RpcError> {
@@ -1861,6 +1874,7 @@ pub fn run() {
             gui_select_repository_list_file,
             gui_select_project_template_file,
             gui_repository_list_inspect_file,
+            gui_repository_list_preview_import,
             gui_repository_list_import_file,
             gui_repository_list_cancel_registration,
             gui_repository_list_preview_export,

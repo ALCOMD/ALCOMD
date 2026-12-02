@@ -6,7 +6,7 @@ import type { NativeRpcMethods } from "@alcomd/sdk";
 import type { ProjectInventoryParams, ProjectInventoryResult, ProjectRefreshAllParams, ProjectRefreshAllResult, ProjectTemplateEditParams, ProjectTemplateGetParams, ProjectTemplateGetResult } from "@alcomd/sdk";
 import type { ProjectCandidateRequest, ProjectCandidatePage, ExtensionResult, ExtensionPermissionsListResult, ExtensionUiCloseParams, ExtensionUiCloseResult, ExtensionUiDispatchParams, ExtensionUiDispatchResult, ExtensionUiOpenParams, ExtensionUiOpenResult, ExtensionUiRefreshParams, ExtensionUiSnapshotResult, RpcError } from "@alcomd/sdk";
 import type { UnityHubOpenResult } from "@alcomd/sdk";
-import type { RepositoryCredentials, RepositoryListCancelParams, RepositoryListCancelResult, RepositoryListExportResult, RepositoryListImportParams, RepositoryListImportResult, RepositoryListInspection, RepositoryListPreview, RepositoryRefreshAllParams, RepositoryRefreshAllResult, RepositoryMoveParams, RepositoryMoveResult, RepositorySetDisplayNameParams } from "@alcomd/sdk";
+import type { RepositoryCredentials, RepositoryListCancelParams, RepositoryListCancelResult, RepositoryListExportResult, RepositoryListImportParams, RepositoryListImportPreview, RepositoryListImportPreviewParams, RepositoryListImportResult, RepositoryListInspection, RepositoryListPreview, RepositoryRefreshAllParams, RepositoryRefreshAllResult, RepositoryMoveParams, RepositoryMoveResult, RepositorySetDisplayNameParams } from "@alcomd/sdk";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { GuiEventsRequest, GuiEventMessage, GuiEventSubscription } from "./event-types";
@@ -73,7 +73,8 @@ export interface GuiRpcClient {
     repositoriesInspect(source: RepositorySource, credentials?: RepositoryCredentials): Promise<RepositoryResult & {previewId?:string}>;
     selectRepositoryListFile(mode: "open" | "save", fileName?: string, currentPath?: string): Promise<string | undefined>;
     repositoryListInspectFile(path: string): Promise<RepositoryListInspection>;
-    repositoryListImportFile(path: string, expectedFingerprint: string, idempotencyKey: string, overwriteExisting?: boolean): Promise<RepositoryListImportResult>;
+    repositoryListPreviewImport(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview>;
+    repositoryListImportFile(params: RepositoryListImportParams): Promise<RepositoryListImportResult>;
     repositoryListCancelRegistration(idempotencyKey: string): Promise<RepositoryListCancelResult>;
     repositoryListPreviewExport(format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListPreview>;
     repositoryListExportFile(targetPath: string, expectedFingerprint: string, format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListExportResult>;
@@ -257,8 +258,11 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_repository_list_inspect_file", { path });
     }
 
-    repositoryListImportFile(path: string, expectedFingerprint: string, idempotencyKey: string, overwriteExisting?: boolean): Promise<RepositoryListImportResult> {
-        const params: RepositoryListImportParams = { path, expectedFingerprint, idempotencyKey, ...(overwriteExisting === undefined ? {} : { overwriteExisting }) };
+    repositoryListPreviewImport(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview> {
+        return invokeTyped("gui_repository_list_preview_import", { params });
+    }
+
+    repositoryListImportFile(params: RepositoryListImportParams): Promise<RepositoryListImportResult> {
         return invokeTyped("gui_repository_list_import_file", { params });
     }
     repositoryListCancelRegistration(idempotencyKey: string): Promise<RepositoryListCancelResult> {

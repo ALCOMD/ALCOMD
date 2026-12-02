@@ -20,7 +20,7 @@ import type {
     UiSnapshot
 } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult, OperationLogEntry } from "@alcomd/sdk";
-import { RPC_CAPABILITIES, type RepositoryListImportItem } from "@alcomd/sdk";
+import { RPC_CAPABILITIES, type RepositoryListImportItem, type RepositoryListImportPreview, type RepositoryListImportPreviewParams } from "@alcomd/sdk";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
@@ -429,6 +429,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     private listImportStopped = false;
     private readonly importedThroughLine = new Map<string, number>();
+    private readonly preparedLists = new Map<string, RepositoryListImportPreview["items"]>();
     private listFixtureCount(): number {
         const mode = query.get("list-import");
         return mode === "invalid" ? 0 : ["large", "hold", "transport"].includes(mode ?? "") ? 67 : 3;
@@ -447,9 +448,34 @@ class DeterministicGuiClient implements GuiRpcClient {
             { line: count + 3, status: "unsupported", reason: "authentication_not_supported" }
         ] });
     }
-    async repositoryListImportFile(path: string, expectedFingerprint: string, idempotencyKey: string, overwriteExisting?: boolean): ReturnType<GuiRpcClient["repositoryListImportFile"]> {
-        window.resourceRequests.push({ method: "repositories.importListFile", params: { path, expectedFingerprint, idempotencyKey, ...(overwriteExisting === undefined ? {} : {overwriteExisting}) } });
-        if (query.has("native-list")) return this.value({items:[{line:1,status:overwriteExisting === false ? "existing" : "updated"},{line:2,status:"added"}]});
+    async repositoryListPreviewImport(params: RepositoryListImportPreviewParams): ReturnType<GuiRpcClient["repositoryListPreviewImport"]> {
+        window.resourceRequests.push({ method: "repositories.previewListImport", params });
+        const { overwriteExisting, previousPreviewId, packageLine, packageOffset } = params;
+        if (packageLine !== undefined && packageOffset !== undefined && previousPreviewId !== undefined) {
+            const item = this.preparedLists.get(previousPreviewId)?.find(({ line }) => line === packageLine);
+            if (item === undefined) throw { code: "repository_list_changed" };
+            return this.value({ previewId: previousPreviewId, items: [{ ...item, packages: ["com.example.package.2"] }] });
+        }
+        if (query.get("list-preview") === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-preview-ready", () => resolve(), { once: true }));
+        const previewId = previousPreviewId === undefined ? "00000000-0000-4000-8000-000000000120" : "00000000-0000-4000-8000-000000000121";
+        const native = query.has("native-list");
+        const items: RepositoryListImportPreview["items"] = Array.from({ length: native ? 2 : this.listFixtureCount() }, (_, index) => {
+            const line = index + 1;
+            const name = `Parsed repository ${line}`;
+            if (line === 1 && (overwriteExisting === false || query.get("list-import") === "duplicate")) return { line, status: "existing", name };
+            if (line === 2 && query.get("list-preview") === "retry" && previousPreviewId === undefined) return { line, status: "failed", code: "repository_unavailable" };
+            if (this.listImportStopped) return { line, status: "unprocessed" };
+            const packageCount = line === 1 && query.has("list-preview-pages") ? 2 : 1;
+            return { line, status: native && line === 1 ? "update" : "ready", name, packageCount, packages: [`com.example.package.${line}`] };
+        });
+        this.preparedLists.set(previewId, items);
+        return this.value({ previewId, items });
+    }
+    async repositoryListImportFile({ previewId, idempotencyKey }: Parameters<GuiRpcClient["repositoryListImportFile"]>[0]): ReturnType<GuiRpcClient["repositoryListImportFile"]> {
+        window.resourceRequests.push({ method: "repositories.importListFile", params: { previewId, idempotencyKey } });
+        const items = this.preparedLists.get(previewId);
+        if (items === undefined) throw { code: "repository_list_changed" };
+        if (query.has("native-list")) return this.value({items:[{line:1,status:items[0]?.status === "existing" ? "existing" : "updated"},{line:2,status:"added"}]});
         const mode = query.get("list-import");
         if (mode === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-register-ready", () => resolve(), { once: true }));
         if (mode === "transport") {
