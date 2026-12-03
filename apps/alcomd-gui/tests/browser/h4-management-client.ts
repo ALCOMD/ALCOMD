@@ -31,6 +31,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     const localTarget = "b".repeat(64);
     const runtimePermissions: ManagementGrant["permission"][] = ["mcp.connections.read", "mcp.requests.read"];
     const providerPermissions: ManagementGrant["permission"][] = ["repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "projects.read"];
+    const resourcePermissions = ["projects.manage", "repositories.manage"] as const;
     const toolPreviews: import("@alcomd/sdk").McpToolPreview[] = query.has("m8-tool-provider") ? [
         { name: "alcomd_ext_aaaaaaaaaaaaaaaaaaaa_echo", title: "Echo text", description: "Compute a result without Core business access.", requiredPermissions: [], effect: "pure" },
         { name: "alcomd_ext_aaaaaaaaaaaaaaaaaaaa_apply", title: "Review".repeat(48), description: "LongDescription".repeat(48), requiredPermissions: ["packages.manage"], effect: "apply" }
@@ -190,7 +191,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             const offset = parts === undefined ? 0 : Number(parts[2]);
             const all = grants.get(extensionId) ?? [];
             const page = all.slice(offset, offset + 1);
-            const availablePermissions: ManagementGrant["permission"][] = ["background.run", "projects.read", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"];
+            const availablePermissions: ManagementGrant["permission"][] = ["background.run", "projects.read", ...resourcePermissions, "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"];
             if (scopedActivation) availablePermissions.push("unity.sessions.read", "local-ipc.connect");
             return response("extensions.permissions.list", { availablePermissions, extensionId, grantRevision: extension.grantRevision,
                 requiredPermissions: query.has("m8-tool-provider") || query.has("m8-mcp-permissions") ? [] : ["projects.read"], optionalPermissions: scopedActivation && extensionId === H4_ALPHA ? ["background.run", "unity.sessions.read", "local-ipc.connect"] : query.has("m8-runtime-permissions") ? runtimePermissions : query.has("m8-tool-provider") ? providerPermissions : query.has("m8-mcp-permissions") ? ["mcp.clients.read", "mcp.clients.manage", "projects.read"] : ["background.run"], grants: structuredClone(page),
@@ -266,10 +267,9 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             await response("extensions.setGrant", undefined);
             const extension = installed(extensionId);
             if (extension.grantRevision !== expectedGrantRevision) throw { code: "revision_conflict" };
-            const known = (value: string): value is ManagementGrant["permission"] => ["background.run", "projects.read", "mcp.clients.read", "mcp.clients.manage", ...runtimePermissions, ...providerPermissions].some((item) => item === value);
-            if (!known(permission) || (resourceKind !== "Global" && resourceKind !== "Extension")) throw { code: "invalid_request" };
-            const global = ["projects.read", "mcp.clients.read", "mcp.clients.manage", ...runtimePermissions, ...providerPermissions].includes(permission);
-            if (!global && permission !== "background.run") throw { code: "invalid_request" };
+            const isGlobal = (value: string): value is ManagementGrant["permission"] => ["projects.read", "mcp.clients.read", "mcp.clients.manage", ...runtimePermissions, ...providerPermissions, ...resourcePermissions].some((item) => item === value);
+            const global = isGlobal(permission);
+            if ((!global && permission !== "background.run") || (resourceKind !== "Global" && resourceKind !== "Extension")) throw { code: "invalid_request" };
             if (global ? resourceKind !== "Global" || resourceId !== "*" : resourceKind !== "Extension" || resourceId !== extensionId) throw { code: "extension_scope_denied" };
             const current = grants.get(extensionId) ?? [];
             if (!current.some((grant) => grant.permission === permission && grant.resourceKind === resourceKind && grant.resourceId === resourceId)) current.push({ permission, resourceKind, resourceId });

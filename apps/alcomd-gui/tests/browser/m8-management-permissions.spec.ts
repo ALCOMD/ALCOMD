@@ -4,6 +4,34 @@ import { confirmPermissionChange } from "./permission-switch-actions";
 
 const route = "/browser-harness.html?route=%2Fextensions%2Fcom.example.alpha&state=ready&h4-management=1&m8-mcp-permissions=1&windows-paths=1";
 
+test("extensions can grant and revoke ordinary resource permissions from the Core catalog", async ({ page }) => {
+    await page.goto(route);
+    await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
+    const dialog = page.locator("md-dialog[open]");
+    const other = dialog.getByRole("region", { name: "Other permissions", exact: true });
+    for (const [permission, name, description] of [
+        ["projects.manage", "Save project templates", "Save templates from this extension to your project template library."],
+        ["repositories.manage", "Add repositories", "Add repositories that you can manage in ALCOMD."]
+    ] as const) {
+        const group = other.getByRole("group", { name, exact: true });
+        const toggle = group.getByRole("switch", { name, exact: true });
+        await expect(group).toContainText(description);
+        await expect(toggle).not.toBeChecked();
+        await confirmPermissionChange(page, "extensions.setGrant", async () => {
+            await toggle.focus();
+            await page.keyboard.press("Space");
+        });
+        await expect(toggle).toBeChecked();
+        await confirmPermissionChange(page, "extensions.revokeGrant", () => toggle.click());
+        await expect(toggle).not.toBeChecked();
+        const writes = await page.evaluate((permission) => window.h4Management.requests
+            .filter((request) => ["extensions.setGrant", "extensions.revokeGrant"].includes(request.method) && request.params.permission === permission)
+            .map(({ method, params }) => [method, params.resourceKind, params.resourceId]), permission);
+        expect(writes).toEqual([["extensions.setGrant", "Global", "*"], ["extensions.revokeGrant", "Global", "*"]]);
+    }
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
 test("permission switches use keyboard input, lock pending writes and restore authority after failure", async ({ page }) => {
     await page.goto(route);
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
@@ -116,7 +144,7 @@ test("permission readback retains disabled rows without moving the next pointer 
     });
     try {
         await expect.poll(() => page.evaluate(() => window.h4Management.pending.filter((request) => request.method === "extensions.permissions.list").length)).toBeGreaterThan(0);
-        await expect(dialog.getByRole("switch")).toHaveCount(12);
+        await expect(dialog.getByRole("switch")).toHaveCount(14);
         await expect(manage).toBeDisabled();
         const pending = await manage.boundingBox();
         expect(pending).not.toBeNull();
@@ -155,7 +183,7 @@ test("MCP management permission rows read every grant page and use the exact glo
     await expect(dialog.getByRole("region", { name: "Requested permissions", exact: true })).toHaveCount(0);
     await expect(dialog.getByRole("region", { name: "Required permissions", exact: true }).getByText("None", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("region", { name: "Optional permissions", exact: true }).getByRole("switch")).toHaveCount(3);
-    await expect(dialog.getByRole("region", { name: "Other permissions", exact: true }).getByRole("switch")).toHaveCount(9);
+    await expect(dialog.getByRole("region", { name: "Other permissions", exact: true }).getByRole("switch")).toHaveCount(11);
     await expect(dialog.getByText("Required", { exact: true })).toHaveCount(0);
     await expect(manage).toContainText("Create and permanently revoke MCP clients.");
     expect(await page.evaluate(() => window.h4Management.requests.filter((r) => r.method === "extensions.setGrant").length)).toBe(0);
@@ -181,7 +209,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         const dialog = page.locator("md-dialog[open]");
         const projects = dialog.getByRole("switch", { name: "Read projects", exact: true });
         await expect(projects).not.toBeChecked();
-        await expect(dialog.getByRole("switch")).toHaveCount(12);
+        await expect(dialog.getByRole("switch")).toHaveCount(14);
         await expect(dialog.getByRole("combobox")).toHaveCount(0);
         await confirmPermissionChange(page, "extensions.setGrant", async () => {
             await projects.focus();
@@ -215,7 +243,7 @@ test("Core observation permissions are optional global switches and never grant 
     const dialog=page.locator("md-dialog[open]");
     const connections=dialog.getByRole("switch",{name:"Read MCP Core connections",exact:true});
     const calls=dialog.getByRole("switch",{name:"Read MCP Core calls",exact:true});
-    await expect(dialog.getByRole("switch")).toHaveCount(12);
+    await expect(dialog.getByRole("switch")).toHaveCount(14);
     await expect(connections).not.toBeChecked();await expect(calls).not.toBeChecked();
     await expect(dialog.getByText("Required",{exact:true})).toHaveCount(0);
     await confirmPermissionChange(page,"extensions.setGrant",()=>connections.click());
