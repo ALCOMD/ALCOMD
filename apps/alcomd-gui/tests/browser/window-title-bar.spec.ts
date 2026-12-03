@@ -83,7 +83,7 @@ test("double-clicking the drag region uses the same maximize and restore action"
 
 test("a shared modal leaves the title bar interactive and blocks the page behind it", async ({ page }) => {
     await page.setViewportSize({ width: 380, height: 480 });
-    await page.goto("/browser-harness.html?route=/repositories&window-title-bar=custom");
+    await page.goto("/browser-harness.html?route=/resources/repositories&window-title-bar=custom");
 
     const add = page.getByRole("button", { name: "Add repository", exact: true });
     await add.click();
