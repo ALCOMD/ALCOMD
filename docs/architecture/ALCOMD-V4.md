@@ -440,7 +440,7 @@ MCP 启用后，认证成功的客户端可调用全部当前发布的工具。S
 Bearer 凭据或单一 `mcp` scope 的 OAuth 令牌。Core 绑定已登记的客户端 Principal，并继续检查凭据
 撤销、业务条件、计划和任务归属。自报 clientInfo 仅用于展示。
 
-Core 负责原生客户端发现、实例和 AI 客户端的登记、撤销及独立所有者审批。GUI 在设置页「客户端」展示这些信息，CLI 和 MCP 走相同用例。第三方扩展仍可按授予的权限管理或观察连接。客户端管理使用 `mcp.clients.read/manage`，观测分别使用 `mcp.requests.read`、`mcp.connections.read` 和 `mcp.subscription-streams.read`。原生入口与现存第一方扩展的替换进度见[三端实施计划](../exec-plans/M11-client-parity.md)。
+Core 负责原生客户端发现、实例和 AI 客户端的登记、撤销及独立所有者审批。Core 以系统验证的可执行文件身份自动登记未匹配安装记录的本机原生程序，保留首次成功握手声明的名称和稳定登记。GUI 在设置页「客户端」只读展示原生客户端登记与当前连接，并提供 AI 客户端管理入口。CLI 和 MCP 走相同用例。第三方扩展仍可按授予的权限管理或观察连接。客户端管理使用 `mcp.clients.read/manage`，观测分别使用 `mcp.requests.read`、`mcp.connections.read` 和 `mcp.subscription-streams.read`。原生入口与现存第一方扩展的替换进度见[三端实施计划](../exec-plans/M11-client-parity.md)。
 
 ## 17. Discord
 

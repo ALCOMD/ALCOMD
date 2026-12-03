@@ -6,6 +6,8 @@
 
 Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/alcomd-store/src/schema.sql) 并写入 `user_version=1`。结构包含当前项目、Unity 安装、仓库、包、模板、扩展与 MCP 状态，以及任务、幂等、事件和文件系统事务证据。普通 ZIP 任务使用任务与恢复日志，归档文件由 Core 按请求位置读写。
 
+`native_client_registrations` 保存原生客户端的自动登记。`registration_id` 是 Core 首次插入时生成的 UUID，`executable_identity` 是 Core 从操作系统验证的可执行文件身份，按 1 至 128 字节的唯一 BLOB 保存。`display_name` 保存首次成功握手声明的名称，须为 1 至 64 个 UTF-8 字节。按同一文件身份并发或重复登记时，Core 在一个事务中取得同一行并保留首次名称。Core 启动时读回登记。文件路径、运行实例和连接状态不保存在此表中。此首发修订保留 `user_version=1`，缺少该表或约束的数据库无法通过下述当前结构核对。
+
 `projects.revision` 记录最新的登记修订，`projects.content_revision` 记录最近一次项目内容变更所对应的登记修订。两者从 1 开始。刷新发现项目观察有变化、包事务提交或 Unity 迁移提交时，两者在同一事务推进到新的登记修订。收藏写入只推进登记修订。`package_plans.project_revision` 保存计划绑定的内容修订，成功应用从当前登记修订分配新修订，并保留已提交的收藏。
 
 Unity 迁移计划在 `project_unity_migration_plans.target_sdk_version` 可空 TEXT 列保存已选定的 SDK；不需要更换 SDK 的计划存 NULL。Core 重启后，读取计划与 Apply 复验都使用该列保存的版本。

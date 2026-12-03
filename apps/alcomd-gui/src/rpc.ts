@@ -37,7 +37,6 @@ export interface GuiRpcClient {
     aiClientsList(params: NativeRpcMethods["mcp.clients.list"]["params"]): Promise<NativeRpcMethods["mcp.clients.list"]["result"]>;
     clientsList(params: NativeRpcMethods["clients.list"]["params"]): Promise<NativeRpcMethods["clients.list"]["result"]>;
     clientInstancesList(params: NativeRpcMethods["clients.instances.list"]["params"]): Promise<NativeRpcMethods["clients.instances.list"]["result"]>;
-    clientsDisconnect(params: NativeRpcMethods["clients.disconnect"]["params"]): Promise<NativeRpcMethods["clients.disconnect"]["result"]>;
     readonly unityWindows?: GuiUnityWindows;
     subscribeEvents(request: GuiEventsRequest, receive: (message: GuiEventMessage) => void): Promise<GuiEventSubscription>;
     packageQueryProjectCandidates(params: ProjectCandidateRequest): Promise<ProjectCandidatePage>;
@@ -212,9 +211,6 @@ class TauriGuiRpcClient implements GuiRpcClient {
     }
     clientInstancesList(params: NativeRpcMethods["clients.instances.list"]["params"]): Promise<NativeRpcMethods["clients.instances.list"]["result"]> {
         return invokeTyped("gui_client_instances_list", { params });
-    }
-    clientsDisconnect(params: NativeRpcMethods["clients.disconnect"]["params"]): Promise<NativeRpcMethods["clients.disconnect"]["result"]> {
-        return invokeTyped("gui_clients_disconnect", { params });
     }
     selectFile(kind: NativeFileKind, currentPath?: string): Promise<string | undefined> {
         return invokeTyped<string | null>("gui_select_file", { kind, currentPath: currentPath ?? null }).then((path) => path ?? undefined);

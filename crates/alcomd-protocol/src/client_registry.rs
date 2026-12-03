@@ -79,6 +79,13 @@ pub enum ClientProgramKind {
     Mcp,
     Unknown,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientRegistrationSource {
+    Installation,
+    Discovered,
+    Temporary,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientInstallationScope {
@@ -90,6 +97,12 @@ pub enum ClientInstallationScope {
 pub struct ClientInstallationSummary {
     pub scope: ClientInstallationScope,
     pub product_version: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub executable_path: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -99,6 +112,7 @@ pub struct ClientProgramSummary {
     pub program_id: Option<String>,
     pub display_name: String,
     pub kind: ClientProgramKind,
+    pub registration_source: ClientRegistrationSource,
     pub installations: Vec<ClientInstallationSummary>,
     pub active_instance_count: u32,
     pub active_connection_count: u32,

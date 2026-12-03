@@ -109,6 +109,7 @@ pub use m8_packages::{
 };
 mod desktop;
 mod external_write;
+mod native_client_registrations;
 mod operation_logs;
 mod project_create;
 mod project_template_jobs;

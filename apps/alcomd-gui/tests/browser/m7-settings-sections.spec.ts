@@ -25,13 +25,18 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         const writes = await page.evaluate(() => window.settingsRequests.length);
         const path = page.locator("#settings-projectDirectory");
         const original = await path.elementHandle();
-        const regions = [[t("Projects"), t("Backups"), t("Network")], [t("Desktop associations"), t("Unity Hub Path"), t("Unity installations"), t("Default Unity launch arguments")], [t("Appearance"), t("Window"), t("Theme")], [t("Client programs"), t("AI clients")]];
+        const regions = [
+            [t("Projects"), t("Backups"), t("Network")],
+            [t("Desktop associations"), t("Unity Hub Path"), t("Unity installations"), t("Default Unity launch arguments")],
+            [t("Appearance"), t("Window"), t("Theme")],
+            [t("Native clients"), t("AI clients")],
+        ];
         await expect(page.getByRole("region", { name: t("Packages"), exact: true, includeHidden: true })).toHaveCount(0);
         for (let index = 0; index < labels.length; index++) {
             await navigation.getByRole("button").nth(index).click();
             await expect(navigation.getByRole("button", { pressed: true })).toHaveCount(1);
             await expect(navigation.getByRole("button").nth(index)).toHaveAttribute("aria-pressed", "true");
-            expect(await page.locator(".settings-section:visible").evaluateAll(elements => elements.map(element => element.getAttribute("aria-label")))).toEqual(regions[index]);
+            await expect(page.locator(".settings-section:visible").getByRole("heading", { level: 2 })).toHaveText(regions[index]!);
             for (const name of regions.flat()) {
                 const region = page.getByRole("region", { name, exact: true });
                 if (regions[index]!.includes(name)) await expect(region).toBeVisible();

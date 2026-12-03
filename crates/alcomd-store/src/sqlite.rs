@@ -1318,7 +1318,7 @@ fn optional_positive_or_zero(value: Option<i64>) -> rusqlite::Result<Option<u64>
     value.map(positive_or_zero).transpose()
 }
 
-fn store_failure(error: rusqlite::Error) -> StoreError {
+pub(super) fn store_failure(error: rusqlite::Error) -> StoreError {
     unavailable().with_source(error)
 }
 

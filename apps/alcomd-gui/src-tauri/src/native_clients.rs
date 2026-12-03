@@ -30,18 +30,3 @@ pub(super) async fn gui_client_instances_list(
         .await;
     finish_call(&mut connection, result)
 }
-
-#[tauri::command]
-pub(super) async fn gui_clients_disconnect(
-    state: tauri::State<'_, GuiClientState>,
-    params: rpc::ClientsDisconnectParams,
-) -> Result<rpc::ClientsDisconnectResult, rpc::RpcError> {
-    let mut connection = state.control.lock().await;
-    connect_if_needed(&mut connection).await?;
-    let result = connection
-        .as_mut()
-        .ok_or_else(daemon_unavailable)?
-        .clients_disconnect(params)
-        .await;
-    finish_call(&mut connection, result)
-}

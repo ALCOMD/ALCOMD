@@ -6,9 +6,9 @@
 
 | Core 业务操作 | GUI | CLI | MCP |
 |---|---|---|---|
-| `clients.disconnect` | 已提供 · 确认当前 Core 实例与选定连接后断开 | 已提供 · client disconnect | 已提供 · alcomd_disconnect_client |
+| `clients.disconnect` | 缺少入口 · 设置页仅查看连接 | 已提供 · client disconnect | 已提供 · alcomd_disconnect_client |
 | `clients.instances.list` | 已提供 · 查看所选程序的实例、进程和连接 | 已提供 · client instances | 已提供 · alcomd_list_client_instances |
-| `clients.list` | 已提供 · 设置 → 客户端显示已安装或已连接的程序 | 已提供 · client list | 已提供 · alcomd_list_clients |
+| `clients.list` | 已提供 · 设置 → 客户端显示安装登记、首次连接登记、临时程序和当前连接数 | 已提供 · client list 可读取含登记来源的原生响应 | 已提供 · alcomd_list_clients 返回相同的登记来源，安装项仅包含范围和版本 |
 | `desktop.focusProjectUnity` | 已提供 · 项目操作聚焦 Core 所在机器上的 Unity 窗口 | 已提供 · desktop focus-project-unity | 已提供 · alcomd_focus_project_unity |
 | `desktop.openProjectDirectory` | 已提供 · 项目操作在 Core 的文件管理器中打开目录 | 已提供 · desktop open-project-directory | 已提供 · alcomd_open_project_directory |
 | `desktop.openUnityHubDownload` | 已提供 · Unity 设置打开固定的 Hub 下载页 | 已提供 · desktop open-unity-hub-download | 已提供 · alcomd_open_unity_hub_download |

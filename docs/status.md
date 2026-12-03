@@ -156,7 +156,7 @@ M12 首批工程候选 `5d58b43b` 已快进到远端 `main`。本机、Windows H
 
 `49b25485` 的完整 DEB 通过独立下载发行演练的九项检查。隔离回环 HTTPS 复验清单签名、包摘要、撤回、原件恢复和原生 APT 安装，撤回前已验签的包仍可离线安装并冷启动 Core。[DEB 独立下载发行演练](exec-plans/M12-full-product-distribution.md#2026-11-27-deb-独立下载发行演练)
 
-M11 已实施[三端调用、客户端管理与扩展入口](exec-plans/M11-client-parity.md)，从当前生产注册和[三端操作矩阵](exec-plans/M11-client-operation-matrix.md)核对用户入口。Core 已提供原生客户端发现和连接登记，GUI 从设置页「客户端」管理连接。扩展可分别声明 GUI、CLI 和 MCP 入口，启用后由对应客户端发现，执行时由 Core 核对业务权限。
+M11 已实施[三端调用、客户端管理与扩展入口](exec-plans/M11-client-parity.md)，从当前生产注册和[三端操作矩阵](exec-plans/M11-client-operation-matrix.md)核对用户入口。GUI 设置页「客户端」区分安装登记、首次连接登记和临时连接，登记在离线时仍然可见。Windows 真实 IPC 已验证原生程序首次连接自动保存声明名称，Core 重启和同一程序重连后沿用原登记。本机原生调用可在安装项读取已验证的可选可执行文件绝对路径，MCP 工具的安装项只显示范围和版本。扩展可分别声明 GUI、CLI 和 MCP 入口，启用后由对应客户端发现，执行时由 Core 核对业务权限。
 
 Unity `6000.0.67f1` 的两个内置模板和八组迁移已完成 Windows 开发验收。三平台门禁见 [PR #13](https://github.com/ALCOMD/ALCOMD/pull/13)。[Unity 6 ExecPlan](exec-plans/unity-6-first-release.md)
 

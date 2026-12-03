@@ -18,9 +18,9 @@
 ## A．安装发现格式和连接归属
 
 1. **A1 产品名与文件格式。** 提议 `client-installation-v1`，每个程序一份严格 JSON：`{schema:1, programId, kind, displayName, productVersion, installRoot, executable}`。三个官方 `programId` 由产品清单提供，建议分别为 `com.vrclearn.alcomd.gui`、`.cli`、`.mcp`（后两项使用相同前缀）。第三方使用自有反向域名及 `kind:"gui"`。官方另有 `kind:"cli"|"mcp"`。程序标识限小写 ASCII 域名段并设 128 字节上限；展示文字有界且不含控制字符。安装根为绝对目录，程序文件为其下相对路径。文件名为 `<programId>.json`，大小上限 16 KiB。产品发行版本独立于格式号。
-2. **A2 写入、读取与退出。** 安装器在安装成功时原子发布记录，更新时替换，卸载时只移除自己安装的记录。Core 首次查询即读取，未运行的客户端也出现在列表。用户级目录为既有每用户数据目录下 `clients.d`；机器级目录为 Windows 的 ProgramData、macOS 的 `/Library/Application Support`、Linux 安装时的数据前缀（包括标准 `/usr/local/share` 与 `/usr/share`）下的产品子目录加 `clients.d`，目录名由平台产品布局派生。随用户复制的便携文件只有完成安装登记后才计为已安装。Core 只读清单，验证文件名、所有权/写权限、根路径、条目类型、边界及可执行文件存在性，单份损坏不阻断其他记录。目录读取设界限并显式报告覆盖不全。重复安装以 programId 为一行，可在详情列出不同安装范围与版本。当前已卸载但仍在运行的进程显示为活动，退出后自然消失。
+2. **A2 写入、读取与退出。** 安装器在安装成功时原子发布记录，更新时替换，卸载时只移除自己安装的记录。Core 首次查询即读取，未运行的客户端也出现在列表。用户级目录为既有每用户数据目录下 `clients.d`；机器级目录为 Windows 的 ProgramData、macOS 的 `/Library/Application Support`、Linux 安装时的数据前缀（包括标准 `/usr/local/share` 与 `/usr/share`）下的产品子目录加 `clients.d`，目录名由平台产品布局派生。随用户复制的便携文件只有完成安装登记后才计为已安装。Core 只读清单，验证文件名、所有权/写权限、根路径、条目类型、边界及可执行文件存在性，单份损坏不阻断其他记录。目录读取设界限并显式报告覆盖不全。重复安装以 programId 为一行，可在详情列出不同安装范围与版本。卸载移除对应的安装项。若存在同一可执行文件的自动登记，查询将按 A4 显示该记录。
 3. **A3 身份与显示。** 清单给出安装声明，文件可读、名称相同或自带摘要均不能证明官方签发。官方标识保留给能由官方受保护安装布局/产品发布记录验证的资产；冲突记录不得遮蔽可信记录。第三方和开发客户端都通过现有同用户端点免审批。清单不授予权限，未知程序可正常工作。记录不执行内含程序，也不用其路径启动 Core。PR1 对第三方安装登记交付 GUI，无需扫描 AI 宿主或其他产品。
-4. **A4 实例归并。** Core 根据 OS 可验证的进程身份（端点 PID 加创建标识与可执行文件身份，须防 PID 重用）产生程序归属、随机 `instanceId` 与每次握手成功的 `connectionId`。GUI 的读、写、订阅连接属于同一可验证实例。Node bridge 仅在能验证实际启动它的 GUI 进程及其登记可执行文件时归并到 GUI 实例；普通脚本、短命父进程、受限系统查询等无法证明归属时按实时未识别对端列出。按已验证的同一映像可合并活动行；仅能验证连接时一条连接对应一个临时实例，不猜测它是哪个程序。展示的自报名称带来源，不能伪造已安装程序计数或审批者。实时 ID 均在当前 Core 实例内有效，退出和重启不写入永久客户端名单。
+4. **A4 实例归并。** Core 根据 OS 可验证的进程身份（端点 PID 加创建标识与可执行文件身份，须防 PID 重用）产生程序归属、随机 `instanceId` 与每次握手成功的 `connectionId`。GUI 的读、写、订阅连接属于同一可验证实例。Node bridge 仅在能验证实际启动它的 GUI 进程及其登记可执行文件时归并到 GUI 实例；普通脚本、短命父进程、受限系统查询等无法证明归属时按实时未识别对端列出。经过验证的本机原生对端首次成功握手且未匹配安装登记时，按实际映像的文件身份自动登记，保存首次自报名称和稳定的程序键。同一文件身份重连复用登记。连接和实例 ID 在当前 Core 实例内有效，程序登记独立保留。
 
 M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接的发现。生产安装器按各平台实际范围写入并由 M12 对真实安装产物验收。[平台分发布局](../adr/0015-platform-product-packaging.md) · [M12 完整分发](M12-full-product-distribution.md)
 
@@ -30,11 +30,11 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 
 | 审批项与方法 | 参数 → 返回 | Core 行为 |
 |---|---|---|
-| B1 `clients.list` | `{cursor?,limit?} → {coreInstanceId,items,nextCursor?,coverageIncomplete}` | 每程序一行。行含 `programKey, programId?, displayName, kind, installations[], activeInstanceCount, activeConnectionCount`。安装项公开范围与版本，未知活动行用临时 key。 |
+| B1 `clients.list` | `{cursor?,limit?} → {coreInstanceId,items,nextCursor?,coverageIncomplete}` | 每程序一行。行含 `programKey, programId?, displayName, kind, registrationSource, installations[], activeInstanceCount, activeConnectionCount`。登记来源为 `installation`、`discovered` 或 `temporary`。自动登记离线后仍可用原 `programKey` 查询，未知活动行用临时 key。安装项公开范围与版本。本机原生所有者的安装项可返回 Core 已验证的可执行文件绝对路径 `executablePath`。MCP 返回的安装项只有范围和版本。 |
 | B2 `clients.instances.list` | `{programKey,cursor?,limit?} → {coreInstanceId,items,nextCursor?}` | 每行 `{instanceId, startedAtMs?, connections[]}`，连接含 `connectionId, connectedAtMs` 及可选有界自报诊断。每个结果受 Core 同时接纳连接数与协议帧上限限制。无需公开原始 PID、路径、凭据或请求内容。 |
 | B3 `clients.disconnect` | `{expectedCoreInstanceId,target:{kind:"connection"\|"instance",id},idempotencyKey} → {disconnectedConnectionIds[]}` | 定位指定活动连接，或在锁内截取该实例当时已有的连接集合；后续连接使用新 ID。已消失目标返回普通未找到，跨 Core 返回失效，同一逻辑请求重放已知回执。若包含自身，应先交付回执后关闭自身。 |
 
-列表稳定分页，游标绑定查询、调用者和视图修订。安装记录或相关实时集合变化使游标过期时可从首页重取。断开触发正常连接结束清理，并唤醒空闲读、事件订阅等长调用；不会取消已由 Core 接收的计划执行或任务。断开不撤销凭据、不移除安装，允许立即重连。发布与清理均按 Core 自身连接 ID，覆盖握手失败、EOF、显式断开及 daemon 退出。界面为设置 → 客户端 → 程序 → 实例/连接；CLI 和 MCP 可按同一 ID 分页查看并断开。
+列表稳定分页，游标绑定查询、调用者和视图修订。安装记录或相关实时集合变化使游标过期时可从首页重取。断开触发正常连接结束清理，并唤醒空闲读、事件订阅等长调用；不会取消已由 Core 接收的计划执行或任务。断开不撤销凭据、不移除安装，允许立即重连。发布与清理均按 Core 自身连接 ID，覆盖握手失败、EOF、显式断开及 daemon 退出。设置 → 客户端 → 程序 → 实例/连接为只读视图；CLI 和 MCP 可按同一 ID 分页查看并断开。
 
 ## C．AI 客户端、授权与原生 MCP 管理
 
@@ -75,7 +75,7 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 | AI 客户端管理 | 设置内独立 AI 客户端与请求视图 | 现有 client/OAuth 命令接同一 Core 管理；可按请求 ID 审批 | 申请、查看授权范围内状态、查已提供的运行信息；需独立用户批准时返回请求 ID |
 | 桌面动作 | 使用 Core 返回结果提示用户 | 发送 D1–D3 参数 | 同一请求作用于 Core 所在机器 |
 
-1. **安装器与独立 SDK。** 在三个系统的隔离安装/用户目录先放置仍未启动的官方三端及第三方 GUI 登记，启动全新 Core 就能查到四个程序。验证多版本/重复目录、损坏项、冲突官方 ID、移动、升级、卸载、重开和真实 M12 安装链。Rust 客户端与 Node 客户端从独立项目经正式 SDK 接入，覆盖真正的 GUI launcher、bridge、普通脚本和未安装开发 GUI；自报同名没有身份效果。
+1. **安装器与独立 SDK。** 在三个系统的隔离安装/用户目录先放置仍未启动的官方三端及第三方 GUI 登记，启动全新 Core 就能查到四个程序。验证多版本/重复目录、损坏项、冲突官方 ID、移动、升级、卸载、重开和真实 M12 安装链。核对本机原生所有者可从 `clients.list` 取得经过 Core 验证的安装路径，路径超出传输限制时仅省略字段，通过 MCP 身份查询时安装项只返回范围和版本。Rust 客户端与 Node 客户端从独立项目经正式 SDK 接入，覆盖真正的 GUI launcher、bridge、普通脚本和未安装开发 GUI；自报同名没有身份效果。
 2. **真实连接生命周期。** 在 Named Pipe 与 Unix socket 上启动十次 CLI、一个多连接 GUI 和一个 MCP 适配器。CLI 单行，十个并发进程在详情分别可见；结束后计数归零。验证半握手、订阅、对自身断开、跨实例 ID、已结束的目标、重连、并发查询和 Core 重启。关闭 GUI 一条连接不影响相邻连接、已受理写入、审计归属或用户进程；断开未安装 GUI 全部连接后临时行消失。核对客户端能原样续传游标。
 3. **真实 AI 认证。** 两个独立 AI 客户端分别以真实凭据或 OAuth 连接，同一适配器程序与两个持久 AI 身份各自可见。申请人从三个前端分别发起等价测试，证明在独立所有者批准之前授权不变；另一个 AI、原有管理方法、伪造 hello、token 离线重试、扩展、传输观察员均不能伪造所有者批准。在隔离 Core 写入层验证拒绝、过期、撤销、同键重放、源修订变化与实际批准只落一次；验证列表、日志、MCP 工具和重放均不泄露一次性秘密。
 4. **桌面。** 三个入口对照实际进入 Core 的方法、目标、修订、key、actor 和结果。CI 使用受控平台驱动记录实际调用次数，覆盖无桌面、非 Windows 聚焦、过期项目、相同/不同 key 和撤销等待。真实桌面上分别验证文件管理器定位、浏览器打开固定地址以及 Unity 窗口被系统接受或拒绝的结果。记录 OS 和桌面环境，后台无图形环境仅计错误路径覆盖。

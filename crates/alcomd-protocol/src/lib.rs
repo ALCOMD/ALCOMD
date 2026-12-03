@@ -826,11 +826,11 @@ impl HelloParams {
     }
 }
 
-/// Diagnostic client metadata included in `system.hello`.
+/// Client-declared metadata included in `system.hello`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientInfo {
-    /// Stable client program name such as `alcomd-cli`.
+    /// Declared program name such as `alcomd-cli`, also used for first-time native discovery.
     pub name: String,
     /// Client semantic version.
     pub version: String,

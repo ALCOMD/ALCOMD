@@ -295,6 +295,103 @@ fn project_assets_wire_contract_requires_revision_confirmation_and_closed_change
 }
 
 #[test]
+fn native_client_registration_source_is_required_in_both_list_contracts() {
+    for (schema, field) in [
+        (
+            include_str!("../../../specs/rpc/client-registry-v1.schema.json"),
+            "registrationSource",
+        ),
+        (
+            include_str!("../../../specs/mcp/client-registry-v1.schema.json"),
+            "registration_source",
+        ),
+    ] {
+        let contract: Value = serde_json::from_str(schema).expect("client registry schema");
+        let program = &contract["$defs"]["program"];
+        assert!(
+            program["required"]
+                .as_array()
+                .expect("required program properties")
+                .contains(&json!(field))
+        );
+        assert_eq!(
+            program["properties"][field]["enum"],
+            json!(["installation", "discovered", "temporary"])
+        );
+    }
+    let mut program = json!({
+        "programKey": "discovered:test",
+        "displayName": "Local client",
+        "kind": "unknown",
+        "installations": [],
+        "activeInstanceCount": 0,
+        "activeConnectionCount": 0
+    });
+    assert!(
+        serde_json::from_value::<alcomd_protocol::ClientProgramSummary>(program.clone()).is_err()
+    );
+    program["registrationSource"] = json!("discovered");
+    let typed: alcomd_protocol::ClientProgramSummary =
+        serde_json::from_value(program.clone()).expect("reads the discovered row");
+    assert_eq!(
+        typed.registration_source,
+        alcomd_protocol::ClientRegistrationSource::Discovered
+    );
+    assert_eq!(
+        serde_json::to_value(typed).expect("writes the discovered row"),
+        program
+    );
+}
+
+#[test]
+fn client_registry_schemas_expose_executable_path_only_in_native_results() {
+    let native: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/client-registry-v1.schema.json"
+    ))
+    .expect("native client registry schema");
+    let mcp: Value = serde_json::from_str(include_str!(
+        "../../../specs/mcp/client-registry-v1.schema.json"
+    ))
+    .expect("MCP client registry schema");
+    for contract in [&native, &mcp] {
+        assert_eq!(
+            contract["$defs"]["clientsListResult"]["properties"]["items"]["items"]["$ref"],
+            "#/$defs/program"
+        );
+        assert_eq!(
+            contract["$defs"]["program"]["properties"]["installations"]["items"]["$ref"],
+            "#/$defs/installation"
+        );
+        assert_eq!(
+            contract["$defs"]["installation"]["additionalProperties"],
+            false
+        );
+    }
+    let native_installation = &native["$defs"]["installation"];
+    assert_eq!(
+        native_installation["required"],
+        json!(["scope", "productVersion"])
+    );
+    let path = &native_installation["properties"]["executablePath"];
+    assert_eq!(path["type"], "string");
+    assert_eq!(path["minLength"], 1);
+    assert_eq!(path["maxLength"], 4096);
+    assert_eq!(path["not"]["pattern"], r"[\u0000-\u001f\u007f-\u009f]");
+    let mcp_installation = &mcp["$defs"]["installation"];
+    assert_eq!(
+        mcp_installation["required"],
+        json!(["scope", "product_version"])
+    );
+    assert_eq!(
+        mcp_installation["properties"]
+            .as_object()
+            .expect("MCP installation properties")
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn oauth_schema_exposes_only_approved_roles_methods_and_bounded_review() {
     let contract = schema("m8-mcp-oauth-v1");
     assert_eq!(

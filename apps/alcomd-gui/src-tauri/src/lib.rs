@@ -1862,7 +1862,6 @@ pub fn run() {
             ai_clients::gui_mcp_client_revoke,
             native_clients::gui_clients_list,
             native_clients::gui_client_instances_list,
-            native_clients::gui_clients_disconnect,
             gui_settings_update,
             events::gui_events_start,
             events::gui_events_ack,

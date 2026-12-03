@@ -425,7 +425,7 @@ md-linear-progress {
 }
 .desktop-list-sort-icon[data-active="true"] { visibility: visible; }
 .desktop-list tbody tr:hover { --desktop-list-row-background: var(--md-sys-color-surface-container); }
-.projects-list tbody tr[data-row-key] { height: 64px; }
+:is(.projects-list, .settings-native-clients-list) tbody tr[data-row-key] { height: 64px; }
 .projects-list .desktop-list-empty { background: transparent; }
 .projects-column-project { width: 100%; min-width: 180px; }
 .projects-column-type,
@@ -435,9 +435,9 @@ md-linear-progress {
 .projects-column-actions { width: 0; }
 .projects-list th:first-child,
 .projects-list td:first-child { min-width: 180px; }
-.projects-list td:first-child { max-width: 0; }
-.projects-list td:first-child strong, .projects-list td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.projects-list td:first-child small { color: var(--on-surface-variant); font-size: 0.8rem; }
+:is(.projects-list td:first-child, .settings-native-clients-list td.settings-native-client-name) { max-width: 0; }
+:is(.projects-list td:first-child, .settings-native-clients-list td.settings-native-client-name) :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.projects-list td:first-child, .settings-native-clients-list td.settings-native-client-name) small { color: var(--on-surface-variant); font-size: 0.8rem; }
 .projects-list th:last-child,
 .projects-list td:last-child {
     position: sticky;
@@ -817,6 +817,11 @@ md-linear-progress {
 .settings-path-row > :last-child { flex: none; }
 .settings-path { overflow-wrap: anywhere; }
 .settings-section .action-row { margin: 0; }
+.desktop-list td.settings-client-actions { padding-block: 0; }
+.settings-client-actions > .alcomd-button--standard { display: flex; }
+.settings-client-label { display: block; min-width: 0; overflow-wrap: anywhere; }
+.settings-client-label :is(code, small) { display: block; color: var(--md-sys-color-on-surface-variant); }
+.settings-client-label > code { width: fit-content; max-width: 100%; }
 .unity-arguments-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .unity-arguments-editor .settings-supporting-text { margin: 0; color: var(--md-sys-color-on-surface-variant); }
 .unity-argument-row { display: flex; align-items: center; gap: 8px; min-width: 0; }

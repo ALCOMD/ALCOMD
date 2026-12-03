@@ -359,20 +359,35 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.aiClients.set(current.clientId, { ...current, revision });
         return { clientId: current.clientId, revision, credentialId: crypto.randomUUID(), credential: "browser-fixture-one-time-credential" };
     }
-    private registryActive = true;
     async clientsList(): ReturnType<GuiRpcClient["clientsList"]> {
-        return { coreInstanceId: "core-fixture", coverageIncomplete: false, items: [{ programKey: "org.test.gui", programId: "org.test.gui",
-            displayName: "Installed GUI", kind: "gui", installations: [{ scope: "user", productVersion: "1.0" }],
-            activeInstanceCount: this.registryActive ? 1 : 0, activeConnectionCount: this.registryActive ? 1 : 0 }] };
+        const optionalConnections = Number(query.has("nativeConnections"));
+        return { coreInstanceId: "core-fixture", coverageIncomplete: false, items: [
+            { programKey: "org.test.gui", programId: "org.test.gui", displayName: "Installed GUI", kind: "gui", registrationSource: "installation",
+                installations: [{ scope: "user", productVersion: "1.0", executablePath: "\\\\?\\C:\\ALCOMD\\alcomd-gui.exe" }],
+                activeInstanceCount: 1, activeConnectionCount: 1 },
+            { programKey: "org.test.cli", programId: "org.test.cli", displayName: "Installed CLI", kind: "cli", registrationSource: "installation",
+                installations: [{ scope: "user", productVersion: "1.0", executablePath: "/opt/" + "nested-directory/".repeat(14) + "alcomd-cli" }],
+                activeInstanceCount: optionalConnections, activeConnectionCount: optionalConnections },
+            { programKey: "org.test.mcp", programId: "org.test.mcp", displayName: "Installed MCP adapter", kind: "mcp", registrationSource: "installation",
+                installations: [
+                    { scope: "user", productVersion: "1.0", executablePath: "/home/alcomd/bin/alcomd-mcp" },
+                    { scope: "machine", productVersion: "1.0", executablePath: "/usr/bin/alcomd-mcp" },
+                ], activeInstanceCount: optionalConnections, activeConnectionCount: optionalConnections },
+            { programKey: "org.test.offline", programId: "org.test.offline", displayName: "Offline program", kind: "gui", registrationSource: "installation",
+                installations: [{ scope: "user", productVersion: "1.0" }], activeInstanceCount: 0, activeConnectionCount: 0 },
+            { programKey: "discovered-fixture", displayName: "Discovered program", kind: "unknown", registrationSource: "discovered",
+                installations: [], activeInstanceCount: 0, activeConnectionCount: 0 },
+            { programKey: "temporary-fixture", displayName: "Temporary program", kind: "unknown", registrationSource: "temporary",
+                installations: [], activeInstanceCount: 1, activeConnectionCount: 1 },
+        ] };
     }
-    async clientInstancesList(): ReturnType<GuiRpcClient["clientInstancesList"]> {
-        return { coreInstanceId: "core-fixture", items: this.registryActive ? [{ instanceId: "instance-fixture", connections: [{ connectionId: "connection-fixture",
-            connectedAtMs: 1, reported: { name: "self-reported GUI", version: "1.0", instanceId: "diagnostic" } }] }] : [] };
-    }
-    async clientsDisconnect(params: Parameters<GuiRpcClient["clientsDisconnect"]>[0]): ReturnType<GuiRpcClient["clientsDisconnect"]> {
-        if (params.expectedCoreInstanceId !== "core-fixture" || params.target.id !== (params.target.kind === "instance" ? "instance-fixture" : "connection-fixture")) throw { code: "client_registry_not_found" };
-        this.registryActive = false;
-        return { disconnectedConnectionIds: ["connection-fixture"] };
+    async clientInstancesList({ programKey }: Parameters<GuiRpcClient["clientInstancesList"]>[0]): ReturnType<GuiRpcClient["clientInstancesList"]> {
+        const { coreInstanceId, items } = await this.clientsList();
+        const program = items.find(item => item.programKey === programKey);
+        if (!program) throw { code: "client_registry_not_found", message: "" };
+        if (program.activeConnectionCount === 0) return { coreInstanceId, items: [] };
+        return { coreInstanceId, items: [{ instanceId: "instance-fixture", connections: [{ connectionId: "connection-fixture",
+            connectedAtMs: 1, reported: { name: `self-reported ${program.kind.toUpperCase()}`, version: "1.0", instanceId: "diagnostic" } }] }] };
     }
     readonly unityWindows = query.has("unityWindows") ? (window.unityWindowEvidence = new BrowserUnityWindows()) : undefined;
     async logsRead(params: LogsReadParams): Promise<LogsReadResult> {

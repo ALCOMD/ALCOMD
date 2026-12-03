@@ -1,13 +1,17 @@
-import type { ClientInstanceSummary, ClientProgramSummary, NativeRpcMethods } from "@alcomd/sdk";
+import type { ClientInstanceSummary, ClientProgramSummary } from "@alcomd/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DesktopList } from "./DesktopList";
+import { LoadingState } from "./LoadingState";
 import { Button, Dialog, DialogCloseButton } from "./Material";
+import { SettingsSection } from "./SettingsSection";
 import { capabilities, useCapability } from "./capabilities";
+import { displayPath } from "./display-path";
 import { useTranslation } from "./i18n";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
 
-type Disconnect = NativeRpcMethods["clients.disconnect"]["params"];
-type RegistryPage<Row> = { coreInstanceId: string; items: Row[]; nextCursor?: string; coverageIncomplete?: boolean };
+type RegistryPage<Row> = { coreInstanceId: string; items: Row[]; nextCursor?: string };
+const programKindLabels = { gui: "GUI", cli: "CLI", mcp: "MCP" } as const;
 
 function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Row>>) {
     const [page, setPage] = useState<RegistryPage<Row>>();
@@ -39,78 +43,61 @@ function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Ro
 export function NativeClientsSettings({ client }: { client: GuiRpcClient }) {
     const { t } = useTranslation();
     const available = useCapability(capabilities.clientRegistry);
-    return <section className="settings-section" aria-label={t("Client programs")}><h2>{t("Client programs")}</h2>
-        {available ? <Programs client={client} /> : <p>{t("The Core does not provide client discovery.")}</p>}
-    </section>;
+    return available ? <Programs client={client} /> : <SettingsSection title={t("Native clients")}>
+        <p className="field-hint">{t("The Core does not provide client discovery.")}</p>
+    </SettingsSection>;
 }
 
 function Programs({ client }: { client: GuiRpcClient }) {
     const { t } = useTranslation();
-    const read = useCallback((cursor?: string) => client.clientsList({cursor}), [client]);
+    const read = useCallback((cursor?: string) => client.clientsList({ cursor }), [client]);
     const { page, load, error, busy } = useRegistryPage<ClientProgramSummary>(read);
     const [selected, setSelected] = useState<ClientProgramSummary>();
-    return <>
+    return <SettingsSection title={t("Native clients")} actions={
         <Button type="button" variant="text" disabled={busy} onClick={() => void load()}>{t("Refresh list")}</Button>
+    }>
         {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
-        {page?.coverageIncomplete && <p role="status">{t("Some installation records could not be read.")}</p>}
-        {page?.items.length === 0 && <p>{t("No client programs found.")}</p>}
-        {page?.items.map(program => <div className="settings-row" key={program.programKey}>
-            <div><strong>{program.displayName}</strong><p>{program.installations.map(i => i.productVersion).join(", ") || t("Not installed")} · {t("{count} active instances", { count: program.activeInstanceCount })}</p></div>
-            <Button type="button" variant="text" onClick={() => setSelected(program)}>{t("View connections")}</Button>
-        </div>)}
-        {page?.nextCursor && <Button type="button" disabled={busy} onClick={() => void load(page.nextCursor)}>{t("Load more")}</Button>}
+        <DesktopList className="settings-native-clients-list" label={t("Native clients")} columns={[
+            { key: "name", header: t("Name"), width: "100%", className: "settings-native-client-name" },
+            { key: "kind", header: t("Type"), width: 0 },
+            { key: "count", header: t("Connections"), width: 0 },
+            { key: "actions", header: t("Actions"), width: 0, className: "settings-client-actions" },
+        ]} rows={(page?.items ?? []).map(program => ({ key: program.programKey, cells: [
+            <><strong title={program.displayName}>{program.displayName}</strong>
+                {program.registrationSource === "installation" ? <ExecutablePaths installations={program.installations} />
+                    : <small>{program.registrationSource === "discovered" ? t("Registered on first connection") : t("Observed for this session")}</small>}
+            </>,
+            program.kind === "unknown" ? t("Unknown") : programKindLabels[program.kind],
+            program.activeConnectionCount,
+            <Button type="button" variant="text" onClick={() => setSelected(program)}>{t("View connections")}</Button>,
+        ] }))} emptyMessage={page ? t("No native clients found.") : error ? undefined : <LoadingState title={t("Loading")} variant="bar" />} />
+        {page?.nextCursor && <div className="action-row"><Button type="button" variant="text" disabled={busy} onClick={() => void load(page.nextCursor)}>{t("Load more")}</Button></div>}
         {selected && <Instances key={selected.programKey} client={client} program={selected} onClose={() => { setSelected(undefined); void load(); }} />}
-    </>;
+    </SettingsSection>;
+}
+
+function ExecutablePaths({ installations }: { installations: ClientProgramSummary["installations"] }) {
+    const paths = [...new Set(installations.flatMap(installation => installation.executablePath ? [displayPath(installation.executablePath)] : []))];
+    if (paths.length === 0) return <small aria-hidden="true">{"\u00a0"}</small>;
+    return <small title={paths.join("\n")}>{paths.join(" · ")}</small>;
 }
 
 function Instances({ client, program, onClose }: { client: GuiRpcClient; program: ClientProgramSummary; onClose(): void }) {
     const { t } = useTranslation();
-    const read = useCallback((cursor?: string) => client.clientInstancesList({programKey: program.programKey, cursor}), [client, program.programKey]);
+    const read = useCallback((cursor?: string) => client.clientInstancesList({ programKey: program.programKey, cursor }), [client, program.programKey]);
     const { page, load, busy, error } = useRegistryPage<ClientInstanceSummary>(read);
-    const [request, setRequest] = useState<Disconnect>();
-    const [disconnecting, setDisconnecting] = useState(false);
-    const [failure, setFailure] = useState<string>();
-    const select = (target: Disconnect["target"]) => {
-        if (!page) return;
-        setFailure(undefined);
-        setRequest({ expectedCoreInstanceId: page.coreInstanceId, target, idempotencyKey: crypto.randomUUID() });
-    };
-    const disconnect = async () => {
-        if (!request || disconnecting) return;
-        setDisconnecting(true);
-        setFailure(undefined);
-        try {
-            await client.clientsDisconnect(request);
-            setRequest(undefined);
-            await load();
-        } catch (caught) { setFailure(normalizeRequestError(caught).code); }
-        finally { setDisconnecting(false); }
-    };
-    return <Dialog open dismissible={!disconnecting} title={program.displayName} onClose={onClose}>
-        {request ? <>
-            <p>{t("Disconnect this client target? It can reconnect.")}</p>
-            <code>{request.target.id}</code>
-            {failure && <p role="alert">{t(requestErrorMessage(failure))}</p>}
-            <div className="dialog-actions">
-                <Button type="button" variant="text" disabled={disconnecting} onClick={() => setRequest(undefined)}>{t("Back")}</Button>
-                <Button type="button" disabled={disconnecting} onClick={() => void disconnect()}>{t("Disconnect")}</Button>
-            </div>
-        </> : <>
-            {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
-            {page?.items.length === 0 && <p>{t("No active connections.")}</p>}
-            {page?.items.map(instance => <section key={instance.instanceId}>
-                <h3>{t("Client instance")}</h3><code>{instance.instanceId}</code>
-                <Button type="button" variant="text" onClick={() => select({kind:"instance", id:instance.instanceId})}>{t("Disconnect instance")}</Button>
-                {instance.connections.map(connection => <div className="settings-row" key={connection.connectionId}>
-                    <div><code>{connection.connectionId}</code><p>{t("Reported by client: {name} {version}", {name:connection.reported.name, version:connection.reported.version})}</p></div>
-                    <Button type="button" variant="text" onClick={() => select({kind:"connection",id:connection.connectionId})}>{t("Disconnect connection")}</Button>
-                </div>)}
-            </section>)}
-            {page?.nextCursor && <Button type="button" disabled={busy} onClick={() => void load(page.nextCursor)}>{t("Load more")}</Button>}
-            <div className="dialog-actions">
-                <Button type="button" variant="text" disabled={busy} onClick={() => void load()}>{t("Refresh list")}</Button>
-                <DialogCloseButton>{t("Close")}</DialogCloseButton>
-            </div>
-        </>}
+    return <Dialog open title={program.displayName} onClose={onClose} actions={<>
+        <Button type="button" variant="text" disabled={busy} onClick={() => void load()}>{t("Refresh list")}</Button>
+        <DialogCloseButton variant="text">{t("Close")}</DialogCloseButton>
+    </>}>
+        {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
+        <DesktopList label={t("Core connections")} columns={[
+            { key: "connection", header: t("Connection ID"), cellFlow: "wrap" },
+            { key: "instance", header: t("Client instance"), cellFlow: "wrap" },
+        ]} rows={(page?.items ?? []).flatMap(instance => instance.connections.map(connection => ({ key: connection.connectionId, cells: [
+            <div className="settings-client-label"><code>{connection.connectionId}</code><small>{t("Reported by client: {name} {version}", { name: connection.reported.name, version: connection.reported.version })}</small></div>,
+            <code>{instance.instanceId}</code>,
+        ] })))} emptyMessage={page ? (page.nextCursor ? undefined : t("No active connections.")) : error ? undefined : <LoadingState title={t("Loading")} variant="bar" />} />
+        {page?.nextCursor && <Button type="button" variant="text" disabled={busy} onClick={() => void load(page.nextCursor)}>{t("Load more")}</Button>}
     </Dialog>;
 }

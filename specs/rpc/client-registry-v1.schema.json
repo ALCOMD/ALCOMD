@@ -136,6 +136,15 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
+                },
+                "executablePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "not": {
+                        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+                    },
+                    "description": "Absolute executable path verified by Core and available only to the platform-authenticated local native owner. Core omits the field if the path cannot be represented losslessly as UTF-8 without control characters within 4096 bytes."
                 }
             }
         },
@@ -146,6 +155,7 @@
                 "programKey",
                 "displayName",
                 "kind",
+                "registrationSource",
                 "installations",
                 "activeInstanceCount",
                 "activeConnectionCount"
@@ -173,6 +183,10 @@
                         "mcp",
                         "unknown"
                     ]
+                },
+                "registrationSource": {
+                    "enum": ["installation", "discovered", "temporary"],
+                    "description": "Installation record, durable discovery from a verified native handshake, or an unattributed active program. Only installation records carry a programId and nonempty installations."
                 },
                 "installations": {
                     "type": "array",

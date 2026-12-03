@@ -555,10 +555,16 @@ async fn initialize_daemon_with_adapters(
         .tool_recover_startup()
         .await
         .map_err(|_| BindError::Io(io::Error::other("Tool recovery failed")))?;
+    let discovered_clients = store
+        .list_discovered_native_clients()
+        .await
+        .map_err(|error| BindError::Io(io::Error::other(error)))?;
     let applications = Arc::new(Applications {
         #[cfg(feature = "test-kill-gates")]
         desktop_driver: std::sync::OnceLock::new(),
-        client_registry: alcomd_application::ClientRegistry::default(),
+        client_registry: alcomd_application::ClientRegistry::with_discovered_clients(
+            discovered_clients,
+        ),
         client_installation_data: data,
         locks: Arc::clone(&locks),
         tools_cursor_key: oauth_cursor_key,
@@ -876,19 +882,35 @@ async fn serve_connection(
                 state.handshake_complete = true;
                 state.capabilities = capabilities;
                 state.client_instance_id = action.client_instance_id;
-                if let Some(reported) = action.reported {
-                    let data = applications.client_installation_data.clone();
-                    let (peer,actor) = tokio::task::spawn_blocking(move || {
-                        let peer = alcomd_platform::client_peer::observe(peer_pid);
-                        let actor = client_registry_rpc::official_actor(&data,&peer);
-                        (peer,actor)
-                    }).await.map_err(io::Error::other)?;
-                    state.actor = if state.mcp_hash.is_some() { "MCP".into() } else { actor.into() };
-                    applications.client_registry.connect(peer.process.map(client_registry_rpc::process),peer.bridge_parent.map(client_registry_rpc::process),
-                        alcomd_application::RegistryConnection { connection_id:state.connection_id.clone(), connected_at_ms:current_time_ms().map_err(io::Error::other)?,
-                            reported:alcomd_application::RegistryReported { name:reported.name, version:reported.version,instance_id:reported.instance_id } },close.clone());
-                }
             }
+            let pending_connection = if let Some(reported) = action.reported {
+                // Observe the process while it is still connected. Register it
+                // only after sending the successful hello response.
+                let data = applications.client_installation_data.clone();
+                let peer = tokio::task::spawn_blocking(move || {
+                    client_registry_rpc::observe(&data, peer_pid)
+                })
+                .await
+                .map_err(io::Error::other)?;
+                state.actor = if state.mcp_hash.is_some() {
+                    "MCP"
+                } else {
+                    peer.as_ref().map_or("Local IPC", |peer| peer.actor)
+                }
+                .into();
+                let connection = alcomd_application::RegistryConnection {
+                    connection_id: state.connection_id.clone(),
+                    connected_at_ms: current_time_ms().map_err(io::Error::other)?,
+                    reported: alcomd_application::RegistryReported {
+                        name: reported.name,
+                        version: reported.version,
+                        instance_id: reported.instance_id,
+                    },
+                };
+                Some((peer, connection))
+            } else {
+                None
+            };
             if action.event_subscription.is_some() {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(5),
@@ -900,6 +922,19 @@ async fn serve_connection(
                 })??;
             } else {
                 write_json_frame(&mut stream, &action.response).await?;
+            }
+            if let Some((peer, connection)) = pending_connection {
+                let native = state.mcp_hash.is_none()
+                    && !state.oauth_endpoint
+                    && !state.transport_observer;
+                client_registry_rpc::record_connection(
+                    &applications,
+                    peer,
+                    native,
+                    connection,
+                    close.clone(),
+                )
+                .await;
             }
             if let Some(subscription) = action.event_subscription {
                 return tokio::select! {

@@ -1,7 +1,7 @@
 import { useGuiWrite } from "./gui-write-attempt";
 import { requestErrorMessage } from "./request-errors";
 import type { RpcError } from "@alcomd/sdk";
-import { Suspense, use, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FocusEventHandler, type ReactNode, type Ref } from "react";
+import { Suspense, use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { StorageDirectoryConflictError, UnityHubConflictError, type SettingsAutosave } from "./settings-autosave";
 
 import type { NetworkProxy, OfficialSettings, SettingsGetResult, SettingsLocale, UnityInstallation } from "./core-models";
@@ -25,6 +25,7 @@ import { AiClientsSettings } from "./AiClientsSettings";
 import { backupCompressionOptions } from "./backup-compression";
 import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, useSettingsResetPending } from "./SettingsResetButton";
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
+import { SettingsSection } from "./SettingsSection";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 interface SettingsWorkspaceProps {
@@ -271,17 +272,6 @@ function AssociationList({ entries, vccRegistered }: { entries: DesktopAssociati
             </dd>
         </div>)}
     </dl>;
-}
-
-function SettingsSection({ title, children, actions, sectionRef, onBlur, hidden, className }: {
-    title: string; children: ReactNode; actions?: ReactNode; sectionRef?: Ref<HTMLElement>; onBlur?: FocusEventHandler<HTMLElement>; hidden?: boolean; className?: string;
-}) {
-    return (
-        <section className={className === undefined ? "settings-section" : `settings-section ${className}`} aria-label={title} ref={sectionRef} onBlur={onBlur} hidden={hidden}>
-            <header className="settings-section-heading"><h2 tabIndex={-1}>{title}</h2>{actions}</header>
-            <div className="settings-section-content">{children}</div>
-        </section>
-    );
 }
 
 type UnityHubIntent = { path: string | null; previousPath: string | null; origin: "select" | "auto" | "edit" };

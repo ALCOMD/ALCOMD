@@ -755,6 +755,18 @@ CREATE TABLE operations (
     )
 ) STRICT;
 
+CREATE TABLE native_client_registrations (
+    registration_id TEXT PRIMARY KEY CHECK (
+        length(registration_id) = 36 AND registration_id = lower(registration_id)
+        AND substr(registration_id, 9, 1) = '-' AND substr(registration_id, 14, 1) = '-'
+        AND substr(registration_id, 19, 1) = '-' AND substr(registration_id, 24, 1) = '-'
+        AND length(replace(registration_id, '-', '')) = 32
+        AND replace(registration_id, '-', '') NOT GLOB '*[^0-9a-f]*'
+    ),
+    executable_identity BLOB NOT NULL UNIQUE CHECK (length(executable_identity) BETWEEN 1 AND 128),
+    display_name TEXT NOT NULL CHECK (length(CAST(display_name AS BLOB)) BETWEEN 1 AND 64)
+) STRICT;
+
 CREATE TABLE mcp_clients (
     client_id TEXT PRIMARY KEY CHECK (length(client_id) = 36),
     principal_id TEXT NOT NULL UNIQUE CHECK (principal_id = 'mcp:' || client_id),

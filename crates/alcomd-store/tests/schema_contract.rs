@@ -90,6 +90,7 @@ fn state1_initializes_and_reopens_preserving_current_rows_and_sequence() {
             "mcp_clients",
             "mcp_oauth_registrations",
             "mcp_oauth_tokens",
+            "native_client_registrations",
             "operation_journal",
             "operation_log_entries",
             "operations",
@@ -185,6 +186,10 @@ fn ddl_formatting_is_immaterial_but_constraints_and_indexes_are_required() {
             format!("{formatted}\nCREATE INDEX extra_event_time ON events(occurred_at_ms);"),
             false,
         ),
+        (
+            format!("{formatted}\nDROP TABLE native_client_registrations;"),
+            false,
+        ),
     ] {
         let fixture = Directory::new();
         let path = fixture.database();
@@ -204,6 +209,69 @@ fn ddl_formatting_is_immaterial_but_constraints_and_indexes_are_required() {
                 "failed open preserved all files"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn discovered_native_client_retains_its_first_name_and_id_on_reopen() {
+    let fixture = Directory::new();
+    let path = fixture.database();
+    let store = StateStoreHandle::open(path.clone()).expect("new State1");
+    let first_identity = [0, 1, 0, 2, 3, 5, 8, 13, 0, 0, 0, 0, 0, 0, 0, 0];
+    let second_identity = [0; 16];
+    assert!(
+        store
+            .list_discovered_native_clients()
+            .await
+            .expect("read empty registry")
+            .is_empty()
+    );
+
+    let (first, concurrent) = tokio::join!(
+        store.register_discovered_native_client(&first_identity, "首次客户端"),
+        store.register_discovered_native_client(&first_identity, "另一声明"),
+    );
+    let first = first.expect("first registration");
+    let concurrent = concurrent.expect("concurrent registration for the same image");
+    assert_eq!(first.id, concurrent.id);
+    assert_eq!(first.display_name, concurrent.display_name);
+    assert!(matches!(
+        first.display_name.as_str(),
+        "首次客户端" | "另一声明"
+    ));
+    assert_eq!(first.executable_identity, first_identity);
+    assert_eq!(
+        uuid::Uuid::parse_str(&first.id)
+            .expect("valid registration UUID")
+            .to_string(),
+        first.id
+    );
+
+    let second = store
+        .register_discovered_native_client(&second_identity, &first.display_name)
+        .await
+        .expect("different image with the same declared name");
+    assert_ne!(second.id, first.id);
+    drop(store);
+
+    let store = StateStoreHandle::open(path).expect("reopen State1");
+    let rows = store
+        .list_discovered_native_clients()
+        .await
+        .expect("read persisted registrations");
+    assert_eq!(rows.len(), 2);
+    for original in [&first, &second] {
+        let loaded = rows
+            .iter()
+            .find(|row| row.id == original.id)
+            .expect("persisted registration");
+        assert_eq!(loaded.executable_identity, original.executable_identity);
+        let repeated = store
+            .register_discovered_native_client(&loaded.executable_identity, "重开后声明其他名称")
+            .await
+            .expect("reuse registration");
+        assert_eq!(repeated.id, original.id);
+        assert_eq!(repeated.display_name, original.display_name);
     }
 }
 

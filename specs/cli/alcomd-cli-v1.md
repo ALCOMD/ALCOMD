@@ -23,7 +23,7 @@ capability 已真实实现时才可进入 help；合同中存在名称不等于�
 
 ## 输出模式
 
-`client list [--cursor CURSOR] [--limit N]` 查询本机已安装或当前活动的原生程序；`client instances PROGRAM_KEY` 查询实例及连接，可接受相同分页参数。`client disconnect connection|instance ID --core-instance-id CORE_ID --idempotency-key KEY` 经确认后断开选定连接或实例。可重连，凭据仍有效。与 AI 身份登记相关的命令位于 `mcp client` 和 `mcp oauth`。
+`client list [--cursor CURSOR] [--limit N]` 查询原生程序，结果通过 `registrationSource` 区分安装登记、首次连接登记和临时活动程序。`client instances PROGRAM_KEY` 查询实例及连接，可接受相同分页参数。`client disconnect connection|instance ID --core-instance-id CORE_ID --idempotency-key KEY` 经确认后断开选定连接或实例。可重连，凭据仍有效。与 AI 身份登记相关的命令位于 `mcp client` 和 `mcp oauth`。
 
 `human` 是默认模式；`--json` 与 `--ndjson` 互斥。
 

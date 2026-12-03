@@ -22,9 +22,13 @@ async fn registered_ai_lists_native_instances_and_disconnects_one_real_socket() 
     )
     .await
     .expect("owned Core");
-    let mut owner = AlcomdClient::connect(core.client.clone())
-        .await
-        .expect("owner");
+    let mut owner = AlcomdClient::connect(
+        core.client
+            .clone()
+            .with_client_name("Registry native owner"),
+    )
+    .await
+    .expect("owner");
     let actor = owner
         .mcp_client_create(McpClientsCreateParams {
             display_name: "Registry reader".into(),
@@ -141,8 +145,15 @@ async fn registered_ai_lists_native_instances_and_disconnects_one_real_socket() 
             .await
             .expect("list"),
     );
+    let rows = programs["items"].as_array().expect("native programs");
+    let discovered = rows
+        .iter()
+        .find(|program| program["display_name"] == "Registry native owner")
+        .expect("MCP projects the first native declaration");
+    assert_eq!(discovered["registration_source"], "discovered");
+    assert_eq!(discovered["installations"], json!([]));
     let mut selected = None;
-    for program in programs["items"].as_array().expect("native programs") {
+    for program in rows {
         if program["active_connection_count"] == 0 {
             continue;
         }

@@ -1221,3 +1221,9 @@ connection for the live stream. Interrupted writes are resolved by inspecting Co
 state or explicitly recovering with the original idempotency key and payload.
 TypeScript rejects numeric values outside its safe integer range while the native
 wire retains its existing integer types.
+
+## M11 原生客户端登记
+
+`clients.list` 的每个程序项返回 `registrationSource`。`installation` 来自已验证的安装记录，`discovered` 来自 Core 持久保存的首次成功原生握手，`temporary` 表示只有当前连接可见。Core 用操作系统核实的可执行文件身份合并自动登记，初次握手中的 `client.name` 用于显示。自动登记在离线及 Core 重启后保留 `programKey`，重新连接使用同一条记录和名称。只有 `installation` 带有 `programId` 和安装项。自动登记离线时仍可用 `clients.instances.list` 查询，结果为空。
+
+`clients.list` 的每个安装项返回 `scope` 和 `productVersion`。Core 仅向经过平台认证的本机原生所有者返回可选的 `executablePath`。该字段来自 Core 已验证的安装记录，值为当前主机上的可执行文件绝对路径，须可无损转换为 UTF-8、无控制字符且最多 4096 UTF-8 字节。路径无法满足条件时，该安装项仍列出并省略 `executablePath`。使用 MCP 身份调用 Core 时也省略该字段，MCP 工具的安装项只含范围和版本。[原生响应 Schema](client-registry-v1.schema.json) · [MCP 工具 Schema](../mcp/client-registry-v1.schema.json)

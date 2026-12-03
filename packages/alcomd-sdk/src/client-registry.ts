@@ -3,7 +3,8 @@ export interface ClientProgramSummary {
     programId?: string;
     displayName: string;
     kind: "gui" | "cli" | "mcp" | "unknown";
-    installations: { scope: "user" | "machine"; productVersion: string }[];
+    registrationSource: "installation" | "discovered" | "temporary";
+    installations: { scope: "user" | "machine"; productVersion: string; executablePath?: string }[];
     activeInstanceCount: number;
     activeConnectionCount: number;
 }

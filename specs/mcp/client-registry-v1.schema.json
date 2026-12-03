@@ -146,6 +146,7 @@
                 "program_key",
                 "display_name",
                 "kind",
+                "registration_source",
                 "installations",
                 "active_instance_count",
                 "active_connection_count"
@@ -173,6 +174,10 @@
                         "mcp",
                         "unknown"
                     ]
+                },
+                "registration_source": {
+                    "enum": ["installation", "discovered", "temporary"],
+                    "description": "Installation record, durable discovery from a verified native handshake, or an unattributed active program. Only installation records carry a program_id and nonempty installations."
                 },
                 "installations": {
                     "type": "array",
@@ -363,7 +368,7 @@
     "x-alcomd-tools": [
         {
             "name": "alcomd_list_clients",
-            "title": "List installed and active client programs",
+            "title": "List registered and temporarily connected client programs",
             "description": "List one row per program, including installed programs that have never connected. Pass next_cursor to continue.",
             "inputSchema": {
                 "type": "object",

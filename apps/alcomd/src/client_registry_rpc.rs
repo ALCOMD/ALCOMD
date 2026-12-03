@@ -6,10 +6,22 @@ use alcomd_application as app;
 use alcomd_platform::client_installation::{self, ClientKind, InstallScope};
 use alcomd_protocol as rpc;
 use serde_json::json;
+use std::path::Path;
+use tokio::sync::watch;
 
-pub(super) fn process(
-    value: alcomd_platform::client_peer::ProcessIdentity,
-) -> app::RegistryProcess {
+// A page has at most 128 programs and the scan supplies at most three installations
+// per program. With at most two JSON bytes per path byte, 4096 leaves frame headroom.
+const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
+
+fn display_executable_path(path: &Path) -> Option<String> {
+    let value = path.to_str()?;
+    (path.is_absolute()
+        && value.len() <= MAX_EXECUTABLE_PATH_BYTES
+        && !value.chars().any(char::is_control))
+    .then(|| value.to_owned())
+}
+
+fn process(value: alcomd_platform::client_peer::ProcessIdentity) -> app::RegistryProcess {
     app::RegistryProcess {
         pid: value.pid,
         creation: value.creation,
@@ -19,27 +31,81 @@ pub(super) fn process(
     }
 }
 
-pub(super) fn official_actor(
+pub(super) struct PeerObservation {
+    pub actor: &'static str,
+    process: app::RegistryProcess,
+    bridge_parent: Option<app::RegistryProcess>,
+    discovery_candidate: bool,
+}
+
+pub(super) fn observe(
     data: &alcomd_platform::DataConfig,
-    peer: &alcomd_platform::client_peer::ClientPeer,
-) -> &'static str {
-    let Some(process) = &peer.process else {
-        return "Local IPC";
-    };
+    peer_pid: Option<u32>,
+) -> Option<PeerObservation> {
+    let peer = alcomd_platform::client_peer::observe(peer_pid);
+    let direct = peer.process?;
     let catalogue = client_installation::scan(data);
-    for process in peer.bridge_parent.iter().chain(std::iter::once(process)) {
-        if process.shared_runtime {
-            continue;
+    let actor = peer
+        .bridge_parent
+        .iter()
+        .chain(std::iter::once(&direct))
+        .filter(|process| !process.shared_runtime)
+        .find_map(|process| {
+            catalogue.items.iter().find_map(|item| {
+                (item.executable_identity == process.image)
+                    .then(|| item.record.official_actor())
+                    .flatten()
+            })
+        })
+        .unwrap_or("Local IPC");
+    let discovery_candidate = !direct.shared_runtime
+        && !direct.image.is_empty()
+        && !catalogue
+            .items
+            .iter()
+            .any(|item| item.executable_identity == direct.image);
+    Some(PeerObservation {
+        actor,
+        process: process(direct),
+        bridge_parent: peer.bridge_parent.map(process),
+        discovery_candidate,
+    })
+}
+
+pub(super) async fn record_connection(
+    apps: &Applications,
+    observation: Option<PeerObservation>,
+    native: bool,
+    connection: app::RegistryConnection,
+    close: watch::Sender<bool>,
+) {
+    let (process, parent, discovery_candidate) = observation.map_or((None, None, false), |peer| {
+        (
+            Some(peer.process),
+            peer.bridge_parent,
+            peer.discovery_candidate,
+        )
+    });
+    let discovered = if let Some(process) =
+        process.as_ref().filter(|_| native && discovery_candidate)
+        && !apps.client_registry.has_discovered_client(&process.image)
+    {
+        match apps
+            .store
+            .register_discovered_native_client(&process.image, &connection.reported.name)
+            .await
+        {
+            Ok(client) => Some(client),
+            Err(error) => {
+                eprintln!("Native client discovery unavailable: {:?}", error.kind());
+                None
+            }
         }
-        if let Some(label) = catalogue.items.iter().find_map(|i| {
-            (i.executable_identity == process.image)
-                .then(|| i.record.official_actor())
-                .flatten()
-        }) {
-            return label;
-        }
-    }
-    "Local IPC"
+    } else {
+        None
+    };
+    apps.client_registry
+        .connect(process, parent, native, discovered, connection, close);
 }
 
 enum Action {
@@ -79,6 +145,9 @@ pub(super) async fn dispatch(
         .items
         .into_iter()
         .map(|item| app::RegistryInstallation {
+            executable_path: display_executable_path(
+                &item.record.install_root.join(&item.record.executable),
+            ),
             program_id: item.record.program_id,
             name: item.record.display_name,
             version: item.record.product_version,
@@ -163,5 +232,36 @@ pub(super) async fn dispatch(
             };
             error_action(Some(request.id), rpc, false)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_paths_require_an_absolute_lossless_bounded_display_value() {
+        #[cfg(windows)]
+        let root = Path::new(r"C:\Applications");
+        #[cfg(unix)]
+        let root = Path::new("/opt/alcomd-tests");
+        let valid = root.join("连接客户端");
+        let display = display_executable_path(&valid).expect("valid Unicode path");
+        assert_eq!(Some(display.as_str()), valid.to_str());
+        assert!(display_executable_path(Path::new("relative-client")).is_none());
+        assert!(display_executable_path(&root.join("control\nclient")).is_none());
+        assert!(display_executable_path(&root.join("界".repeat(2048))).is_none());
+
+        #[cfg(unix)]
+        let non_unicode = {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0xff])
+        };
+        #[cfg(windows)]
+        let non_unicode = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0xd800])
+        };
+        assert!(display_executable_path(&root.join(non_unicode)).is_none());
     }
 }

@@ -6,7 +6,7 @@
 
 - 每份 [安装记录](../../specs/formats/client-installation-v1.schema.json) 位于用户或系统产品目录的 `clients.d/<programId>.json`。安装器在最终可执行文件发布后原子替换记录，卸载时核对同一程序、安装位置与版本。Core 的预检允许安装器在数据库首次创建前登记程序。逐条有界读取，单份损坏通过 `coverageIncomplete` 披露。
 - Windows 读取真实管道客户端 PID、内核进程创建 FILETIME 和文件标识；Linux 读取 socket peer credential、procfs 进程起始 tick 及已加载映像设备/inode；macOS 读取 socket peer credential、Darwin 进程创建时间和可执行文件标识。无法核实的连接仍然可用，以临时行表示。产品清单派生的官方程序名还须匹配受保护布局；身份标签不影响 RPC 权限。
-- Rust 与 Node 的诊断握手值不会覆盖 Core 从系统获得的归属。Node SDK 子进程仅在实际父进程与已登记程序匹配时归并到该 GUI；设置页明确显示每条连接的自报资料。Core 以进程和创建标记聚合同一程序的连接，实时 key 在实例结束后失效。程序列表的已安装项由文件保留。
+- Rust 与 Node 的自报信息用于显示，Core 以系统证据确定连接归属。Node SDK 子进程仅在实际父进程与安装登记匹配时归并到该程序。可验证且无安装登记的本机原生程序首次成功握手时，由 Core 按可执行文件身份保存在 State1，并采用首次声明的名称和稳定的登记 ID。重连根据同一文件身份复用记录，后续自报名称仍在连接详情里显示。无法可靠识别的程序保留实时临时行。程序登记在断开和 Core 重启后保留，连接与实例 ID 属于当前 Core。
 - 三个[原生方法](../../specs/rpc/client-registry-v1.schema.json) 共用 `clients.registry.v1`。分页结果保存有界且短期的快照，可在独立 CLI 进程续页。调用人、查询种类和目标程序绑定到游标。断开指定连接/实例按权威 ID、Core 实例 ID 与幂等键执行。已接受的写操作继续完成。关闭终止订阅并按原连接清理预览、扩展 UI 和各传输观察。后续重新连接生成新连接 ID。
 
 ## 依赖与维护

@@ -102,7 +102,7 @@ pub(super) async fn execute(
         ),
         "alcomd_list_clients" => (
             result(client.clients_list(params(fields)?).await),
-            "Installed and active client programs.",
+            "Installed, discovered and temporarily connected client programs.",
         ),
         "alcomd_list_client_instances" => (
             result(client.client_instances_list(params(fields)?).await),

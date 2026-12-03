@@ -24,7 +24,7 @@ async fn client_registry_lists_before_first_launch_and_disconnects_only_the_sele
     };
     use alcomd_protocol::{
         ClientDisconnectTarget, ClientInstancesListParams, ClientsDisconnectParams,
-        ClientsListParams,
+        ClientsListParams, McpClientMutationParams, McpClientsCreateParams,
     };
     let _serial = RPC_TEST_LOCK.lock().await;
     #[cfg(windows)]
@@ -105,12 +105,63 @@ async fn client_registry_lists_before_first_launch_and_disconnects_only_the_sele
         "hello name cannot claim an installed program"
     );
     assert_eq!(offline.installations[0].product_version, "1.0");
+    assert_eq!(
+        offline.installations[0].executable_path.as_deref(),
+        Some(executable.to_str().expect("UTF-8 fixture path")),
+        "the native owner can read the verified executable path before first launch"
+    );
     let active = list
         .items
         .iter()
         .find(|v| v.active_connection_count == 2)
         .expect("two connections from the same verified process");
     assert_eq!(active.active_instance_count, 1);
+    assert!(active.installations.is_empty());
+
+    let registered = owner
+        .mcp_client_create(McpClientsCreateParams {
+            display_name: "Native registry path reader".into(),
+            idempotency_key: "register-path-reader".into(),
+        })
+        .await
+        .expect("register authenticated client");
+    let credential = owner
+        .mcp_client_issue_credential(McpClientMutationParams {
+            client_id: registered.client_id,
+            expected_revision: registered.revision,
+            idempotency_key: "issue-path-reader".into(),
+        })
+        .await
+        .expect("issue test credential");
+    let mut ai =
+        connect_with_retry(config.clone().with_mcp_credential(credential.credential)).await;
+    let ai_list = ai
+        .clients_list(ClientsListParams::default())
+        .await
+        .expect("authenticated client can still list installations");
+    let ai_installation = &ai_list
+        .items
+        .iter()
+        .find(|program| program.program_id.as_deref() == Some("org.example.gui"))
+        .expect("authenticated client sees the same registration")
+        .installations[0];
+    assert_eq!(ai_installation.product_version, "1.0");
+    assert_eq!(ai_installation.executable_path, None);
+    let owner_cursor = owner
+        .clients_list(ClientsListParams {
+            cursor: None,
+            limit: Some(1),
+        })
+        .await
+        .expect("native page")
+        .next_cursor
+        .expect("native continuation");
+    assert!(matches!(
+        ai.clients_list(ClientsListParams { cursor: Some(owner_cursor), limit: Some(1) }).await,
+        Err(ClientError::Remote(error)) if error.code == "client_registry_stale"
+    ));
+    drop(ai);
+
     let connections = owner
         .client_instances_list(ClientInstancesListParams {
             program_key: active.program_key.clone(),
@@ -174,6 +225,160 @@ async fn client_registry_lists_before_first_launch_and_disconnects_only_the_sele
     drop((owner, other, reopened));
     shutdown.store(true, Ordering::Relaxed);
     daemon.await.expect("join").expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_client_discovery_keeps_the_first_name_and_key_across_core_restart() {
+    use alcomd_protocol::{
+        ClientInstancesListParams, ClientRegistrationSource, ClientsListParams,
+        McpClientMutationParams, McpClientsCreateParams,
+    };
+
+    let _serial = RPC_TEST_LOCK.lock().await;
+    let fixture = TestDirectory::new();
+    let runtime = fixture.path().join("runtime");
+    fs::create_dir(&runtime).expect("create isolated runtime");
+    let data = DataConfig::isolated(fixture.path().join("data"));
+    let (ipc, config) = isolated_ipc(runtime);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        ipc.clone(),
+        data.clone(),
+        wait_for_shutdown(shutdown.clone()),
+    )
+    .await
+    .expect("start Core");
+
+    let mut original =
+        connect_with_retry(config.clone().with_client_name("First client name")).await;
+    let initial = original
+        .clients_list(ClientsListParams::default())
+        .await
+        .expect("list native clients");
+    let row = initial
+        .items
+        .iter()
+        .find(|row| row.display_name == "First client name")
+        .expect("first hello is registered");
+    assert_eq!(
+        row.registration_source,
+        ClientRegistrationSource::Discovered
+    );
+    assert_eq!(row.active_connection_count, 1);
+    assert_eq!(row.program_id, None);
+    assert!(row.installations.is_empty());
+    let key = row.program_key.clone();
+
+    let identity = original
+        .mcp_client_create(McpClientsCreateParams {
+            display_name: "List test observer".into(),
+            idempotency_key: "native-discovery-observer".into(),
+        })
+        .await
+        .expect("create a separate querying identity");
+    let issued = original
+        .mcp_client_issue_credential(McpClientMutationParams {
+            client_id: identity.client_id,
+            expected_revision: identity.revision,
+            idempotency_key: "native-discovery-observer-credential".into(),
+        })
+        .await
+        .expect("issue observer test credential");
+    let observer_config = config.clone().with_mcp_credential(issued.credential);
+    drop(original);
+    let mut observer = connect_with_retry(observer_config.clone()).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let page = observer
+                .clients_list(ClientsListParams::default())
+                .await
+                .expect("list after disconnect");
+            let row = page
+                .items
+                .iter()
+                .find(|row| row.program_key == key)
+                .expect("registration stays visible");
+            if row.active_connection_count == 0 {
+                assert_eq!(row.active_instance_count, 0);
+                assert_eq!(row.display_name, "First client name");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("native connection is released");
+    let read_instances = ClientInstancesListParams {
+        program_key: key.clone(),
+        cursor: None,
+        limit: None,
+    };
+    assert!(
+        observer
+            .client_instances_list(read_instances.clone())
+            .await
+            .expect("offline registration stays addressable")
+            .items
+            .is_empty()
+    );
+
+    drop(observer);
+    shutdown.store(true, Ordering::Relaxed);
+    daemon.await.expect("join first Core").expect("shutdown");
+    shutdown.store(false, Ordering::Relaxed);
+    let restarted = alcomd_daemon::test_support::start_with_data_until(
+        ipc,
+        data,
+        wait_for_shutdown(shutdown.clone()),
+    )
+    .await
+    .expect("reopen Core with the same State1");
+    let mut observer = connect_with_retry(observer_config).await;
+    let page = observer
+        .clients_list(ClientsListParams::default())
+        .await
+        .expect("query after Core restart before native reconnect");
+    let persisted = page
+        .items
+        .iter()
+        .find(|row| row.program_key == key)
+        .expect("offline registration was persisted");
+    assert_eq!(
+        persisted.registration_source,
+        ClientRegistrationSource::Discovered
+    );
+    assert_eq!(persisted.display_name, "First client name");
+    assert_eq!(persisted.active_connection_count, 0);
+
+    let mut reconnected = connect_with_retry(config.with_client_name("Later client name")).await;
+    let page = reconnected
+        .clients_list(ClientsListParams::default())
+        .await
+        .expect("query after reconnect");
+    let mut discovered = page
+        .items
+        .iter()
+        .filter(|row| row.registration_source == ClientRegistrationSource::Discovered);
+    let same = discovered.next().expect("original registration");
+    assert!(discovered.next().is_none());
+    assert_eq!(same.program_key, key);
+    assert_eq!(same.display_name, "First client name");
+    assert_eq!(same.active_connection_count, 1);
+    let instances = reconnected
+        .client_instances_list(read_instances)
+        .await
+        .expect("same key resolves the new connection");
+    assert_eq!(
+        instances.items[0].connections[0].reported.name,
+        "Later client name"
+    );
+
+    drop((observer, reconnected));
+    shutdown.store(true, Ordering::Relaxed);
+    restarted
+        .await
+        .expect("join restarted Core")
+        .expect("final shutdown");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
