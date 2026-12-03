@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Dialog, DialogCloseButton, TextField } from "./Material";
+import { useDelayedPending } from "./LoadingState";
+import { Button, Dialog, DialogCloseButton, Progress, TextField } from "./Material";
 import { useTranslation } from "./i18n";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
@@ -12,11 +13,12 @@ type Change =
     | { kind: "create"; displayName: string; key: string }
     | { kind: "issue" | "revoke"; target: AiClient; key: string };
 
-export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
+export function AiClientsSettings({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
     const { t } = useTranslation();
     const [items, setItems] = useState<AiClient[]>([]);
     const [cursor, setCursor] = useState<string | null>(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [loaded, setLoaded] = useState(false);
     const [error, setError] = useState<string>();
     const [name, setName] = useState("");
     const [change, setChange] = useState<Change>();
@@ -36,6 +38,7 @@ export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
             if (request !== sequence.current) return;
             setItems(previous => after ? [...previous, ...result.items] : result.items);
             setCursor(result.nextCursor);
+            setLoaded(true);
         } catch (caught) {
             if (request === sequence.current) setError(normalizeRequestError(caught).code);
         } finally {
@@ -45,7 +48,8 @@ export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
     useEffect(() => {
         void load();
         return () => { ++sequence.current; };
-    }, [load]);
+    }, [load, refreshGeneration]);
+    const showProgress = useDelayedPending(!loaded && loading && !hidden);
 
     function review(next: Change) {
         setWriteError(undefined);
@@ -80,7 +84,7 @@ export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
             setWriting(false);
         }
     }
-    return <section className="settings-section" aria-label={t("AI clients")}>
+    return <section className="settings-section" aria-label={t("AI clients")} hidden={hidden}>
         <h2>{t("AI clients")}</h2>
         <form onSubmit={event => { event.preventDefault(); if (name.trim()) review({ kind: "create", displayName: name, key: crypto.randomUUID() }); }}>
             <TextField label={t("Client name")} value={name} maxLength={128} required onInput={setName} />
@@ -88,7 +92,8 @@ export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
         </form>
         <Button type="button" variant="text" disabled={loading} onClick={() => void load()}>{t("Refresh list")}</Button>
         {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
-        {!loading && !error && !items.length && <p>{t("No registered AI clients.")}</p>}
+        {showProgress && <Progress label={t("Loading")} />}
+        {loaded && !items.length && <p>{t("No registered AI clients.")}</p>}
         {items.map(item => <div className="settings-row" key={item.clientId}>
             <div><strong>{item.displayName}</strong><p><code>{item.clientId}</code></p></div>
             {item.revokedAtMs !== null ? <span>{t("Revoked")}</span> : <div className="dialog-actions">
@@ -112,10 +117,12 @@ export function AiClientsSettings({ client }: { client: GuiRpcClient }) {
             <p>{t("Copy this credential to the AI client before closing.")}</p><code>{secret}</code>
             <DialogCloseButton>{t("Close")}</DialogCloseButton>
         </Dialog>}
-        <AiManagementRequests client={client} revision={revision} showSecret={setSecret}
-            changed={() => { setRevision(value => value + 1); void load(); }} />
-        <AiOAuthSettings client={client} revision={revision} showSecret={setSecret}
-            changed={() => setRevision(value => value + 1)} />
-        <AiConnectionActivity client={client} />
+        {!hidden && <>
+            <AiManagementRequests client={client} revision={revision} showSecret={setSecret}
+                changed={() => { setRevision(value => value + 1); void load(); }} />
+            <AiOAuthSettings client={client} revision={revision} showSecret={setSecret}
+                changed={() => setRevision(value => value + 1)} />
+            <AiConnectionActivity client={client} />
+        </>}
     </section>;
 }

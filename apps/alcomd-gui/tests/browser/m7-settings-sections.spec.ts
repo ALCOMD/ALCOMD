@@ -54,6 +54,52 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     });
 }
 
+test("client tables wait for their first result and keep their rows while refreshing", async ({ page }) => {
+    const holdClientReads = () => {
+        window.clientReadGate = () => new Promise<void>(resolve => {
+            window.addEventListener("release-client-reads", () => resolve(), { once: true });
+        });
+    };
+    const releaseClientReads = () => {
+        delete window.clientReadGate;
+        window.dispatchEvent(new Event("release-client-reads"));
+    };
+    await page.addInitScript(holdClientReads);
+    await page.goto("/browser-harness.html?route=/settings&state=ready");
+    const navigation = page.getByRole("navigation", { name: "Settings sections" });
+    const native = page.getByRole("region", { name: "Native clients", exact: true });
+    const ai = page.getByRole("region", { name: "AI clients", exact: true });
+    await navigation.getByRole("button", { name: "Clients", exact: true }).click();
+    for (const section of [native, ai]) {
+        await expect(section.getByRole("progressbar", { name: "Loading" })).toBeVisible();
+        await expect(section.getByRole("table")).toHaveCount(0);
+    }
+
+    await expect(ai.getByText("No registered AI clients.", { exact: true })).toHaveCount(0);
+
+    await page.evaluate(releaseClientReads);
+    const gui = native.getByRole("cell", { name: /Installed GUI/ });
+    const emptyAi = ai.getByText("No registered AI clients.", { exact: true });
+    await expect(gui).toBeVisible();
+    await expect(emptyAi).toBeVisible();
+
+    await navigation.getByRole("button", { name: "General", exact: true }).click();
+    await page.evaluate(holdClientReads);
+    await navigation.getByRole("button", { name: "Clients", exact: true }).click();
+    const refreshButtons = [
+        native.getByRole("button", { name: "Refresh list", exact: true }),
+        ai.locator(":scope > md-text-button").getByRole("button", { name: "Refresh list", exact: true })
+    ];
+    for (const refresh of refreshButtons) await expect(refresh).toBeDisabled();
+    for (const section of [native, ai]) {
+        await expect(section.getByRole("progressbar")).toHaveCount(0);
+    }
+    await expect(gui).toBeVisible();
+    await expect(emptyAi).toBeVisible();
+    await page.evaluate(releaseClientReads);
+    for (const refresh of refreshButtons) await expect(refresh).toBeEnabled();
+});
+
 test("changing settings groups keeps field instances and serializes edits made before leaving", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/settings&h5-settings=1");
     const navigation = page.getByRole("navigation", { name: "Settings sections", exact: true });

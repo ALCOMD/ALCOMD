@@ -43,6 +43,9 @@ export function SettingsWorkspace({ client, settingsWriter, onApplied }: Setting
     const canManageProjects = useCapability(capabilities.projectsRegistry);
     const initialUnity = usePageReadPromise("settings.unity", () => canReadUnity ? client.unityInstallationsList() : Promise.resolve(undefined));
     const [category, setCategory] = useState<SettingsCategory>("general");
+    const [clientVisits, setClientVisits] = useState(0);
+    // The initial settings render already starts the first read for both lists.
+    const clientRefreshGeneration = Math.max(0, clientVisits - 1);
     const [unityGeneration, setUnityGeneration] = useState(0);
     const [projectReset, setProjectReset] = useState(0);
     const [backupReset, setBackupReset] = useState(0);
@@ -53,7 +56,10 @@ export function SettingsWorkspace({ client, settingsWriter, onApplied }: Setting
         <SettingsResetBoundary><UtilityWorkspace title={t(navigationLabels.settings)} load={load}
             tools={() => saving.failed ? <Button disabled={saving.saving} onClick={() => void settingsWriter.retry()} type="button" variant="text">{t("Retry saving settings")}</Button> : null} navigation={
             <nav className="resource-navigation" aria-label={t("Settings sections")}>
-                <SegmentedButtons label={t("Settings sections")} value={category} onChange={(value) => setCategory(value as SettingsCategory)}
+                <SegmentedButtons label={t("Settings sections")} value={category} onChange={(value) => {
+                    if (value === "clients" && category !== "clients") setClientVisits(visits => visits + 1);
+                    setCategory(value as SettingsCategory);
+                }}
                     options={[
                         { value: "general", label: t("General") },
                         { value: "associations", label: t("Associations") },
@@ -67,7 +73,6 @@ export function SettingsWorkspace({ client, settingsWriter, onApplied }: Setting
                 const accepted = saving.accepted ?? snapshot;
                 return (
                 <div className="settings-workspace">
-                    {category === "clients" ? <><NativeClientsSettings client={client} /><AiClientsSettings client={client} /></> : null}
                     <SettingsSection title={t("Projects")} hidden={category !== "general"} actions={<SettingsResetButton title={t("Projects")} disabled={!canManageProjects || saving.saving || saving.failed || (!projectDirty && settings.paths.projectDirectory === null && settings.projects.autoDiscover)} onRestore={async () => {
                         await settingsWriter.restoreDefaults({ paths: { projectDirectory: null }, projects: { autoDiscover: true } },
                             { paths: { projectDirectory: accepted.settings.paths.projectDirectory }, projects: { autoDiscover: accepted.settings.projects.autoDiscover } });
@@ -109,6 +114,8 @@ export function SettingsWorkspace({ client, settingsWriter, onApplied }: Setting
                     <NetworkProxySettings hidden={category !== "general"} proxy={accepted.settings.network.proxy}
                         settingsWriter={settingsWriter} disabled={saving.saving || saving.failed} />
                     <SettingsEditor category={category} settingsWriter={settingsWriter} snapshot={snapshot} onApplied={onApplied} />
+                    <NativeClientsSettings client={client} hidden={category !== "clients"} refreshGeneration={clientRefreshGeneration} />
+                    <AiClientsSettings client={client} hidden={category !== "clients"} refreshGeneration={clientRefreshGeneration} />
                 </div>
                 );
             }}

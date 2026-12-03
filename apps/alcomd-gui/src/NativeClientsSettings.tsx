@@ -1,8 +1,8 @@
 import type { ClientInstanceSummary, ClientProgramSummary } from "@alcomd/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DesktopList } from "./DesktopList";
-import { LoadingState } from "./LoadingState";
-import { Button, Dialog, DialogCloseButton } from "./Material";
+import { LoadingState, useDelayedPending } from "./LoadingState";
+import { Button, Dialog, DialogCloseButton, Progress } from "./Material";
 import { SettingsSection } from "./SettingsSection";
 import { capabilities, useCapability } from "./capabilities";
 import { displayPath } from "./display-path";
@@ -13,9 +13,9 @@ import type { GuiRpcClient } from "./rpc";
 type RegistryPage<Row> = { coreInstanceId: string; items: Row[]; nextCursor?: string };
 const programKindLabels = { gui: "GUI", cli: "CLI", mcp: "MCP" } as const;
 
-function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Row>>) {
+function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Row>>, refreshGeneration = 0) {
     const [page, setPage] = useState<RegistryPage<Row>>();
-    const [busy, setBusy] = useState(false);
+    const [busy, setBusy] = useState(true);
     const [error, setError] = useState<string>();
     const sequence = useRef(0);
     const load = useCallback(async (cursor?: string) => {
@@ -36,33 +36,35 @@ function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Ro
     useEffect(() => {
         void load();
         return () => { ++sequence.current; };
-    }, [load]);
+    }, [load, refreshGeneration]);
     return { page, load, busy, error };
 }
 
-export function NativeClientsSettings({ client }: { client: GuiRpcClient }) {
+export function NativeClientsSettings({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
     const { t } = useTranslation();
     const available = useCapability(capabilities.clientRegistry);
-    return available ? <Programs client={client} /> : <SettingsSection title={t("Native clients")}>
+    return available ? <Programs client={client} hidden={hidden} refreshGeneration={refreshGeneration} /> : <SettingsSection title={t("Native clients")} hidden={hidden}>
         <p className="field-hint">{t("The Core does not provide client discovery.")}</p>
     </SettingsSection>;
 }
 
-function Programs({ client }: { client: GuiRpcClient }) {
+function Programs({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
     const { t } = useTranslation();
     const read = useCallback((cursor?: string) => client.clientsList({ cursor }), [client]);
-    const { page, load, error, busy } = useRegistryPage<ClientProgramSummary>(read);
+    const { page, load, error, busy } = useRegistryPage<ClientProgramSummary>(read, refreshGeneration);
+    const showProgress = useDelayedPending(!page && busy && !hidden);
     const [selected, setSelected] = useState<ClientProgramSummary>();
-    return <SettingsSection title={t("Native clients")} actions={
+    return <SettingsSection title={t("Native clients")} hidden={hidden} actions={
         <Button type="button" variant="text" disabled={busy} onClick={() => void load()}>{t("Refresh list")}</Button>
     }>
         {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
-        <DesktopList className="settings-native-clients-list" label={t("Native clients")} columns={[
+        {showProgress && <Progress label={t("Loading")} />}
+        {page && <DesktopList className="settings-native-clients-list" label={t("Native clients")} columns={[
             { key: "name", header: t("Name"), width: "100%", className: "settings-native-client-name" },
             { key: "kind", header: t("Type"), width: 0 },
             { key: "count", header: t("Connections"), width: 0 },
             { key: "actions", header: t("Actions"), width: 0, className: "settings-client-actions" },
-        ]} rows={(page?.items ?? []).map(program => ({ key: program.programKey, cells: [
+        ]} rows={page.items.map(program => ({ key: program.programKey, cells: [
             <><strong title={program.displayName}>{program.displayName}</strong>
                 {program.registrationSource === "installation" ? <ExecutablePaths installations={program.installations} />
                     : <small>{program.registrationSource === "discovered" ? t("Registered on first connection") : t("Observed for this session")}</small>}
@@ -70,7 +72,7 @@ function Programs({ client }: { client: GuiRpcClient }) {
             program.kind === "unknown" ? t("Unknown") : programKindLabels[program.kind],
             program.activeConnectionCount,
             <Button type="button" variant="text" onClick={() => setSelected(program)}>{t("View connections")}</Button>,
-        ] }))} emptyMessage={page ? t("No native clients found.") : error ? undefined : <LoadingState title={t("Loading")} variant="bar" />} />
+        ] }))} emptyMessage={t("No native clients found.")} />}
         {page?.nextCursor && <div className="action-row"><Button type="button" variant="text" disabled={busy} onClick={() => void load(page.nextCursor)}>{t("Load more")}</Button></div>}
         {selected && <Instances key={selected.programKey} client={client} program={selected} onClose={() => { setSelected(undefined); void load(); }} />}
     </SettingsSection>;

@@ -83,6 +83,7 @@ declare global {
         resumePackageProject?: () => void;
         resumePackageBulk?: () => void;
         resumePackagePlan?: () => void;
+        clientReadGate?: () => Promise<void>;
         settingsWrites: Array<{ expectedRevision: number; revision: number }>;
         settingsRequests: Array<{ expectedRevision: number; update: Parameters<GuiRpcClient["settingsUpdate"]>[1] }>;
         settingsReads: number;
@@ -337,6 +338,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     private readonly aiClients = new Map<string, Awaited<ReturnType<GuiRpcClient["aiClientCreate"]>>>();
     async aiClientsList(): ReturnType<GuiRpcClient["aiClientsList"]> {
+        if (window.clientReadGate) await window.clientReadGate();
         return { items: Array.from(this.aiClients.values()), nextCursor: null };
     }
     async aiClientCreate(params: Parameters<GuiRpcClient["aiClientCreate"]>[0]): ReturnType<GuiRpcClient["aiClientCreate"]> {
@@ -360,6 +362,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         return { clientId: current.clientId, revision, credentialId: crypto.randomUUID(), credential: "browser-fixture-one-time-credential" };
     }
     async clientsList(): ReturnType<GuiRpcClient["clientsList"]> {
+        if (window.clientReadGate) await window.clientReadGate();
         const optionalConnections = Number(query.has("nativeConnections"));
         return { coreInstanceId: "core-fixture", coverageIncomplete: false, items: [
             { programKey: "org.test.gui", programId: "org.test.gui", displayName: "Installed GUI", kind: "gui", registrationSource: "installation",
