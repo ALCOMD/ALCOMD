@@ -28,6 +28,51 @@ test("Core change adds records with their initiator; idle time does not read aga
     expect(await page.evaluate(() => window.fixtureLogs.reads.length)).toBe(before);
 });
 
+test("a settled log preload renders the saved reading window in its first commit", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/logs&state=ready");
+    await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
+    const records = Array.from({ length: 155 }, (_, index) => fixtureRecord(index + 1, "CLI"));
+    await page.evaluate((entries) => window.fixtureLogs.replace(entries), records);
+    const log = page.getByRole("table", { name: "Logs", exact: true });
+    await expect(log.locator("tbody tr")).toHaveCount(100);
+    const viewport = page.locator(".operation-log-list [data-overlayscrollbars-viewport]").first();
+    await viewport.evaluate((element) => new Promise<void>((resolve) => {
+        element.addEventListener("scroll", () => resolve(), { once: true });
+        element.scrollTop = 900;
+    }));
+
+    const primary = page.getByRole("navigation", { name: "Primary", exact: true });
+    const entry = primary.locator('[title="Logs"]');
+    await primary.locator('[title="Projects"]').click();
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    const before = await page.evaluate(() => window.fixtureLogs.reads.length);
+    await entry.hover();
+    await expect.poll(() => page.evaluate(() => window.fixtureLogs.reads.length)).toBe(before + 1);
+    const firstSequence = await page.evaluate(() => window.fixtureLogs.reads.at(-1)?.beforeSequence);
+    expect(firstSequence).toBeGreaterThan(100);
+    expect(firstSequence).toBeLessThan(155);
+
+    await page.evaluate(() => {
+        const canvas = document.getElementById("main-content")!;
+        const observer = new MutationObserver(() => {
+            const list = canvas.querySelector(".operation-log-list");
+            if (!list) return;
+            canvas.dataset.firstLogPending = list.getAttribute("aria-busy") ?? "";
+            canvas.dataset.firstLogRow = list.querySelector("tbody tr[data-row-key]")?.textContent ?? "";
+            observer.disconnect();
+        });
+        observer.observe(canvas, { childList: true, subtree: true });
+    });
+    await entry.evaluate((button: HTMLElement) => button.click());
+    const canvas = page.locator("#main-content");
+    await expect(canvas).toHaveAttribute("data-first-log-pending", "false");
+    await expect(canvas).toHaveAttribute("data-first-log-row", new RegExp(`Fixture project ${firstSequence! - 1}`));
+    await expect(log.getByText(`Fixture project ${firstSequence! - 1}`, { exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "Initiator" }).click();
+    await expect(page.getByRole("option", { name: "CLI", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.fixtureLogs.reads.length)).toBe(before + 1);
+});
+
 test("a planned log entry reveals its original snapshot through the same details panel", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/logs&state=ready");
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();

@@ -1,4 +1,4 @@
-import type { LogFilter, OperationLogEntry } from "@alcomd/sdk";
+import type { LogFilter, LogsReadResult, OperationLogEntry } from "@alcomd/sdk";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useReconnect } from "./capabilities";
@@ -19,9 +19,12 @@ const EDGE = 160;
 const MAX_ROWS = 500;
 const MAX_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
-export function readInitialOperationLogs(client: GuiRpcClient, events?: CoreEvents) {
+export async function readInitialOperationLogs(client: GuiRpcClient, events?: CoreEvents) {
     const sequence = events?.metadata<number | undefined>("operation-log", "sequence", undefined);
-    return client.logsRead({ ...(sequence !== undefined && sequence < Number.MAX_SAFE_INTEGER ? { beforeSequence: sequence + 1 } : {}), filter: {} });
+    const restoring = sequence !== undefined && sequence < Number.MAX_SAFE_INTEGER;
+    const version = events?.preloadVersion(scopes);
+    const page = await client.logsRead({ ...(restoring ? { beforeSequence: sequence + 1 } : {}), filter: {} });
+    return { page, restoring, version };
 }
 const ready: EventConnectionState = { kind: "ready" };
 const noSubscription = () => () => {};
@@ -66,30 +69,54 @@ function limitWindow(entries: OperationLogEntry[], direction: Direction, anchor?
     return { entries: entries.slice(first, end), older: end < entries.length, newer: first > 0 };
 }
 
+function mergeLogPage(current: LogWindow, page: LogsReadResult, direction: Direction, restoring: boolean, anchor?: Anchor): LogWindow {
+    if (page.highWatermark < (current.entries[0]?.sequence ?? 0)) throw { code: "event_protocol_error", message: "" };
+    const incoming = [...page.entries].reverse();
+    const adjacent = direction !== "refresh" || incoming.some((entry) => current.entries.some((row) => row.entryId === entry.entryId));
+    const unique = new Map((adjacent ? current.entries : []).map((entry) => [entry.entryId, entry]));
+    incoming.forEach((entry) => unique.set(entry.entryId, entry));
+    const combined = [...unique.values()].sort((a, b) => b.sequence - a.sequence);
+    const limited = limitWindow(combined, direction, anchor);
+    return {
+        entries: limited.entries,
+        older: limited.older || (direction === "newer" ? current.older : page.hasMore || (direction === "refresh" && adjacent && current.older)),
+        newer: limited.newer || (direction === "older" ? current.newer : direction === "newer" && page.hasMore)
+            || (restoring && page.highWatermark > (limited.entries[0]?.sequence ?? 0))
+    };
+}
+
 export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
     const { t } = useTranslation();
     const events = useCoreEvents();
     const initialLoad = useCallback(() => readInitialOperationLogs(client, events), [client, events]);
-    const initialRead = useInitialPageRequest(initialLoad).promise;
-    const usedInitial = useRef(false);
+    const { promise: initialRead, settled, deadline } = useInitialPageRequest(initialLoad);
+    const [hydrated] = useState(() => {
+        if (settled?.kind !== "ready") return undefined;
+        const { page, restoring, version } = settled.value;
+        if (version !== events?.preloadVersion(scopes)) return undefined;
+        return { model: mergeLogPage(empty, page, "refresh", restoring), actors: page.actors, version };
+    });
+    const usedInitial = useRef(settled?.kind === "ready");
+    const initialRegistration = useRef(hydrated !== undefined);
+    const loadingDeadline = useRef(hydrated === undefined ? deadline : undefined);
     const reconnect = useReconnect();
     const connection = useSyncExternalStore(events?.subscribe ?? noSubscription, events?.getSnapshot ?? readReady);
     const id = useId();
     const root = useRef<HTMLDivElement>(null);
     const generation = useRef(0);
-    const initialized = useRef(false);
+    const initialized = useRef(hydrated !== undefined);
     const active = useRef<Promise<void> | undefined>(undefined);
-    const state = useRef<LogWindow>(empty);
+    const state = useRef<LogWindow>(hydrated?.model ?? empty);
     const failedDirection = useRef<Direction | undefined>(undefined);
     const restore = useRef(events?.metadata<number | undefined>("operation-log", "sequence", undefined));
     const anchor = useRef<Anchor | undefined>(undefined);
     const filter = useRef<LogFilter>({});
     const filterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    const [model, setModel] = useState<LogWindow>(empty);
-    const [pending, setPending] = useState(true);
+    const [model, setModel] = useState<LogWindow>(hydrated?.model ?? empty);
+    const [pending, setPending] = useState(hydrated === undefined);
     const [error, setError] = useState<string>();
     const [filters, setFilters] = useState<LogFilter>({});
-    const [actors, setActors] = useState<string[]>([]);
+    const [actors, setActors] = useState<string[]>(hydrated?.actors ?? []);
     const filtering = Boolean(filters.search?.trim() || filters.actor || filters.outcome || filters.type);
 
     const apply = useCallback((next: LogWindow) => {
@@ -114,31 +141,25 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
         if (direction === "older" && !current.older || direction === "newer" && !current.newer) return;
         setPending(true);
         const request = async () => {
-            const restoring = direction === "refresh" && !initialized.current && restore.current !== undefined && restore.current < Number.MAX_SAFE_INTEGER;
+            const restoreSequence = restore.current;
+            const restoring = direction === "refresh" && !initialized.current && restoreSequence !== undefined && restoreSequence < Number.MAX_SAFE_INTEGER;
             const params = direction === "older" ? { beforeSequence: current.entries.at(-1)?.sequence }
                 : direction === "newer" ? { afterSequence: current.entries[0]?.sequence ?? 0 }
-                : restoring ? { beforeSequence: restore.current! + 1 } : {};
+                : restoring ? { beforeSequence: restoreSequence + 1 } : {};
             const useInitial = direction === "refresh" && !initialized.current && !usedInitial.current && Object.keys(filter.current).length === 0 && initialRead !== undefined;
-            usedInitial.current = true;
-            const page = useInitial ? await initialRead.then((result) => { if (result.kind === "error") throw result.error; return result.value; }) : await client.logsRead({ ...params, filter: filter.current });
+            const initial = useInitial ? await initialRead : undefined;
             if (generation.current !== epoch) return;
-            if (page.highWatermark < (current.entries[0]?.sequence ?? 0)) throw { code: "event_protocol_error", message: "" };
-            const incoming = [...page.entries].reverse();
+            usedInitial.current = true;
+            if (initial?.kind === "error") throw initial.error;
+            const prepared = initial !== undefined && initial.value.version === events?.preloadVersion(scopes) ? initial.value : undefined;
+            const page = prepared?.page ?? await client.logsRead({ ...params, filter: filter.current });
+            if (generation.current !== epoch) return;
             const remembered = readingAnchor(scrollViewport(root.current), direction === "newer");
-            const adjacent = direction !== "refresh" || incoming.some((entry) => current.entries.some((row) => row.entryId === entry.entryId));
-            const unique = new Map((adjacent ? current.entries : []).map((entry) => [entry.entryId, entry]));
-            incoming.forEach((entry) => unique.set(entry.entryId, entry));
-            const combined = [...unique.values()].sort((a, b) => b.sequence - a.sequence);
-            const limited = limitWindow(combined, direction, remembered);
+            const next = mergeLogPage(current, page, direction, prepared?.restoring ?? restoring, remembered);
             anchor.current = remembered;
             initialized.current = true;
             setActors(page.actors);
-            apply({
-                entries: limited.entries,
-                older: limited.older || (direction === "newer" ? current.older : page.hasMore || (direction === "refresh" && adjacent && current.older)),
-                newer: limited.newer || (direction === "older" ? current.newer : direction === "newer" && page.hasMore)
-                    || (restoring && page.highWatermark > (limited.entries[0]?.sequence ?? 0))
-            });
+            apply(next);
             events?.noteDisplayedData();
             failedDirection.current = undefined;
             setError(undefined);
@@ -148,31 +169,50 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
         try { await promise; }
         catch (cause) {
             if (generation.current === epoch) {
+                usedInitial.current = true;
                 failedDirection.current = direction;
                 setError(normalizeRequestError(cause).code);
             }
             throw cause;
         } finally {
             if (active.current === promise) active.current = undefined;
-            if (generation.current === epoch) setPending(false);
+            if (generation.current === epoch) {
+                loadingDeadline.current = undefined;
+                setPending(false);
+            }
         }
     }, [apply, client, events, initialRead]);
-    // A ready connection can start the initial read during registration.
-    useEffect(() => {
+    // Set the generation before the first frame can start edge pagination.
+    useLayoutEffect(() => {
         ++generation.current;
-        if (!events) void read("refresh").catch(() => {});
         return () => {
             ++generation.current;
             clearTimeout(filterTimer.current);
             filterTimer.current = undefined;
         };
-    }, [events, read]);
-    const retry = useCoreInvalidation(`operation-logs:${id}`, scopes, () => read(failedDirection.current ?? "refresh"), true);
+    }, [read]);
+    useEffect(() => {
+        if (hydrated !== undefined) events?.noteDisplayedData();
+        else if (!events) void read("refresh").catch(() => {});
+    }, [events, hydrated, read]);
+    const retry = useCoreInvalidation(`operation-logs:${id}`, scopes, async () => {
+        if (initialRegistration.current) {
+            const epoch = generation.current;
+            // The trial registration in StrictMode cannot consume the preload.
+            await Promise.resolve();
+            if (generation.current !== epoch) return;
+            initialRegistration.current = false;
+            if (hydrated?.version === events?.preloadVersion(scopes)) return;
+        }
+        await read(failedDirection.current ?? "refresh");
+    }, true);
 
     const changeFilter = (next: LogFilter) => {
         ++generation.current;
         filter.current = next;
         setFilters(next);
+        usedInitial.current = true;
+        loadingDeadline.current = undefined;
         initialized.current = false;
         failedDirection.current = undefined;
         restore.current = undefined;
@@ -203,7 +243,12 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
             const row = viewport.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(before.id)}"]`);
             if (row) viewport.scrollTop += row.getBoundingClientRect().top - before.top;
         }
-        if (!pending && !error && viewport.scrollHeight <= viewport.clientHeight + 4) readAtEdge(viewport);
+        if (!pending && !error && viewport.scrollHeight <= viewport.clientHeight + 4) {
+            const epoch = generation.current;
+            queueMicrotask(() => {
+                if (generation.current === epoch) readAtEdge(viewport);
+            });
+        }
     }, [error, model, pending, readAtEdge]);
 
     const disconnected = connection.kind === "disconnected" || connection.kind === "failed";
@@ -219,7 +264,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
             },
             details: entry.details, originalPlan: entry.step === "planned"
         };
-    })} actors={actors} filters={filters} pending={pending && !disconnected} error={errorMessage} listRef={root} onFilterChange={changeFilter}
+    })} actors={actors} filters={filters} pending={pending && !disconnected} loadingDeadline={loadingDeadline.current} error={errorMessage} listRef={root} onFilterChange={changeFilter}
         onRetry={() => { if (disconnected || error === "daemon_unavailable") reconnect?.(); retry(); }}
         onWheel={(event) => {
             const viewport = scrollViewport(root.current);

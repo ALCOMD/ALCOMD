@@ -39,11 +39,12 @@ const typeLabels = {
 } as const;
 
 /** The data source owns history, synchronization and errors; this view never creates records. */
-export function OperationLogPage({ entries, actors, filters, pending = false, error, onRetry, listRef, onScroll, onWheel, onFilterChange }: {
+export function OperationLogPage({ entries, actors, filters, pending = false, loadingDeadline, error, onRetry, listRef, onScroll, onWheel, onFilterChange }: {
     entries: readonly OperationLogRow[];
     actors: readonly string[];
     filters: LogFilter;
     pending?: boolean;
+    loadingDeadline?: number;
     error?: string;
     onRetry?(): void;
     listRef?: Ref<HTMLDivElement>;
@@ -82,7 +83,7 @@ export function OperationLogPage({ entries, actors, filters, pending = false, er
                     { key: "target", header: t("Target"), width: "28%", cellFlow: "wrap" },
                     { key: "result", header: t("Result"), width: "10%", cellFlow: "wrap" }
                 ]}
-                emptyMessage={pending ? <LoadingState title={t("Loading…")} variant="bar" /> : filtering ? t("No matching logs") : t("No logs yet")}
+                emptyMessage={pending ? <LoadingState title={t("Loading…")} variant="bar" deadline={loadingDeadline} /> : filtering ? t("No matching logs") : t("No logs yet")}
                 label={t("Logs")}
                 rows={entries.map((entry) => ({
                     key: entry.id,
