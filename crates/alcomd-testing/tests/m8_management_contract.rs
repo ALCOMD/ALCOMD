@@ -203,6 +203,8 @@ fn management_v1_schema_preserves_bounded_secret_free_shapes() {
         json!([
             "background.run",
             "projects.read",
+            "projects.manage",
+            "repositories.manage",
             "mcp.clients.read",
             "mcp.clients.manage",
             "mcp.connections.read",

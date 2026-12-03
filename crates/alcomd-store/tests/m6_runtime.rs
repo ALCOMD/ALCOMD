@@ -13,6 +13,194 @@ use rusqlite::Connection;
 
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
+#[tokio::test]
+async fn resource_visibility_follows_each_extension_without_collapsing_duplicate_content() {
+    use alcomd_application::{
+        ExtensionEnableEvidence, ExtensionResources, ProjectCreateStore, ProjectTemplateDeclaration,
+    };
+
+    let path = database_path("resource-visibility");
+    let store = StateStoreHandle::open(path.clone()).expect("resource store");
+    let owner = PrincipalId::local_owner();
+    let templates = || store.project_templates_list(owner.clone(), 20, None);
+    let repositories = || store.list_repositories(owner.clone(), None, 20);
+    let ids = ["dev.example.first", "dev.example.second"];
+    for (index, id) in ids.iter().enumerate() {
+        let mut package = evidence();
+        package.extension_id = (*id).into();
+        package.required_permissions.clear();
+        let plan = store
+            .create_install_plan(
+                owner.clone(),
+                ExtensionInstallPlanDraft {
+                    evidence: package.clone(),
+                    expected_revision: None,
+                    plan_fingerprint: [8; 32],
+                },
+                100,
+            )
+            .await
+            .expect("install plan");
+        let accepted = store
+            .accept_plan(
+                owner.clone(),
+                plan.plan_id,
+                install_consent(&plan),
+                IdempotencyKey::parse(format!("resource-install-{index}")).expect("install key"),
+                101,
+            )
+            .await
+            .expect("accept install");
+        store
+            .begin_apply(accepted.operation_id, 102)
+            .await
+            .expect("begin install");
+        store
+            .finish_install(accepted.operation_id, format!("fixture/{id}"), 103)
+            .await
+            .expect("finish install");
+        store
+            .complete_operation(accepted.operation_id, 104)
+            .await
+            .expect("complete install");
+        assert_eq!(
+            templates()
+                .await
+                .expect("templates before enable")
+                .templates
+                .len(),
+            index
+        );
+        assert_eq!(
+            repositories()
+                .await
+                .expect("repositories before enable")
+                .repositories
+                .len(),
+            index
+        );
+        let installed = store
+            .get_extension(owner.clone(), (*id).into())
+            .await
+            .expect("installed provider");
+        store
+            .enable_resources(
+                owner.clone(),
+                (*id).into(),
+                installed.revision,
+                IdempotencyKey::parse(format!("resource-enable-{index}")).expect("enable key"),
+                105,
+                ExtensionEnableEvidence {
+                    package_digest: package.package_digest,
+                    activation: None,
+                    resources: ExtensionResources {
+                        repositories: vec![("shared".into(), "https://example.test/shared".into())],
+                        templates: vec![(
+                            "shared".into(),
+                            ProjectTemplateDeclaration {
+                                id: "dev.example.shared".into(),
+                                name: (*id).into(),
+                                editor_version: Some("2022.3.22f1".into()),
+                                archive_sha256: if index == 0 {
+                                    "a".repeat(64)
+                                } else {
+                                    "b".repeat(64)
+                                },
+                                dependencies: Vec::new(),
+                                locked_versions: Default::default(),
+                            },
+                        )],
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .expect("atomic resource enable");
+    }
+    let both = templates().await.expect("enabled templates").templates;
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].record_id, both[1].record_id);
+    assert_eq!(
+        repositories()
+            .await
+            .expect("enabled repositories")
+            .repositories
+            .len(),
+        2
+    );
+    let installed = store
+        .get_extension(owner.clone(), ids[0].into())
+        .await
+        .expect("first provider");
+    store
+        .disable(
+            owner.clone(),
+            ids[0].into(),
+            installed.revision,
+            IdempotencyKey::parse("disable-first-resource").expect("disable key"),
+            110,
+        )
+        .await
+        .expect("disable first provider");
+    let remaining = templates().await.expect("remaining templates").templates;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].declaration.name, ids[1]);
+    assert_eq!(
+        repositories()
+            .await
+            .expect("remaining repositories")
+            .repositories
+            .len(),
+        1
+    );
+    let extension = store
+        .get_extension(owner.clone(), ids[1].into())
+        .await
+        .expect("second provider");
+    let uninstall = store
+        .create_uninstall_plan(
+            owner.clone(),
+            ExtensionUninstallPlanDraft {
+                extension,
+                data_disposition: ExtensionDataDisposition::RetainData,
+                plan_fingerprint: [9; 32],
+            },
+            111,
+        )
+        .await
+        .expect("uninstall plan");
+    let accepted = store
+        .accept_plan(
+            owner.clone(),
+            uninstall.plan_id,
+            None,
+            IdempotencyKey::parse("uninstall-second-resource").expect("uninstall key"),
+            112,
+        )
+        .await
+        .expect("accept uninstall");
+    store
+        .begin_apply(accepted.operation_id, 113)
+        .await
+        .expect("begin uninstall");
+    assert!(
+        templates()
+            .await
+            .expect("templates after withdrawal")
+            .templates
+            .is_empty()
+    );
+    assert!(
+        repositories()
+            .await
+            .expect("repositories after withdrawal")
+            .repositories
+            .is_empty()
+    );
+    drop(store);
+    cleanup(&path);
+}
+
 fn database_path(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
         "alcomd-m6-store-{name}-{}-{}.db",
@@ -40,6 +228,7 @@ fn evidence() -> ExtensionPackageEvidence {
         optional_permissions: vec!["projects.read".to_owned()],
         mcp_tools: Vec::new(),
         cli_commands: Vec::new(),
+        resources: Default::default(),
         required_interfaces: vec!["alcomd:extension/host-data@1.0.0".to_owned()],
         optional_interfaces: vec!["alcomd:extension/host-projects@1.0.0".to_owned()],
         ui_protocol: Some(ExtensionUiProtocol::PortableV1),

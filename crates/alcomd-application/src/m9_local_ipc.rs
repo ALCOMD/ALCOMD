@@ -15,6 +15,7 @@ pub const BACKGROUND_INTEGRATION_INTERFACES: &[&str] = &[
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExtensionBackgroundIntegration {
     pub enabled: bool,
+    pub host_resources: bool,
     pub local_ipc_targets: BTreeMap<String, LocalIpcTarget>,
 }
 

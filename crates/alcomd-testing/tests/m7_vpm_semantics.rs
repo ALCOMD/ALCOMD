@@ -328,18 +328,18 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
     )
     .with_settings(source.config.clone());
     let preview = lists
-        .preview_format(&access, RepositoryListFormat::Native)
+        .preview_export(&access, false)
         .await
         .expect("native preview");
     assert_eq!(preview.exportable_count, 1, "local sources are included");
-    assert!(preview.excluded.is_empty());
+
     let output = source.directory.join("repositories.alcomdrepositories");
     lists
-        .export_format(
+        .export_file(
             &access,
             output.to_string_lossy().into_owned(),
             preview.fingerprint,
-            RepositoryListFormat::Native,
+            false,
         )
         .await
         .expect("native export");
@@ -699,28 +699,15 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     .with_settings(fixture.config.clone());
     let output = fixture.directory.join("repositories.alcomdrepositories");
     let path = output.to_string_lossy().into_owned();
-    let preview = lists
-        .preview_format(&access, RepositoryListFormat::Native)
-        .await
-        .expect("preview");
+    let preview = lists.preview_export(&access, false).await.expect("preview");
     lists
-        .export_format(
-            &access,
-            path.clone(),
-            preview.fingerprint.clone(),
-            RepositoryListFormat::Native,
-        )
+        .export_file(&access, path.clone(), preview.fingerprint.clone(), false)
         .await
         .expect("export");
     let bytes = fs::read(&output).expect("exported bytes");
     assert_eq!(
         lists
-            .export_format(
-                &access,
-                path.clone(),
-                preview.fingerprint,
-                RepositoryListFormat::Native
-            )
+            .export_file(&access, path.clone(), preview.fingerprint, false)
             .await
             .err(),
         Some(RepositoryListError("repository_list_target_exists"))
@@ -799,7 +786,7 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     );
     let stale_output = fixture.directory.join("stale.alcomdrepositories");
     let preview = lists
-        .preview_format(&access, RepositoryListFormat::Native)
+        .preview_export(&access, false)
         .await
         .expect("before settings change");
     fixture
@@ -807,11 +794,11 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
         .await;
     assert_eq!(
         lists
-            .export_format(
+            .export_file(
                 &access,
                 stale_output.to_string_lossy().into_owned(),
                 preview.fingerprint,
-                RepositoryListFormat::Native
+                false
             )
             .await
             .err(),
@@ -1700,11 +1687,7 @@ async fn hidden_unindexed_repository_does_not_block_visible_queries_or_installat
     else {
         panic!("fresh fixture index")
     };
-    let other = RepositoryId::new();
-    f.store
-        .ensure_builtin_repositories(PrincipalId::local_owner(), vec![(other, raw)], 1)
-        .await
-        .expect("owned VPM regression fixture succeeds");
+    let other = stage_unindexed_repository(&f, raw).await;
     assert!(!f.summary().await.catalog_complete);
     f.settings(|settings| settings.hidden_repository_ids = vec![other.to_string()])
         .await;
@@ -1715,6 +1698,29 @@ async fn hidden_unindexed_repository_does_not_block_visible_queries_or_installat
         .await
         .expect("owned VPM regression fixture succeeds");
     assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
+}
+
+async fn stage_unindexed_repository(fixture: &Fixture, raw: RepositoryObservation) -> RepositoryId {
+    let id = fixture
+        .store
+        .register_repository(
+            PrincipalId::local_owner(),
+            raw,
+            key("register-unindexed"),
+            1,
+        )
+        .await
+        .expect("register isolated source fixture")
+        .value
+        .repository_id;
+    rusqlite::Connection::open(fixture.directory.join("state.db"))
+        .expect("open isolated source fixture")
+        .execute(
+            "UPDATE repositories SET resolver_indexed=0 WHERE repository_id=?1",
+            [id.to_string()],
+        )
+        .expect("stage pending resolver index");
+    id
 }
 
 async fn enroll_local(f: &Fixture, manifest: Value) {
@@ -1986,7 +1992,40 @@ async fn unity6_creation_checks_prerelease_visibility_before_writing_the_project
     );
     app.seed_builtin_templates()
         .await
-        .expect("Unity 6 templates");
+        .expect("stock blank template");
+    let blank = app
+        .list_templates(&access, None, None)
+        .await
+        .expect("stock catalogue")
+        .templates
+        .remove(0);
+    for family in ["avatars", "worlds"] {
+        let job = app
+            .save_template(
+                &access,
+                ProjectTemplateSource::Manual {
+                    id: format!("com.example.fixture.{family}.6000"),
+                    name: format!("Unity 6 {family}"),
+                    unity_version: "6000.0.67f1".into(),
+                    dependencies: vec![ProjectTemplateDependency {
+                        package_id: format!("com.vrchat.{family}"),
+                        version_range: format!("={SDK}"),
+                    }],
+                    base_template: ProjectTemplateRef {
+                        record_id: blank.record_id.clone(),
+                        revision: blank.revision,
+                    },
+                },
+                None,
+                key(&format!("save-{family}")),
+            )
+            .await
+            .expect("stage fixture template");
+        assert_eq!(
+            wait_for_operation(&f, job.operation_id).await.state,
+            OperationState::Succeeded
+        );
+    }
     let templates = app
         .list_templates(&access, None, None)
         .await
@@ -1999,7 +2038,7 @@ async fn unity6_creation_checks_prerelease_visibility_before_writing_the_project
         })
         .await;
         for family in ["avatars", "worlds"] {
-            let id = format!("com.vrclearn.alcomd.templates.vrchat.{family}.6000");
+            let id = format!("com.example.fixture.{family}.6000");
             let template = templates
                 .iter()
                 .find(|t| t.declaration.id == id)
@@ -2010,7 +2049,7 @@ async fn unity6_creation_checks_prerelease_visibility_before_writing_the_project
                 target_parent: f.directory.to_string_lossy().into_owned(),
                 unity_version: "6000.0.67f1".to_owned(),
                 template: Some(ProjectTemplateRef {
-                    id,
+                    record_id: template.record_id.clone(),
                     revision: template.revision,
                 }),
             };
@@ -3063,11 +3102,7 @@ async fn hidden_unindexed_repository_package_does_not_block_visible_queries_or_i
     else {
         panic!("fresh fixture index")
     };
-    let other = RepositoryId::new();
-    f.store
-        .ensure_builtin_repositories(PrincipalId::local_owner(), vec![(other, raw)], 1)
-        .await
-        .expect("owned VPM regression fixture succeeds");
+    let other = stage_unindexed_repository(&f, raw).await;
     assert!(!f.summary().await.catalog_complete);
     f.settings(|settings| {
         settings.hidden_repository_packages = vec![ConfigRepositoryPackages {

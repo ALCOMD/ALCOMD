@@ -5,35 +5,42 @@ use crate::{ConfigPackageSettingsUpdate, ConfigRepositoryPackages, ConfigUpdate,
 use std::collections::{BTreeMap, HashSet};
 
 impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S, F> {
-    pub async fn preview_format(
+    pub async fn preview_export(
         &self,
         access: &AccessContext,
-        format: RepositoryListFormat,
+        include_intrinsic: bool,
     ) -> Result<RepositoryListPreview, RepositoryListError> {
-        if format == RepositoryListFormat::Legacy {
-            return self.preview(access).await;
-        }
         require(access, true)?;
         let records = self.configured_records(access).await?;
-        Ok(self.files.prepare_configuration(records).await?.preview)
+        Ok(self
+            .files
+            .prepare_configuration(records, include_intrinsic)
+            .await?
+            .preview)
     }
 
-    pub async fn export_format(
+    pub async fn export_file(
         &self,
         access: &AccessContext,
         path: String,
         expected_fingerprint: String,
-        format: RepositoryListFormat,
+        include_intrinsic: bool,
     ) -> Result<RepositoryListExport, RepositoryListError> {
-        if format == RepositoryListFormat::Legacy {
-            return self.export(access, path, expected_fingerprint).await;
-        }
         require(access, true)?;
+        if !std::path::Path::new(&path)
+            .extension()
+            .is_some_and(|value| value.eq_ignore_ascii_case("alcomdrepositories"))
+        {
+            return Err(RepositoryListError("repository_list_invalid"));
+        }
         let snapshot = self.snapshot(access).await?;
         let records = self
             .attach_configuration(access, snapshot.repositories)
             .await?;
-        let prepared = self.files.prepare_configuration(records).await?;
+        let prepared = self
+            .files
+            .prepare_configuration(records, include_intrinsic)
+            .await?;
         if prepared.preview.fingerprint != expected_fingerprint {
             return Err(RepositoryListError("repository_list_changed"));
         }
@@ -149,7 +156,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             let existing = before
                 .repositories
                 .iter()
-                .find(|record| record.source == source)
+                .find(|record| !record.origin.is_intrinsic() && record.source == source)
                 .cloned();
             let evidence = reviewed[&entry.line];
             let registry = registry.clone();
@@ -454,8 +461,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         );
         let mut ordered: Vec<_> = current.repositories.iter().enumerate().collect();
         ordered.sort_by_key(|(index, record)| {
-            let id = RepositoryId::parse(&record.repository_id).expect("registered ID");
-            if crate::builtin_repository(id).is_some() {
+            if record.origin.is_intrinsic() {
                 (0, *index)
             } else if let Some((line, _)) = imported.get(&record.repository_id) {
                 (if overwrite_existing { 1 } else { 2 }, *line as usize)
@@ -470,7 +476,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         let mut changes = Vec::new();
         for (position, (_, record)) in ordered.into_iter().enumerate() {
             let imported_configuration = imported.get(&record.repository_id);
-            let rank = if order_changed {
+            let rank = if order_changed && !record.origin.is_intrinsic() {
                 position as u64 + 1
             } else {
                 record.order_key

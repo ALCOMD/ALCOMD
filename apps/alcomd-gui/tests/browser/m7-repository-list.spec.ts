@@ -3,7 +3,7 @@ import { selectActionMenuItem } from "./material-menu-actions";
 import { requestErrorMessage } from "../../src/request-errors";
 import { expectRequestError } from "./request-error-assertions";
 
-async function openList(page: Page, action: "Import list" | "Export list" | "Compatibility export (.txt)") {
+async function openList(page: Page, action: "Import list" | "Export list") {
     await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: action, exact: true }));
     await expect(page.getByRole("dialog", { name: action, exact: true })).toBeVisible();
     return page.locator("md-dialog[open]");
@@ -36,8 +36,8 @@ async function review(page: Page, candidateCount = 3) {
     return host;
 }
 
-test("repository order uses pointer and keyboard actions with built-ins pinned", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories&repository-order");
+test("repository order uses pointer and keyboard actions within each origin group", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories&repository-order");
     const names = page.getByRole("table", { name: "Repositories" }).locator("tbody strong");
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Local packages", "Last repository"]);
     const last = page.getByRole("button", { name: "Reorder Last repository" });
@@ -59,30 +59,43 @@ test("repository order uses pointer and keyboard actions with built-ins pinned",
     await page.keyboard.press("Enter");
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Last repository", "Local packages"]);
     await expect(last).toBeFocused();
+    const table = page.getByRole("table", { name: "Repositories" });
+    await expect(table.locator("tbody th[scope=rowgroup]")).toHaveText(["Intrinsic repositories", "User-added repositories"]);
+    const curated = page.getByRole("button", { name: "Reorder Curated" });
+    const fromIntrinsic = (await curated.boundingBox())!;
+    const toUser = (await first.boundingBox())!;
+    await page.mouse.move(fromIntrinsic.x + fromIntrinsic.width / 2, fromIntrinsic.y + fromIntrinsic.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(toUser.x + toUser.width / 2, toUser.y + 2, { steps: 8 });
+    await page.mouse.up();
     expect(await requests(page, "repositories.move")).toHaveLength(2);
+    await selectActionMenuItem(curated, page.getByRole("menuitem", { name: "Move up" }));
+    await expect(names).toHaveText(["Curated", "Official", "Example packages", "Last repository", "Local packages"]);
+    expect(await requests(page, "repositories.move")).toHaveLength(3);
 });
 
 test("a stale move reports the conflict and reloads repository order", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories&repository-order&repository-order-conflict");
+    await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories&repository-order&repository-order-conflict");
     await selectActionMenuItem(page.getByRole("button", { name: "Reorder Example packages" }), page.getByRole("menuitem", { name: "Move down" }));
     await expect(page.getByRole("alert")).toContainText("The repository list changed");
     await expect(page.getByRole("table", { name: "Repositories" }).locator("tbody strong")).toHaveText(["Official", "Curated", "Last repository", "Local packages", "Example packages"]);
 });
 
-test("repository rows show only browse, manage and remove, including disabled built-in removal", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
+test("repository rows expose ordering for intrinsic sources and keep their removal disabled", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories=1");
     const official = page.getByRole("row").filter({ hasText: "Official" });
     const curated = page.getByRole("row").filter({ hasText: "Curated" });
-    await expect(official).toContainText("https://vrchat.github.io/packages/index.json");
-    await expect(curated).toContainText("https://vrchat-community.github.io/vpm-listing-curated/index.json");
-    const rows = page.getByRole("table", { name: "Repositories" }).locator("tbody tr");
+    await expect(official).toContainText("https://intrinsic.example.invalid/index.json");
+    await expect(curated).toContainText("https://intrinsic.example.invalid/index.json");
+    const rows = page.getByRole("table", { name: "Repositories" }).locator("tbody tr[data-row-key]");
     await expect(rows).toHaveCount(3);
-    for (const row of await rows.all()) {
+    for (const [index, row] of (await rows.all()).entries()) {
         const buttons = row.getByRole("button");
-        await expect(buttons).toHaveCount(3);
+        await expect(buttons).toHaveCount(index < 2 ? 4 : 3);
         await expect(buttons.nth(0)).toHaveAccessibleName("Browse packages");
         await expect(buttons.nth(1)).toHaveAccessibleName("Manage repository");
         await expect(buttons.nth(2)).toHaveAccessibleName("Remove");
+        if (index < 2) await expect(buttons.nth(3)).toHaveAccessibleName(index === 0 ? "Reorder Official" : "Reorder Curated");
     }
     await expect(official.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
     await expect(curated.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
@@ -112,7 +125,7 @@ test("repository rows show only browse, manage and remove, including disabled bu
 });
 
 test("repository visibility persists across resource sections and can be restored", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories=1");
     const official = page.getByRole("checkbox", { name: "Show packages from Official", exact: true });
     await expect(official).toBeChecked();
     await official.click();
@@ -125,7 +138,7 @@ test("repository visibility persists across resource sections and can be restore
     await expect(official).toBeEnabled();
     await expect(official).toBeChecked();
     expect(await page.evaluate(() => window.settingsRequests.map(({ update }) => update.packages?.hiddenRepositoryIds))).toEqual([
-        ["7e2233c8-0b3f-4cf2-aeb4-57d3d240b101"], []
+        ["00000000-0000-4000-8000-000000000141"], []
     ]);
     expect(await requests(page, "repositories.unregister")).toEqual([]);
 });
@@ -351,7 +364,7 @@ test("leaving a held package detail discards its late continuation", async ({ pa
 });
 
 test("the pencil saves and clears a user repository display name", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories=1");
     const official = page.getByRole("row").filter({ hasText: "https://packages.example.invalid/index.json" });
     const edit = official.getByRole("button", { name: "Manage repository", exact: true });
     await edit.click();
@@ -620,23 +633,23 @@ test("export validates a new name near its field and binds it to folder selectio
     await expect(host.getByRole("button", { name: "Save new list file", exact: true })).toBeDisabled();
     await expect(host.locator("#repository-list-file-name")).toHaveJSProperty("error", true);
     expect(await requests(page, "repositories.exportListFile")).toEqual([]);
-    await host.getByLabel("New list file name", { exact: true }).fill("owner-review.txt");
+    await host.getByLabel("New list file name", { exact: true }).fill("owner-review.alcomdrepositories");
     await host.getByRole("button", { name: "Save new list file", exact: true }).click();
     await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/owner-review.txt", expectedFingerprint: "1".repeat(64), format:"native" } }]);
+    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/owner-review.alcomdrepositories", expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
 });
 
-test("export reviews full Core scope and exclusions and requires address-risk confirmation", async ({ page }) => {
+test("export reviews the default scope and requires address-risk confirmation", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Export list");
-    await expect(host.getByText("231 repositories can be exported · 0 excluded · 30000 bytes", { exact: true })).toBeVisible();
+    await expect(host.getByText("231 repositories can be exported · 30000 bytes", { exact: true })).toBeVisible();
     await expect(host.getByText("Includes repository sources, display names, order, enabled states and package switches.", {exact:true})).toBeVisible();
     await expect(host.getByRole("button", { name: "Save new list file", exact: true })).toBeDisabled();
     expect(await requests(page, "repositories.exportListFile")).toEqual([]);
     await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
     await host.getByRole("button", { name: "Save new list file", exact: true }).click();
     await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "1".repeat(64), format:"native" } }]);
+    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
 });
 
 for (const code of ["repository_list_target_exists", "repository_list_changed", "repository_list_io_error"]) {
@@ -658,20 +671,22 @@ for (const code of ["repository_list_target_exists", "repository_list_changed", 
         await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
         const calls = await requests(page, "repositories.exportListFile");
         expect(calls).toHaveLength(2);
-        if (code === "repository_list_changed") expect(calls[1]?.params).toEqual({ targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "2".repeat(64), format:"native" });
+        if (code === "repository_list_changed") expect(calls[1]?.params).toEqual({ targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "2".repeat(64), includeIntrinsic: false });
     });
 }
 
 
-test("compatibility export keeps the old text format and its exclusions", async ({page}) => {
+test("including intrinsic repositories refreshes preview and requires new consent", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories");
-    const host=await openList(page,"Compatibility export (.txt)");
-    await expect(host.getByText("230 repositories can be exported · 1 excluded · 12000 bytes",{exact:true})).toBeVisible();
-    await expect(host.getByText("Local source cannot be represented by this URL list.",{exact:true})).toBeVisible();
-    await expect(host.getByLabel("New list file name",{exact:true})).toHaveJSProperty("value","repositories.txt");
-    await host.getByRole("checkbox",{name:"I have reviewed the export scope and understand the file can contain credentials.",exact:true}).check();
-    await host.getByRole("button",{name:"Save new list file",exact:true}).click();
-    expect(await requests(page,"repositories.exportListFile")).toEqual([{method:"repositories.exportListFile",params:{targetPath:"C:/fixture/repositories.txt",expectedFingerprint:"1".repeat(64),format:"legacy"}}]);
+    const host = await openList(page, "Export list");
+    const consent = host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials." });
+    await consent.check();
+    await host.getByRole("checkbox", { name: "Include intrinsic repositories" }).check();
+    await expect(host.getByText("232 repositories can be exported · 31000 bytes")).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await consent.check();
+    await host.getByRole("button", { name: "Save new list file" }).click();
+    expect(await requests(page, "repositories.exportListFile")).toMatchObject([{ params: { includeIntrinsic: true, expectedFingerprint: "2".repeat(64) } }]);
 });
 
 test("native configuration import reviews existing settings, local sources and package switches", async ({page}) => {

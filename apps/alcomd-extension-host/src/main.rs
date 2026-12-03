@@ -34,6 +34,7 @@ mod portable {
 }
 use portable::exports::alcomd::extension::guest_ui;
 mod background_integration;
+mod host_resources;
 mod mcp_management;
 mod mcp_runtime;
 mod mcp_tools;
@@ -114,6 +115,7 @@ async fn run() -> Result<()> {
         lease_id,
         extension_id,
         api_world,
+        host_resources: uses_host_resources,
         limits,
     } = &bootstrap.body
     else {
@@ -190,6 +192,9 @@ async fn run() -> Result<()> {
     mcp_runtime::add_to_linker(&mut linker)?;
     mcp_transport::add_to_linker(&mut linker)?;
     mcp_tools::add_to_linker(&mut linker)?;
+    if *uses_host_resources {
+        host_resources::add_to_linker(&mut linker)?;
+    }
     if uses_background_integration {
         background_integration::add_to_linker(&mut linker)?;
     }

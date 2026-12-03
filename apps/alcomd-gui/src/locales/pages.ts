@@ -634,13 +634,13 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "检测时间",
         "ja-JP": "確認日時"
     },
-    "Official": {
-        "zh-CN": "官方",
-        "ja-JP": "公式"
+    "Intrinsic repositories": {
+        "zh-CN": "固有仓库",
+        "ja-JP": "固有リポジトリ"
     },
-    "Curated": {
-        "zh-CN": "精选",
-        "ja-JP": "厳選"
+    "User-added repositories": {
+        "zh-CN": "用户附加仓库",
+        "ja-JP": "ユーザー追加リポジトリ"
     },
     "Pending first sync": {
         "zh-CN": "待首次同步",

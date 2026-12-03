@@ -56,11 +56,12 @@
         "packageId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
         "versionRange": {"type": "string", "minLength": 1, "maxLength": 1024},
         "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "recordId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
         "templateRef": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "revision"],
-            "properties": {"id": {"$ref": "#/$defs/templateId"}, "revision": {"$ref": "#/$defs/revision"}}
+            "required": ["recordId", "revision"],
+            "properties": {"recordId": {"$ref": "#/$defs/recordId"}, "revision": {"$ref": "#/$defs/revision"}}
         },
         "dependency": {
             "type": "object",
@@ -71,9 +72,11 @@
         "record": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "name", "revision", "locked"],
+            "required": ["id", "recordId", "origin", "name", "revision", "locked"],
             "properties": {
                 "id": {"$ref": "#/$defs/templateId"},
+                "recordId": {"$ref": "#/$defs/recordId"},
+                "origin": {"$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m3-project-repository.json#/$defs/resourceOrigin"},
                 "name": {"type": "string", "minLength": 1, "maxLength": 128},
                 "editorVersion": {"$ref": "#/$defs/unityVersion"},
                 "revision": {"$ref": "#/$defs/revision"},
@@ -100,7 +103,7 @@
         "listParams": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": {"type": "string", "minLength": 1, "maxLength": 128}}
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": {"type": "string", "minLength": 1, "maxLength": 165}}
         },
         "listResult": {
             "type": "object",
@@ -108,16 +111,18 @@
             "required": ["templates"],
             "properties": {
                 "templates": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/record"}},
-                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 128}
+                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 165}
             }
         },
         "saveParams": {
             "type": "object",
             "additionalProperties": false,
             "required": ["source", "idempotencyKey"],
+            "dependentRequired": {"recordId": ["expectedRevision"], "expectedRevision": ["recordId"]},
             "properties": {
                 "source": {"oneOf": [{"$ref": "#/$defs/fileSource"}, {"$ref": "#/$defs/projectSource"}, {"$ref": "#/$defs/manualSource"}]},
                 "expectedRevision": {"$ref": "#/$defs/revision"},
+                "recordId": {"$ref": "#/$defs/recordId"},
                 "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}
             }
         },
@@ -130,8 +135,8 @@
         "removeParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "expectedRevision", "idempotencyKey"],
-            "properties": {"id": {"$ref": "#/$defs/templateId"}, "expectedRevision": {"$ref": "#/$defs/revision"}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}}
+            "required": ["recordId", "expectedRevision", "idempotencyKey"],
+            "properties": {"recordId": {"$ref": "#/$defs/recordId"}, "expectedRevision": {"$ref": "#/$defs/revision"}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}}
         },
         "removeResult": {"$ref": "#/$defs/templateRef"},
         "fileSource": {
@@ -170,9 +175,9 @@
         "exportParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "revision", "destinationFile", "idempotencyKey"],
+            "required": ["recordId", "revision", "destinationFile", "idempotencyKey"],
             "properties": {
-                "id": {"$ref": "#/$defs/templateId"},
+                "recordId": {"$ref": "#/$defs/recordId"},
                 "revision": {"$ref": "#/$defs/revision"},
                 "destinationFile": {"type": "string", "minLength": 1, "maxLength": 32768},
                 "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"}

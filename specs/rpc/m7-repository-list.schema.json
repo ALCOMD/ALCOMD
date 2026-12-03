@@ -129,20 +129,12 @@
                 "format": {"$ref": "#/$defs/format"}
             }
         },
-        "previewListExportParams": {"type": "object", "additionalProperties": false, "properties": {"format": {"$ref": "#/$defs/format"}}},
-        "exclusion": {
-            "type": "object", "additionalProperties": false, "required": ["repositoryId", "reason"],
-            "properties": {
-                "repositoryId": {"$ref": "#/$defs/uuid"},
-                "reason": {"enum": ["local_source", "authentication_not_supported", "unsupported_source"]}
-            }
-        },
+        "previewListExportParams": {"type": "object", "additionalProperties": false, "properties": {"includeIntrinsic": {"type": "boolean", "default": false}}},
         "previewListExportResult": {
             "type": "object", "additionalProperties": false,
-            "required": ["exportableCount", "excluded", "byteCount", "fingerprint"],
+            "required": ["exportableCount", "byteCount", "fingerprint"],
             "properties": {
                 "exportableCount": {"type": "integer", "minimum": 0, "maximum": 4096},
-                "excluded": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/exclusion"}},
                 "byteCount": {"type": "integer", "minimum": 0, "maximum": 1048576},
                 "fingerprint": {"$ref": "#/$defs/fingerprint"}
             }
@@ -155,7 +147,7 @@
                 "targetPath": {"$ref": "#/$defs/absolutePath"},
                 "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[\\u0000-\\u007f]+$"},
                 "expectedFingerprint": {"$ref": "#/$defs/fingerprint"},
-                "format": {"$ref": "#/$defs/format"}
+                "includeIntrinsic": {"type": "boolean", "default": false}
             }
         },
         "exportListFileResult": {

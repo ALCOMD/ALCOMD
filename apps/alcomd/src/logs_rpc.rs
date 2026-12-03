@@ -177,7 +177,9 @@ mod tests {
                     state.client_instance_id = action.client_instance_id;
                     assert!(action.reported.is_some());
                     state.actor =
-                        crate::client_registry_rpc::official_actor(&data, &peer).to_owned();
+                        crate::client_registry_rpc::observe(&data, Some(std::process::id()))
+                            .map_or("Local IPC", |peer| peer.actor)
+                            .to_owned();
                 }
                 write_json_frame(&mut stream, &action.response)
                     .await

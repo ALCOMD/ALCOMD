@@ -9,7 +9,7 @@
         "unityVersion": "2022.3.22f1",
         "idempotencyKey": "create-from-template",
         "template": {
-            "id": "com.example.avatar-tools",
+            "recordId": "00000000-0000-4000-8000-000000000003",
             "revision": 3
         }
     },
@@ -22,20 +22,22 @@
         "templates": [
             {
                 "id": "com.example.avatar",
+                "recordId": "00000000-0000-4000-8000-000000000003",
+                "origin": {"kind": "userAdded"},
                 "name": "Avatar kit",
                 "editorVersion": "2022.3.22f1",
                 "revision": 3,
                 "locked": false
             }
         ],
-        "nextCursor": "com.example.avatar-tools"
+        "nextCursor": "com.example.avatar:00000000-0000-4000-8000-000000000003"
     },
     "save": {
         "source": {
             "kind": "manual",
             "id": "com.example.avatar",
             "name": "Avatar kit",
-            "baseTemplate": {"id": "com.vrclearn.alcomd.templates.blank", "revision": 1},
+            "baseTemplate": {"recordId": "00000000-0000-4000-8000-000000000004", "revision": 1},
             "unityVersion": "2022.3.22f1",
             "dependencies": [
                 {
@@ -51,12 +53,12 @@
         "replayed": false
     },
     "remove": {
-        "id": "com.example.avatar-tools",
+        "recordId": "00000000-0000-4000-8000-000000000003",
         "expectedRevision": 3,
         "idempotencyKey": "template-remove"
     },
     "removed": {
-        "id": "com.example.avatar-tools",
+        "recordId": "00000000-0000-4000-8000-000000000003",
         "revision": 4
     },
     "saveFile": {
@@ -65,6 +67,7 @@
             "sourceFile": "C:\\Templates\\avatar.alcomdtemplate"
         },
         "expectedRevision": 3,
+        "recordId": "00000000-0000-4000-8000-000000000003",
         "idempotencyKey": "template-file"
     },
     "saveProject": {
@@ -80,7 +83,7 @@
         "idempotencyKey": "template-project"
     },
     "export": {
-        "id": "com.example.avatar",
+        "recordId": "00000000-0000-4000-8000-000000000003",
         "revision": 3,
         "destinationFile": "C:\\Templates\\avatar.alcomdtemplate",
         "idempotencyKey": "template-export"
@@ -98,7 +101,7 @@
                 }
             ],
             "baseTemplate": {
-                "id": "com.example.user-base",
+                "recordId": "00000000-0000-4000-8000-000000000005",
                 "revision": 3
             }
         },
@@ -106,6 +109,8 @@
     },
     "blank": {
         "id": "com.vrclearn.alcomd.templates.blank",
+        "recordId": "00000000-0000-4000-8000-000000000004",
+        "origin": {"kind": "intrinsic", "provider": {"kind": "core"}},
         "name": "Blank",
         "revision": 1,
         "locked": true

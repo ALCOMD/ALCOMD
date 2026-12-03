@@ -87,10 +87,25 @@
                 }
             ]
         },
+        "resourceOrigin": {
+            "oneOf": [
+                {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"const": "userAdded"}}},
+                {
+                    "type": "object", "additionalProperties": false, "required": ["kind", "provider"],
+                    "properties": {
+                        "kind": {"const": "intrinsic"},
+                        "provider": {"oneOf": [
+                            {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"const": "core"}}},
+                            {"type": "object", "additionalProperties": false, "required": ["kind", "extensionId"], "properties": {"kind": {"const": "extension"}, "extensionId": {"type": "string", "minLength": 3, "maxLength": 255}}}
+                        ]}
+                    }
+                }
+            ]
+        },
         "repository": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["repositoryId", "source", "declaredId", "name", "declaredUrl", "issues", "revision", "refreshedAtMs"],
+            "required": ["repositoryId", "source", "declaredId", "name", "declaredUrl", "issues", "revision", "refreshedAtMs", "origin"],
             "properties": {
                 "repositoryId": {"oneOf": [{"$ref": "#/$defs/uuid"}, {"type": "null"}]},
                 "source": {"$ref": "#/$defs/repositorySource"},
@@ -99,7 +114,7 @@
                 "displayName": {"type": "string", "minLength": 1, "maxLength": 128},
                 "declaredUrl": {"type": ["string", "null"], "minLength": 1, "maxLength": 32768},
                 "credentialsConfigured": {"type": "boolean"},
-                "builtin": {"enum": ["official", "curated"]},
+                "origin": {"$ref": "#/$defs/resourceOrigin"},
                 "actions": {
                     "type": "object", "additionalProperties": false,
                     "required": ["canRemove", "canEditAuthentication"],

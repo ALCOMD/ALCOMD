@@ -74,7 +74,7 @@ export function withH5SettingsClient(base: GuiRpcClient, query: URLSearchParams)
     }
     function repository(repositoryId: string, name: string): RepositorySnapshot {
         const url = `https://h5.example.invalid/${repositoryId}.json`;
-        return { repositoryId, name, source: { kind: "remote", url }, declaredId: repositoryId, declaredUrl: url,
+        return { repositoryId, name, origin: { kind: "userAdded" }, source: { kind: "remote", url }, declaredId: repositoryId, declaredUrl: url,
             issues: [], revision: 1, refreshedAtMs: 1_700_000_000_000 };
     }
     const methods: Partial<GuiRpcClient> = {

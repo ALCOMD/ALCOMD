@@ -19,7 +19,7 @@ invalid UTF-8/JSON 或 sequence violation 立即终止该 Host；不把 malforme
 ## Bootstrap/channel binding
 
 首帧只能由 daemon 发送 `bootstrap`：protocolVersion=1、daemon epoch、一次性 256-bit random nonce、
-ExtensionInstanceLease 的 opaque leaseId/InstanceId/lifecycle generation/API world 和 exact limits。Host 完成组件编译、实例化及绑定后，
+ExtensionInstanceLease 的 opaque leaseId/InstanceId/lifecycle generation/API world、由活动签名包确定的 `host_resources` 协商标志和 exact limits。Host 完成组件编译、实例化及绑定后，
 以 `ready` 回传 nonce 和 sequence=1。失败时在就绪前退出。Core 校验绑定后才发送第一个 export 请求，
 启动与激活分别使用既有的 5,000 ms 预算。
 

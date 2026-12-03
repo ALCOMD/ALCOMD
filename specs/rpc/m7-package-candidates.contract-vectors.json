@@ -252,6 +252,7 @@
                                     "repository_id": "22222222-2222-4222-8222-222222222222"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             }
@@ -401,6 +402,7 @@
                                     "repository_id": "22222222-2222-4222-8222-222222222222"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             }
@@ -473,6 +475,7 @@
                                     "repository_id": "22222222-2222-4222-8222-222222222222"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             },
@@ -482,6 +485,7 @@
                                     "repository_id": "33333333-3333-4333-8333-333333333333"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             }
@@ -1062,6 +1066,7 @@
                                     "repository_id": "22222222-2222-4222-8222-222222222222"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             }
@@ -1354,6 +1359,7 @@
                                     "repository_id": "22222222-2222-4222-8222-222222222222"
                                 },
                                 "sourceRevision": 12,
+                                "origin": {"kind": "userAdded"},
                                 "sourceKind": "remote",
                                 "displayOrder": 3
                             }
@@ -1511,7 +1517,7 @@
                                 "displayOrder": 0,
                                 "name": "Declared source",
                                 "displayName": "Visible source",
-                                "builtin": "official"
+                                "origin": {"kind": "intrinsic", "provider": {"kind": "extension", "extensionId": "com.example.sources"}}
                             }
                         ],
                         "presentationState": "complete",
@@ -1669,7 +1675,7 @@
                                 "displayOrder": 0,
                                 "name": "Declared source",
                                 "displayName": "Visible source",
-                                "builtin": "official"
+                                "origin": {"kind": "intrinsic", "provider": {"kind": "extension", "extensionId": "com.example.sources"}}
                             }
                         ],
                         "presentationState": "complete",

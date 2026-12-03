@@ -40,6 +40,7 @@ fn host_reports_ready_only_for_a_prepared_component() {
             lease_id: "30000000-0000-4000-8000-000000000003".into(),
             extension_id: "dev.alcomd.fixture".into(),
             api_world: "alcomd:extension/extension-v1@1.0.0".into(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );
@@ -94,6 +95,7 @@ fn management_component_links_new_import_and_keeps_permission_failure_readable()
             lease_id: lease.into(),
             extension_id: "dev.alcomd.fixture".into(),
             api_world: "alcomd:extension/extension-v1@1.0.0".into(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );
@@ -236,6 +238,7 @@ fn minimal_component_activates_revokes_and_deactivates() {
             lease_id: lease.to_owned(),
             extension_id: extension_id.to_owned(),
             api_world: "alcomd:extension/extension-v1@1.0.0".to_owned(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );
@@ -371,6 +374,7 @@ fn portable_ui_component_lifts_a_valid_document() {
             lease_id: lease.to_owned(),
             extension_id: extension_id.to_owned(),
             api_world: "alcomd:extension/extension-v1@1.0.0".to_owned(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );
@@ -526,6 +530,7 @@ fn assert_failed_activation(name: &str, component_bytes: &[u8], expected: &str) 
             lease_id: lease.to_owned(),
             extension_id: "dev.alcomd.fixture".to_owned(),
             api_world: "alcomd:extension/extension-v1@1.0.0".to_owned(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );
@@ -620,7 +625,7 @@ fn a_headless_backend_links_without_portable_ui() {
             .take()
             .expect("stdin")
             .write_all(
-                json!({"ui":ui, "background":true, "tools":[], "commands":[]})
+                json!({"ui":ui, "background":true, "hostResources":false, "tools":[], "commands":[]})
                     .to_string()
                     .as_bytes(),
             )
@@ -663,7 +668,7 @@ fn signed_provider_component_invokes_without_lifecycle_activation() {
         .take()
         .expect("valid isolated Provider ABI fixture")
         .write_all(
-            json!({"ui":ui,"background":false,"tools":if mcp {vec![declaration.clone()]} else {vec![]}, "commands":if cli {vec![declaration.clone()]} else {vec![]}})
+            json!({"ui":ui,"background":false,"hostResources":false,"tools":if mcp {vec![declaration.clone()]} else {vec![]}, "commands":if cli {vec![declaration.clone()]} else {vec![]}})
                 .to_string()
                 .as_bytes(),
         )
@@ -709,6 +714,7 @@ fn signed_provider_component_invokes_without_lifecycle_activation() {
             lease_id: "30000000-0000-4000-8000-000000000003".into(),
             extension_id: "dev.alcomd.fixture".into(),
             api_world: "alcomd:extension/extension-v1@1.0.0".into(),
+            host_resources: false,
             limits: RuntimeLimits::default(),
         },
     );

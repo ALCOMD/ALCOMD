@@ -62,6 +62,8 @@ fn cli_and_mcp_use_shared_host_operations_and_core_controls_write_targets() {
         &json!([
             "background.run",
             "projects.read",
+            "projects.manage",
+            "repositories.manage",
             "mcp.clients.read",
             "mcp.clients.manage",
             "mcp.connections.read",

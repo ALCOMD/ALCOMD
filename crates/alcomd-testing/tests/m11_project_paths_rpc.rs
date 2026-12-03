@@ -160,7 +160,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         },
         unity_version: "2022.3.22f1".into(),
         template: Some(ProjectTemplateRef {
-            id: blank.id.clone(),
+            record_id: blank.record_id.clone(),
             revision: blank.revision,
         }),
         idempotency_key: "create-absolute".into(),

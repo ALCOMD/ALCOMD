@@ -25,7 +25,7 @@ pub struct ProjectsCreateResult {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplateRef {
-    pub id: String,
+    pub record_id: String,
     pub revision: u64,
 }
 
@@ -69,6 +69,8 @@ pub enum ProjectTemplateSource {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplateRecord {
+    pub record_id: String,
+    pub origin: crate::ResourceOrigin,
     pub id: String,
     pub name: String,
     #[serde(
@@ -116,6 +118,12 @@ pub struct ProjectTemplatesSaveParams {
         deserialize_with = "crate::deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
+    pub record_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub expected_revision: Option<u64>,
 }
 
@@ -129,7 +137,7 @@ pub struct ProjectTemplatesSaveResult {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplatesExportParams {
-    pub id: String,
+    pub record_id: String,
     pub revision: u64,
     pub destination_file: String,
     pub idempotency_key: String,
@@ -138,7 +146,7 @@ pub struct ProjectTemplatesExportParams {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplatesRemoveParams {
-    pub id: String,
+    pub record_id: String,
     pub expected_revision: u64,
     pub idempotency_key: String,
 }
@@ -146,6 +154,6 @@ pub struct ProjectTemplatesRemoveParams {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplatesRemoveResult {
-    pub id: String,
+    pub record_id: String,
     pub revision: u64,
 }

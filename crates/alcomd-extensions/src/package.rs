@@ -15,6 +15,7 @@ const SIGNATURE_PATH: &str = "META-INF/alcomd-signature-v1.json";
 const COMPONENT_PATH: &str = "component/extension.wasm";
 const MAX_ARCHIVE_BYTES: u64 = 67_108_864;
 const MAX_ENTRIES: usize = 1_024;
+const MAX_RESOURCE_ENTRIES: usize = 256;
 const MAX_ENTRY_BYTES: u64 = 33_554_432;
 const MAX_TOTAL_BYTES: u64 = 134_217_728;
 const MAX_MANIFEST_BYTES: u64 = 65_536;
@@ -87,6 +88,7 @@ pub struct ExtensionManifest {
     pub ui: Option<ManifestUi>,
     pub mcp: Option<ManifestMcp>,
     pub cli: Option<ManifestCli>,
+    pub resources: Option<ManifestResources>,
     pub interfaces: ManifestRequirements,
     pub permissions: ManifestRequirements,
     #[serde(default)]
@@ -94,6 +96,14 @@ pub struct ExtensionManifest {
 }
 
 impl ExtensionManifest {
+    pub fn host_resources(&self) -> bool {
+        self.interfaces
+            .required
+            .iter()
+            .chain(&self.interfaces.optional)
+            .any(|interface| interface == "alcomd:extension/host-resources@1.0.0")
+    }
+
     pub fn background_integration(&self) -> alcomd_application::ExtensionBackgroundIntegration {
         alcomd_application::ExtensionBackgroundIntegration {
             enabled: alcomd_application::BACKGROUND_INTEGRATION_INTERFACES
@@ -105,6 +115,7 @@ impl ExtensionManifest {
                         .any(|value| value == interface)
                 }),
             local_ipc_targets: self.local_ipc_targets.clone(),
+            host_resources: self.host_resources(),
         }
     }
 }
@@ -127,6 +138,35 @@ pub struct ManifestCli {
     pub commands: String,
 }
 
+pub const RESOURCES_PATH: &str = "component/resources.json";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestResources {
+    pub catalog: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionResourceCatalog {
+    pub repositories: Vec<ResourceRepository>,
+    pub templates: Vec<ResourceTemplate>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceRepository {
+    pub key: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceTemplate {
+    pub key: String,
+    pub archive: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestUi {
@@ -143,6 +183,8 @@ pub struct ManifestRequirements {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedExtensionPackage {
     pub manifest: ExtensionManifest,
+    pub resources: ExtensionResourceCatalog,
+    pub resource_archives: BTreeMap<String, Vec<u8>>,
     pub mcp_tools: Vec<alcomd_application::ToolDeclaration>,
     pub cli_commands: Vec<alcomd_application::ToolDeclaration>,
     pub component_bytes: Vec<u8>,
@@ -222,10 +264,30 @@ fn inspect_archive(
     let manifest_bytes = read_named(&mut archive, &plans, MANIFEST_PATH, MAX_MANIFEST_BYTES)?;
     let signature_bytes = read_named(&mut archive, &plans, SIGNATURE_PATH, MAX_SIGNATURE_BYTES)?;
     let manifest = parse_manifest(&manifest_bytes)?;
-    let package_digest = canonical_digest(&mut archive, &plans)?;
     let manifest_digest = Sha256::digest(&manifest_bytes).into();
     let component_bytes = read_named(&mut archive, &plans, COMPONENT_PATH, MAX_ENTRY_BYTES)?;
     let component_digest = Sha256::digest(&component_bytes).into();
+    let mut captured = BTreeMap::from([
+        (MANIFEST_PATH.to_owned(), manifest_bytes),
+        (COMPONENT_PATH.to_owned(), component_bytes.clone()),
+    ]);
+    let resources = capture_resource_files(&manifest, &mut captured, |path, limit| {
+        read_named(&mut archive, &plans, path, limit)
+    })?;
+    if manifest.host_resources() {
+        for entry in plans
+            .iter()
+            .filter(|entry| valid_resource_archive_path(&entry.path))
+        {
+            capture_file(
+                &mut captured,
+                &entry.path,
+                MAX_ENTRY_BYTES,
+                |path, limit| read_named(&mut archive, &plans, path, limit),
+            )?;
+        }
+    }
+    let package_digest = canonical_digest(&mut archive, &plans, &captured)?;
     let envelope: SignatureEnvelope =
         serde_json::from_slice(&signature_bytes).map_err(|cause| {
             error(PackageErrorCode::SignatureInvalid)
@@ -243,6 +305,8 @@ fn inspect_archive(
     })?;
     Ok(VerifiedExtensionPackage {
         manifest,
+        resources,
+        resource_archives: resource_archives(captured),
         mcp_tools: declarations.tools,
         cli_commands: declarations.commands,
         component_bytes,
@@ -295,7 +359,30 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
         MAX_ENTRY_BYTES,
     )?;
     let manifest = parse_manifest(&manifest_bytes)?;
-    let package_digest = directory_digest(&files)?;
+    let manifest_digest = Sha256::digest(&manifest_bytes).into();
+    let mut captured = BTreeMap::from([
+        (MANIFEST_PATH.to_owned(), manifest_bytes),
+        (COMPONENT_PATH.to_owned(), component_bytes.clone()),
+    ]);
+    let resources = capture_resource_files(&manifest, &mut captured, |path, limit| {
+        read_bounded_file(
+            files
+                .get(path)
+                .ok_or_else(|| error(PackageErrorCode::ManifestInvalid))?,
+            limit,
+        )
+    })?;
+    if manifest.host_resources() {
+        for (path, source) in files
+            .iter()
+            .filter(|(path, _)| valid_resource_archive_path(path))
+        {
+            capture_file(&mut captured, path, MAX_ENTRY_BYTES, |_, limit| {
+                read_bounded_file(source, limit)
+            })?;
+        }
+    }
+    let package_digest = directory_digest(&files, &captured)?;
     let envelope: SignatureEnvelope =
         serde_json::from_slice(&signature_bytes).map_err(|cause| {
             error(PackageErrorCode::SignatureInvalid)
@@ -313,11 +400,13 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
     })?;
     Ok(VerifiedExtensionPackage {
         manifest,
+        resources,
+        resource_archives: resource_archives(captured),
         mcp_tools: declarations.tools,
         cli_commands: declarations.commands,
         component_bytes: component_bytes.clone(),
         package_digest,
-        manifest_digest: Sha256::digest(&manifest_bytes).into(),
+        manifest_digest,
         component_digest: Sha256::digest(&component_bytes).into(),
         publisher_fingerprint: envelope.publisher_fingerprint,
     })
@@ -386,14 +475,27 @@ fn read_bounded_file(path: &Path, maximum: u64) -> Result<Vec<u8>, PackageError>
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > maximum {
         return Err(error(PackageErrorCode::ArchiveLimitExceeded));
     }
-    std::fs::read(path).map_err(|cause| {
+    let io_error = |cause| {
         error(PackageErrorCode::Io)
             .with_source(cause)
             .with_path(path.display().to_string())
-    })
+    };
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(io_error)?
+        .take(maximum.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() as u64 > maximum {
+        return Err(error(PackageErrorCode::ArchiveLimitExceeded));
+    }
+    Ok(bytes)
 }
 
-fn directory_digest(files: &BTreeMap<String, PathBuf>) -> Result<[u8; 32], PackageError> {
+fn directory_digest(
+    files: &BTreeMap<String, PathBuf>,
+    captured: &BTreeMap<String, Vec<u8>>,
+) -> Result<[u8; 32], PackageError> {
     let mut digest = Sha256::new();
     digest.update(b"ALCOMD-EXT-CONTENT-SHA256-V1\0");
     let mut total = 0_u64;
@@ -402,9 +504,14 @@ fn directory_digest(files: &BTreeMap<String, PathBuf>) -> Result<[u8; 32], Packa
         if path == SIGNATURE_PATH {
             continue;
         }
-        let size = std::fs::metadata(source)
-            .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?
-            .len();
+        let retained = captured.get(path);
+        let size = if let Some(bytes) = retained {
+            bytes.len() as u64
+        } else {
+            std::fs::metadata(source)
+                .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?
+                .len()
+        };
         total = total
             .checked_add(size)
             .filter(|value| *value <= MAX_TOTAL_BYTES)
@@ -416,6 +523,10 @@ fn directory_digest(files: &BTreeMap<String, PathBuf>) -> Result<[u8; 32], Packa
         );
         digest.update(path.as_bytes());
         digest.update(size.to_le_bytes());
+        if let Some(bytes) = retained {
+            digest.update(bytes);
+            continue;
+        }
         let mut file =
             File::open(source).map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
         let mut read = 0_u64;
@@ -701,6 +812,7 @@ fn read_named<R: Read + Seek>(
 fn canonical_digest<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     plans: &[EntryPlan],
+    captured: &BTreeMap<String, Vec<u8>>,
 ) -> Result<[u8; 32], PackageError> {
     let mut sorted = plans
         .iter()
@@ -718,6 +830,13 @@ fn canonical_digest<R: Read + Seek>(
         );
         digest.update(plan.path.as_bytes());
         digest.update(plan.size.to_le_bytes());
+        if let Some(bytes) = captured.get(&plan.path) {
+            if bytes.len() as u64 != plan.size {
+                return Err(error(PackageErrorCode::InvalidArchive));
+            }
+            digest.update(bytes);
+            continue;
+        }
         let mut entry = archive
             .by_index(plan.index)
             .map_err(|cause| error(PackageErrorCode::InvalidArchive).with_source(cause))?;
@@ -789,6 +908,10 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
         || manifest.license.len() > 128
         || manifest.entrypoints.component != COMPONENT_PATH
         || manifest
+            .resources
+            .as_ref()
+            .is_some_and(|item| item.catalog != RESOURCES_PATH)
+        || manifest
             .ui
             .as_ref()
             .is_some_and(|ui| ui.protocol != "portable-v1")
@@ -821,6 +944,89 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
         return Err(error(PackageErrorCode::ManifestInvalid));
     }
     Ok(manifest)
+}
+
+fn resource_archives(mut captured: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    captured.retain(|path, _| path.starts_with("component/templates/"));
+    captured
+}
+
+fn capture_resource_files(
+    manifest: &ExtensionManifest,
+    captured: &mut BTreeMap<String, Vec<u8>>,
+    mut read: impl FnMut(&str, u64) -> Result<Vec<u8>, PackageError>,
+) -> Result<ExtensionResourceCatalog, PackageError> {
+    if manifest.resources.is_none() {
+        return Ok(ExtensionResourceCatalog::default());
+    }
+    let invalid = || error(PackageErrorCode::ManifestInvalid);
+    capture_file(captured, RESOURCES_PATH, MAX_MANIFEST_BYTES, &mut read)?;
+    let mut catalog: ExtensionResourceCatalog = serde_json::from_slice(&captured[RESOURCES_PATH])
+        .map_err(|cause| invalid().with_source(cause))?;
+    if catalog.repositories.len() > MAX_RESOURCE_ENTRIES
+        || catalog.templates.len() > MAX_RESOURCE_ENTRIES
+    {
+        return Err(invalid());
+    }
+    let mut keys = std::collections::HashSet::new();
+    for repository in &mut catalog.repositories {
+        if !alcomd_application::valid_extension_resource_key(&repository.key)
+            || !keys.insert(repository.key.as_str())
+        {
+            return Err(invalid());
+        }
+        repository.url = alcomd_application::canonical_extension_repository_url(&repository.url)
+            .ok_or_else(invalid)?;
+    }
+    keys.clear();
+    for template in &catalog.templates {
+        if !alcomd_application::valid_extension_resource_key(&template.key)
+            || !keys.insert(template.key.as_str())
+            || !valid_resource_archive_path(&template.archive)
+        {
+            return Err(invalid());
+        }
+        capture_file(captured, &template.archive, MAX_ENTRY_BYTES, &mut read)?;
+    }
+    Ok(catalog)
+}
+
+fn capture_file(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    path: &str,
+    maximum: u64,
+    read: impl FnOnce(&str, u64) -> Result<Vec<u8>, PackageError>,
+) -> Result<(), PackageError> {
+    if !files.contains_key(path) {
+        let retained: u64 = files.values().map(|bytes| bytes.len() as u64).sum();
+        let limit = maximum.min(MAX_TOTAL_BYTES.saturating_sub(retained));
+        files.insert(path.to_owned(), read(path, limit)?);
+    }
+    Ok(())
+}
+
+pub fn valid_resource_archive_path(path: &str) -> bool {
+    path.strip_prefix("component/templates/")
+        .and_then(|filename| filename.strip_suffix(".alcomdtemplate"))
+        .is_some_and(alcomd_application::valid_extension_resource_key)
+}
+
+pub fn open_verified_ordinary_archive(
+    directory: &Path,
+    package_digest: &[u8; 32],
+    archive: &str,
+) -> Result<Vec<u8>, PackageError> {
+    if !valid_resource_archive_path(archive) {
+        return Err(error(PackageErrorCode::UnsafePath));
+    }
+    let mut package = inspect_extension_directory(directory)?;
+    if &package.package_digest != package_digest || !package.manifest.host_resources() {
+        return Err(error(PackageErrorCode::SignatureInvalid));
+    }
+    package
+        .resource_archives
+        .remove(archive)
+        .ok_or_else(|| error(PackageErrorCode::ManifestInvalid))
 }
 
 pub fn valid_extension_id(value: &str) -> bool {
@@ -1026,6 +1232,57 @@ mod tests {
 
     fn signed_package(extra: &[(&str, &[u8])], fingerprint_override: Option<&str>) -> PathBuf {
         signed_package_with_manifest(extra, fingerprint_override, |value| value)
+    }
+
+    #[test]
+    fn signed_resources_require_anonymous_https_and_an_archive_in_the_content_tree() {
+        let archive = "component/templates/sample.alcomdtemplate";
+        let manifest = |value| format!("{value}\n[resources]\ncatalog = '{RESOURCES_PATH}'\n");
+        let catalog = |url: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "repositories": [{"key": "fixtures", "url": url}],
+                "templates": [{"key": "sample", "archive": archive}]
+            }))
+            .expect("resource catalog")
+        };
+        let valid = catalog("https://EXAMPLE.test:443/index.json");
+        let package = signed_package_with_manifest(
+            &[(RESOURCES_PATH, &valid), (archive, b"archive")],
+            None,
+            manifest,
+        );
+        let verified = inspect_extension_package(&package).expect("valid signed resource catalog");
+        assert_eq!(
+            verified.resources.repositories[0].url,
+            "https://example.test/index.json"
+        );
+        assert_eq!(
+            verified.resource_archives.get(archive).map(Vec::as_slice),
+            Some(b"archive".as_slice())
+        );
+        std::fs::remove_file(package).expect("clean fixture");
+
+        for url in [
+            "http://example.test/index.json",
+            "https://user@example.test/index.json",
+        ] {
+            let catalog = catalog(url);
+            let package = signed_package_with_manifest(
+                &[(RESOURCES_PATH, &catalog), (archive, b"archive")],
+                None,
+                manifest,
+            );
+            assert_eq!(
+                inspect_extension_package(&package)
+                    .expect_err("reject non-anonymous HTTPS URL")
+                    .code(),
+                PackageErrorCode::ManifestInvalid
+            );
+            std::fs::remove_file(package).expect("clean fixture");
+        }
+        let package = signed_package_with_manifest(&[(RESOURCES_PATH, &valid)], None, manifest);
+        assert!(inspect_extension_package(&package).is_err());
+        std::fs::remove_file(package).expect("clean fixture");
     }
 
     fn signed_package_with_manifest(

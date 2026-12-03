@@ -103,6 +103,7 @@ fn background_guest_crosses_the_private_host_channel_with_opaque_handles() {
         lease_id: lease.into(),
         extension_id: "dev.example.background".into(),
         api_world: BACKGROUND_INTEGRATION_WORLD.into(),
+        host_resources: false,
         limits: RuntimeLimits::default(),
     });
     assert!(matches!(

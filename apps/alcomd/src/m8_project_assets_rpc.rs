@@ -27,17 +27,20 @@ pub(super) async fn templates(
             Ok(connection) => connection,
             Err(error) => return super::m7_candidates_rpc::failure(id, error),
         };
-        let (record, mut attachments) =
-            match apps.project_create.template_detail(access, params.id).await {
-                Ok(detail) => detail,
-                Err(error) => return super::project_create_rpc::project_create_error(id, error),
-            };
+        let (record, mut attachments) = match apps
+            .project_create
+            .template_detail(access, params.record_id)
+            .await
+        {
+            Ok(detail) => detail,
+            Err(error) => return super::project_create_rpc::project_create_error(id, error),
+        };
         let snapshot = fingerprint(
             &apps.tools_cursor_key,
             &(
                 "templateAttachments",
                 connection,
-                &record.declaration.id,
+                &record.record_id,
                 record.revision,
                 &record.declaration.archive_sha256,
             ),
@@ -86,7 +89,7 @@ pub(super) async fn templates(
         return super::invalid(id);
     }
     let reference = app::ProjectTemplateRef {
-        id: params.id,
+        record_id: params.record_id,
         revision: params.expected_revision,
     };
     let changes = app::ProjectTemplateChanges {

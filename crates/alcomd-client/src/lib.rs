@@ -1188,17 +1188,16 @@ impl AlcomdClient {
     pub async fn repository_list_preview_export(
         &mut self,
     ) -> Result<alcomd_protocol::RepositoryListPreview, ClientError> {
-        self.repository_configuration_preview_export(alcomd_protocol::RepositoryListFormat::Native)
-            .await
+        self.repository_configuration_preview_export(false).await
     }
 
     pub async fn repository_configuration_preview_export(
         &mut self,
-        format: alcomd_protocol::RepositoryListFormat,
+        include_intrinsic: bool,
     ) -> Result<alcomd_protocol::RepositoryListPreview, ClientError> {
         self.call(
             alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT,
-            alcomd_protocol::RepositoryListPreviewParams { format },
+            alcomd_protocol::RepositoryListPreviewParams { include_intrinsic },
         )
         .await
     }
@@ -1207,7 +1206,7 @@ impl AlcomdClient {
         &mut self,
         target_path: String,
         expected_fingerprint: String,
-        format: alcomd_protocol::RepositoryListFormat,
+        include_intrinsic: bool,
         idempotency_key: String,
     ) -> Result<alcomd_protocol::RepositoryListExportResult, ClientError> {
         self.call(
@@ -1216,7 +1215,7 @@ impl AlcomdClient {
                 idempotency_key,
                 target_path,
                 expected_fingerprint,
-                format,
+                include_intrinsic,
             },
         )
         .await
@@ -1264,7 +1263,7 @@ impl AlcomdClient {
         self.repository_configuration_export_file(
             target_path,
             expected_fingerprint,
-            alcomd_protocol::RepositoryListFormat::Native,
+            false,
             idempotency_key,
         )
         .await

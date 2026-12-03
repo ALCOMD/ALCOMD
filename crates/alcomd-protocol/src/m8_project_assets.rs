@@ -153,7 +153,7 @@ pub struct ProjectInventoryResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplateGetParams {
-    pub id: String,
+    pub record_id: String,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
 }
@@ -187,7 +187,7 @@ pub struct ProjectTemplateChanges {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplateEditParams {
-    pub id: String,
+    pub record_id: String,
     pub expected_revision: u64,
     pub changes: ProjectTemplateChanges,
     pub confirm: bool,

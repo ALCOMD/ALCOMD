@@ -19,7 +19,7 @@ async function selectExistingTemplate(dialog: Locator) {
     } finally {
         await lifecycle.dispose();
     }
-    await expect(picker).toHaveJSProperty("value", "com.example.fixture");
+    await expect(picker).toHaveJSProperty("value", "00000000-0000-4000-8000-000000000008");
     await expect(dialog.getByRole("textbox", { name: "Unity version", exact: true })).toHaveValue("2022.3.22f1");
 }
 
@@ -67,5 +67,5 @@ test("catalog changes invalidate a selected revision until the user reselects", 
     await page.locator("md-dialog[open]").getByRole("button", { name: "Open project", exact: true }).click();
     await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000108$/);
     expect(await page.evaluate(() => window.templateRequests.find(({ method }) => method === "projects.create")?.params))
-        .toMatchObject({ target: { kind: "default", name: "Selected again" }, template: { id: "com.example.fixture", revision: 9 } });
+        .toMatchObject({ target: { kind: "default", name: "Selected again" }, template: { recordId: "00000000-0000-4000-8000-000000000008", revision: 9 } });
 });

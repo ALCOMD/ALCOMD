@@ -1702,7 +1702,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -1750,11 +1751,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -1842,6 +1840,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -2435,7 +2496,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -2483,11 +2545,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -2575,6 +2634,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -2947,7 +3069,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -2995,11 +3118,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -3087,6 +3207,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -3994,25 +4177,17 @@
         {
             "name": "alcomd_preview_repository_export",
             "title": "Preview repository export",
-            "description": "Preview the native repository exchange format by default. Explicitly select VCC TXT when required.",
+            "description": "Preview the ALCOMD repository configuration. Include intrinsic sources by setting include_intrinsic to true.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "format": {
-                        "$ref": "#/$defs/m7-repository-list.format"
+                    "include_intrinsic": {
+                        "type": "boolean",
+                        "default": false
                     }
                 },
-                "$defs": {
-                    "m7-repository-list.format": {
-                        "type": "string",
-                        "enum": [
-                            "native",
-                            "legacy"
-                        ],
-                        "default": "native"
-                    }
-                }
+                "$defs": {}
             },
             "outputSchema": {
                 "type": "object",
@@ -4043,7 +4218,6 @@
                         "additionalProperties": false,
                         "required": [
                             "exportable_count",
-                            "excluded",
                             "byte_count",
                             "fingerprint"
                         ],
@@ -4052,13 +4226,6 @@
                                 "type": "integer",
                                 "minimum": 0,
                                 "maximum": 4096
-                            },
-                            "excluded": {
-                                "type": "array",
-                                "maxItems": 4096,
-                                "items": {
-                                    "$ref": "#/$defs/m7-repository-list.exclusion"
-                                }
                             },
                             "byte_count": {
                                 "type": "integer",
@@ -4069,30 +4236,6 @@
                                 "$ref": "#/$defs/m7-repository-list.fingerprint"
                             }
                         }
-                    },
-                    "m7-repository-list.exclusion": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": [
-                            "repository_id",
-                            "reason"
-                        ],
-                        "properties": {
-                            "repository_id": {
-                                "$ref": "#/$defs/m7-repository-list.uuid"
-                            },
-                            "reason": {
-                                "enum": [
-                                    "local_source",
-                                    "authentication_not_supported",
-                                    "unsupported_source"
-                                ]
-                            }
-                        }
-                    },
-                    "m7-repository-list.uuid": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "m7-repository-list.fingerprint": {
                         "type": "string",
@@ -4147,7 +4290,7 @@
         {
             "name": "alcomd_export_repository_file",
             "title": "Export a repository list file",
-            "description": "Write the reviewed export to the chosen path on the Core machine.",
+            "description": "Write the reviewed ALCOMD repository configuration to a new file using the same scope as the preview.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -4170,8 +4313,9 @@
                     "expected_fingerprint": {
                         "$ref": "#/$defs/m7-repository-list.fingerprint"
                     },
-                    "format": {
-                        "$ref": "#/$defs/m7-repository-list.format"
+                    "include_intrinsic": {
+                        "type": "boolean",
+                        "default": false
                     },
                     "confirm": {
                         "const": true
@@ -4186,14 +4330,6 @@
                     "m7-repository-list.fingerprint": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
-                    },
-                    "m7-repository-list.format": {
-                        "type": "string",
-                        "enum": [
-                            "native",
-                            "legacy"
-                        ],
-                        "default": "native"
                     }
                 }
             },
@@ -6272,7 +6408,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -6320,11 +6457,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -6412,6 +6546,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -6667,7 +6864,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -6715,11 +6913,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -6807,6 +7002,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -6992,7 +7250,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -7040,11 +7299,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -7132,6 +7388,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",
@@ -7326,7 +7645,8 @@
                             "declared_url",
                             "issues",
                             "revision",
-                            "refreshed_at_ms"
+                            "refreshed_at_ms",
+                            "origin"
                         ],
                         "properties": {
                             "repository_id": {
@@ -7374,11 +7694,8 @@
                             "credentials_configured": {
                                 "type": "boolean"
                             },
-                            "builtin": {
-                                "enum": [
-                                    "official",
-                                    "curated"
-                                ]
+                            "origin": {
+                                "$ref": "#/$defs/m3-project-repository.resourceOrigin"
                             },
                             "actions": {
                                 "type": "object",
@@ -7466,6 +7783,69 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 32768
+                    },
+                    "m3-project-repository.resourceOrigin": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "userAdded"
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "kind",
+                                    "provider"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "const": "intrinsic"
+                                    },
+                                    "provider": {
+                                        "oneOf": [
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "core"
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                    "kind",
+                                                    "extension_id"
+                                                ],
+                                                "properties": {
+                                                    "kind": {
+                                                        "const": "extension"
+                                                    },
+                                                    "extension_id": {
+                                                        "type": "string",
+                                                        "minLength": 3,
+                                                        "maxLength": 255
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        ]
                     },
                     "m3-project-repository.issue": {
                         "type": "object",

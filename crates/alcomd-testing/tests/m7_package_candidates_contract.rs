@@ -183,7 +183,13 @@ fn candidate_sources_keep_snake_case_independently_of_p6_selectors() {
             assert!(serde_json::from_value::<ProjectCandidateRequest>(foreign).is_err());
         }
 
-        let provider = serde_json::json!({"source": snake, "sourceRevision": 3, "sourceKind": if kind == "user_package" {"user-package"} else {"remote"}, "displayOrder": 3});
+        let provider = serde_json::json!({
+            "source": snake,
+            "sourceRevision": 3,
+            "sourceKind": if kind == "user_package" {"user-package"} else {"remote"},
+            "origin": {"kind": "userAdded"},
+            "displayOrder": 3,
+        });
         let decoded: CandidateProvider =
             serde_json::from_value(provider.clone()).expect("candidate provider source");
         assert_eq!(

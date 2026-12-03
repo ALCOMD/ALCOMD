@@ -366,15 +366,6 @@ pub async fn import_native_state(
                 .map_err(|_| anyhow::anyhow!("repository name could not be saved"))?;
         }
     }
-    super::builtin_repositories::ensure(&store)
-        .await
-        .context("built-in repository initialization failed")?;
-    if state.settings.hide_official_repository {
-        hidden.push(app::VRCHAT_OFFICIAL_REPOSITORY_ID.to_owned());
-    }
-    if state.settings.hide_curated_repository {
-        hidden.push(app::VRCHAT_CURATED_REPOSITORY_ID.to_owned());
-    }
     let initial = settings
         .candidate_settings()
         .await
@@ -402,9 +393,10 @@ pub async fn import_native_state(
             .await
             .map_err(|_| anyhow::anyhow!("local package could not be enrolled"))?;
     }
+    let template_engine = alcomd_vpm::ProjectCreateEngine::new(store.clone(), reader, cache)?;
     let templates = app::ProjectCreateApplication::with_locks(
         store.clone(),
-        alcomd_vpm::ProjectCreateEngine::new(store.clone(), reader, cache)?,
+        template_engine.clone(),
         Arc::new(app::ResourceLockCoordinator::default()),
     );
     templates
@@ -412,14 +404,18 @@ pub async fn import_native_state(
         .await
         .map_err(|_| anyhow::anyhow!("built-in template initialization failed"))?;
     for (index, template) in state.templates.into_iter().enumerate() {
-        let source = match template.source {
+        let template_key = key("template", index)?;
+        let accepted = match template.source {
             TemplateSource::ProjectArchive { archive_path, .. } => {
-                app::ProjectTemplateSource::File {
+                let source = app::ProjectTemplateSource::File {
                     source_file: attachment_path(bundle, &archive_path)?
                         .into_os_string()
                         .into_string()
                         .map_err(|_| anyhow::anyhow!("unsupported template path"))?,
-                }
+                };
+                templates
+                    .save_template(&access, source, None, template_key)
+                    .await
             }
             TemplateSource::Manual {
                 base_template,
@@ -431,15 +427,26 @@ pub async fn import_native_state(
                     unity_packages.is_empty(),
                     "manual template contains unsupported Unity package overrides"
                 );
-                let (observed, _) = templates
-                    .template_detail(&access, base_template.clone())
+                let archive_lock = templates.template_archive_write_lock();
+                let _archive_write = archive_lock.lock().await;
+                let base = match store
+                    .project_template_find_content(
+                        access.principal().clone(),
+                        base_template.clone(),
+                    )
                     .await
-                    .map_err(|_| anyhow::anyhow!("template base could not be reconciled"))?;
-                app::ProjectTemplateSource::Manual {
-                    id: template.id.context("manual template identifier missing")?,
-                    name: template.name,
-                    unity_version: unity_range,
-                    dependencies: dependencies
+                {
+                    Ok(record) => record.declaration,
+                    Err(error) if error.code() == app::ProjectCreateErrorCode::TemplateStale => {
+                        historical_template_base(&template_engine, &base_template)?
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                let declaration = template_engine.prepare_migrated_manual_template(
+                    template.id.context("manual template identifier missing")?,
+                    template.name,
+                    unity_range,
+                    dependencies
                         .into_iter()
                         .map(
                             |(package_id, version_range)| app::ProjectTemplateDependency {
@@ -448,17 +455,14 @@ pub async fn import_native_state(
                             },
                         )
                         .collect(),
-                    base_template: app::ProjectTemplateRef {
-                        id: base_template,
-                        revision: observed.revision,
-                    },
-                }
+                    base,
+                )?;
+                templates
+                    .save_prepared_template(&access, declaration, template_key)
+                    .await
             }
-        };
-        let accepted = templates
-            .save_template(&access, source, None, key("template", index)?)
-            .await
-            .map_err(|_| anyhow::anyhow!("template could not be accepted"))?;
+        }
+        .map_err(|_| anyhow::anyhow!("template could not be accepted"))?;
         wait_for_task(&store, &access, accepted.operation_id).await?;
     }
     native_discord_import::stage(
@@ -477,6 +481,17 @@ pub async fn import_native_state(
     drop(store);
     alcomd_platform::sync_directory(&destination)?;
     Ok(receipt(counts))
+}
+
+fn historical_template_base(
+    engine: &alcomd_vpm::ProjectCreateEngine<alcomd_store::StateStoreHandle>,
+    content_id: &str,
+) -> Result<app::ProjectTemplateDeclaration> {
+    engine
+        .historical_templates()?
+        .into_iter()
+        .find(|template| template.id == content_id)
+        .context("historical template base unavailable")
 }
 
 fn receipt(counts: BTreeMap<&'static str, usize>) -> serde_json::Value {
@@ -579,29 +594,10 @@ pub async fn check_native_state(
         );
     }
     let repos = collect_pages!(owner, store.list_repositories, repositories);
-    let implicit = super::builtin_repositories::sources()
-        .filter(|(_, url)| {
-            !expected.repositories.iter().any(|repository| {
-                matches!(&repository.source, RepositorySource::Remote { url: explicit } if explicit == url)
-            })
-        })
-        .collect::<Vec<_>>();
     ensure!(
-        repos.len() == expected.repositories.len() + implicit.len(),
+        repos.len() == expected.repositories.len(),
         "repository counts differ"
     );
-    for (id, url) in implicit {
-        let candidate = repos
-            .iter()
-            .find(|record| record.repository_id.to_string() == id)
-            .context("built-in repository is missing")?;
-        ensure!(
-            matches!(&candidate.observation.source, app::RepositorySource::Remote { url: current } if current == url)
-                && candidate.observation.source_identity_key == url.as_bytes()
-                && !candidate.credentials_configured,
-            "built-in repository source differs"
-        );
-    }
     let mut hidden = BTreeSet::new();
     let mut explicit_ids = BTreeSet::new();
     for original in &expected.repositories {
@@ -636,12 +632,6 @@ pub async fn check_native_state(
         if original.hidden {
             hidden.insert(candidate.repository_id.to_string());
         }
-    }
-    if expected.settings.hide_official_repository {
-        hidden.insert(app::VRCHAT_OFFICIAL_REPOSITORY_ID.to_owned());
-    }
-    if expected.settings.hide_curated_repository {
-        hidden.insert(app::VRCHAT_CURATED_REPOSITORY_ID.to_owned());
     }
     ensure!(
         saved
@@ -720,16 +710,18 @@ pub async fn check_native_state(
             actual_templates
                 .template_attachments(&actual.declaration)
                 .map_err(|_| anyhow::anyhow!("saved template archive is invalid"))?;
-            let (source, base) = match &original.source {
-                TemplateSource::ProjectArchive { archive_path, .. } => (
-                    app::ProjectTemplateSource::File {
-                        source_file: attachment_path(bundle, archive_path)?
-                            .to_str()
-                            .context("unsupported template path")?
-                            .into(),
-                    },
-                    None,
-                ),
+            let expected = match &original.source {
+                TemplateSource::ProjectArchive { archive_path, .. } => expected_templates
+                    .prepare_template(
+                        app::ProjectTemplateSource::File {
+                            source_file: attachment_path(bundle, archive_path)?
+                                .to_str()
+                                .context("unsupported template path")?
+                                .into(),
+                        },
+                        None,
+                        None,
+                    )?,
                 TemplateSource::Manual {
                     base_template,
                     unity_range,
@@ -740,51 +732,57 @@ pub async fn check_native_state(
                         unity_packages.is_empty(),
                         "unsupported Unity package overrides"
                     );
-                    let base = store
-                        .project_template_get(owner.clone(), base_template.clone())
+                    let checked_base = match store
+                        .project_template_find_content(owner.clone(), base_template.clone())
                         .await
-                        .map_err(|_| anyhow::anyhow!("template base unavailable"))?;
-                    // Copy and verify each actual base into the isolated check store without mutating product data.
-                    let export =
-                        check_root.join(format!("base-{}.alcomdtemplate", uuid::Uuid::new_v4()));
-                    let operation = app::OperationId::new();
-                    let export_text = export.to_str().context("unsupported check path")?;
-                    actual_templates.export_template(&base.declaration, export_text, operation)?;
-                    actual_templates.finish_template_export(export_text, operation)?;
-                    let checked_base = expected_templates.prepare_template(
-                        app::ProjectTemplateSource::File {
-                            source_file: export_text.into(),
-                        },
-                        None,
-                        None,
-                    )?;
-                    (
-                        app::ProjectTemplateSource::Manual {
-                            id: original
-                                .id
-                                .clone()
-                                .context("manual template identifier missing")?,
-                            name: original.name.clone(),
-                            unity_version: unity_range.clone(),
-                            dependencies: dependencies
-                                .iter()
-                                .map(
-                                    |(package_id, version_range)| app::ProjectTemplateDependency {
-                                        package_id: package_id.clone(),
-                                        version_range: version_range.clone(),
-                                    },
-                                )
-                                .collect(),
-                            base_template: app::ProjectTemplateRef {
-                                id: base_template.clone(),
-                                revision: base.revision,
-                            },
-                        },
-                        Some(checked_base),
-                    )
+                    {
+                        Ok(record) => {
+                            // Revalidate the actual archive using the isolated check store.
+                            let export = check_root
+                                .join(format!("base-{}.alcomdtemplate", uuid::Uuid::new_v4()));
+                            let operation = app::OperationId::new();
+                            let export = export.to_str().context("unsupported check path")?;
+                            actual_templates.export_template(
+                                &record.declaration,
+                                export,
+                                operation,
+                            )?;
+                            actual_templates.finish_template_export(export, operation)?;
+                            expected_templates.prepare_template(
+                                app::ProjectTemplateSource::File {
+                                    source_file: export.into(),
+                                },
+                                None,
+                                None,
+                            )?
+                        }
+                        Err(error)
+                            if error.code() == app::ProjectCreateErrorCode::TemplateStale =>
+                        {
+                            historical_template_base(&expected_templates, base_template)?
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    expected_templates.prepare_migrated_manual_template(
+                        original
+                            .id
+                            .clone()
+                            .context("manual template identifier missing")?,
+                        original.name.clone(),
+                        unity_range.clone(),
+                        dependencies
+                            .iter()
+                            .map(
+                                |(package_id, version_range)| app::ProjectTemplateDependency {
+                                    package_id: package_id.clone(),
+                                    version_range: version_range.clone(),
+                                },
+                            )
+                            .collect(),
+                        checked_base,
+                    )?
                 }
             };
-            let expected = expected_templates.prepare_template(source, None, base)?;
             ensure!(
                 actual.declaration == expected,
                 "template declaration or content differs"

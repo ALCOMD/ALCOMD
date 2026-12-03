@@ -14,13 +14,13 @@ pub(super) fn repository_catalog_needs_refresh(
 ) -> rusqlite::Result<bool> {
     connection.query_row(
         "SELECT EXISTS (
-             SELECT 1 FROM repositories r
+             SELECT 1 FROM visible_repositories r
              WHERE r.owner_principal_id=?1 AND r.resolver_indexed=0
              AND r.repository_id NOT IN (SELECT value FROM json_each(?2))
-             AND EXISTS (SELECT 1 FROM repository_package_versions p
+             AND (r.refreshed_at_ms=0 OR EXISTS (SELECT 1 FROM repository_package_versions p
                          WHERE p.repository_id=r.repository_id
                          AND (r.repository_id,p.package_id) NOT IN (SELECT json_extract(g.value,'$.repository_id'),disabled.value
-                 FROM json_each(?3) g, json_each(g.value,'$.package_ids') disabled))
+                  FROM json_each(?3) g, json_each(g.value,'$.package_ids') disabled)))
          )",
         params![
             owner.as_str(),
@@ -46,7 +46,7 @@ pub(super) fn pin_repository_archive(
         .query_row(
             "SELECT r.source_kind, r.source_locator, r.source_identity_key, p.local_zip_sha256
              FROM repository_package_versions p
-             JOIN repositories r ON r.repository_id=p.repository_id
+             JOIN visible_repositories r ON r.repository_id=p.repository_id
              WHERE r.owner_principal_id=?1 AND r.repository_id=?2 AND r.revision=?3
              AND r.resolver_indexed=1 AND p.package_id=?4 AND p.version_text=?5
              AND p.artifact_url=?6 AND p.manifest_fingerprint=?7
@@ -749,7 +749,7 @@ pub(super) fn validate_delegated_pins(
             PackageSourcePin::Repository(pin) => db.query_row(
                     "SELECT r.source_kind,r.source_locator,r.source_identity_key,r.credential_reference,
                             p.download_headers_present,p.zip_sha256,p.local_zip_sha256
-                     FROM repositories r JOIN repository_package_versions p USING(repository_id)
+                     FROM visible_repositories r JOIN repository_package_versions p USING(repository_id)
                      WHERE r.owner_principal_id=?1 AND r.repository_id=?2 AND r.revision=?3
                        AND r.resolver_indexed=1
                        AND p.package_id=?4 AND p.version_text=?5 AND p.artifact_url=?6

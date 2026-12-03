@@ -240,34 +240,44 @@ impl std::fmt::Debug for RepositoryCredentials {
     }
 }
 
-pub const VRCHAT_OFFICIAL_REPOSITORY_ID: &str = "7e2233c8-0b3f-4cf2-aeb4-57d3d240b101";
-pub const VRCHAT_CURATED_REPOSITORY_ID: &str = "7e2233c8-0b3f-4cf2-aeb4-57d3d240b102";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BuiltinRepository {
-    Official,
-    Curated,
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ResourceOrigin {
+    #[default]
+    UserAdded,
+    Intrinsic {
+        provider: ResourceProvider,
+    },
 }
 
-pub fn builtin_repository(id: RepositoryId) -> Option<BuiltinRepository> {
-    match id.to_string().as_str() {
-        VRCHAT_OFFICIAL_REPOSITORY_ID => Some(BuiltinRepository::Official),
-        VRCHAT_CURATED_REPOSITORY_ID => Some(BuiltinRepository::Curated),
-        _ => None,
+impl ResourceOrigin {
+    pub fn is_intrinsic(&self) -> bool {
+        matches!(self, Self::Intrinsic { .. })
     }
 }
 
-pub fn can_remove_repository(access: &AccessContext, id: RepositoryId) -> bool {
-    builtin_repository(id).is_none() && access.require(Permission::RepositoriesManage).is_ok()
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResourceProvider {
+    Core,
+    Extension { extension_id: String },
+}
+
+pub fn can_remove_repository(access: &AccessContext, origin: &ResourceOrigin) -> bool {
+    !origin.is_intrinsic() && access.require(Permission::RepositoriesManage).is_ok()
 }
 
 pub fn can_edit_repository_authentication(
     access: &AccessContext,
-    id: RepositoryId,
+    origin: &ResourceOrigin,
     source: &RepositorySource,
 ) -> bool {
-    builtin_repository(id).is_none()
+    !origin.is_intrinsic()
         && repository_supports_authentication(source)
         && require_repository_credentials(access).is_ok()
 }
@@ -380,6 +390,7 @@ impl From<RepositoryObservation> for RepositoryMetadata {
 #[serde(deny_unknown_fields)]
 pub struct RepositoryRefreshReceipt {
     pub repository_id: RepositoryId,
+    pub origin: ResourceOrigin,
     pub observation: RepositoryMetadata,
     pub display_name: Option<String>,
     pub revision: Revision,
@@ -390,6 +401,7 @@ impl From<RepositoryRecord> for RepositoryRefreshReceipt {
     fn from(record: RepositoryRecord) -> Self {
         Self {
             repository_id: record.repository_id,
+            origin: record.origin,
             observation: record.observation.into(),
             display_name: record.display_name,
             revision: record.revision,
@@ -409,6 +421,7 @@ pub enum RepositoryReadOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RepositoryRecord {
     pub repository_id: RepositoryId,
+    pub origin: ResourceOrigin,
     pub observation: RepositoryObservation,
     pub display_name: Option<String>,
     pub revision: Revision,
@@ -2125,9 +2138,6 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         reviewed: Option<[u8; 32]>,
     ) -> Result<SyncWrite<RepositoryRecord>, M3Error> {
         require_repository_credentials(access)?;
-        if builtin_repository(id).is_some() {
-            return Err(M3Error::new(M3ErrorCode::PermissionDenied));
-        }
         let _guard = self.locks.acquire(vec![ResourceKey::Repository(id)]).await;
         let owner = access.principal().clone();
         let now = m3_time_ms()?;
@@ -2150,8 +2160,11 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             .store
             .repository_credential_reference(owner.clone(), id)
             .await?;
+        let record = self.store.get_repository(owner.clone(), id).await?;
+        if record.origin.is_intrinsic() {
+            return Err(M3Error::new(M3ErrorCode::PermissionDenied));
+        }
         if credentials.is_some() || reviewed.is_some() {
-            let record = self.store.get_repository(owner.clone(), id).await?;
             if record.revision != expected {
                 return Err(M3Error::new(M3ErrorCode::RevisionConflict));
             }
@@ -2241,11 +2254,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         if !access.is_interactive_client() {
             return Err(M3Error::new(M3ErrorCode::PermissionDenied));
         }
-        if builtin_repository(movement.id).is_some()
-            || movement
-                .before
-                .is_some_and(|id| builtin_repository(id).is_some())
-            || movement.expected_order_fingerprint.len() != 64
+        if movement.expected_order_fingerprint.len() != 64
             || !movement
                 .expected_order_fingerprint
                 .bytes()
@@ -2886,9 +2895,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         expected: Revision,
         key: IdempotencyKey,
     ) -> Result<UnregisterResult<RepositoryId>, M3Error> {
-        if !can_remove_repository(access, id) {
-            return Err(M3Error::new(M3ErrorCode::PermissionDenied));
-        }
+        require_m3(access, Permission::RepositoriesManage)?;
         let _guard = self.locks.acquire(vec![ResourceKey::Repository(id)]).await;
         let old = match self
             .store

@@ -206,7 +206,8 @@ fn source_metadata(
         serde_json::to_string(&settings.hidden_repository_ids).map_err(|_| Error::Unavailable)?;
     let mut result = std::collections::HashMap::new();
     let mut statement = transaction.prepare(&crate::m3::ordered_repository_query(
-        "SELECT r.repository_id,source_kind,display_name,coalesce(name,declared_id,source_locator),coalesce(display_name,name,declared_id,source_locator)
+        "SELECT r.repository_id,source_kind,display_name,coalesce(name,declared_id,source_locator),coalesce(display_name,name,declared_id,source_locator),
+                provider_kind,provider_id
          FROM repository_order o JOIN repositories r USING(repository_id)
          WHERE r.repository_id NOT IN (SELECT value FROM json_each(?2))
          ORDER BY o.list_rank"
@@ -219,16 +220,13 @@ fn source_metadata(
                 "remote" => CandidateFilterSource::Remote,
                 _ => return Err(rusqlite::Error::InvalidQuery),
             };
-            let builtin = alcomd_application::RepositoryId::parse(&id)
-                .ok()
-                .and_then(alcomd_application::builtin_repository);
             Ok((
                 id,
                 CandidateSourceMetadata {
                     kind,
                     display_name: row.get(2)?,
                     name: row.get(3)?,
-                    builtin,
+                    origin: crate::m3::read_resource_origin(row, 5)?,
                     search_name: row.get::<_, String>(4)?.to_lowercase(),
                     display_order: 0,
                 },
@@ -237,12 +235,12 @@ fn source_metadata(
         .map_err(|_| Error::Unavailable)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| Error::Unavailable)?;
+    let user_package_order = repositories
+        .iter()
+        .take_while(|(_, metadata)| metadata.origin.is_intrinsic())
+        .count() as u32;
     for (index, (id, mut metadata)) in repositories.into_iter().enumerate() {
-        metadata.display_order = match metadata.builtin {
-            Some(alcomd_application::BuiltinRepository::Official) => 0,
-            Some(alcomd_application::BuiltinRepository::Curated) => 1,
-            None => 3 + index as u32,
-        };
+        metadata.display_order = index as u32 + u32::from(!metadata.origin.is_intrinsic());
         result.insert(format!("repository:{id}"), metadata);
     }
     let mut statement = transaction.prepare(
@@ -264,8 +262,8 @@ fn source_metadata(
                 display_name: None,
                 search_name: name.as_deref().unwrap_or("").to_lowercase(),
                 name,
-                builtin: None,
-                display_order: 2,
+                origin: alcomd_application::ResourceOrigin::UserAdded,
+                display_order: user_package_order,
             },
         );
     }

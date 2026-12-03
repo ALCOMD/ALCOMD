@@ -92,7 +92,7 @@ import { DialogCloseButton, Button, Checkbox, Dialog, FilterPopover, Icon, IconB
 import { SplitButton } from "./SplitButton";
 import { RepositoryOrderControl, useRepositoryDrag } from "./RepositoryOrderControl";
 import { RepositoryToolbar } from "./RepositoryListDialog";
-import { isBuiltinRepository, repositoryDisplayName } from "./repository-display";
+import { isIntrinsicRepository, repositoryDisplayName } from "./repository-display";
 import { useProjectUnityLaunch, type ProjectUnityLaunchAction } from "./ProjectUnityLaunch";
 import { ProjectTemplatesWorkspace } from "./ProjectTemplatesWorkspace";
 import { CreateProjectDialog, RestoreProjectDialog } from "./ProjectCreationDialogs";
@@ -1446,7 +1446,7 @@ function RepositoryVisibility({ repository, display, labelHidden }: {
     const id = repository.repositoryId;
     const hidden = display.snapshot?.settings.packages.hiddenRepositoryIds;
     const checked = id !== undefined && hidden !== undefined && !hidden.includes(id);
-    const name = repositoryDisplayName(t, repository, sourceText(t, locale, repository));
+    const name = repositoryDisplayName(repository, sourceText(t, locale, repository));
     return <Checkbox
         checked={checked}
         disabled={id === undefined || hidden === undefined || display.busy || checked && hidden.length >= 256}
@@ -1944,7 +1944,12 @@ function packageWorkspaceRows(t: Translate, project: ProjectSnapshot, summaries:
     return orderPackageWorkspaceRows(packageIds.map((packageId) => {
         const evidence = evidenceById.get(packageId);
         const installedVersion = evidence === undefined ? installed.get(packageId) : evidence.installed.kind === "locked" ? evidence.installed.version : evidence.installed.kind === "unknown" ? t("Unknown") : undefined;
-        const sourceOptions = (evidence?.providers ?? []).map((provider) => { const key = candidateSourceKey(provider.source); return { key, label: provider.displayName ?? (provider.builtin === "official" ? t("Official") : provider.builtin === "curated" ? t("Curated") : provider.name ?? t(provider.sourceKind === "user-package" ? "Local / User Package" : "Unnamed")), selector: candidateSource(provider.source) }; });
+        const sourceOptions = (evidence?.providers ?? []).map((provider) => {
+            const name = provider.displayName ?? provider.name ?? t(provider.sourceKind === "user-package" ? "Local / User Package" : "Unnamed");
+            const label = provider.origin.kind === "intrinsic" && provider.origin.provider.kind === "extension"
+                ? `${name} (${provider.origin.provider.extensionId})` : name;
+            return { key: candidateSourceKey(provider.source), label, selector: candidateSource(provider.source) };
+        });
         return {
             ...(evidence ? { evidence } : {}),
             displayName: evidence?.displayName ?? packageId,
@@ -1999,8 +2004,13 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const [moving, setMoving] = useState(false);
     const [orderError, setOrderError] = useState<RpcError>();
     const [moved, setMoved] = useState<{ id: string; previousFingerprint: string; restoreFocus: boolean }>();
-    const movableIds = repositories.flatMap((repo) => !isBuiltinRepository(repo) && repo.repositoryId ? [repo.repositoryId] : []);
+    const groups = [
+        { label: t("Intrinsic repositories"), repositories: repositories.filter(isIntrinsicRepository) },
+        { label: t("User-added repositories"), repositories: repositories.filter((repository) => !isIntrinsicRepository(repository)) }
+    ].map((group) => ({ ...group, movableIds: group.repositories.flatMap((repository) => repository.repositoryId ? [repository.repositoryId] : []) }));
     const move = async (id: string, before: string | null, restoreFocus = false) => {
+        const movableIds = groups.find((group) => group.movableIds.includes(id))?.movableIds;
+        if (movableIds === undefined || (before !== null && !movableIds.includes(before))) return;
         const index = movableIds.indexOf(id);
         if (!canManage || inFlight.current || index < 0
             || before === (movableIds[index + 1] ?? null)) return;
@@ -2031,7 +2041,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const movedRepository = repositories[movedIndex];
     return <>
         <span className="visually-hidden" role="status">{movedRepository === undefined ? "" : t("{name} moved to position {position}", {
-            name: repositoryDisplayName(t, movedRepository, t("Repository")), position: movedIndex + 1
+            name: repositoryDisplayName(movedRepository, t("Repository")), position: movedIndex + 1
         })}</span>
         {orderError === undefined ? null : <p className="repository-order-error" role="alert">{t(orderError.code === "revision_conflict" ? "The repository list changed. Try moving the repository again." : requestErrorMessage(orderError.code))}</p>}
 
@@ -2043,21 +2053,24 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
             columns={repositoryColumns(t)}
             label={t("Repositories")}
             minWidth={640}
-            rows={repositories.map((repository) => {
+            rowGroups={groups.filter((group) => group.repositories.length > 0).map(({ label, repositories, movableIds }) => ({ label: groups[0]!.repositories.length === 0 ? undefined : label, rows: repositories.map((repository) => {
                 const source = sourceText(t, locale, repository);
                 const id = repository.repositoryId;
-                const name = repositoryDisplayName(t, repository, t("Repository"));
+                const name = repositoryDisplayName(repository, source);
                 const index = id === undefined ? -1 : movableIds.indexOf(id);
-                const reorderable = canManage && repository.actions?.canRemove === true && index >= 0 && movableIds.length > 1;
-                const marker = dragging.drop === id && id !== undefined ? " repository-order-before"
-                    : dragging.drop === null && index >= 0 && index === movableIds.length - 1 ? " repository-order-after" : "";
+                const reorderable = canManage && index >= 0 && movableIds.length > 1;
+                const drop = dragging.drop !== undefined && movableIds.includes(dragging.drop.id) ? dragging.drop : undefined;
+                const marker = drop?.before === id && id !== undefined ? " repository-order-before"
+                    : drop?.before === null && index >= 0 && index === movableIds.length - 1 ? " repository-order-after" : "";
+                const provider = repository.origin.kind === "intrinsic" && repository.origin.provider.kind === "extension"
+                    ? repository.origin.provider.extensionId : undefined;
                 return {
                     key: id ?? source,
                     className: reorderable ? "repository-order-movable" + marker : undefined,
                     cells: [
                         <RepositoryVisibility display={display} labelHidden repository={repository} />,
                         <strong>{name}</strong>,
-                        <span title={source}>{source}</span>,
+                        <><span title={source}>{source}</span>{provider === undefined ? null : <small className="repository-provider" title={provider}>{provider}</small>}</>,
                         <div className="card-actions">
                             <IconButton disabled={repository.repositoryId === undefined} label={t("Browse packages")} onClick={() => setSelectedId(repository.repositoryId)} title={t("Browse packages")} type="button"><Icon asset={packagesIcon} /></IconButton>
                             <RepositoryActions client={client} onChanged={onChanged} repository={repository} />
@@ -2072,10 +2085,10 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
                         </div>
                     ]
                 };
-            })}
+            }) }))}
         />}
         {selected === undefined || selectedId === undefined ? null : <RepositoryBrowser key={selectedId} client={client} repository={selected} onChanged={onChanged}
-            dialog={{ title: repositoryDisplayName(t, selected, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}
+            dialog={{ title: repositoryDisplayName(selected, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}
     </>;
 }
 
@@ -2114,7 +2127,7 @@ function RepositoryBrowser({ client, repository, onChanged, initial, initialDead
     }, [client, repositoryId, generation]);
     if (repositoryId === undefined) return null;
     const refresh = <RepositoryRefresh client={client} repository={repository} onChanged={() => { setGeneration((value) => value + 1); onChanged(); }} />;
-    const content = isBuiltinRepository(repository) && repository.refreshedAtMs === 0 ? <p>{t("Pending first sync")}</p> :
+    const content = isIntrinsicRepository(repository) && repository.refreshedAtMs === 0 ? <p>{t("Pending first sync")}</p> :
         <ResourcePage initialRequest={initial} initialDeadline={initialDeadline} changes={["repositories"]} load={load} loading={<TableLoading label={t("Repository packages")} columns={repositoryPackageColumns(t)} minWidth={320} />}>{(catalog) => <>
             {settingsError || display.error ? <Button variant="text" type="button" onClick={display.reload}>{t("Reload filters")}</Button> : null}
             <RepositoryPackageCatalog client={client} repositoryId={repositoryId} initial={catalog}
@@ -2261,7 +2274,7 @@ export function RepositoryDetailPage({ client, navigate, repositoryId }: PagePro
     const load = useCallback(() => client.repositoryGet(repositoryId), [client, repositoryId]);
     return <UtilityWorkspace changes={["repositories"]} title={t("Repository")} back={<BackTo label={t("Repositories")} navigate={navigate} path={resourcePaths.repositories} />} load={load}>{(detail, refresh) => <>
         <dl className="detail-grid">
-            <Detail label={t("Name")} value={repositoryDisplayName(t, detail.repository, t("Unnamed"))} />
+            <Detail label={t("Name")} value={repositoryDisplayName(detail.repository, t("Unnamed"))} />
             <Detail label={t("Source")} value={sourceText(t, locale, detail.repository)} />
             <Detail label={t("Revision")} value={String(detail.repository.revision ?? "—")} />
             <Detail label={t("Issues")} value={String(detail.repository.issues.length)} />

@@ -221,7 +221,7 @@ fn authorize(
     )
 }
 
-fn authorize_permission(
+pub(super) fn authorize_permission(
     db: &Connection,
     lease: &ExtensionInstanceLease,
     authority: &ExtensionUiInvocationAuthority,

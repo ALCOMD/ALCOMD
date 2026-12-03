@@ -833,6 +833,8 @@ md-linear-progress {
 .unity-argument-row > :last-child:not(md-outlined-text-field) { flex: none; }
 .repository-row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .repository-list .material-toggle { min-height: var(--alcomd-button-height); }
+.desktop-list-group-header th { text-align: start; }
+.repository-provider { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--md-sys-color-on-surface-variant); }
 .repository-order-handle {
     flex: none;
     cursor: grab;

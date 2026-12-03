@@ -28,7 +28,7 @@ pub struct ProjectCreateInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectTemplateRef {
-    pub id: String,
+    pub record_id: String,
     pub revision: u64,
 }
 
@@ -68,7 +68,7 @@ pub struct ExternalProjectTemplate {
     deny_unknown_fields
 )]
 pub enum ProjectTemplateSource {
-    FrozenEdit {
+    FrozenArchive {
         declaration: ProjectTemplateDeclaration,
     },
     File {
@@ -118,7 +118,7 @@ pub struct ProjectTemplateAttachment {
 pub enum ProjectTemplateJobRequest {
     Save {
         source: ProjectTemplateSource,
-        expected_revision: Option<u64>,
+        target: Option<ProjectTemplateRef>,
     },
     Export {
         reference: ProjectTemplateRef,
@@ -144,6 +144,8 @@ pub struct ProjectTemplateJobAccepted {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTemplateRecord {
+    pub record_id: String,
+    pub origin: crate::ResourceOrigin,
     pub declaration: ProjectTemplateDeclaration,
     pub revision: u64,
     pub locked: bool,
@@ -328,6 +330,12 @@ pub trait ProjectCreateStore: M4Store + M5UnityStore + Clone + Send + Sync + 'st
         id: String,
     ) -> impl std::future::Future<Output = Result<ProjectTemplateRecord, ProjectCreateError>> + Send;
 
+    fn project_template_find_content(
+        &self,
+        owner: PrincipalId,
+        content_id: String,
+    ) -> impl std::future::Future<Output = Result<ProjectTemplateRecord, ProjectCreateError>> + Send;
+
     fn project_template_edit_replay(
         &self,
         owner: PrincipalId,
@@ -506,6 +514,11 @@ pub trait ProjectCreateAdapter: Clone + Send + Sync + 'static {
         base: Option<ProjectTemplateDeclaration>,
     ) -> Result<ProjectTemplateDeclaration, ProjectCreateError>;
 
+    fn prepare_extension_template(
+        &self,
+        bytes: &[u8],
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError>;
+
     fn read_external_template(
         &self,
         _source_file: &str,
@@ -621,6 +634,10 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         }
     }
 
+    pub fn template_archive_write_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.template_archive_writes)
+    }
+
     pub async fn seed_builtin_templates(&self) -> Result<(), ProjectCreateError> {
         let _archive_write = self.template_archive_writes.lock().await;
         let adapter = self.adapter.clone();
@@ -686,7 +703,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
             ProjectCreateError::new(ProjectCreateErrorCode::InvalidInput).with_source(cause)
         })?;
         if let Some(template) = &input.template {
-            validate_template_reference(&template.id, template.revision)?;
+            validate_template_reference(&template.record_id, template.revision)?;
         }
         let owner = access.principal().clone();
         let (fingerprint, expected_parent) = match binding {
@@ -729,7 +746,10 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         {
             let record = self
                 .store
-                .project_template_get(crate::workflow_resource_owner(&owner), reference.id.clone())
+                .project_template_get(
+                    crate::workflow_resource_owner(&owner),
+                    reference.record_id.clone(),
+                )
                 .await?;
             if record.revision != reference.revision {
                 return Err(ProjectCreateError::new(
@@ -828,15 +848,15 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         &self,
         access: &AccessContext,
         source: ProjectTemplateSource,
-        expected_revision: Option<u64>,
+        target: Option<ProjectTemplateRef>,
         key: IdempotencyKey,
     ) -> Result<ProjectTemplateJobAccepted, ProjectCreateError> {
         require_template_permission(access, Permission::ProjectsManage)?;
-        if let Some(revision) = expected_revision {
-            validate_safe_revision(revision)?;
+        if let Some(reference) = target.as_ref() {
+            validate_template_reference(&reference.record_id, reference.revision)?;
         }
         match &source {
-            ProjectTemplateSource::FrozenEdit { .. } => {
+            ProjectTemplateSource::FrozenArchive { .. } => {
                 return Err(ProjectCreateError::new(
                     ProjectCreateErrorCode::InvalidInput,
                 ));
@@ -863,7 +883,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                 base_template,
             } => {
                 validate_template_metadata(id, name)?;
-                validate_template_reference(&base_template.id, base_template.revision)?;
+                validate_template_reference(&base_template.record_id, base_template.revision)?;
                 crate::canonical_unity_version(unity_version).map_err(|cause| {
                     ProjectCreateError::new(ProjectCreateErrorCode::InvalidInput).with_source(cause)
                 })?;
@@ -880,9 +900,38 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         }
         self.start_template_job(
             access,
+            ProjectTemplateJobRequest::Save { source, target },
+            key,
+        )
+        .await
+    }
+
+    pub async fn save_verified_extension_template(
+        &self,
+        access: &AccessContext,
+        bytes: Vec<u8>,
+        key: IdempotencyKey,
+    ) -> Result<ProjectTemplateJobAccepted, ProjectCreateError> {
+        require_template_permission(access, Permission::ProjectsManage)?;
+        let _archive_write = self.template_archive_writes.lock().await;
+        let adapter = self.adapter.clone();
+        let declaration = template_io(move || adapter.prepare_extension_template(&bytes)).await?;
+        self.save_prepared_template(access, declaration, key).await
+    }
+
+    /// Accepts an ordinary archive prepared while the caller holds the archive write lock.
+    pub async fn save_prepared_template(
+        &self,
+        access: &AccessContext,
+        declaration: ProjectTemplateDeclaration,
+        key: IdempotencyKey,
+    ) -> Result<ProjectTemplateJobAccepted, ProjectCreateError> {
+        require_template_permission(access, Permission::ProjectsManage)?;
+        self.start_template_job(
+            access,
             ProjectTemplateJobRequest::Save {
-                source,
-                expected_revision,
+                source: ProjectTemplateSource::FrozenArchive { declaration },
+                target: None,
             },
             key,
         )
@@ -895,11 +944,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         id: String,
     ) -> Result<(ProjectTemplateRecord, Vec<String>), ProjectCreateError> {
         require_template_permission(access, Permission::ProjectsCreate)?;
-        if !valid_project_template_id(&id) {
-            return Err(ProjectCreateError::new(
-                ProjectCreateErrorCode::InvalidInput,
-            ));
-        }
+        validate_template_record_id(&id)?;
         let _archive_read = self.template_archive_writes.lock().await;
         let owner = crate::workflow_resource_owner(access.principal());
         let record = self.store.project_template_get(owner, id).await?;
@@ -917,7 +962,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         key: IdempotencyKey,
     ) -> Result<ProjectTemplateJobAccepted, ProjectCreateError> {
         require_template_permission(access, Permission::ProjectsManage)?;
-        validate_template_reference(&reference.id, reference.revision)?;
+        validate_template_reference(&reference.record_id, reference.revision)?;
         if changes.set_dependencies.len() + changes.remove_dependencies.len() > 128
             || changes.add_attachments.len() + changes.remove_attachments.len() > 128
             || (changes.name.is_none()
@@ -929,9 +974,6 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
             return Err(ProjectCreateError::new(
                 ProjectCreateErrorCode::InvalidInput,
             ));
-        }
-        if let Some(name) = changes.name.as_deref() {
-            validate_template_metadata(&reference.id, name)?;
         }
         for attachment in &changes.add_attachments {
             validate_template_path(&attachment.source_file)?;
@@ -958,7 +1000,13 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
             return Ok(replay);
         }
         let owner = crate::workflow_resource_owner(&caller);
-        let record = self.store.project_template_get(owner, reference.id).await?;
+        let record = self
+            .store
+            .project_template_get(owner, reference.record_id.clone())
+            .await?;
+        if let Some(name) = changes.name.as_deref() {
+            validate_template_metadata(&record.declaration.id, name)?;
+        }
         if record.locked {
             return Err(ProjectCreateError::new(
                 ProjectCreateErrorCode::TemplateLocked,
@@ -977,8 +1025,8 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
             .project_template_job_accept(
                 caller,
                 ProjectTemplateJobRequest::Save {
-                    source: ProjectTemplateSource::FrozenEdit { declaration },
-                    expected_revision: Some(reference.revision),
+                    source: ProjectTemplateSource::FrozenArchive { declaration },
+                    target: Some(reference),
                 },
                 key,
                 fingerprint,
@@ -1003,7 +1051,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         key: IdempotencyKey,
     ) -> Result<ProjectTemplateJobAccepted, ProjectCreateError> {
         require_template_permission(access, Permission::ProjectsManage)?;
-        validate_template_reference(&reference.id, reference.revision)?;
+        validate_template_reference(&reference.record_id, reference.revision)?;
         validate_template_path(&destination_file)?;
         self.start_template_job(
             access,
@@ -1183,7 +1231,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                     for base_id in &input.base_ids {
                         match self
                             .store
-                            .project_template_get(owner.clone(), base_id.clone())
+                            .project_template_find_content(owner.clone(), base_id.clone())
                             .await
                         {
                             Ok(record) => {
@@ -1391,12 +1439,17 @@ pub fn valid_project_template_id(id: &str) -> bool {
         })
 }
 
-fn validate_template_reference(id: &str, revision: u64) -> Result<(), ProjectCreateError> {
-    if !valid_project_template_id(id) {
+fn validate_template_record_id(id: &str) -> Result<(), ProjectCreateError> {
+    if !OperationId::parse(id).is_ok_and(|parsed| parsed.to_string() == id) {
         return Err(ProjectCreateError::new(
             ProjectCreateErrorCode::InvalidInput,
         ));
     }
+    Ok(())
+}
+
+fn validate_template_reference(id: &str, revision: u64) -> Result<(), ProjectCreateError> {
+    validate_template_record_id(id)?;
     validate_safe_revision(revision)
 }
 

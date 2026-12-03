@@ -195,7 +195,7 @@ impl CandidateStore for TrackingStore {
                     CandidateSourceMetadata {
                         display_name: None,
                         name: None,
-                        builtin: None,
+                        origin: alcomd_application::ResourceOrigin::UserAdded,
                         display_order: 0,
                         kind: CandidateFilterSource::Remote,
                         search_name: "remote registry".into(),
@@ -206,7 +206,7 @@ impl CandidateStore for TrackingStore {
                     CandidateSourceMetadata {
                         display_name: None,
                         name: None,
-                        builtin: None,
+                        origin: alcomd_application::ResourceOrigin::UserAdded,
                         display_order: 0,
                         kind: CandidateFilterSource::Local,
                         search_name: "local registry".into(),

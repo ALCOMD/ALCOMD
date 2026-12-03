@@ -53,7 +53,6 @@ export type RepositoryRefreshAllItem =
 export interface RepositoryRefreshAllResult { items: RepositoryRefreshAllItem[] }
 export interface RepositoryListPreview {
     exportableCount: number;
-    excluded: { repositoryId: string; reason: "local_source" | "authentication_not_supported" | "unsupported_source" }[];
     byteCount: number;
     fingerprint: string;
 }

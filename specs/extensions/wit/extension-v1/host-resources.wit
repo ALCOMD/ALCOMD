@@ -1,0 +1,29 @@
+package alcomd:extension@1.0.0;
+
+/// Ordinary account resources added on behalf of an authorized UI action.
+interface host-resources {
+    enum error {
+        invalid-argument,
+        permission-denied,
+        scope-denied,
+        lease-revoked,
+        conflict,
+        resource-limit,
+        cancelled,
+        unavailable,
+        write-outcome-unknown,
+    }
+
+    record repository-result {
+        repository-id: string,
+        replayed: bool,
+    }
+
+    record template-result {
+        operation-id: string,
+        replayed: bool,
+    }
+
+    register-repository: func(url: string) -> result<repository-result, error>;
+    save-template: func(archive: string) -> result<template-result, error>;
+}

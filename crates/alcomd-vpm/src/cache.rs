@@ -975,21 +975,25 @@ mod tests {
         assert!(cache.object_path(&digest).is_file());
         let files = crate::repository_list::RepositoryListFileAdapter::new(root.clone());
         let export = files
-            .prepare(vec![RepositoryListRecord {
-                repository_id: "fixture".to_owned(),
-                revision: 1,
-                order_key: 1,
-                source: source("index"),
-                credential_reference: Some(reference.0.clone()),
-                configuration: alcomd_application::RepositoryConfiguration {
-                    display_name: None,
-                    enabled: true,
-                    disabled_package_ids: Vec::new(),
-                },
-            }])
+            .prepare_configuration(
+                vec![RepositoryListRecord {
+                    repository_id: "fixture".to_owned(),
+                    revision: 1,
+                    order_key: 1,
+                    source: source("index"),
+                    origin: alcomd_application::ResourceOrigin::UserAdded,
+                    credential_reference: Some(reference.0.clone()),
+                    configuration: alcomd_application::RepositoryConfiguration {
+                        display_name: None,
+                        enabled: true,
+                        disabled_package_ids: Vec::new(),
+                    },
+                }],
+                false,
+            )
             .await
             .expect("read isolated vault for export");
-        let list_path = root.with_extension("txt");
+        let list_path = root.with_extension("alcomdrepositories");
         let list_path_text = list_path.to_string_lossy().into_owned();
         files
             .create_new(list_path_text.clone(), export.bytes, Vec::new())

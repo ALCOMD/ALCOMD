@@ -1,5 +1,6 @@
 import { requestErrorMessage } from "./request-errors";
-import type { RpcError } from "@alcomd/sdk";
+import { BLANK_PROJECT_TEMPLATE_ID } from "@alcomd/sdk";
+import type { ProjectTemplateRecord, RpcError } from "@alcomd/sdk";
 import { useEffect, useRef, useState } from "react";
 
 import type { UnityVersionOptions } from "./core-models";
@@ -71,8 +72,35 @@ export function CreateUnityVersionField({ disabled, selection }: { disabled: boo
     </>;
 }
 
-export function fixedVersionTemplateLabel(name: string, editorVersion?: string): string {
+function fixedVersionTemplateLabel(name: string, editorVersion?: string): string {
     if (editorVersion === undefined) return name;
     const suffix = " · " + editorVersion;
     return name.endsWith(suffix) ? name : name + suffix;
+}
+
+export function isBlankProjectTemplate(template: ProjectTemplateRecord): boolean {
+    return template.id === BLANK_PROJECT_TEMPLATE_ID && template.origin.kind === "intrinsic"
+        && template.origin.provider.kind === "core";
+}
+
+export function templateOptions(templates: ProjectTemplateRecord[], blankLabel: string) {
+    const names = new Map<string, number>();
+    for (const { name } of templates) names.set(name, (names.get(name) ?? 0) + 1);
+    const options = templates.map((template) => {
+        const name = isBlankProjectTemplate(template) ? blankLabel : template.name;
+        const versionedLabel = fixedVersionTemplateLabel(name, template.editorVersion);
+        const label = names.get(template.name) === 1 ? versionedLabel : `${versionedLabel} (${template.id})`;
+        const provider = template.origin.kind === "intrinsic" && template.origin.provider.kind === "extension"
+            ? template.origin.provider.extensionId : undefined;
+        return { label, provider, value: template.recordId };
+    });
+    const counts = new Map<string, number>();
+    for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const withProviders = options.map(({ label, provider, value }) => ({
+        label: counts.get(label) === 1 || provider === undefined ? label : `${label} · ${provider}`,
+        value
+    }));
+    counts.clear();
+    for (const { label } of withProviders) counts.set(label, (counts.get(label) ?? 0) + 1);
+    return withProviders.map(({ label, value }) => ({ label: counts.get(label) === 1 ? label : `${label} · ${value}`, value }));
 }

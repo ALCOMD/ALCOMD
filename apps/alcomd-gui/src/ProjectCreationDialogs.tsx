@@ -1,5 +1,4 @@
 import { useGuiWrite } from "./gui-write-attempt";
-import { BLANK_PROJECT_TEMPLATE_ID } from "@alcomd/sdk";
 import { requestErrorMessage } from "./request-errors";
 import type { BackupRestoreParams, ProjectsCreateParams, ProjectTemplateRef, ProjectTemplatesListResult, RpcError } from "@alcomd/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,7 +12,7 @@ import { LoadingState } from "./LoadingState";
 import type { GuiRpcClient } from "./rpc";
 import { useTranslation } from "./i18n";
 import { useProjectDirectory } from "./use-project-directory";
-import { CreateUnityVersionField, fixedVersionTemplateLabel, useCreateUnityVersion } from "./use-create-unity-version";
+import { CreateUnityVersionField, isBlankProjectTemplate, templateOptions, useCreateUnityVersion } from "./use-create-unity-version";
 
 interface ProjectDialogProps {
     client: GuiRpcClient;
@@ -44,7 +43,7 @@ export function CreateProjectDialog({ client, onChanged, onClose, onCompleted, o
     const catalogRequest = useRef<object | undefined>(undefined);
     const catalogDepth = useRef(1);
     const [selection, setSelection] = useState<ProjectTemplateRef>();
-    const selected = catalog?.templates.find(({ id }) => id === selection?.id);
+    const selected = catalog?.templates.find(({ recordId }) => recordId === selection?.recordId);
     const staleSelection = selection !== undefined && selected?.revision !== selection.revision;
     const unity = useCreateUnityVersion(client, selected?.editorVersion, open);
     const { directory: targetParent, setDirectory: setTargetParent, error: directoryError, projectTarget } = useProjectDirectory(client, open);
@@ -90,8 +89,8 @@ export function CreateProjectDialog({ client, onChanged, onClose, onCompleted, o
             catalogDepth.current = cursor === undefined ? next.pageCount : depth + 1;
             setSelection((previous) => {
                 if (previous !== undefined) return previous;
-                const blank = next.records.find(({ id }) => id === BLANK_PROJECT_TEMPLATE_ID);
-                return blank === undefined ? undefined : { id: blank.id, revision: blank.revision };
+                const blank = next.records.find(isBlankProjectTemplate);
+                return blank === undefined ? undefined : { recordId: blank.recordId, revision: blank.revision };
             });
             setCatalog((previous) => ({
                 templates: cursor === undefined ? next.records : [...(previous?.templates ?? []), ...next.records],
@@ -210,28 +209,18 @@ export function CreateProjectDialog({ client, onChanged, onClose, onCompleted, o
     });
 
     const terminal = operation !== undefined && !ACTIVE_OPERATION_STATES.has(operation.state);
-    const nameCounts = new Map<string, number>();
-    for (const { name } of catalog?.templates ?? []) {
-        nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-    }
-    const options = [
-        ...(catalog?.templates ?? []).map(({ id, name, editorVersion }) => {
-            const displayName = id === BLANK_PROJECT_TEMPLATE_ID ? t("Blank") : name;
-            const label = fixedVersionTemplateLabel(displayName, editorVersion);
-            return { label: nameCounts.get(name) === 1 ? label : label + " (" + id + ")", value: id };
-        })
-    ];
+    const options = templateOptions(catalog?.templates ?? [], t("Blank"));
     return <>
         <Dialog dismissible={!busy} onClose={close} open={open} title={t("Create project")}>
             <div className="project-create-flow">
                 {operationId === undefined ? <>
                     {canUseTemplates ? <>
                         <Select disabled={formDisabled} aria-label={t("Project template")} id="project-create-template" label={t("Template")}
-                            onChange={(id) => {
-                                const next = catalog?.templates.find((record) => record.id === id);
-                                setSelection(next === undefined ? undefined : { id, revision: next.revision });
+                            onChange={(recordId) => {
+                                const next = catalog?.templates.find((record) => record.recordId === recordId);
+                                setSelection(next === undefined ? undefined : { recordId, revision: next.revision });
                             }}
-                            options={options} value={staleSelection ? "" : selection?.id ?? ""} />
+                            options={options} value={staleSelection ? "" : selection?.recordId ?? ""} />
                         {staleSelection && !retrying ? <p role="alert">{t("The selected template changed. Select it again.")}</p> : null}
                         {catalogError !== undefined && failedCursor === undefined ? <div role="alert">
                             <p>{t("Templates could not be loaded.")}</p>

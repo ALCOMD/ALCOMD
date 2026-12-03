@@ -30,7 +30,7 @@ fn save_request() -> ProjectTemplateJobRequest {
         source: ProjectTemplateSource::File {
             source_file: "/fixture.alcomdtemplate".to_owned(),
         },
-        expected_revision: None,
+        target: None,
     }
 }
 
@@ -168,7 +168,7 @@ fn project_template_save_rechecks_the_source_revision_at_commit() {
             include_assets: false,
             lock_package_versions: false,
         },
-        expected_revision: None,
+        target: None,
     };
     let id = accept(&mut connection, &owner, request, &key("save"), "{}", 2)
         .expect("accept")
@@ -242,7 +242,7 @@ fn template_export_recovers_the_frozen_archive_and_fences_cancellation() {
     let record = project_templates::save(&mut connection, &owner, declaration.clone(), None, 1)
         .expect("save fixture");
     let reference = ProjectTemplateRef {
-        id: declaration.id.clone(),
+        record_id: record.record_id.clone(),
         revision: record.revision,
     };
     let request = ProjectTemplateJobRequest::Export {
@@ -261,8 +261,14 @@ fn template_export_recovers_the_frozen_archive_and_fences_cancellation() {
     .operation_id;
     begin_work(&mut connection, id, 3).expect("start");
     assert!(publish_intent(&mut connection, id, 4).expect("intent persisted"));
-    project_templates::remove(&mut connection, &owner, &declaration.id, record.revision, 5)
-        .expect("remove catalogue reference");
+    project_templates::remove(
+        &mut connection,
+        &owner,
+        &record.record_id,
+        record.revision,
+        5,
+    )
+    .expect("remove catalogue reference");
     assert_eq!(pending(&mut connection, 6).expect("recover"), [id]);
     let work = begin_work(&mut connection, id, 7)
         .expect("resume")
@@ -311,11 +317,11 @@ fn manual_template_base_is_frozen_pinned_recovered_and_released_at_completion() 
             unity_version: version.to_owned(),
             dependencies: Vec::new(),
             base_template: ProjectTemplateRef {
-                id: base.id.clone(),
+                record_id: record.record_id.clone(),
                 revision,
             },
         },
-        expected_revision: None,
+        target: None,
     };
     assert_eq!(
         accept(
@@ -354,8 +360,14 @@ fn manual_template_base_is_frozen_pinned_recovered_and_released_at_completion() 
     )
     .expect("accept")
     .operation_id;
-    project_templates::remove(&mut connection, &owner, &base.id, record.revision, 4)
-        .expect("base removed after acceptance");
+    project_templates::remove(
+        &mut connection,
+        &owner,
+        &record.record_id,
+        record.revision,
+        4,
+    )
+    .expect("base removed after acceptance");
     assert!(
         project_templates::archive_references(&connection)
             .expect("archive pins")

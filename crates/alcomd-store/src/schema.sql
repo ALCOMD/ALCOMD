@@ -43,8 +43,13 @@ CREATE TABLE repositories (
         CHECK (source_kind IN ('local', 'remote')),
     source_locator TEXT NOT NULL
         CHECK (length(source_locator) BETWEEN 1 AND 32768),
-    source_identity_key BLOB NOT NULL UNIQUE
+    source_identity_key BLOB NOT NULL
         CHECK (length(source_identity_key) BETWEEN 1 AND 32768),
+    origin_kind TEXT NOT NULL DEFAULT 'userAdded'
+        CHECK (origin_kind IN ('userAdded', 'intrinsic')),
+    provider_kind TEXT CHECK (provider_kind IN ('core', 'extension')),
+    provider_id TEXT REFERENCES extensions(extension_id) ON DELETE CASCADE,
+    declaration_key TEXT CHECK (length(declaration_key) BETWEEN 1 AND 128),
     declared_id TEXT
         CHECK (declared_id IS NULL OR length(declared_id) BETWEEN 1 AND 1024),
     name TEXT
@@ -74,7 +79,11 @@ CREATE TABLE repositories (
            (source_kind = 'remote' AND length(credential_reference) = 36
             AND credential_reference NOT GLOB '*[^0-9a-f-]*')),
     display_name TEXT
-        CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 128)
+        CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 128),
+    CHECK ((origin_kind = 'userAdded' AND provider_kind IS NULL AND provider_id IS NULL AND declaration_key IS NULL)
+        OR (origin_kind = 'intrinsic' AND declaration_key IS NOT NULL AND credential_reference IS NULL
+            AND ((provider_kind IS 'core' AND provider_id IS NULL)
+                OR (provider_kind IS 'extension' AND provider_id IS NOT NULL))))
 ) STRICT;
 
 CREATE TABLE repository_package_versions (
@@ -205,6 +214,13 @@ CREATE TABLE extensions (
     updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807),
     ui_protocol TEXT CHECK (ui_protocol IS NULL OR ui_protocol = 'portable-v1')
 ) STRICT;
+
+CREATE VIEW visible_repositories AS
+    SELECT r.* FROM repositories r
+    WHERE r.provider_id IS NULL OR EXISTS (
+        SELECT 1 FROM extensions e
+        WHERE e.extension_id=r.provider_id AND e.desired_state='enabled' AND e.quarantine_state='clear'
+    );
 
 CREATE TABLE extension_instances (
     extension_id TEXT PRIMARY KEY REFERENCES extensions(extension_id) ON DELETE CASCADE,
@@ -700,7 +716,7 @@ CREATE TABLE repository_credential_cleanup (
 CREATE TABLE project_templates (
     owner_principal_id TEXT NOT NULL CHECK (length(owner_principal_id) BETWEEN 1 AND 128),
     template_id TEXT NOT NULL CHECK (length(CAST(template_id AS BLOB)) BETWEEN 1 AND 128),
-    aggregate_id TEXT NOT NULL UNIQUE CHECK (length(aggregate_id) = 36),
+    aggregate_id TEXT NOT NULL CHECK (length(aggregate_id) = 36),
     declaration_json TEXT NOT NULL CHECK (
         length(CAST(declaration_json AS BLOB)) <= 24576
         AND json_valid(declaration_json)
@@ -718,8 +734,19 @@ CREATE TABLE project_templates (
     ),
     revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 9007199254740991),
     locked INTEGER NOT NULL CHECK (locked IN (0, 1)),
-    PRIMARY KEY (owner_principal_id, template_id)
+    extension_id TEXT REFERENCES extensions(extension_id) ON DELETE CASCADE,
+    declaration_key TEXT,
+    CHECK ((extension_id IS NULL AND declaration_key IS NULL)
+        OR (locked = 1 AND extension_id IS NOT NULL AND declaration_key IS NOT NULL
+            AND length(declaration_key) BETWEEN 1 AND 32)),
+    PRIMARY KEY (aggregate_id)
 ) STRICT;
+
+CREATE INDEX project_template_list_order ON project_templates(owner_principal_id, template_id, aggregate_id);
+CREATE UNIQUE INDEX project_template_local_content ON project_templates(owner_principal_id, locked, template_id)
+    WHERE extension_id IS NULL;
+CREATE UNIQUE INDEX project_template_extension_key ON project_templates(owner_principal_id, extension_id, declaration_key)
+    WHERE extension_id IS NOT NULL;
 
 CREATE TABLE operations (
     operation_id TEXT PRIMARY KEY CHECK (length(operation_id) = 36),
@@ -889,7 +916,7 @@ CREATE TABLE "extension_plans" (
 
 CREATE TABLE "extension_grants" (
     extension_id TEXT NOT NULL REFERENCES extensions(extension_id) ON DELETE CASCADE,
-    permission_name TEXT NOT NULL CHECK(permission_name IN ('background.run','projects.read','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read','local-ipc.connect')),
+    permission_name TEXT NOT NULL CHECK(permission_name IN ('background.run','projects.read','projects.manage','repositories.manage','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read','local-ipc.connect')),
     resource_kind TEXT NOT NULL CHECK(resource_kind IN ('Extension','Global','LocalIpcTarget')),
     resource_id TEXT NOT NULL CHECK(length(resource_id) BETWEEN 1 AND 255),
     state TEXT NOT NULL CHECK(state IN ('granted','revoked')),
@@ -897,7 +924,7 @@ CREATE TABLE "extension_grants" (
     updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms BETWEEN 0 AND 9223372036854775807),
     PRIMARY KEY(extension_id,permission_name,resource_kind,resource_id),
     CHECK((permission_name='background.run' AND resource_kind='Extension' AND resource_id=extension_id)
- OR (permission_name IN ('projects.read','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read') AND resource_kind='Global' AND resource_id='*')
+ OR (permission_name IN ('projects.read','projects.manage','repositories.manage','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read') AND resource_kind='Global' AND resource_id='*')
  OR (permission_name='local-ipc.connect' AND resource_kind='LocalIpcTarget' AND length(resource_id)=64 AND resource_id NOT GLOB '*[^0-9a-f]*'))
 ) STRICT;
 
@@ -906,6 +933,16 @@ CREATE INDEX projects_owner_page
 
 CREATE INDEX repositories_owner_page
     ON repositories(owner_principal_id, registered_at_ms DESC, repository_id DESC);
+
+CREATE UNIQUE INDEX repositories_user_source
+    ON repositories(owner_principal_id, source_identity_key) WHERE origin_kind='userAdded';
+
+CREATE UNIQUE INDEX repositories_intrinsic_declaration
+    ON repositories(owner_principal_id, provider_kind, coalesce(provider_id, ''), declaration_key)
+    WHERE origin_kind='intrinsic';
+
+CREATE INDEX repositories_provider
+    ON repositories(provider_id) WHERE provider_id IS NOT NULL;
 
 CREATE INDEX repository_package_versions_page
     ON repository_package_versions(repository_id, package_id ASC, version_text ASC);

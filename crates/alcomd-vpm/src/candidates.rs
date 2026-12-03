@@ -129,7 +129,7 @@ pub fn evaluate_candidate_summary(
                         CandidateProvider {
                             display_name: metadata.display_name.clone(),
                             name: metadata.name.clone(),
-                            builtin: metadata.builtin,
+                            origin: metadata.origin.clone(),
                             source_kind: metadata.kind,
                             display_order: metadata.display_order,
                             source: entry.source.clone(),
@@ -915,7 +915,7 @@ mod tests {
                     alcomd_application::CandidateSourceMetadata {
                         display_name: None,
                         name: Some(key.into()),
-                        builtin: None,
+                        origin: alcomd_application::ResourceOrigin::UserAdded,
                         display_order: 3,
                         kind: if key.starts_with("user_package:") {
                             alcomd_application::CandidateFilterSource::UserPackage
@@ -1544,7 +1544,7 @@ mod tests {
             CandidateProvider {
                 display_name: None,
                 name: Some("repository:repository-b".into()),
-                builtin: None,
+                origin: alcomd_application::ResourceOrigin::UserAdded,
                 source_kind: alcomd_application::CandidateFilterSource::Remote,
                 display_order: 3,
                 source: other.clone(),

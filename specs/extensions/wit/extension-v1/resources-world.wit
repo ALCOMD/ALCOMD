@@ -1,0 +1,6 @@
+package alcomd:extension@1.0.0;
+
+world resources-v1 {
+    include portable-ui-v1;
+    import host-resources;
+}

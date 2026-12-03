@@ -119,7 +119,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         return extension;
     }
     function plan(action: "install" | "uninstall", extensionId: string, dataDisposition: string): ExtensionPlan {
-        const result: ExtensionPlan = { cliCommands: [], mcpTools: action === "install" ? structuredClone(toolPreviews) : [], planId: `00000000-0000-4000-8000-${String(800 + ++nextPlan).padStart(12, "0")}`, action,
+        const result: ExtensionPlan = { resources: { repositories: [], templates: [] }, cliCommands: [], mcpTools: action === "install" ? structuredClone(toolPreviews) : [], planId: `00000000-0000-4000-8000-${String(800 + ++nextPlan).padStart(12, "0")}`, action,
             state: "unapplied", sourceKind: action === "install" ? "local_owner_selected" : "not_applicable", extensionId,
             version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: hash, publisherFingerprint: `ed25519-sha256:${hash}`,
             dataDisposition, planFingerprint: hash, uiProtocol: "portable-v1",

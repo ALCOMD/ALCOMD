@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Cursor, Read, Write};
+#[cfg(any(test, feature = "migration-templates"))]
+use std::io::Cursor;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -26,7 +28,10 @@ const LIMITS: ArchiveLimits = ArchiveLimits::package();
 const TEMPLATE_EXTENSION: &str = "alcomdtemplate";
 const ALCOM_FORMAT: &str = "com.anatawa12.vrc-get.custom-template";
 const ALCOM_TEMPLATE_LIMIT: usize = 256 * 1024;
+const LEGACY_TEMPLATE_EDITORS: [&str; 3] = ["6000.0.67f1", "2022.3.22f1", "2019.4.31f1"];
+#[cfg(any(test, feature = "migration-templates"))]
 const AVATAR_TEMPLATES: &str = include_str!("../../../specs/templates/vrchat-avatars.json");
+#[cfg(any(test, feature = "migration-templates"))]
 const WORLD_TEMPLATES: &str = include_str!("../../../specs/templates/vrchat-worlds.json");
 const ROOTS: [&str; 3] = ["Assets", "Packages", "ProjectSettings"];
 const UPM: &str = "Packages/manifest.json";
@@ -34,13 +39,17 @@ const VPM: &str = "Packages/vpm-manifest.json";
 const EDITOR: &str = "ProjectSettings/ProjectVersion.txt";
 const PLAYER: &str = "ProjectSettings/ProjectSettings.asset";
 const RESOLVER: &str = "com.vrchat.core.vpm-resolver";
+#[cfg(any(test, feature = "migration-templates"))]
 const BUILTIN_PROJECTS: &[u8] =
     include_bytes!("../../../specs/templates/builtin-scaffolds/v3-projects.zip");
+#[cfg(any(test, feature = "migration-templates"))]
 const UNITY6_PROJECTS: &[u8] =
     include_bytes!("../../../specs/templates/builtin-scaffolds/unity6-projects.zip");
+#[cfg(any(test, feature = "migration-templates"))]
 const BUILTIN_PROJECT_LICENSE: &[u8] =
     include_bytes!("../../../specs/templates/builtin-scaffolds/LICENSE");
 
+#[cfg(any(test, feature = "migration-templates"))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BuiltinFamily {
@@ -50,6 +59,7 @@ struct BuiltinFamily {
     variants: Vec<BuiltinVariant>,
 }
 
+#[cfg(any(test, feature = "migration-templates"))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BuiltinVariant {
@@ -83,7 +93,7 @@ impl TemplateArchiveStore {
     ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         self.verify_root()?;
         match source {
-            ProjectTemplateSource::FrozenEdit { declaration } => {
+            ProjectTemplateSource::FrozenArchive { declaration } => {
                 self.verified_object(&declaration)?;
                 Ok(declaration)
             }
@@ -92,12 +102,10 @@ impl TemplateArchiveStore {
                 name,
                 unity_version,
                 dependencies,
-                base_template,
+                ..
             } => {
                 let base = base.ok_or_else(stale)?;
-                if base.id != base_template.id {
-                    return Err(stale());
-                }
+                // The application freezes this archive by record ID and revision.
                 self.manual(id, name, unity_version, dependencies, base)
             }
             ProjectTemplateSource::Project {
@@ -319,9 +327,35 @@ impl TemplateArchiveStore {
         let scratch = Scratch::new(&self.root)?;
         let copy = scratch.path.join("input.zip");
         copy_checked_file(source, &copy, LIMITS.archive_bytes)?;
+        self.import_staged(&scratch, &copy)
+    }
+
+    pub(crate) fn import_signed(
+        &self,
+        bytes: &[u8],
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
+        if bytes.is_empty() || bytes.len() as u64 > LIMITS.archive_bytes {
+            return Err(invalid());
+        }
+        self.verify_root()?;
+        let scratch = Scratch::new(&self.root)?;
+        let copy = scratch.path.join("input.zip");
+        let mut file = new_file(&copy)?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| io_error(&copy, error))?;
+        drop(file);
+        self.import_staged(&scratch, &copy)
+    }
+
+    fn import_staged(
+        &self,
+        scratch: &Scratch,
+        copy: &Path,
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         let unpacked = scratch.path.join("input");
         fs::create_dir(&unpacked).map_err(|error| io_error(&unpacked, error))?;
-        unpack(&copy, &unpacked)?;
+        unpack(copy, &unpacked)?;
         // Canonicalize container metadata and entry order without changing file content.
         let mut contents = Inventory::default();
         contents.add_file(&unpacked, "package.json")?;
@@ -345,13 +379,20 @@ impl TemplateArchiveStore {
 
     pub(crate) fn builtins(&self) -> Result<Vec<ProjectTemplateDeclaration>, ProjectCreateError> {
         self.verify_root()?;
-        let mut result = Vec::new();
         let mut blank = blank_inventory()?;
         blank.add_bytes(
             "package.json",
             template_metadata(alcomd_application::BLANK_PROJECT_TEMPLATE_ID, "Blank")?,
         )?;
-        result.push(self.publish_inventory(blank)?);
+        Ok(vec![self.publish_inventory(blank)?])
+    }
+
+    #[cfg(any(test, feature = "migration-templates"))]
+    pub(crate) fn historical_templates(
+        &self,
+    ) -> Result<Vec<ProjectTemplateDeclaration>, ProjectCreateError> {
+        self.verify_root()?;
+        let mut result = Vec::new();
         for input in [AVATAR_TEMPLATES, WORLD_TEMPLATES] {
             let family: BuiltinFamily =
                 serde_json::from_str(input).map_err(|error| invalid().with_source(error))?;
@@ -456,18 +497,8 @@ impl TemplateArchiveStore {
         let unity_range = VpmRange::parse(input.unity_version.as_deref().unwrap_or("*"))
             .map_err(|error| invalid().with_source(error))?;
         let base_ids = match input.base.as_str() {
-            "com.anatawa12.vrc-get.vrchat.avatars" => {
-                compatible_builtin_variants(AVATAR_TEMPLATES, &unity_range)?
-                    .into_iter()
-                    .map(|(_, id, _)| id)
-                    .collect()
-            }
-            "com.anatawa12.vrc-get.vrchat.worlds" => {
-                compatible_builtin_variants(WORLD_TEMPLATES, &unity_range)?
-                    .into_iter()
-                    .map(|(_, id, _)| id)
-                    .collect()
-            }
+            "com.anatawa12.vrc-get.vrchat.avatars" => vrchat_template_ids("avatars", &unity_range)?,
+            "com.anatawa12.vrc-get.vrchat.worlds" => vrchat_template_ids("worlds", &unity_range)?,
             "com.anatawa12.vrc-get.blank" => {
                 vec![alcomd_application::BLANK_PROJECT_TEMPLATE_ID.to_owned()]
             }
@@ -517,10 +548,13 @@ impl TemplateArchiveStore {
                     .max();
                 match registered {
                     Some((_, _, editor)) => editor.clone(),
-                    None => compatible_builtin_variants(AVATAR_TEMPLATES, &input.unity_range)?
+                    None => LEGACY_TEMPLATE_EDITORS
                         .into_iter()
-                        .next()
-                        .map(|(_, _, editor)| editor)
+                        .find(|editor| {
+                            editor_triplet(editor)
+                                .is_ok_and(|version| input.unity_range.matches(&version, false))
+                        })
+                        .map(str::to_owned)
                         .ok_or_else(invalid)?,
                 }
             }
@@ -550,7 +584,7 @@ impl TemplateArchiveStore {
         self.manual(input.id, input.name, editor, input.dependencies, base)
     }
 
-    fn manual(
+    pub(crate) fn manual(
         &self,
         id: String,
         name: String,
@@ -1398,21 +1432,17 @@ fn editor_triplet(editor: &str) -> Result<semver::Version, ProjectCreateError> {
         .map_err(|error| invalid().with_source(error))
 }
 
-fn compatible_builtin_variants(
-    json: &str,
-    range: &VpmRange,
-) -> Result<Vec<(semver::Version, String, String)>, ProjectCreateError> {
-    let family: BuiltinFamily =
-        serde_json::from_str(json).map_err(|error| invalid().with_source(error))?;
+fn vrchat_template_ids(family: &str, range: &VpmRange) -> Result<Vec<String>, ProjectCreateError> {
     let mut variants = Vec::new();
-    for variant in family.variants {
-        let version = editor_triplet(&variant.editor_version)?;
+    for editor in LEGACY_TEMPLATE_EDITORS {
+        let version = editor_triplet(editor)?;
         if range.matches(&version, false) {
-            let id = format!("{}.{}", family.id, version.major);
-            variants.push((version, id, variant.editor_version));
+            variants.push(format!(
+                "com.vrclearn.alcomd.vrchat.templates.{family}.{}",
+                version.major
+            ));
         }
     }
-    variants.sort_by(|left, right| right.0.cmp(&left.0));
     Ok(variants)
 }
 

@@ -537,7 +537,10 @@ async fn read_review_row<S: M3RegistryStore, R: M3ReadAdapter>(
     let source = entry
         .source
         .ok_or_else(|| M3Error::new(M3ErrorCode::RepositorySourceInvalid))?;
-    if let Some(existing) = records.iter().find(|record| record.source == source) {
+    if let Some(existing) = records
+        .iter()
+        .find(|record| !record.origin.is_intrinsic() && record.source == source)
+    {
         let id = RepositoryId::parse(&existing.repository_id)
             .map_err(|_| M3Error::new(M3ErrorCode::Internal))?;
         let current = registry.get_repository(access, id).await?;

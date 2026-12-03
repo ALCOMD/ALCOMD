@@ -113,7 +113,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
             .collect::<std::collections::BTreeSet<_>>()
     };
     let builtins = installed();
-    assert_eq!(builtins.len(), 7);
+    assert_eq!(builtins.len(), 1);
     assert!(!root.join("project-templates").exists());
 
     let pipe = format!(r"\\.\pipe\alcomd-create-test-{}", OperationId::new());
@@ -204,30 +204,17 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
     .await;
     let builtin = &catalog["result"]["templates"][0];
     assert_eq!(builtin["locked"], true);
-    let second = exchange(
-        &mut client,
-        "second",
-        rpc::METHOD_PROJECT_TEMPLATES_LIST,
-        json!({"cursor":catalog["result"]["nextCursor"], "limit":1}),
-    )
-    .await;
-    assert_eq!(
-        second["result"]["templates"]
-            .as_array()
-            .expect("templates")
-            .len(),
-        1
-    );
+    assert_eq!(builtin["id"], app::BLANK_PROJECT_TEMPLATE_ID);
     let locked = exchange(
         &mut client,
         "locked",
         rpc::METHOD_PROJECT_TEMPLATES_REMOVE,
-        json!({"id":builtin["id"], "expectedRevision":builtin["revision"], "idempotencyKey":"remove-locked"}),
+        json!({"recordId":builtin["recordId"], "expectedRevision":builtin["revision"], "idempotencyKey":"remove-locked"}),
     )
     .await;
     assert_eq!(locked["error"]["code"], "template_builtin_immutable");
 
-    let source = json!({"kind":"manual","id":"com.example.local","name":builtin["name"],"unityVersion":"2022.3.22f1","dependencies":[],"baseTemplate":{"id":builtin["id"],"revision":builtin["revision"]}});
+    let source = json!({"kind":"manual","id":"com.example.local","name":builtin["name"],"unityVersion":"2022.3.22f1","dependencies":[],"baseTemplate":{"recordId":builtin["recordId"],"revision":builtin["revision"]}});
     let saved = exchange(
         &mut client,
         "save",
@@ -238,6 +225,27 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
     let saved_result = successful_result(&completed(&store, &saved).await);
     let custom = &saved_result["template"];
     assert_eq!(custom["locked"], false);
+    let first = exchange(
+        &mut client,
+        "first-after-save",
+        rpc::METHOD_PROJECT_TEMPLATES_LIST,
+        json!({"limit":1}),
+    )
+    .await;
+    let second = exchange(
+        &mut client,
+        "second",
+        rpc::METHOD_PROJECT_TEMPLATES_LIST,
+        json!({"cursor":first["result"]["nextCursor"], "limit":1}),
+    )
+    .await;
+    assert_eq!(
+        second["result"]["templates"]
+            .as_array()
+            .expect("templates")
+            .len(),
+        1
+    );
     let saved_archives = installed();
     let mut added = saved_archives.difference(&builtins);
     let internal_archive = added.next().expect("managed copy");
@@ -247,11 +255,11 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
         &mut client,
         "export",
         rpc::METHOD_PROJECT_TEMPLATES_EXPORT,
-        json!({"id":custom["id"], "revision":custom["revision"], "destinationFile":archive, "idempotencyKey":"export"}),
+        json!({"recordId":custom["recordId"], "revision":custom["revision"], "destinationFile":archive, "idempotencyKey":"export"}),
     ).await;
     assert_eq!(
-        successful_result(&completed(&store, &exported).await)["id"],
-        custom["id"]
+        successful_result(&completed(&store, &exported).await)["recordId"],
+        custom["recordId"]
     );
     assert!(archive.is_file());
     let import_source = root.join("import-source.alcomdtemplate");
@@ -273,7 +281,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
         "create-from-template",
         rpc::METHOD_PROJECTS_CREATE,
         json!({"target":{"kind":"absolute","parentPath":root,"name":"From archive"},"unityVersion":"2022.3.22f1","idempotencyKey":"archive-create",
-            "template":{"id":custom["id"],"revision":custom["revision"]}}),
+            "template":{"recordId":custom["recordId"],"revision":custom["revision"]}}),
     ).await;
     assert_eq!(
         successful_result(&completed(&store, &from_archive).await)["projectId"],
@@ -283,10 +291,10 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
         &mut client,
         "remove",
         rpc::METHOD_PROJECT_TEMPLATES_REMOVE,
-        json!({"id":custom["id"],"expectedRevision":custom["revision"],"idempotencyKey":"remove-custom"}),
+        json!({"recordId":custom["recordId"],"expectedRevision":custom["revision"],"idempotencyKey":"remove-custom"}),
     )
     .await;
-    assert_eq!(removed["result"]["id"], custom["id"]);
+    assert_eq!(removed["result"]["recordId"], custom["recordId"]);
     assert_eq!(installed(), builtins);
     assert!(archive.is_file());
 
@@ -299,7 +307,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
     .await;
     let imported = successful_result(&completed(&store, &reimport).await);
     let reference = app::ProjectTemplateRef {
-        id: imported["template"]["id"]
+        record_id: imported["template"]["recordId"]
             .as_str()
             .expect("template ID")
             .to_owned(),
@@ -323,10 +331,10 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
         &mut client,
         "remove-pinned",
         rpc::METHOD_PROJECT_TEMPLATES_REMOVE,
-        json!({"id":reference.id,"expectedRevision":reference.revision,"idempotencyKey":"remove-pinned"}),
+        json!({"recordId":reference.record_id,"expectedRevision":reference.revision,"idempotencyKey":"remove-pinned"}),
     )
     .await;
-    assert_eq!(removed["result"]["id"], custom["id"]);
+    assert_eq!(removed["result"]["recordId"], reference.record_id);
     assert!(
         internal_archive.is_file(),
         "queued export still pins the archive"
@@ -350,7 +358,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
     assert_eq!(missing["error"]["code"], "invalid_request");
     params["unityVersion"] = json!("2022.3.22f1");
     let mut stale = params.clone();
-    stale["template"] = json!({"id":custom["id"],"revision":custom["revision"]});
+    stale["template"] = json!({"recordId":custom["recordId"],"revision":custom["revision"]});
     let stale = exchange(&mut client, "stale", rpc::METHOD_PROJECTS_CREATE, stale).await;
     assert_eq!(stale["error"]["code"], "revision_conflict");
     assert!(!root.join("Created IPC").exists());
@@ -404,7 +412,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
             &mut client,
             id,
             rpc::METHOD_PROJECT_TEMPLATES_EXPORT,
-            json!({"id":template_id,"revision":captured["template"]["revision"],
+            json!({"recordId":captured["template"]["recordId"],"revision":captured["template"]["revision"],
                 "destinationFile":path,"idempotencyKey":format!("export-{id}")}),
         )
         .await;

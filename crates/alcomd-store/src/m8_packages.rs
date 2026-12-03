@@ -99,10 +99,10 @@ fn sources(
     use DelegatedSourceAvailability as A;
     let unavailable = |_| CandidateQueryError::Unavailable;
     let mut query = tx
-        .prepare(
-            "SELECT repository_id, coalesce(display_name,name), resolver_indexed,revision
-         FROM repositories WHERE owner_principal_id=?1 ORDER BY repository_id LIMIT 4097",
-        )
+        .prepare(&super::m3::ordered_repository_query(
+            "SELECT r.repository_id, coalesce(r.display_name,r.name), r.resolver_indexed,r.revision
+             FROM repository_order o JOIN repositories r USING(repository_id) ORDER BY o.list_rank LIMIT 4097",
+        ))
         .map_err(unavailable)?;
     let rows = query
         .query_map([owner.as_str()], |row| {

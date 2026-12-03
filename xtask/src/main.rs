@@ -608,9 +608,14 @@ fn check_workspace(
                         .collect::<BTreeSet<_>>()
                 })
                 .unwrap_or_default();
-            let required = ["dep:alcomd-import", "dep:alcomd-updater", "dep:uuid"]
-                .into_iter()
-                .collect();
+            let required = [
+                "dep:alcomd-import",
+                "dep:alcomd-updater",
+                "dep:uuid",
+                "alcomd-vpm/migration-templates",
+            ]
+            .into_iter()
+            .collect();
             if feature != required
                 || manifest
                     .get("features")

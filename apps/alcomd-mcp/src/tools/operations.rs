@@ -175,7 +175,7 @@ pub(super) async fn execute(
             let p: rpc::RepositoryListPreviewParams = parse(fields)?;
             data(
                 client
-                    .repository_configuration_preview_export(p.format)
+                    .repository_configuration_preview_export(p.include_intrinsic)
                     .await,
                 writing,
             )
@@ -187,7 +187,7 @@ pub(super) async fn execute(
                     .repository_configuration_export_file(
                         p.target_path,
                         p.expected_fingerprint,
-                        p.format,
+                        p.include_intrinsic,
                         p.idempotency_key,
                     )
                     .await,

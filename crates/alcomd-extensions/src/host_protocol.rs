@@ -48,6 +48,7 @@ pub fn decode_local_ipc_bytes(encoded: &str) -> Option<Vec<u8>> {
 pub struct EntryPreflight {
     pub ui: bool,
     pub background: bool,
+    pub host_resources: bool,
     pub tools: Vec<alcomd_application::ToolDeclaration>,
     pub commands: Vec<alcomd_application::ToolDeclaration>,
 }
@@ -199,6 +200,7 @@ pub enum HostMessageBody {
         lease_id: String,
         extension_id: String,
         api_world: String,
+        host_resources: bool,
         limits: RuntimeLimits,
     },
     Ready {
@@ -272,6 +274,7 @@ impl HostMessage {
                 lease_id,
                 extension_id,
                 api_world,
+                host_resources: _,
                 limits,
             } => {
                 if nonce.len() != 64
@@ -348,6 +351,8 @@ impl HostMessage {
                             | "host-operations.packages.applyPlan"
                             | "host-operations.operations.get"
                             | "host-operations.operations.cancel"
+                            | "host-resources.register-repository"
+                            | "host-resources.save-template"
                     )
                 {
                     return Err(HostProtocolError::InvalidEnvelope);

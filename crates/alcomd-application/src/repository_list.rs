@@ -65,6 +65,7 @@ pub struct RepositoryListRecord {
     pub revision: u64,
     pub order_key: u64,
     pub source: RepositorySource,
+    pub origin: crate::ResourceOrigin,
     pub credential_reference: Option<String>,
     pub configuration: RepositoryConfiguration,
 }
@@ -104,15 +105,8 @@ pub struct RepositoryListInspection {
 }
 
 #[derive(Clone, Debug)]
-pub struct RepositoryListExclusion {
-    pub repository_id: String,
-    pub reason: &'static str,
-}
-
-#[derive(Clone, Debug)]
 pub struct RepositoryListPreview {
     pub exportable_count: u32,
-    pub excluded: Vec<RepositoryListExclusion>,
     pub byte_count: u32,
     pub fingerprint: String,
 }
@@ -151,13 +145,10 @@ pub trait RepositoryListFiles: Clone + Send + Sync + 'static {
         path: String,
         snapshot: RepositoryListSnapshot,
     ) -> impl Future<Output = Result<RepositoryListInspection, RepositoryListError>> + Send;
-    fn prepare(
-        &self,
-        records: Vec<RepositoryListRecord>,
-    ) -> impl Future<Output = Result<PreparedRepositoryList, RepositoryListError>> + Send;
     fn prepare_configuration(
         &self,
         records: Vec<RepositoryListRecord>,
+        include_intrinsic: bool,
     ) -> impl Future<Output = Result<PreparedRepositoryList, RepositoryListError>> + Send;
     fn create_new(
         &self,
@@ -228,50 +219,6 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         // A stop on a second connection can overtake the start request.
         controls.remember(key, true);
         Ok(true)
-    }
-
-    pub async fn preview(
-        &self,
-        access: &AccessContext,
-    ) -> Result<RepositoryListPreview, RepositoryListError> {
-        require(access, false)?;
-        let snapshot = self.snapshot(access).await?;
-        Ok(self.files.prepare(snapshot.repositories).await?.preview)
-    }
-
-    pub async fn export(
-        &self,
-        access: &AccessContext,
-        path: String,
-        expected_fingerprint: String,
-    ) -> Result<RepositoryListExport, RepositoryListError> {
-        require(access, true)?;
-        let snapshot = self.snapshot(access).await?;
-        let prepared = self.files.prepare(snapshot.repositories).await?;
-        if prepared.preview.fingerprint != expected_fingerprint {
-            return Err(RepositoryListError("repository_list_changed"));
-        }
-        let result = RepositoryListExport {
-            exported_count: prepared.preview.exportable_count,
-            byte_count: prepared.preview.byte_count,
-            sha256: prepared.sha256,
-        };
-        if let Some(acceptance) = crate::ExternalAcceptance::current()
-            && !acceptance.claim().await
-        {
-            return Err(RepositoryListError("store_unavailable"));
-        }
-        crate::log_execution_step(
-            "repositories.exportListFile",
-            "write_repository_list",
-            Some(crate::log_path("file", path.clone())),
-            self.files
-                .create_new(path, prepared.bytes, snapshot.project_roots),
-            |_| None,
-        )
-        .await?;
-        crate::flush_log_steps().await;
-        Ok(result)
     }
 
     async fn snapshot(

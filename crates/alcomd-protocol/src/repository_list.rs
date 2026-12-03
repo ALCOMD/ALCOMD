@@ -21,12 +21,6 @@ pub enum RepositoryListFormat {
     Legacy,
 }
 
-impl RepositoryListFormat {
-    fn is_native(&self) -> bool {
-        *self == Self::Native
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryConfiguration {
@@ -126,18 +120,18 @@ pub struct RepositoryListInspectParams {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryListPreviewParams {
-    #[serde(default, skip_serializing_if = "RepositoryListFormat::is_native")]
-    pub format: RepositoryListFormat,
+    #[serde(default)]
+    pub include_intrinsic: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryListExportParams {
     pub idempotency_key: String,
-    #[serde(default, skip_serializing_if = "RepositoryListFormat::is_native")]
-    pub format: RepositoryListFormat,
+    #[serde(default)]
+    pub include_intrinsic: bool,
     pub target_path: String,
     pub expected_fingerprint: String,
 }
@@ -183,25 +177,9 @@ pub struct RepositoryListInspection {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RepositoryListExclusionReason {
-    LocalSource,
-    AuthenticationNotSupported,
-    UnsupportedSource,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RepositoryListExclusion {
-    pub repository_id: String,
-    pub reason: RepositoryListExclusionReason,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryListPreview {
     pub exportable_count: u32,
-    pub excluded: Vec<RepositoryListExclusion>,
     pub byte_count: u32,
     pub fingerprint: String,
 }

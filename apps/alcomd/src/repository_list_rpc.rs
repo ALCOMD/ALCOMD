@@ -234,18 +234,19 @@ pub(super) async fn dispatch(
             else {
                 return invalid(request.id);
             };
-            match application.preview_format(access, application_format(params.format)).await {
-                Ok(result) => success_action(request.id, rpc::RepositoryListPreview {
-                    exportable_count: result.exportable_count, byte_count: result.byte_count, fingerprint: result.fingerprint,
-                    excluded: result.excluded.into_iter().map(|entry| rpc::RepositoryListExclusion {
-                        repository_id: entry.repository_id,
-                        reason: match entry.reason {
-                            "local_source" => rpc::RepositoryListExclusionReason::LocalSource,
-                            "authentication_not_supported" => rpc::RepositoryListExclusionReason::AuthenticationNotSupported,
-                            _ => rpc::RepositoryListExclusionReason::UnsupportedSource,
-                        },
-                    }).collect(),
-                }, None),
+            match application
+                .preview_export(access, params.include_intrinsic)
+                .await
+            {
+                Ok(result) => success_action(
+                    request.id,
+                    rpc::RepositoryListPreview {
+                        exportable_count: result.exportable_count,
+                        byte_count: result.byte_count,
+                        fingerprint: result.fingerprint,
+                    },
+                    None,
+                ),
                 Err(error) => failure(request.id, error),
             }
         }
@@ -259,11 +260,11 @@ pub(super) async fn dispatch(
                 return invalid(request.id);
             }
             match application
-                .export_format(
+                .export_file(
                     access,
                     params.target_path,
                     params.expected_fingerprint,
-                    application_format(params.format),
+                    params.include_intrinsic,
                 )
                 .await
             {
@@ -309,12 +310,6 @@ fn failure(id: String, error: app::RepositoryListError) -> DispatchAction {
     )
 }
 
-fn application_format(format: rpc::RepositoryListFormat) -> app::RepositoryListFormat {
-    match format {
-        rpc::RepositoryListFormat::Native => app::RepositoryListFormat::Native,
-        rpc::RepositoryListFormat::Legacy => app::RepositoryListFormat::Legacy,
-    }
-}
 fn convert_format(format: app::RepositoryListFormat) -> rpc::RepositoryListFormat {
     match format {
         app::RepositoryListFormat::Native => rpc::RepositoryListFormat::Native,

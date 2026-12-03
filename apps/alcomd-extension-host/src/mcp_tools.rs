@@ -201,6 +201,12 @@ pub(super) fn preflight(engine: &Engine, component: &Component, bytes: &[u8]) ->
         super::background_integration::add_to_linker(&mut linker)?;
     }
     add_to_linker(&mut linker)?;
+    if entries.host_resources {
+        if !entries.ui {
+            bail!("resource interface requires Portable UI");
+        }
+        super::host_resources::add_to_linker(&mut linker)?;
+    }
     let instance = linker.instantiate_pre(component).map_err(abi)?;
     super::ExtensionV1Pre::new(instance.clone()).map_err(abi)?;
     if entries.ui {

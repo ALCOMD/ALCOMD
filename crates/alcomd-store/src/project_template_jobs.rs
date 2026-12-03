@@ -66,7 +66,7 @@ pub(super) fn add_archive_references(
                 Some(context.journal.export_declaration.ok_or_else(internal)?)
             }
             ProjectTemplateJobRequest::Save {
-                source: ProjectTemplateSource::FrozenEdit { declaration },
+                source: ProjectTemplateSource::FrozenArchive { declaration },
                 ..
             } => Some(declaration),
             ProjectTemplateJobRequest::Save {
@@ -162,6 +162,12 @@ pub(super) fn accept(
     let transaction = begin(connection)?;
     let kind = request_kind(&request);
     require_edit_access(&transaction, owner)?;
+    super::m6_resources::require_current_write(
+        &transaction,
+        owner,
+        alcomd_application::Permission::ProjectsManage,
+    )
+    .map_err(|_| ProjectCreateError::new(ProjectCreateErrorCode::PermissionDenied))?;
     let resource_owner = alcomd_application::workflow_resource_owner(owner);
     if matches!(
         &request,
@@ -177,25 +183,26 @@ pub(super) fn accept(
         )
         .map_err(|_| ProjectCreateError::new(ProjectCreateErrorCode::PermissionDenied))?;
     }
-    let frozen_edit = match &request {
-        ProjectTemplateJobRequest::Save {
-            source: ProjectTemplateSource::FrozenEdit { declaration },
-            expected_revision,
-        } => Some((declaration, expected_revision.ok_or_else(internal)?)),
-        _ => None,
-    };
     if let Some(replayed) = replay(&transaction, owner, kind, key, fingerprint)? {
         return Ok(replayed);
     }
-    if let Some((declaration, expected)) = frozen_edit {
-        let (current, _) = project_templates::get(&transaction, &resource_owner, &declaration.id)?
-            .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::TemplateStale))?;
+    if let ProjectTemplateJobRequest::Save {
+        source,
+        target: Some(reference),
+    } = &request
+    {
+        let (current, _) =
+            project_templates::get(&transaction, &resource_owner, &reference.record_id)?
+                .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::TemplateStale))?;
         if current.locked {
             return Err(ProjectCreateError::new(
                 ProjectCreateErrorCode::TemplateLocked,
             ));
         }
-        if current.revision != expected {
+        if current.revision != reference.revision
+            || matches!(source,
+            ProjectTemplateSource::FrozenArchive { declaration } if current.declaration.id != declaration.id)
+        {
             return Err(ProjectCreateError::new(
                 ProjectCreateErrorCode::TemplateStale,
             ));
@@ -393,11 +400,7 @@ pub(super) fn finish_save(
     if context.state.is_terminal() {
         return Ok(());
     }
-    let ProjectTemplateJobRequest::Save {
-        source,
-        expected_revision,
-    } = &context.request
-    else {
+    let ProjectTemplateJobRequest::Save { source, target } = &context.request else {
         return Err(internal());
     };
     let timestamp = integer(now_ms)?;
@@ -410,12 +413,13 @@ pub(super) fn finish_save(
             &transaction,
             &owner,
             declaration,
-            *expected_revision,
+            target.as_ref(),
             now_ms,
         )?;
         let declaration = record.declaration;
         let mut template = serde_json::json!({
-            "id": declaration.id, "name": declaration.name,
+            "id": declaration.id, "recordId": record.record_id, "origin": record.origin,
+            "name": declaration.name,
             "revision": record.revision, "locked": record.locked,
         });
         if let Some(version) = declaration.editor_version {

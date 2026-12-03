@@ -33,7 +33,7 @@ test("creation accepts an explicit uninstalled Editor version", async ({ page })
     await dialog.getByRole("textbox", { name: "Unity version", exact: true }).fill("2022.3.99f1");
     await dialog.getByLabel("Create project name").fill("Uninstalled Version");
     await dialog.getByRole("button", { name: "Create project", exact: true }).click();
-    expect(await page.evaluate(() => window.templateRequests.find((request) => request.method === "projects.create")?.params)).toMatchObject({ unityVersion: "2022.3.99f1", template: { id: "com.vrclearn.alcomd.templates.blank", revision: 1 } });
+    expect(await page.evaluate(() => window.templateRequests.find((request) => request.method === "projects.create")?.params)).toMatchObject({ unityVersion: "2022.3.99f1", template: { recordId: "00000000-0000-4000-8000-000000000001", revision: 1 } });
 });
 
 test("the catalog exposes each built-in Editor variant and creation uses its fixed version", async ({ page }) => {
@@ -56,7 +56,7 @@ test("the catalog exposes each built-in Editor variant and creation uses its fix
     await dialog.getByLabel("Create project name").fill("Legacy Avatar");
     await dialog.getByRole("button", { name: "Create project", exact: true }).click();
     expect(await page.evaluate(() => window.templateRequests.find((request) => request.method === "projects.create")?.params))
-        .toMatchObject({ unityVersion: "2019.4.31f1", template: { id: "com.vrclearn.alcomd.templates.vrchat.avatars.2019", revision: 3 } });
+        .toMatchObject({ unityVersion: "2019.4.31f1", template: { recordId: "00000000-0000-4000-8000-000000000003", revision: 3 } });
 });
 
 for (const family of ["Avatars", "Worlds"]) {
@@ -84,7 +84,7 @@ for (const family of ["Avatars", "Worlds"]) {
             expect(params).toMatchObject({
                 target: { kind: "default", name: "Unity 6 sample" },
                 unityVersion: "6000.0.67f1",
-                template: { id: "com.vrclearn.alcomd.templates.vrchat." + family.toLowerCase() + ".6000" }
+                template: { recordId: family.toLowerCase() === "avatars" ? "00000000-0000-4000-8000-000000000004" : "00000000-0000-4000-8000-000000000007" }
             });
         }
     });
