@@ -653,18 +653,26 @@ mod tests {
         let peer = process(1, 1, "peer", false);
         let native = connected(&registry, peer.clone(), None);
         let delegated = connect(&registry, peer, None, false);
-        let programs = registry.list(&owner, &[], false, None, None).unwrap().0;
+        let programs = registry
+            .list(&owner, &[], false, None, None)
+            .expect("list discovered and temporary programs")
+            .0;
         assert_eq!(programs.len(), 2);
         let discovered = programs
             .iter()
             .find(|row| row.registration_source == RegistryRegistrationSource::Discovered)
-            .unwrap();
+            .expect("discovered program");
         let temporary = programs
             .iter()
             .find(|row| row.registration_source == RegistryRegistrationSource::Temporary)
-            .unwrap();
+            .expect("temporary program");
         assert_eq!(discovered.display_name, "First hello");
-        let instances = |key| registry.instances(&owner, &[], key, None, None).unwrap().0;
+        let instances = |key| {
+            registry
+                .instances(&owner, &[], key, None, None)
+                .expect("list program instances")
+                .0
+        };
         let native_instance = &instances(&discovered.program_key)[0];
         let delegated_instance = &instances(&temporary.program_key)[0];
         assert_ne!(native_instance.instance_id, delegated_instance.instance_id);
@@ -674,7 +682,7 @@ mod tests {
         let installs = [installed("example.installed", "cli", 1)];
         let programs = registry
             .list(&owner, &installs, false, None, None)
-            .unwrap()
+            .expect("list registered programs")
             .0;
         assert_eq!(programs.len(), 1);
         assert_eq!(programs[0].program_key, "example.installed");
