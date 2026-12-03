@@ -81,6 +81,10 @@ md-linear-progress {
     overflow-wrap: anywhere;
 }
 
+:root:has(.window-title-bar-space) md-dialog {
+    max-height: min(560px, calc(100% - 48px - var(--alcomd-window-title-bar-height)));
+}
+
 .material-dialog-content > * {
     max-width: 100%;
     min-width: 0;

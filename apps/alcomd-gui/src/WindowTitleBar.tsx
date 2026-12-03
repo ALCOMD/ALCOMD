@@ -1,7 +1,9 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import appIcon from "../src-tauri/icons/32x32.png";
+import { currentDialogSurface, subscribeDialogSurface } from "./dialog-surface";
 import { IconButton } from "./Material";
 import { useTranslation } from "./i18n";
 import "./WindowTitleBar.css";
@@ -28,6 +30,7 @@ function WindowCaptionIcon({ action }: { action: keyof typeof windowCaptionShape
 export function WindowTitleBar() {
     const { t } = useTranslation();
     const [frame, setFrame] = useState<WindowFrame>();
+    const dialog = useSyncExternalStore(subscribeDialogSurface, currentDialogSurface);
 
     useEffect(() => {
         if (!isTauri()) return;
@@ -69,7 +72,7 @@ export function WindowTitleBar() {
     const host = getCurrentWindow();
     const toggleMaximize = () => void host.toggleMaximize().catch(reportWindowError);
 
-    return <div className="window-title-bar">
+    const titleBar = <div className="window-title-bar">
         <div className="window-title-bar-drag" data-tauri-drag-region
             onMouseDown={handleSecondPress} onMouseUp={handleSecondPress} onDoubleClick={toggleMaximize}>
             <img src={appIcon} width={16} height={16} alt="" />
@@ -90,6 +93,17 @@ export function WindowTitleBar() {
             </IconButton>
         </div>
     </div>;
+
+    return <div className="window-title-bar-space">
+        {dialog ? createPortal(<div className="window-title-bar-overlay"
+            popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
+            ref={showTitleBarOverlay}>{titleBar}</div>, dialog) : titleBar}
+    </div>;
+}
+
+function showTitleBarOverlay(element: HTMLDivElement | null) {
+    // Keep the controls in the active modal's focus scope and above its animated surface.
+    if (element && typeof element.showPopover === "function" && !element.matches(":popover-open")) element.showPopover();
 }
 
 function handleSecondPress(event: MouseEvent<HTMLDivElement>) {
