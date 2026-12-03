@@ -57,6 +57,7 @@ export const utilityMessages: TranslationTable = {
     "Registered on first connection": { "zh-CN": "首次连接时登记", "ja-JP": "初回接続時に登録" },
     "Observed for this session": { "zh-CN": "仅本次运行可见", "ja-JP": "今回の実行中のみ検出" },
     "Connections": { "zh-CN": "连接数", "ja-JP": "接続数" },
+    "At least {count}": { "zh-CN": "至少 {count}", "ja-JP": "{count} 件以上" },
     "Connection ID": { "zh-CN": "连接 ID", "ja-JP": "接続 ID" },
     "Client instance": { "zh-CN": "客户端实例", "ja-JP": "クライアントのインスタンス" },
     "The Core does not provide client discovery.": { "zh-CN": "Core 未提供客户端发现功能。", "ja-JP": "Core はクライアント検出に対応していません。" },

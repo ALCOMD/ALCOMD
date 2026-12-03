@@ -7,15 +7,19 @@ import type { GuiRpcClient } from "./rpc";
 import { AiManagementRequests } from "./AiManagementRequests";
 import { AiOAuthSettings } from "./AiOAuthSettings";
 import { AiConnectionActivity } from "./AiConnectionActivity";
-import type { AiClientsRead } from "./settings-reads";
+import { readAiClients, type AiRegistrationsResult, type AiRuntimeResult } from "./settings-reads";
 
 type AiClient = Awaited<ReturnType<GuiRpcClient["aiClientsList"]>>["items"][number];
 type Change =
     | { kind: "create"; displayName: string; key: string }
     | { kind: "issue" | "revoke"; target: AiClient; key: string };
 
-export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; initial: AiClientsRead }) {
-    const [registrations, runtime] = initial;
+export function AiClientsSettings({ client, initialRegistrations: registrations, initialRuntime, pendingRuntime }: {
+    client: GuiRpcClient;
+    initialRegistrations: AiRegistrationsResult;
+    initialRuntime?: AiRuntimeResult;
+    pendingRuntime?: Promise<AiRuntimeResult>;
+}) {
     const { t } = useTranslation();
     const initialPage = registrations.status === "fulfilled" ? registrations.value : undefined;
     const [items, setItems] = useState<AiClient[]>(() => initialPage?.items ?? []);
@@ -23,6 +27,8 @@ export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; i
     const [loading, setLoading] = useState(false);
     const [loaded, setLoaded] = useState(initialPage !== undefined);
     const [error, setError] = useState(() => registrations.status === "rejected" ? normalizeRequestError(registrations.reason).code : undefined);
+    const [runtime, setRuntime] = useState(initialRuntime);
+    const [runtimePending, setRuntimePending] = useState(pendingRuntime !== undefined);
     const [name, setName] = useState("");
     const [change, setChange] = useState<Change>();
     const [writing, setWriting] = useState(false);
@@ -37,10 +43,13 @@ export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; i
         setLoading(true);
         setError(undefined);
         try {
-            const result = await client.aiClientsList(after ? { cursor: after } : {});
+            const [result, nextRuntime] = await readAiClients(client, after).settled;
             if (request !== sequence.current) return;
-            setItems(previous => after ? [...previous, ...result.items] : result.items);
-            setCursor(result.nextCursor);
+            setRuntime(nextRuntime);
+            setRuntimePending(false);
+            if (result.status === "rejected") throw result.reason;
+            setItems(previous => after ? [...previous, ...result.value.items] : result.value.items);
+            setCursor(result.value.nextCursor);
             setLoaded(true);
         } catch (caught) {
             if (request === sequence.current) setError(normalizeRequestError(caught).code);
@@ -49,7 +58,28 @@ export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; i
         }
     }, [client]);
     useEffect(() => () => { ++sequence.current; }, [client]);
+    useEffect(() => {
+        if (pendingRuntime === undefined) return;
+        const request = sequence.current;
+        let active = true;
+        void pendingRuntime.then(result => {
+            if (!active || request !== sequence.current) return;
+            setRuntime(result);
+            setRuntimePending(false);
+        });
+        return () => { active = false; };
+    }, [pendingRuntime]);
     const showProgress = useDelayedPending(!loaded && loading);
+
+    const snapshot = runtime?.status === "fulfilled" ? runtime.value : undefined;
+    const connections = snapshot?.connections;
+    const incomplete = snapshot?.coverageIncomplete || connections?.truncated;
+    const connectionsByClient = new Map<string, string[]>();
+    for (const connection of connections?.items ?? []) {
+        const existing = connectionsByClient.get(connection.clientId);
+        if (existing) existing.push(connection.connectionId);
+        else connectionsByClient.set(connection.clientId, [connection.connectionId]);
+    }
 
     function review(next: Change) {
         setWriteError(undefined);
@@ -94,13 +124,26 @@ export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; i
         {error && <p role="alert">{t(requestErrorMessage(error))}</p>}
         {showProgress && <Progress label={t("Loading")} />}
         {loaded && !items.length && <p>{t("No registered AI clients.")}</p>}
-        {items.map(item => <div className="settings-row" key={item.clientId}>
-            <div><strong>{item.displayName}</strong><p><code>{item.clientId}</code></p></div>
-            {item.revokedAtMs !== null ? <span>{t("Revoked")}</span> : <div className="dialog-actions">
-                <Button type="button" variant="text" onClick={() => review({ kind: "issue", target: item, key: crypto.randomUUID() })}>{t("Issue credential")}</Button>
-                <Button type="button" variant="text" onClick={() => review({ kind: "revoke", target: item, key: crypto.randomUUID() })}>{t("Revoke client")}</Button>
-            </div>}
-        </div>)}
+        {items.map(item => {
+            const ids = connectionsByClient.get(item.clientId) ?? [];
+            let count = String(ids.length);
+            if (runtimePending) count = t("Loading");
+            else if (!connections || (incomplete && ids.length === 0)) count = t("Unknown");
+            else if (incomplete) count = t("At least {count}", { count: ids.length });
+            return <div className="settings-row" key={item.clientId}>
+                <div><strong>{item.displayName}</strong><p><code>{item.clientId}</code></p>
+                    <div aria-busy={runtimePending || undefined} aria-label={t("Connections")} className="settings-client-label" role="group">
+                        <span>{t("Connections")}</span>
+                        <span>{count}</span>
+                        {ids.map(id => <code key={id}>{id}</code>)}
+                    </div>
+                </div>
+                {item.revokedAtMs !== null ? <span>{t("Revoked")}</span> : <div className="dialog-actions">
+                    <Button type="button" variant="text" onClick={() => review({ kind: "issue", target: item, key: crypto.randomUUID() })}>{t("Issue credential")}</Button>
+                    <Button type="button" variant="text" onClick={() => review({ kind: "revoke", target: item, key: crypto.randomUUID() })}>{t("Revoke client")}</Button>
+                </div>}
+            </div>;
+        })}
         {cursor && <Button type="button" disabled={loading} onClick={() => void load(cursor)}>{t("Load more")}</Button>}
         {change && <Dialog open dismissible={!writing} title={change.kind === "create" ? t("Register client") : change.kind === "issue" ? t("Issue credential") : t("Revoke client")}
             onClose={() => setChange(undefined)}>
@@ -121,6 +164,6 @@ export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; i
             changed={() => { setRevision(value => value + 1); void load(); }} />
         <AiOAuthSettings client={client} revision={revision} showSecret={setSecret}
             changed={() => setRevision(value => value + 1)} />
-        <AiConnectionActivity client={client} initialRuntime={runtime} />
+        <AiConnectionActivity client={client} initialRuntime={runtime} runtimePending={runtimePending} />
     </section>;
 }

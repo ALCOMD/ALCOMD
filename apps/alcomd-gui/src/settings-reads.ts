@@ -3,14 +3,31 @@ import type { GuiRpcClient } from "./rpc";
 
 export type NativeClientsPage = Awaited<ReturnType<GuiRpcClient["clientsList"]>>;
 
-export function readAiClients(client: GuiRpcClient, cursor?: string) {
-    return Promise.allSettled([
-        client.aiClientsList({ cursor }),
-        client.aiRuntimeSnapshot({ limit: 100 }),
-    ]);
+function settleRead<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
+    return read.then(value => ({ status: "fulfilled", value }), reason => ({ status: "rejected", reason }));
 }
 
-export type AiClientsRead = Awaited<ReturnType<typeof readAiClients>>;
+export function readAiClients(client: GuiRpcClient, cursor?: string) {
+    const registrations = settleRead(client.aiClientsList({ cursor }));
+    const runtime = settleRead(client.aiRuntimeSnapshot({ limit: 100 }));
+    return { registrations, runtime, settled: Promise.all([registrations, runtime]) };
+}
+
+type AiClientsRead = ReturnType<typeof readAiClients>;
+export type AiRegistrationsResult = Awaited<AiClientsRead["registrations"]>;
+export type AiRuntimeResult = Awaited<AiClientsRead["runtime"]>;
+
+export function readAiRuntimeUntil(runtime: AiClientsRead["runtime"], deferUntil: number): Promise<AiRuntimeResult | undefined> {
+    const remaining = deferUntil - performance.now();
+    if (remaining <= 0) return Promise.race([runtime, undefined]);
+    return new Promise(resolve => {
+        const timer = window.setTimeout(() => resolve(undefined), remaining);
+        void runtime.then(result => {
+            window.clearTimeout(timer);
+            resolve(result);
+        });
+    });
+}
 
 export async function readSettingsClients(client: GuiRpcClient, canReadNative: boolean) {
     const native = canReadNative

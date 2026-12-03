@@ -295,7 +295,7 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
         case settingsPaths.clients: return {
             scopes: [], slot: "settings.clients", load: async () => {
                 const prepared = await readSettingsClients(client, has(capabilities.clientRegistry));
-                return withPreloadWork(prepared, Promise.all([prepared.native, prepared.ai]));
+                return withPreloadWork(prepared, Promise.all([prepared.native, prepared.ai.settled]));
             }
         };
         case "/operations": return has(capabilities.operations) ? { scopes: ["operations"], load: () => client.operationsList() } : undefined;

@@ -27,7 +27,7 @@ import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, use
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 import { SettingsSection } from "./SettingsSection";
 import { settingsPaths, type SettingsCategory } from "./workspace-paths";
-import { readDesktopAssociations, readSettingsAssociations, readSettingsClients, type AssociationHandler, type DesktopAssociation,
+import { readAiRuntimeUntil, readDesktopAssociations, readSettingsAssociations, readSettingsClients, type AssociationHandler, type DesktopAssociation,
     type DesktopAssociations, type SettingsAssociationsRead, type SettingsClientsRead } from "./settings-reads";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
@@ -121,7 +121,7 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                         {clients && <NativeClientsPanel client={client} initialRead={clients} />}
                     </Suspense>
                     <Suspense fallback={<SettingsSection title={t("AI clients")}><Progress label={t("Loading")} /></SettingsSection>}>
-                        {clients && <AiClientsPanel client={client} initialRead={clients} />}
+                        {clients && <AiClientsPanel client={client} initialRead={clients} read={read} />}
                     </Suspense>
                 </div>
                 );
@@ -141,10 +141,15 @@ function NativeClientsPanel({ client, initialRead }: ClientsPanelProps) {
     return <NativeClientsSettings client={client} initial={result} />;
 }
 
-function AiClientsPanel({ client, initialRead }: ClientsPanelProps) {
+function AiClientsPanel({ client, initialRead, read }: ClientsPanelProps & { read: PageReadScope }) {
     const initial = use(initialRead);
-    const failed = { status: "rejected", reason: initial.kind === "error" ? initial.error : undefined } as const;
-    return <AiClientsSettings client={client} initial={initial.kind === "ready" ? use(initial.value.ai) : [failed, failed]} />;
+    if (initial.kind === "error") return <AiClientsSettings client={client} initialRegistrations={{ status: "rejected", reason: initial.error }} />;
+    const ai = initial.value.ai;
+    const registrations = use(ai.registrations);
+    const firstRuntime = use(primePageRead(read, "settings.ai-runtime", () => readAiRuntimeUntil(ai.runtime, read.deferUntil)));
+    const runtime = firstRuntime.kind === "ready" ? firstRuntime.value : { status: "rejected", reason: firstRuntime.error } as const;
+    return <AiClientsSettings client={client} initialRegistrations={registrations} initialRuntime={runtime}
+        pendingRuntime={runtime === undefined ? ai.runtime : undefined} />;
 }
 
 function NetworkProxySettings({ hidden, proxy, settingsWriter, disabled }: {
