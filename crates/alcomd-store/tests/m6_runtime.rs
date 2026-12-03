@@ -25,6 +25,7 @@ async fn resource_visibility_follows_each_extension_without_collapsing_duplicate
     let templates = || store.project_templates_list(owner.clone(), 20, None);
     let repositories = || store.list_repositories(owner.clone(), None, 20);
     let ids = ["dev.example.first", "dev.example.second"];
+    let template_key = "a".repeat(64);
     for (index, id) in ids.iter().enumerate() {
         let mut package = evidence();
         package.extension_id = (*id).into();
@@ -96,7 +97,7 @@ async fn resource_visibility_follows_each_extension_without_collapsing_duplicate
                     resources: ExtensionResources {
                         repositories: vec![("shared".into(), "https://example.test/shared".into())],
                         templates: vec![(
-                            "shared".into(),
+                            template_key.clone(),
                             ProjectTemplateDeclaration {
                                 id: "dev.example.shared".into(),
                                 name: (*id).into(),

@@ -738,7 +738,7 @@ CREATE TABLE project_templates (
     declaration_key TEXT,
     CHECK ((extension_id IS NULL AND declaration_key IS NULL)
         OR (locked = 1 AND extension_id IS NOT NULL AND declaration_key IS NOT NULL
-            AND length(declaration_key) BETWEEN 1 AND 32)),
+            AND length(declaration_key) BETWEEN 1 AND 64)),
     PRIMARY KEY (aggregate_id)
 ) STRICT;
 
