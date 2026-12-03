@@ -117,7 +117,7 @@ test("Preload capacity and resource revisions evict unused data instead of retai
 });
 
 test("Resources show their title, navigation and table loading independently and keep the table header fixed", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Frepositories&state=ready&holdRepositories=1");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Frepositories&state=ready&holdRepositories=1");
     await expect(page.getByRole("heading", { level: 1, name: "Resources", exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "Resource sections" })).toBeVisible();
     await expect(page.getByRole("table", { name: "Repositories", exact: true }).locator("thead")).toBeVisible();
@@ -232,8 +232,33 @@ test("A project Manage press prepares its package workspace before navigation", 
     expect(await page.evaluate(() => window.packageRequests)).toEqual([]);
 });
 
+test("Resource child routes retain the sidebar selection and browser history", async ({ page }) => {
+    await page.addInitScript(() => sessionStorage.setItem("initial-history-length", String(history.length)));
+    await page.goto("/browser-harness.html?route=/resources&state=ready");
+    const sections = page.getByRole("navigation", { name: "Resources", exact: true });
+    const repositories = sections.getByRole("button", { name: "Repositories", exact: true });
+    const templates = sections.getByRole("button", { name: "Templates", exact: true });
+    const sidebar = navigation(page, "Resources");
+    await expect(sidebar).toHaveAttribute("data-aria-current", "page");
+    await expect(repositories).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/\/resources\/repositories$/);
+    expect(await page.evaluate(() => history.length)).toBe(await page.evaluate(() => Number(sessionStorage.getItem("initial-history-length"))));
+    await expect(page.getByRole("table", { name: "Repositories", exact: true })).toContainText("Example packages");
+
+    await templates.click();
+    await expect(page).toHaveURL(/\/resources\/templates$/);
+    await expect(sidebar).toHaveAttribute("data-aria-current", "page");
+    await expect(templates).toHaveAttribute("aria-pressed", "true");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/resources\/repositories$/);
+    await expect(repositories).toHaveAttribute("aria-pressed", "true");
+    await page.goForward();
+    await expect(templates).toHaveAttribute("aria-pressed", "true");
+    await expect(sidebar).toHaveAttribute("data-aria-current", "page");
+});
+
 test("A resource segment press prepares the destination before switching sections", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Fuser-packages&state=ready&holdRepositories=1");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Fuser-packages&state=ready&holdRepositories=1");
     await expect(page.getByRole("heading", { name: "No User Packages enrolled", exact: true })).toBeVisible();
     const target = page.getByRole("navigation", { name: "Resources", exact: true }).getByRole("button", { name: "Repositories", exact: true });
     await expect(target).toBeVisible();
@@ -263,13 +288,16 @@ test("Keyboard navigation preloads expire after blur and a late discarded read c
 });
 
 test("Repository details are ready while only their package table is still loading", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Frepositories%2F00000000-0000-4000-8000-000000000102&state=ready&holdRepositoryPackages=1");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Frepositories%2F00000000-0000-4000-8000-000000000102&state=ready&holdRepositoryPackages=1");
     await expect(page.getByRole("heading", { level: 1, name: "Repository", exact: true })).toBeVisible();
     await expect(page.locator(".detail-grid")).toContainText("Example packages");
     await expect(page.getByRole("table", { name: "Repository packages", exact: true }).locator("thead")).toBeVisible();
     await expect(page.locator(".page-loading-state")).toHaveCount(0);
     await page.evaluate(() => window.resumeRepositoryPackages?.());
     await expect(page.getByRole("table", { name: "Repository packages", exact: true }).locator("tbody")).toContainText("Avatar tools");
+    await expect(navigation(page, "Resources")).toHaveAttribute("data-aria-current", "page");
+    await page.getByRole("button", { name: "Repositories", exact: true }).click();
+    await expect(page).toHaveURL(/\/resources\/repositories$/);
 });
 
 async function open(page: Page, params = "") {
@@ -336,7 +364,7 @@ for (const view of ["list", "grid"] as const) {
     for (const state of ["ready", "empty"] as const) {
         test(`Prepared Projects ${view} ${state} commits its real content after a ten-second hover`, async ({ page }, testInfo) => {
             await page.addInitScript((mode) => window.localStorage.setItem("alcomd.gui.projects.view", mode), view);
-            await page.goto(`/browser-harness.html?route=/repositories&state=${state}&${state === "ready" ? "projectGrid=1" : ""}`);
+            await page.goto(`/browser-harness.html?route=/resources/repositories&state=${state}&${state === "ready" ? "projectGrid=1" : ""}`);
             await expect(page.getByRole("heading", { level: 1, name: "Resources", exact: true })).toBeVisible();
             await page.clock.install();
             await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
@@ -374,7 +402,7 @@ for (const view of ["list", "grid"] as const) {
     }
     test(`Projects ${view} shows its toolbar while the initial rows are still loading`, async ({ page }) => {
         await page.addInitScript((mode) => window.localStorage.setItem("alcomd.gui.projects.view", mode), view);
-        await page.goto("/browser-harness.html?route=%2Frepositories&state=ready&holdProjectsList=1");
+        await page.goto("/browser-harness.html?route=%2Fresources%2Frepositories&state=ready&holdProjectsList=1");
         await expect(page.getByRole("table", { name: "Repositories", exact: true })).toBeVisible();
         await navigation(page, "Projects").click();
         await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeFocused();

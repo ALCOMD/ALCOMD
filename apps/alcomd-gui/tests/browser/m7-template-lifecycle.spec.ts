@@ -6,7 +6,7 @@ const avatarId = "com.vrclearn.alcomd.templates.vrchat.avatars.2022";
 const userId = "com.example.fixture";
 
 test("template editing submits the displayed revision, declaration changes and the selected asset", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-existing");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing");
     const trigger = row(page, userId).getByRole("button", { name: "More actions for Existing fixture" });
     await selectActionMenuItem(trigger, page.getByRole("menuitem", { name: "Edit template", exact: true }));
     await expect(page.getByRole("dialog", { name: "Edit template", exact: true })).toBeVisible();
@@ -38,7 +38,7 @@ test("template editing submits the displayed revision, declaration changes and t
 });
 
 test("manual creation submits one exact editor and the package list as a tracked operation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     const dialog = await create(page, "com.example.avatar-tools", "Avatar starter");
     const packages = dialog.getByRole("group", { name: "Packages", exact: true });
     await packages.getByRole("button", { name: "Add package", exact: true }).click();
@@ -59,7 +59,7 @@ test("manual creation submits one exact editor and the package list as a tracked
 });
 
 test("project source sends the selected revision and both explicit content choices", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await openSource(page, "Create template from project");
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByLabel("Template ID", { exact: true }).fill("com.example.from-project");
@@ -83,7 +83,7 @@ test("project source sends the selected revision and both explicit content choic
 });
 
 test("file import waits for a selected archive and an explicit confirmation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await openSource(page, "Import template");
     const dialog = page.locator("md-dialog[open]");
     const submit = dialog.getByRole("button", { name: "Confirm", exact: true });
@@ -101,7 +101,7 @@ test("file import waits for a selected archive and an explicit confirmation", as
 
 test("template file picker keeps one editable path for typing and targeted drops", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await openSource(page, "Import template");
     const dialog = page.locator("md-dialog[open]");
     const input = dialog.getByLabel("Template file", { exact: true });
@@ -135,7 +135,7 @@ test("template file picker keeps one editable path for typing and targeted drops
 });
 
 test("user template replacement binds the selected revision and supports removal", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-existing=1&template-file-replace=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing=1&template-file-replace=1");
     await selectActionMenuItem(row(page, userId).getByRole("button", { name: "More actions for Existing fixture", exact: true }), page.getByRole("menuitem", { name: "Replace template", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog).toContainText(userId);
@@ -152,7 +152,7 @@ test("user template replacement binds the selected revision and supports removal
 });
 
 test("a lost template removal response is retried with the original key", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-existing&template-remove-unknown");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing&template-remove-unknown");
     const trigger = row(page, userId).getByRole("button", { name: "More actions for Existing fixture" });
     await selectActionMenuItem(trigger, page.getByRole("menuitem", { name: "Remove template", exact: true }));
     const dialog = page.locator("md-dialog[open]");
@@ -168,7 +168,7 @@ test("a lost template removal response is retried with the original key", async 
 });
 
 test("built-in export submits the chosen new file path and shows task completion", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await selectActionMenuItem(row(page, avatarId).getByRole("button", { name: /More actions/ }), page.getByRole("menuitem", { name: "Export template", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByLabel("File name", { exact: true }).fill("avatars.alcomdtemplate");
@@ -182,7 +182,7 @@ test("built-in export submits the chosen new file path and shows task completion
 });
 
 test("saving a different template under an existing ID reports a task conflict", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     const dialog = await create(page, avatarId, "Unrelated template");
     await dialog.getByRole("button", { name: "Save template", exact: true }).click();
     await expectRequestError(dialog.getByRole("alert"), "template_conflict");
@@ -192,7 +192,7 @@ test("saving a different template under an existing ID reports a task conflict",
 });
 
 test("a failed template operation shows the package reported by Core", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-package-error=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-package-error=1");
     const dialog = await create(page, "com.example.package-error", "Package error fixture");
     await dialog.getByRole("button", { name: "Save template", exact: true }).click();
     await expectRequestError(dialog.getByRole("alert"), "template_dependency_unsatisfied");
@@ -201,7 +201,7 @@ test("a failed template operation shows the package reported by Core", async ({ 
 });
 
 test("retrying a lost import response sends the same file and idempotency key", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-operation-unknown=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-operation-unknown=1");
     await openSource(page, "Import template");
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("button", { name: "Select", exact: true }).click();
@@ -237,7 +237,7 @@ function request(page: Page, method: string) {
 }
 
 test("manual templates default to Blank and inherit a chosen base's fixed Editor", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await expect(row(page, "com.vrclearn.alcomd.templates.blank")).toContainText("Blank");
     const dialog = await create(page, "com.example.derived", "Derived");
     const base = dialog.getByRole("combobox", { name: "Base template", exact: true });
@@ -255,7 +255,7 @@ test("manual templates default to Blank and inherit a chosen base's fixed Editor
 });
 
 test("manual base pagination preserves the draft on failure and accepts user templates from later pages", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-pages=1&template-page-error=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-pages=1&template-page-error=1");
     const dialog = await create(page, "com.example.from-page", "Kept draft");
     await dialog.getByRole("button", { name: "Load more templates", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("Your loaded items are still available.");
@@ -269,7 +269,7 @@ test("manual base pagination preserves the draft on failure and accepts user tem
 });
 
 test("a changed base revision preserves the manual draft and requires explicit reselection", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-existing=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing=1");
     const dialog = await create(page, "com.example.kept-draft", "Kept manual draft");
     const base = dialog.getByRole("combobox", { name: "Base template", exact: true });
     const choose = async () => { await base.click(); await dialog.getByRole("option", { name: /Existing fixture/ }).click(); };
@@ -289,7 +289,7 @@ for (const [width, theme] of [[1280, "light"], [640, "dark"]] as const) {
     test(`manual base selection remains usable in Chinese at ${width}px in ${theme} mode`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.goto(`/browser-harness.html?route=/templates&locale=zh-CN&theme-mode=${theme}`);
+        await page.goto(`/browser-harness.html?route=/resources/templates&locale=zh-CN&theme-mode=${theme}`);
         await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
         await page.getByRole("button", { name: "创建模板", exact: true }).click();
         const dialog = page.locator("md-dialog[open]");

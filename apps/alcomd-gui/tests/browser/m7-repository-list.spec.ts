@@ -37,7 +37,7 @@ async function review(page: Page, candidateCount = 3) {
 }
 
 test("repository order uses pointer and keyboard actions with built-ins pinned", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&builtin-repositories&repository-order");
+    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories&repository-order");
     const names = page.getByRole("table", { name: "Repositories" }).locator("tbody strong");
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Local packages", "Last repository"]);
     const last = page.getByRole("button", { name: "Reorder Last repository" });
@@ -63,14 +63,14 @@ test("repository order uses pointer and keyboard actions with built-ins pinned",
 });
 
 test("a stale move reports the conflict and reloads repository order", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&builtin-repositories&repository-order&repository-order-conflict");
+    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories&repository-order&repository-order-conflict");
     await selectActionMenuItem(page.getByRole("button", { name: "Reorder Example packages" }), page.getByRole("menuitem", { name: "Move down" }));
     await expect(page.getByRole("alert")).toContainText("The repository list changed");
     await expect(page.getByRole("table", { name: "Repositories" }).locator("tbody strong")).toHaveText(["Official", "Curated", "Last repository", "Local packages", "Example packages"]);
 });
 
 test("repository rows show only browse, manage and remove, including disabled built-in removal", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&builtin-repositories=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
     const official = page.getByRole("row").filter({ hasText: "Official" });
     const curated = page.getByRole("row").filter({ hasText: "Curated" });
     await expect(official).toContainText("https://vrchat.github.io/packages/index.json");
@@ -112,7 +112,7 @@ test("repository rows show only browse, manage and remove, including disabled bu
 });
 
 test("repository visibility persists across resource sections and can be restored", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&builtin-repositories=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
     const official = page.getByRole("checkbox", { name: "Show packages from Official", exact: true });
     await expect(official).toBeChecked();
     await official.click();
@@ -131,7 +131,7 @@ test("repository visibility persists across resource sections and can be restore
 });
 
 test("repository rows share the ordinary resource row height", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const row = page.getByRole("table", { name: "Repositories", exact: true }).locator("tbody tr").first();
     await expect(row.getByRole("button", { name: "Browse packages", exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -144,7 +144,7 @@ test("repository rows share the ordinary resource row height", async ({ page }) 
 });
 
 test("package switches persist per repository across details, pagination and resource sections", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&repository-browser-details=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&repository-browser-details=1");
     await page.getByRole("button", { name: "Browse packages", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     const toggle = host.getByRole("checkbox", { name: "Enable Avatar tools from this repository", exact: true });
@@ -175,7 +175,7 @@ test("package switches persist per repository across details, pagination and res
 });
 
 test("package preferences remain editable while their whole repository is closed", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories/00000000-0000-4000-8000-000000000102&repository-browser-details=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories/00000000-0000-4000-8000-000000000102&repository-browser-details=1");
     const toggle = page.getByRole("checkbox", { name: "Enable Avatar tools from this repository", exact: true });
     await expect(toggle).toBeChecked();
     await toggle.click();
@@ -194,7 +194,7 @@ test("package preferences remain editable while their whole repository is closed
 
 for (const mode of ["package-filter-denied", "package-filter-conflict"]) {
     test(`package preference ${mode} retains confirmed state and offers reload`, async ({ page }) => {
-        await page.goto(`/browser-harness.html?route=/repositories&state=${mode}`);
+        await page.goto(`/browser-harness.html?route=/resources/repositories&state=${mode}`);
         await page.getByRole("button", { name: "Browse packages", exact: true }).click();
         const host = page.locator("md-dialog[open]");
         const toggle = host.getByRole("checkbox", { name: "Enable Avatar tools from this repository", exact: true });
@@ -210,7 +210,7 @@ for (const mode of ["package-filter-denied", "package-filter-conflict"]) {
 
 test("package browsing groups versions and reads only the selected trailing package through its boundary", async ({ page }) => {
     test.setTimeout(45_000);
-    await page.goto("/browser-harness.html?route=/repositories&repository-browser-details=1&holdRepositoryDetail=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&repository-browser-details=1&holdRepositoryDetail=1");
     await page.getByRole("button", { name: "Browse packages", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     const table = host.getByRole("table", { name: "Repository packages", exact: true });
@@ -297,7 +297,7 @@ test("package browsing groups versions and reads only the selected trailing pack
 
 for (const moveFocus of [false, true]) {
     test(`a delayed repository refresh ${moveFocus ? "does not steal focus from another dialog control" : "preserves the returned package focus"}`, async ({ page }) => {
-        await page.goto("/browser-harness.html?route=/repositories&repository-browser-details=1&hold-resource-refresh=1");
+        await page.goto("/browser-harness.html?route=/resources/repositories&repository-browser-details=1&hold-resource-refresh=1");
         await page.getByRole("button", { name: "Browse packages", exact: true }).click();
         const host = page.locator("md-dialog[open]");
         await host.getByRole("button", { name: "Avatar tools", exact: true }).click();
@@ -325,7 +325,7 @@ for (const moveFocus of [false, true]) {
 }
 
 test("a package detail continuation failure retries without showing an incomplete version selector", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&repository-browser-details=1&repository-browser-next-error=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&repository-browser-details=1&repository-browser-next-error=1");
     await page.getByRole("button", { name: "Browse packages", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     await host.getByRole("button", { name: "Avatar tools", exact: true }).click();
@@ -337,7 +337,7 @@ test("a package detail continuation failure retries without showing an incomplet
 });
 
 test("leaving a held package detail discards its late continuation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&repository-browser-details=1&holdRepositoryDetail=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&repository-browser-details=1&holdRepositoryDetail=1");
     await page.getByRole("button", { name: "Browse packages", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     await host.getByRole("button", { name: "Avatar tools", exact: true }).click();
@@ -351,7 +351,7 @@ test("leaving a held package detail discards its late continuation", async ({ pa
 });
 
 test("the pencil saves and clears a user repository display name", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&builtin-repositories=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&builtin-repositories=1");
     const official = page.getByRole("row").filter({ hasText: "https://packages.example.invalid/index.json" });
     const edit = official.getByRole("button", { name: "Manage repository", exact: true });
     await edit.click();
@@ -373,7 +373,7 @@ test("the pencil saves and clears a user repository display name", async ({ page
 });
 
 test("repository visibility and the project package filter share the saved preference", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&state=package-multiple&raw-only-repository-package=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&state=package-multiple&raw-only-repository-package=1");
     const repository = page.getByRole("checkbox", { name: "Show packages from Example packages", exact: true });
     await expect(repository).toBeChecked();
     await repository.click();
@@ -395,7 +395,7 @@ test("repository visibility and the project package filter share the saved prefe
 
 test("long preview content scrolls independently of actions and closing restores the menu trigger", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 });
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
     for (const name of ["Cancel", "Select", "Confirm"]) await expect(host.getByRole("button", { name, exact: true })).toBeInViewport();
@@ -411,7 +411,7 @@ test("long preview content scrolls independently of actions and closing restores
 });
 
 test("a typed repository list path must be reviewed again when it changes", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Import list");
     const input = host.getByLabel("Repository list file", { exact: true });
     await input.fill("C:/fixture/typed.txt");
@@ -432,7 +432,7 @@ test("a typed repository list path must be reviewed again when it changes", asyn
 });
 
 test("source confirmation prepares the package review and the final confirmation imports exactly once", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=success");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=success");
     const host = await review(page);
     await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
     expect(await requests(page, "repositories.previewListImport")).toEqual([{
@@ -449,7 +449,7 @@ test("source confirmation prepares the package review and the final confirmation
 });
 
 test("expanded package review loads the next page and cancellation leaves the registry intact", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-preview-pages=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-preview-pages=1");
     const host = await review(page);
     const first = host.locator(".repository-list-items > li").filter({ hasText: "Parsed repository 1" });
     await first.getByText("2 packages", { exact: true }).click();
@@ -464,7 +464,7 @@ test("expanded package review loads the next page and cancellation leaves the re
 });
 
 test("retry prepares failed repositories only and submits the replacement preview", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-preview=retry");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-preview=retry");
     const host = await review(page, 2);
     await expect(host.getByText(requestErrorMessage("repository_unavailable"), { exact: true })).toBeVisible();
     await host.getByRole("button", { name: "Retry failed repositories", exact: true }).click();
@@ -479,7 +479,7 @@ test("retry prepares failed repositories only and submits the replacement previe
 });
 
 test("cancelling a pending preview stops its phase key without importing", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-preview=hold");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-preview=hold");
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -497,7 +497,7 @@ test("cancelling a pending preview stops its phase key without importing", async
 });
 
 test("large lists are sent to Core in one file request and reload once", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=large");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=large");
     const host = await review(page, 67);
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
@@ -508,7 +508,7 @@ test("large lists are sent to Core in one file request and reload once", async (
 
 test("list import keeps partial failures visible without retrying or claiming rollback", async ({ page }) => {
     await page.clock.install();
-    await page.goto("/browser-harness.html?route=/repositories&list-import=partial");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=partial");
     const host = await review(page);
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(host.getByText("Added: 2 · Failed: 1 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
@@ -519,7 +519,7 @@ test("list import keeps partial failures visible without retrying or claiming ro
 });
 
 test("an ordered batch result preserves added, unknown, and unprocessed rows", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=unknown");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=unknown");
     const host = await review(page);
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(host.getByText("Added: 1 · Failed: 0 · Unknown: 1 · Not processed: 1", { exact: true })).toBeVisible();
@@ -528,7 +528,7 @@ test("an ordered batch result preserves added, unknown, and unprocessed rows", a
 });
 
 test("stopping forwards the current import key and displays Core outcomes", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=hold");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=hold");
     const host = await review(page, 67);
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
     await expect.poll(() => requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
@@ -544,7 +544,7 @@ test("stopping forwards the current import key and displays Core outcomes", asyn
 });
 
 test("transport loss retries the same import and preserves completed additions", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=transport");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=transport");
     const host = await review(page, 67);
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
@@ -563,7 +563,7 @@ test("transport loss retries the same import and preserves completed additions",
 });
 
 test("cancelled list file picker performs no inspection or registration", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-picker=cancel");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-picker=cancel");
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
     await expect(host.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
@@ -572,7 +572,7 @@ test("cancelled list file picker performs no inspection or registration", async 
 });
 
 test("an already registered source is skipped and the batch continues", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=duplicate");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=duplicate");
     const host = await review(page, 2);
     await host.getByRole("button", { name: "Add 2 repositories", exact: true }).click();
     await expect(host.getByText("Added: 2 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
@@ -581,7 +581,7 @@ test("an already registered source is skipped and the batch continues", async ({
 });
 
 test("lists with no candidates cannot start registration", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=invalid");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=invalid");
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
@@ -591,20 +591,20 @@ test("lists with no candidates cannot start registration", async ({ page }) => {
 });
 
 test("a repository without published checksums adds and displays packages normally", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-import=success");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-import=success");
     const host = await review(page);
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     const row = host.locator("li").filter({ has: page.getByText("Line 1", { exact: true }) });
     const warning = "Package versions without checksums cannot be installed.";
     await expect(row.getByText("Added", { exact: true })).toBeVisible();
     await expect(row.getByText(warning, { exact: true })).toHaveCount(0);
-    await page.goto("/browser-harness.html?route=/repositories/00000000-0000-4000-8000-000000000102");
+    await page.goto("/browser-harness.html?route=/resources/repositories/00000000-0000-4000-8000-000000000102");
     await expect(page.getByText("Avatar tools", { exact: true }).first()).toBeVisible();
     await expect(page.getByText(warning, { exact: true })).toHaveCount(0);
 });
 
 test("cancelled native save selection never sends a Core file write", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-picker=cancel");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-picker=cancel");
     const host = await openList(page, "Export list");
     await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
     await host.getByRole("button", { name: "Save new list file", exact: true }).click();
@@ -613,7 +613,7 @@ test("cancelled native save selection never sends a Core file write", async ({ p
 });
 
 test("export validates a new name near its field and binds it to folder selection", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Export list");
     await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
     await host.getByLabel("New list file name", { exact: true }).fill("../existing.txt");
@@ -627,7 +627,7 @@ test("export validates a new name near its field and binds it to folder selectio
 });
 
 test("export reviews full Core scope and exclusions and requires address-risk confirmation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Export list");
     await expect(host.getByText("231 repositories can be exported · 0 excluded · 30000 bytes", { exact: true })).toBeVisible();
     await expect(host.getByText("Includes repository sources, display names, order, enabled states and package switches.", {exact:true})).toBeVisible();
@@ -641,7 +641,7 @@ test("export reviews full Core scope and exclusions and requires address-risk co
 
 for (const code of ["repository_list_target_exists", "repository_list_changed", "repository_list_io_error"]) {
     test(`export preserves ${code} in context and never automatically writes again`, async ({ page }) => {
-        await page.goto(`/browser-harness.html?route=/repositories&list-export-error=${code}`);
+        await page.goto(`/browser-harness.html?route=/resources/repositories&list-export-error=${code}`);
         const host = await openList(page, "Export list");
         const consent = host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true });
         await consent.check();
@@ -664,7 +664,7 @@ for (const code of ["repository_list_target_exists", "repository_list_changed", 
 
 
 test("compatibility export keeps the old text format and its exclusions", async ({page}) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const host=await openList(page,"Compatibility export (.txt)");
     await expect(host.getByText("230 repositories can be exported · 1 excluded · 12000 bytes",{exact:true})).toBeVisible();
     await expect(host.getByText("Local source cannot be represented by this URL list.",{exact:true})).toBeVisible();
@@ -675,7 +675,7 @@ test("compatibility export keeps the old text format and its exclusions", async 
 });
 
 test("native configuration import reviews existing settings, local sources and package switches", async ({page}) => {
-    await page.goto("/browser-harness.html?route=/repositories&native-list=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&native-list=1");
     const host=await openList(page,"Import list");
     await host.getByRole("button",{name:"Select",exact:true}).click();
     await host.getByRole("button",{name:"Confirm",exact:true}).click();
@@ -693,7 +693,7 @@ test("native configuration import reviews existing settings, local sources and p
 });
 
 test("native import can keep existing configuration and add only new sources",async ({page})=>{
-    await page.goto("/browser-harness.html?route=/repositories&native-list=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&native-list=1");
     const host=await openList(page,"Import list");
     await host.getByRole("button",{name:"Select",exact:true}).click();
     await host.getByRole("button",{name:"Confirm",exact:true}).click();

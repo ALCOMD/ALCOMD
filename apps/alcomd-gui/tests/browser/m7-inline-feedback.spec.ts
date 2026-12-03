@@ -122,7 +122,7 @@ for (const failure of [false, true]) {
 
 for (const state of ["package-filter-conflict", "package-filter-denied", "settings-read-error"]) {
     test(`repository ${state} adds no error notice and retains filter reload`, async ({ page }) => {
-        await page.goto(`/browser-harness.html?route=/repositories&${state === "settings-read-error" ? "settings-read-error=1" : `state=${state}`}`);
+        await page.goto(`/browser-harness.html?route=/resources/repositories&${state === "settings-read-error" ? "settings-read-error=1" : `state=${state}`}`);
         const main = page.getByRole("main");
         const table = main.getByRole("table", { name: "Repositories", exact: true });
         await expect(table).toBeVisible();
@@ -160,7 +160,7 @@ test("package link failure adds no prompt to its row or the next page", async ({
     await expect(page.getByRole("alert")).toHaveCount(0);
 });
 test("user package refresh retries through the same control and reloads real revision", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&user-refresh-error=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&user-refresh-error=1");
     const row = page.getByRole("table", { name: "User Packages", exact: true }).getByRole("row").filter({ hasText: "Local avatar tools" });
     await row.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
@@ -172,7 +172,7 @@ test("user package refresh retries through the same control and reloads real rev
 });
 
 test("a repository removal error cannot reuse an earlier refresh failure notification", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&state=package-partial-failure&resource-remove-error=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&state=package-partial-failure&resource-remove-error=1");
     const row = page.getByRole("table", { name: "Repositories", exact: true }).getByRole("row").filter({ hasText: "Local packages" });
     await row.getByRole("button", { name: "Browse packages", exact: true }).click();
     const management = page.locator("md-dialog[open]");
@@ -188,7 +188,7 @@ test("a repository removal error cannot reuse an earlier refresh failure notific
 });
 
 test("a user package removal error cannot reuse an earlier refresh failure notification", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&user-refresh-error=1&resource-remove-error=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&user-refresh-error=1&resource-remove-error=1");
     const row = page.getByRole("table", { name: "User Packages", exact: true }).getByRole("row").filter({ hasText: "Local avatar tools" });
     await row.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);

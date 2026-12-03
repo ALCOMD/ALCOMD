@@ -7,6 +7,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         await page.goto("/browser-harness.html?route=/settings&state=ready");
         let navigation = page.locator(".resource-navigation");
         await expect(navigation.getByRole("button")).toHaveCount(4);
+        await expect(page).toHaveURL(/\/settings\/general$/);
         if (locale !== "en-US") {
             await navigation.getByRole("button").nth(2).click();
             await page.locator("#settings-locale").evaluate((element, value) => {
@@ -19,6 +20,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         const t = createTranslator(locale);
         navigation = page.getByRole("navigation", { name: t("Settings sections"), exact: true });
         const labels = [t("General"), t("Associations"), t("Appearance"), t("Clients")];
+        const paths = ["/settings/general", "/settings/associations", "/settings/appearance", "/settings/clients"];
         await expect(navigation.getByRole("button")).toHaveText(labels);
         await expect(navigation.locator(".os-scrollbar")).toHaveCount(0);
         await expect(navigation).toHaveCSS("overflow", "visible");
@@ -34,6 +36,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         await expect(page.getByRole("region", { name: t("Packages"), exact: true, includeHidden: true })).toHaveCount(0);
         for (let index = 0; index < labels.length; index++) {
             await navigation.getByRole("button").nth(index).click();
+            await expect(page).toHaveURL(url => url.pathname === paths[index]);
             await expect(navigation.getByRole("button", { pressed: true })).toHaveCount(1);
             await expect(navigation.getByRole("button").nth(index)).toHaveAttribute("aria-pressed", "true");
             await expect(page.locator(".settings-section:visible").getByRole("heading", { level: 2 })).toHaveText(regions[index]!);
@@ -53,6 +56,36 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         await page.screenshot({ path: testInfo.outputPath(`settings-${locale}.png`), animations: "disabled" });
     });
 }
+
+test("Settings child routes open directly and follow browser history", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings/appearance&state=ready");
+    const navigation = page.getByRole("navigation", { name: "Settings sections", exact: true });
+    const appearance = navigation.getByRole("button", { name: "Appearance", exact: true });
+    const clients = navigation.getByRole("button", { name: "Clients", exact: true });
+    const sidebar = page.locator("#primary-navigation .navigation-item").filter({
+        has: page.locator(".navigation-item-label", { hasText: /^Settings$/ })
+    });
+    await expect(appearance).toHaveAttribute("aria-pressed", "true");
+    await expect(sidebar).toHaveAttribute("data-aria-current", "page");
+    await expect(page.getByRole("form", { name: "Theme", exact: true })).toBeVisible();
+
+    await clients.click();
+    await expect(page).toHaveURL(/\/settings\/clients$/);
+    await expect(clients).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("table", { name: "Native clients", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/settings\/appearance$/);
+    await expect(appearance).toHaveAttribute("aria-pressed", "true");
+    await page.goForward();
+    await expect(clients).toHaveAttribute("aria-pressed", "true");
+    await expect(sidebar).toHaveAttribute("data-aria-current", "page");
+    await navigation.getByRole("button", { name: "General", exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expect(page.getByRole("textbox", { name: "Default project location", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/settings\/clients$/);
+    await expect(clients).toHaveAttribute("aria-pressed", "true");
+});
 
 test("client tables wait for their first result and keep their rows while refreshing", async ({ page }) => {
     const holdClientReads = () => {

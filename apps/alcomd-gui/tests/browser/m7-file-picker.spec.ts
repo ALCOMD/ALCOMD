@@ -12,7 +12,7 @@ async function result(page: Page, detail: { path?: string; error?: boolean }) {
 test("the import picker retains the approved compact appearance", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: "Import list", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     const picker = dialog.locator(".file-picker");
@@ -78,7 +78,7 @@ test("Unity Hub uses an inline path field and select button", async ({ page }) =
 
 for (const entry of [
     { route: "/extensions", label: "Extension package", path: "C:/fixture/test.alcomdextension" },
-    { route: "/repositories", action: "Add repository", label: "Local manifest path", path: "C:/fixture/repository.json" }
+    { route: "/resources/repositories", action: "Add repository", label: "Local manifest path", path: "C:/fixture/repository.json" }
 ]) {
     test(`${entry.label} uses only inline controls with a working native chooser`, async ({ page }) => {
         await page.goto(`/browser-harness.html?route=${entry.route}`);
@@ -88,7 +88,7 @@ for (const entry of [
             await page.getByRole("button", { name: entry.action, exact: true }).click();
         }
         const dialog = page.locator("md-dialog[open]");
-        if (entry.route === "/repositories") {
+        if (entry.route === "/resources/repositories") {
             await dialog.getByRole("combobox", { name: "Source type", exact: true }).click();
             await dialog.getByRole("option", { name: "Local manifest", exact: true }).click();
         }
@@ -99,7 +99,7 @@ for (const entry of [
 }
 
 test("replacing an existing template uses only inline selection controls", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-existing=1&template-file-replace=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing=1&template-file-replace=1");
     await selectActionMenuItem(page.getByRole("button", { name: "More actions for Existing fixture", exact: true }), page.getByRole("menuitem", { name: "Replace template", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.locator(".file-picker")).toHaveCount(0);

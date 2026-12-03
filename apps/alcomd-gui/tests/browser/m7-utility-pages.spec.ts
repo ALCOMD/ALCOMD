@@ -7,10 +7,10 @@ test.use({ viewport: { width: 1440, height: 900 } });
 const listRoutes = [
     ["Projects", "/projects", "ready"],
     ["Packages", "/projects/00000000-0000-4000-8000-000000000101/packages", "package-multiple"],
-    ["Repositories", "/repositories", "ready"],
-    ["Repository packages", "/repositories/00000000-0000-4000-8000-000000000102", "ready"],
-    ["User Packages", "/user-packages", "package-user-source"],
-    ["Templates", "/templates", "ready"],
+    ["Repositories", "/resources/repositories", "ready"],
+    ["Repository packages", "/resources/repositories/00000000-0000-4000-8000-000000000102", "ready"],
+    ["User Packages", "/resources/user-packages", "package-user-source"],
+    ["Templates", "/resources/templates", "ready"],
     ["Unity installations", "/settings", "ready"],
     ["Tasks", "/operations", "ready"],
     ["Logs", "/logs", "ready"]
@@ -313,8 +313,8 @@ test("Settings uses shared sections and Logs uses the Core operation log with Ma
 
 test("utility actions use modal dialogs and cancel clears drafts and returns focus", async ({ page }) => {
     const cases = [
-        ["/repositories", "Add repository", "Repository URL", "https://example.invalid/preserved.json"],
-        ["/templates", "Create template", "Template ID", "com.example.preserved"],
+        ["/resources/repositories", "Add repository", "Repository URL", "https://example.invalid/preserved.json"],
+        ["/resources/templates", "Create template", "Template ID", "com.example.preserved"],
         ["/extensions", "Install extension", "Extension source URL", "https://example.invalid/preserved.json"]
     ] as const;
     for (const [route, title, field, value] of cases) {
@@ -331,7 +331,7 @@ test("utility actions use modal dialogs and cancel clears drafts and returns foc
         await expect(dialogHost(page, title).getByLabel(field, { exact: true })).toBeVisible();
         await expect(dialog).toHaveCSS("border-radius", "28px");
         await control.fill(value);
-        await page.screenshot({ path: test.info().outputPath(`${route.slice(1)}-action-dialog.png`), fullPage: false, animations: "disabled" });
+        await page.screenshot({ path: test.info().outputPath(`${route.split("/").at(-1)}-action-dialog.png`), fullPage: false, animations: "disabled" });
         await dialogHost(page, title).getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(dialog).not.toBeVisible();
         await expect(control).toHaveCount(0);
@@ -403,10 +403,10 @@ test("utility desktop evidence includes the full application window", async ({ p
     const routes = [
         ["project-packages", "/projects/00000000-0000-4000-8000-000000000101/packages", "<private-project>"],
         ["project-unity", "/projects/00000000-0000-4000-8000-000000000101/unity", "Project Unity"],
-        ["repositories", "/repositories", "Resources"],
-        ["repository", "/repositories/00000000-0000-4000-8000-000000000102", "Repository"],
-        ["user-packages", "/user-packages", "Resources"],
-        ["templates", "/templates", "Resources"],
+        ["repositories", "/resources/repositories", "Resources"],
+        ["repository", "/resources/repositories/00000000-0000-4000-8000-000000000102", "Repository"],
+        ["user-packages", "/resources/user-packages", "Resources"],
+        ["templates", "/resources/templates", "Resources"],
         ["settings", "/settings", "Settings"],
         ["backups", "/projects/00000000-0000-4000-8000-000000000101/backups", "Backups"],
         ["tasks", "/operations", "Tasks"],
@@ -425,7 +425,7 @@ test("utility desktop evidence includes the full application window", async ({ p
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({ path: `${directory}/${name}.png`, fullPage: false, animations: "disabled" });
     }
-    await page.goto("/browser-harness.html?route=%2Fuser-packages&state=package-user-source");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Fuser-packages&state=package-user-source");
     await expectHeading(page, "Resources");
     const userPackages = page.getByRole("table", { name: "User Packages", exact: true });
     await expect(userPackages.getByRole("row").filter({ hasText: "Local avatar tools" })).toBeVisible();

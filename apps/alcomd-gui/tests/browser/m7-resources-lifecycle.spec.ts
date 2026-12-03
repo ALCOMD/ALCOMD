@@ -7,10 +7,10 @@ const userPackageId = "00000000-0000-4000-8000-000000000113";
 test.use({ viewport: { width: 1440, height: 900 } });
 
 for (const entry of [
-    { route: "/repositories", menu: "Repository list actions", action: "Import list", label: "Repository list file", path: "C:/fixture/repositories.txt", method: "repositoryListInspectFile" },
-    { route: "/templates", menu: "More template creation options", action: "Import template", label: "Template file", path: "C:\\Fixture\\input.alcomdtemplate", method: "projectTemplatesSave" },
+    { route: "/resources/repositories", menu: "Repository list actions", action: "Import list", label: "Repository list file", path: "C:/fixture/repositories.txt", method: "repositoryListInspectFile" },
+    { route: "/resources/templates", menu: "More template creation options", action: "Import template", label: "Template file", path: "C:\\Fixture\\input.alcomdtemplate", method: "projectTemplatesSave" },
     { route: "/projects", menu: "More project creation options", action: "Add existing project", label: "Project location", path: "C:\\Fixture\\Avatar", method: "projectRegister" },
-    { route: "/user-packages", menu: undefined, action: "Enroll folder", label: "Source folder", path: "C:\\Fixture\\Avatar", method: "userPackageEnroll" }
+    { route: "/resources/user-packages", menu: undefined, action: "Enroll folder", label: "Source folder", path: "C:\\Fixture\\Avatar", method: "userPackageEnroll" }
 ] as const) {
     test(`${entry.action} uses the shared picker and blocks closure while native selection is pending`, async ({ page }) => {
         await page.goto(`/browser-harness.html?route=${entry.route}&resource-lifecycle=1&hold-file-selection=1`);
@@ -42,7 +42,7 @@ for (const entry of [
 
 test("folder picker accepts a typed or dropped directory only after confirmation", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/browser-harness.html?route=/user-packages&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&resource-lifecycle=1");
     await page.getByRole("button", { name: "Enroll folder", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     const input = host.getByRole("textbox", { name: "Source folder", exact: true });
@@ -67,7 +67,7 @@ test("folder picker accepts a typed or dropped directory only after confirmation
 });
 
 test("User Package details read the current Core record and return focus to their row", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source");
     const row = page.getByRole("table", { name: "User Packages", exact: true }).getByRole("row").filter({ hasText: "Local avatar tools" });
     const details = row.getByRole("button", { name: "Details", exact: true });
     await details.click();
@@ -87,7 +87,7 @@ test("User Package details read the current Core record and return focus to thei
 });
 
 test("User Package detail read errors retry the same ID without changing enrollment", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&user-details-error=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&user-details-error=1");
     await page.getByRole("button", { name: "Details", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     await expectRequestError(host.getByRole("alert"), "store_unavailable");
@@ -100,7 +100,7 @@ test("User Package detail read errors retry the same ID without changing enrollm
 });
 
 test("closed User Package details cannot replace the next read with an old snapshot", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&resource-lifecycle=1&hold-user-details=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&resource-lifecycle=1&hold-user-details=1");
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await expect.poll(async () => (await requests(page, "packages.userPackages.get")).length).toBeGreaterThan(0);
     const initialReads = (await requests(page, "packages.userPackages.get")).length;
@@ -117,7 +117,7 @@ test("closed User Package details cannot replace the next read with an old snaps
 });
 
 test("cancelled directory selection does not enroll a User Package", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&resource-lifecycle=1&cancel-directory=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&resource-lifecycle=1&cancel-directory=1");
     await page.getByRole("button", { name: "Enroll folder", exact: true }).click();
     await page.locator("md-dialog[open]").getByRole("button", { name: "Select", exact: true }).click();
     await expect(page.getByText("No User Packages enrolled", { exact: true })).toBeVisible();
@@ -126,7 +126,7 @@ test("cancelled directory selection does not enroll a User Package", async ({ pa
 });
 
 test("User Package enrollment, current details, refresh and confirmed removal use their existing RPCs", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&resource-lifecycle=1");
     await page.getByRole("button", { name: "Enroll folder", exact: true }).click();
     const picker = page.locator("md-dialog[open]");
     await picker.getByRole("button", { name: "Select", exact: true }).click();
@@ -156,7 +156,7 @@ test("User Package enrollment, current details, refresh and confirmed removal us
 });
 
 test("User Package revision conflicts reload the list without retrying the mutation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&resource-lifecycle=1");
     const row = userRow(page);
     await expect(row).toContainText("revision 1");
     await page.evaluate(() => window.dispatchEvent(new Event("test-user-package-advance")));
@@ -170,7 +170,7 @@ test("User Package revision conflicts reload the list without retrying the mutat
 });
 
 test("missing User Package capability prevents listing, details and enrollment calls", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=capabilities-missing");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=capabilities-missing");
     await expect(page.getByText("Feature unavailable", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Enroll folder", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method.startsWith("packages.userPackages.")))).toEqual([]);
@@ -178,7 +178,7 @@ test("missing User Package capability prevents listing, details and enrollment c
 
 for (const kind of ["remote", "local"] as const) {
     test(`${kind} repository inspect is read-only and only explicit registration and removal change the list`, async ({ page }) => {
-        await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1");
+        await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1");
         await reviewRepository(page, kind);
         expect(await requests(page, "repositories.register")).toEqual([]);
         await page.locator("md-dialog[open]").getByRole("button", { name: "Cancel", exact: true }).click();
@@ -207,7 +207,7 @@ for (const kind of ["remote", "local"] as const) {
 
 test("repository authentication is write-only through registration, replacement and clearing", async ({ page }) => {
     const token = "fixture-credential-value";
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1");
     await page.getByRole("button", { name: "Add repository", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("textbox", { name: "Repository URL", exact: true }).fill("https://repository.test/index.json");
@@ -239,7 +239,7 @@ test("repository authentication is write-only through registration, replacement 
 });
 
 test("repository refresh failure retains the last catalog until a successful explicit refresh", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1&resource-refresh-error=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1&resource-refresh-error=1");
     await registerRepository(page, "remote");
     const row = repositoryRow(page, "remote");
     const manage = row.getByRole("button", { name: "Browse packages", exact: true });
@@ -267,7 +267,7 @@ test("repository refresh failure retains the last catalog until a successful exp
 });
 
 test("repository revision conflicts reload the list without retrying the mutation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1");
     await registerRepository(page, "remote");
     const row = repositoryRow(page, "remote");
     await page.evaluate(() => window.dispatchEvent(new Event("test-resource-repository-advance")));
@@ -285,7 +285,7 @@ test("repository revision conflicts reload the list without retrying the mutatio
 });
 
 test("a failed registration stays in review context and Back clears its previous error", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1&resource-register-invalid=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1&resource-register-invalid=1");
     await reviewRepository(page, "remote");
     const host = page.locator("md-dialog[open]");
     await host.getByRole("button", { name: "Add repository", exact: true }).click();
@@ -298,12 +298,12 @@ test("a failed registration stays in review context and Back clears its previous
 });
 
 test("invalid repository inspection and duplicate registration preserve the registered list", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1&resource-invalid-source=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1&resource-invalid-source=1");
     await reviewRepository(page, "remote", true);
     await expect(page.locator("#repository-source")).toHaveJSProperty("error", true);
     await expect.poll(() => page.locator("#repository-source").evaluate((field) => (field as HTMLElement & { errorText: string }).errorText)).toBe("Check the repository URL or manifest path.");
     expect(await requests(page, "repositories.register")).toEqual([]);
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1");
     await registerRepository(page, "remote");
     await reviewRepository(page, "remote");
     await page.locator("md-dialog[open]").getByRole("button", { name: "Add repository", exact: true }).click();

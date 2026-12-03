@@ -14,9 +14,9 @@ const languages = [
     {
         locale: "zh-CN", name: "简体中文", settings: "设置", otherName: "日本語", otherLocale: "ja-JP",
         routes: [
-            { path: "/repositories", title: "资源", role: "button", control: "添加存储库" },
-            { path: "/user-packages", title: "资源", role: "button", control: "添加文件夹" },
-            { path: "/templates", title: "资源", role: "button", control: "创建模板" },
+            { path: "/resources/repositories", title: "资源", role: "button", control: "添加存储库" },
+            { path: "/resources/user-packages", title: "资源", role: "button", control: "添加文件夹" },
+            { path: "/resources/templates", title: "资源", role: "button", control: "创建模板" },
             { path: "/settings", title: "设置", role: "button", control: "手动选择" },
             { path: "/extensions", title: "扩展", role: "button", control: "安装扩展" },
             { path: "/operations", title: "任务", role: "heading", control: "暂无任务" },
@@ -26,9 +26,9 @@ const languages = [
     {
         locale: "ja-JP", name: "日本語", settings: "設定", otherName: "简体中文", otherLocale: "zh-CN",
         routes: [
-            { path: "/repositories", title: "パッケージ&テンプレート", role: "button", control: "リポジトリを追加" },
-            { path: "/user-packages", title: "パッケージ&テンプレート", role: "button", control: "フォルダーを登録" },
-            { path: "/templates", title: "パッケージ&テンプレート", role: "button", control: "テンプレートを作成" },
+            { path: "/resources/repositories", title: "パッケージ&テンプレート", role: "button", control: "リポジトリを追加" },
+            { path: "/resources/user-packages", title: "パッケージ&テンプレート", role: "button", control: "フォルダーを登録" },
+            { path: "/resources/templates", title: "パッケージ&テンプレート", role: "button", control: "テンプレートを作成" },
             { path: "/settings", title: "設定", role: "button", control: "手動で選択" },
             { path: "/extensions", title: "拡張機能", role: "button", control: "拡張機能をインストール" },
             { path: "/operations", title: "タスク", role: "heading", control: "タスクはまだありません" },
@@ -45,9 +45,9 @@ const languages = [
 }>;
 
 const englishRoutes: RouteExpectation[] = [
-    { path: "/repositories", title: "Resources", role: "button", control: "Add repository" },
-    { path: "/user-packages", title: "Resources", role: "button", control: "Enroll folder" },
-    { path: "/templates", title: "Resources", role: "button", control: "Create template" },
+    { path: "/resources/repositories", title: "Resources", role: "button", control: "Add repository" },
+    { path: "/resources/user-packages", title: "Resources", role: "button", control: "Enroll folder" },
+    { path: "/resources/templates", title: "Resources", role: "button", control: "Create template" },
     { path: "/settings", title: "Settings", role: "button", control: "Manually select" },
     { path: "/extensions", title: "Extensions", role: "button", control: "Install extension" },
     { path: "/operations", title: "Tasks", role: "heading", control: "No operations yet" },
@@ -171,16 +171,16 @@ async function visitFixtureRoute(page: Page, path: string) {
 }
 
 async function assertExternalFixtureText(page: Page, path: string) {
-    if (path === "/repositories") {
+    if (path === "/resources/repositories") {
         const table = page.getByRole("table");
         await expect(table.getByText("Example packages", { exact: true })).toBeVisible();
         await expect(table).toContainText("https://packages.example.invalid/index.json");
-    } else if (path === "/user-packages") {
+    } else if (path === "/resources/user-packages") {
         const table = page.getByRole("table");
         await expect(table.getByText("Local avatar tools", { exact: true })).toBeVisible();
         await expect(table).toContainText("com.example.avatar");
         await expect(table).toContainText("1.2.3");
-    } else if (path === "/templates") {
+    } else if (path === "/resources/templates") {
         await expect(page.getByRole("table")).toContainText("VRChat Avatars 2022");
         await expect(page.getByRole("table")).toContainText("com.vrclearn.alcomd.templates.vrchat.avatars.2022");
     } else if (path === "/settings") {

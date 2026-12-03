@@ -108,7 +108,7 @@ for (const kind of ["controlled", "conditional"] as const) {
             await page.goto("/browser-harness.html?material=1");
             await page.getByRole("button", { name: "Open dialog", exact: true }).click();
         } else {
-            await page.goto("/browser-harness.html?route=/repositories");
+            await page.goto("/browser-harness.html?route=/resources/repositories");
             await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: "Import list", exact: true }));
         }
         const host = page.locator("md-dialog[open]");
@@ -711,7 +711,7 @@ test("missing negotiated capabilities remain visibly unavailable without dispatc
     await expect(actions.locator("md-menu-item").filter({ hasText: "Copy Project" })).toHaveJSProperty("disabled", true);
     await expect(actions.locator("md-menu-item").filter({ hasText: "Remove Project" })).toHaveJSProperty("disabled", true);
 
-    await openHarness(page, "/user-packages", "capabilities-missing");
+    await openHarness(page, "/resources/user-packages", "capabilities-missing");
     await expect(page.getByRole("heading", { name: "Feature unavailable" })).toBeVisible();
     await expect(page.getByText(/packages\.user-packages\.v1 was not negotiated/)).toBeVisible();
 
@@ -827,14 +827,14 @@ test("shared buttons use MD3 spacing by variant and preserve changing-label widt
 });
 
 test("resource navigation keeps each button width when selection changes", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Frepositories&state=ready");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Frepositories&state=ready");
     await expect(page.getByRole("table", { name: "Repositories", exact: true })).toBeVisible();
     const nav = page.locator(".resource-navigation");
     await expect(nav.locator("md-outlined-segmented-button")).toHaveCount(3);
     await expect(nav.getByRole("button", { name: "Repositories", exact: true })).toHaveAttribute("aria-pressed", "true");
     const before = await nav.locator("md-outlined-segmented-button").evaluateAll(elements => elements.map(element => ({ label: element.getAttribute("label"), width: element.getBoundingClientRect().width })));
     await nav.getByRole("button", { name: "Templates", exact: true }).click();
-    await expect(page).toHaveURL(/\/templates$/);
+    await expect(page).toHaveURL(/\/resources\/templates$/);
     await expect(page.getByRole("table", { name: "Templates", exact: true })).toBeVisible();
     await expect(nav.getByRole("button", { name: "Templates", exact: true })).toHaveAttribute("aria-pressed", "true");
     const after = await nav.locator("md-outlined-segmented-button").evaluateAll(elements => elements.map(element => ({ label: element.getAttribute("label"), width: element.getBoundingClientRect().width })));

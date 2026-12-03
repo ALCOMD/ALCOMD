@@ -5,7 +5,7 @@ test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
 
 test("H6 skip navigation reaches the canvas and keyboard focus reveals the table's last-column action", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 450 });
-    await open(page, "/repositories");
+    await open(page, "/resources/repositories");
     const viewport = page.locator(".desktop-list-viewport");
     const action = page.getByRole("table", { name: "Repositories", exact: true }).getByRole("button", { name: "Remove", exact: true });
     const initialAction = (await action.boundingBox())!;

@@ -26,26 +26,29 @@ import { backupCompressionOptions } from "./backup-compression";
 import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, useSettingsResetPending } from "./SettingsResetButton";
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 import { SettingsSection } from "./SettingsSection";
+import { settingsPaths, type SettingsCategory } from "./workspace-paths";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 interface SettingsWorkspaceProps {
     client: GuiRpcClient;
+    category: SettingsCategory;
+    navigate(path: string): void;
     settingsWriter: SettingsAutosave;
     onApplied(value: SettingsGetResult): void;
 }
 
-type SettingsCategory = "general" | "associations" | "appearance" | "clients";
-
-export function SettingsWorkspace({ client, settingsWriter, onApplied }: SettingsWorkspaceProps) {
+export function SettingsWorkspace({ client, category, navigate, settingsWriter, onApplied }: SettingsWorkspaceProps) {
     const { t } = useTranslation();
     const load = useCallback(() => client.settingsGet(), [client]);
     const canReadUnity = useCapability(capabilities.unityRead);
     const canManageProjects = useCapability(capabilities.projectsRegistry);
     const initialUnity = usePageReadPromise("settings.unity", () => canReadUnity ? client.unityInstallationsList() : Promise.resolve(undefined));
-    const [category, setCategory] = useState<SettingsCategory>("general");
-    const [clientVisits, setClientVisits] = useState(0);
+    const [visit, setVisit] = useState({ category, clientVisits: Number(category === "clients") });
+    if (visit.category !== category) {
+        setVisit({ category, clientVisits: visit.clientVisits + Number(category === "clients") });
+    }
     // The initial settings render already starts the first read for both lists.
-    const clientRefreshGeneration = Math.max(0, clientVisits - 1);
+    const clientRefreshGeneration = Math.max(0, visit.clientVisits - 1);
     const [unityGeneration, setUnityGeneration] = useState(0);
     const [projectReset, setProjectReset] = useState(0);
     const [backupReset, setBackupReset] = useState(0);
@@ -56,15 +59,12 @@ export function SettingsWorkspace({ client, settingsWriter, onApplied }: Setting
         <SettingsResetBoundary><UtilityWorkspace title={t(navigationLabels.settings)} load={load}
             tools={() => saving.failed ? <Button disabled={saving.saving} onClick={() => void settingsWriter.retry()} type="button" variant="text">{t("Retry saving settings")}</Button> : null} navigation={
             <nav className="resource-navigation" aria-label={t("Settings sections")}>
-                <SegmentedButtons label={t("Settings sections")} value={category} onChange={(value) => {
-                    if (value === "clients" && category !== "clients") setClientVisits(visits => visits + 1);
-                    setCategory(value as SettingsCategory);
-                }}
+                <SegmentedButtons label={t("Settings sections")} value={settingsPaths[category]} onChange={navigate}
                     options={[
-                        { value: "general", label: t("General") },
-                        { value: "associations", label: t("Associations") },
-                        { value: "appearance", label: t("Appearance") },
-                        { value: "clients", label: t("Clients") }
+                        { value: settingsPaths.general, label: t("General") },
+                        { value: settingsPaths.associations, label: t("Associations") },
+                        { value: settingsPaths.appearance, label: t("Appearance") },
+                        { value: settingsPaths.clients, label: t("Clients") }
                     ]} />
             </nav>
         }>
@@ -709,7 +709,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     );
 }
 
-function SettingsEditor({ category, settingsWriter, snapshot, onApplied }: Omit<SettingsWorkspaceProps, "client"> & { category: SettingsCategory; snapshot: SettingsGetResult }) {
+function SettingsEditor({ category, settingsWriter, snapshot, onApplied }: Pick<SettingsWorkspaceProps, "category" | "settingsWriter" | "onApplied"> & { snapshot: SettingsGetResult }) {
     const { t } = useTranslation();
     const saving = useSyncExternalStore(settingsWriter.subscribe, settingsWriter.getSnapshot);
     const baseline = saving.accepted ?? snapshot;

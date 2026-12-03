@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 for (const [theme, width] of [["light", 1280], ["dark", 1280], ["light", 640], ["dark", 640]] as const) {
     test(`Projects loading does not paint a square first record in ${theme} at ${width}px`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 800 });
-        await page.goto(`/browser-harness.html?route=/repositories&projectGrid=1&locale=zh-CN&theme-mode=${theme}&holdProjectsList=1`);
+        await page.goto(`/browser-harness.html?route=/resources/repositories&projectGrid=1&locale=zh-CN&theme-mode=${theme}&holdProjectsList=1`);
         await expect(page.locator("html")).toHaveAttribute("data-appearance", theme);
         await page.locator("#primary-navigation md-list-item").filter({ hasText: "项目" }).click();
         const table = page.locator(".projects-list");

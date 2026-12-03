@@ -185,7 +185,7 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
         return { left: bounds.left - canvas.left, top: bounds.top - canvas.top };
     });
     await logHeaderGeometryDiagnostics(page, "projects-baseline", projectsHeaderGeometry);
-    const sidebarRoutes = new Set(["/", "/projects", "/repositories", "/user-packages", "/templates", "/operations", "/extensions", "/settings", "/about"]);
+    const sidebarRoutes = new Set(["/", "/projects", "/resources/repositories", "/resources/user-packages", "/resources/templates", "/operations", "/extensions", "/settings", "/about"]);
     const routes = [
         ["/", "Projects"],
         ["/projects", "Projects"],
@@ -193,10 +193,10 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
         ["/projects/00000000-0000-4000-8000-000000000101/packages", "<private-project>"],
         ["/projects/00000000-0000-4000-8000-000000000101/unity", "Project Unity"],
         ["/projects/00000000-0000-4000-8000-000000000101/backups", "Backups"],
-        ["/repositories", "Resources"],
-        ["/user-packages", "Resources"],
-        ["/repositories/00000000-0000-4000-8000-000000000102", "Repository"],
-        ["/templates", "Resources"],
+        ["/resources/repositories", "Resources"],
+        ["/resources/user-packages", "Resources"],
+        ["/resources/repositories/00000000-0000-4000-8000-000000000102", "Repository"],
+        ["/resources/templates", "Resources"],
         ["/operations", "Tasks"],
         ["/operations/00000000-0000-4000-8000-000000000105", "Operation detail"],
         ["/extensions", "Extensions"],
@@ -256,8 +256,8 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
             const atCenter = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
             return bounds.width > 20 && bounds.height > 20 && atCenter !== null && element.contains(atCenter);
         })).toBe(true);
-        if (["/projects", "/repositories", "/settings"].includes(route)) {
-            await main.locator(".page-header").screenshot({ path: test.info().outputPath(`header-${route.slice(1)}.png`) });
+        if (["/projects", "/resources/repositories", "/settings"].includes(route)) {
+            await main.locator(".page-header").screenshot({ path: test.info().outputPath(`header-${route.split("/").at(-1)}.png`) });
         }
         await expect(main.locator('.route-state[role="alert"]')).toHaveCount(0);
     }
@@ -422,7 +422,7 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
     await expect(page.getByRole("dialog", { name: "Register this project?", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.coreEvents.rpcRequests.filter(request => request.method === "projectRegister").length)).toBe(1);
 
-    await openHarness(page, "/repositories");
+    await openHarness(page, "/resources/repositories");
     await page.getByRole("button", { name: "Add repository", exact: true }).click();
     await page.getByLabel("Repository URL").fill("https://packages.example.invalid/index.json");
     await page.getByRole("button", { name: "Review repository" }).click();
@@ -431,7 +431,7 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
     await expect(page.getByRole("dialog", { name: "Add repository", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.coreEvents.rpcRequests.filter(request => request.method === "repositoryRegister").length)).toBe(1);
 
-    await openHarness(page, "/templates");
+    await openHarness(page, "/resources/templates");
     await page.getByRole("button", { name: "Create template", exact: true }).click();
     await page.getByLabel("Template ID", { exact: true }).fill("com.example.accessibility");
     await page.getByLabel("Display name", { exact: true }).fill("Accessibility fixture");

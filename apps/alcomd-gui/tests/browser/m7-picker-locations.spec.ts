@@ -51,7 +51,7 @@ test("restore opens the ZIP picker in the configured backup directory", async ({
 });
 
 test("User Package directory selection uses its current path and cancellation does not enroll it", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&resource-lifecycle=1&cancel-directory=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&resource-lifecycle=1&cancel-directory=1");
     await page.getByRole("button", { name: "Enroll folder", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
     const field = dialog.getByRole("textbox", { name: "Source folder", exact: true });
@@ -63,7 +63,7 @@ test("User Package directory selection uses its current path and cancellation do
 });
 
 test("repository list selection receives the current filename and cancellation keeps it", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&list-picker=cancel");
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-picker=cancel");
     await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: "Import list", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     const field = dialog.getByRole("textbox", { name: "Repository list file", exact: true });
@@ -74,7 +74,7 @@ test("repository list selection receives the current filename and cancellation k
 });
 
 test("template file import forwards an edited path without consuming it on cancellation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-file-cancel=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-file-cancel=1");
     await selectActionMenuItem(page.getByRole("button", { name: "More template creation options", exact: true }), page.getByRole("menuitem", { name: "Import template", exact: true }));
     const dialog = page.locator("md-dialog[open]");
     const field = dialog.getByRole("textbox", { name: "Template file", exact: true });
@@ -85,7 +85,7 @@ test("template file import forwards an edited path without consuming it on cance
 });
 
 test("template export keeps the chosen directory when the new filename changes", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     const row = page.getByRole("row").filter({ hasText: "com.vrclearn.alcomd.templates.vrchat.avatars.2022" });
     await selectActionMenuItem(row.getByRole("button", { name: /More actions/ }), page.getByRole("menuitem", { name: "Export template", exact: true }));
     const dialog = page.locator("md-dialog[open]");

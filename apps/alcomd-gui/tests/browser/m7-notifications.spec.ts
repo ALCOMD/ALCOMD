@@ -133,7 +133,7 @@ test("reconnect terminal snapshots and foreign client tasks never produce retros
 
 for (const failure of [false, true]) {
     test(`repository export ${failure ? "error" : "success"} remains in its dialog without a deferred duplicate`, async ({ page }) => {
-        await page.goto(`/browser-harness.html?route=/repositories${failure ? "&list-export-error=permission_denied" : ""}`);
+        await page.goto(`/browser-harness.html?route=/resources/repositories${failure ? "&list-export-error=permission_denied" : ""}`);
         await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: "Export list", exact: true }));
         const host = page.locator("md-dialog[open]");
         await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
@@ -231,7 +231,7 @@ test("opening Unity reports a manual preflight failure and keeps chooser failure
 
 for (const minimized of [false, true]) {
     test(`template saving ${minimized ? "continues after minimizing with one result notice" : "keeps its result in the continuous dialog"}`, async ({ page }) => {
-        await page.goto("/browser-harness.html?route=/templates");
+        await page.goto("/browser-harness.html?route=/resources/templates");
         await page.getByRole("button", { name: "Create template", exact: true }).click();
         const host = page.locator("md-dialog[open]");
         await host.getByLabel("Template ID", { exact: true }).fill("com.example.notification");
@@ -270,7 +270,7 @@ test("manual permission refresh waits for its reads and then reports completion 
 
 
 test("a picker failure already shown in the form is not repeated after the form closes", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     await page.evaluate(() => { window.fixtureCore.selectProjectTemplateFile = async () => { throw { code: "file_selection_failed", message: "private picker exception" }; }; });
     await selectActionMenuItem(page.getByRole("button", { name: "More template creation options", exact: true }), page.getByRole("menuitem", { name: "Import template", exact: true }));
     const host = page.locator("md-dialog[open]");

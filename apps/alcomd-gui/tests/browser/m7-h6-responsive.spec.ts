@@ -22,7 +22,7 @@ for (const width of [320, 640, 800, 1024, 1280]) {
         if (width === 1280) await expectPrimaryEdgeOpensDialog(page, "Create project");
 
         await test.step("Resources keeps its tools visible and the table locally scrollable", async () => {
-            await openHarness(page, "/repositories");
+            await openHarness(page, "/resources/repositories");
             await expect(page.getByRole("table", { name: "Repositories", exact: true })).toBeVisible();
             await expectCanvasFits(page);
             // Product decision: segmented navigation may overflow at 320px.
@@ -129,7 +129,7 @@ test("H7 outer page scrolling avoids a nested scrollbar at the viewport center",
 
 test("Resources segments remain keyboard reachable with visible contextual actions at 800px", async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 800 });
-    await openHarness(page, "/repositories");
+    await openHarness(page, "/resources/repositories");
     const navigation = page.getByRole("navigation", { name: "Resources", exact: true });
     const repositories = navigation.getByRole("button", { name: "Repositories", exact: true });
     const userPackages = navigation.getByRole("button", { name: "User Packages", exact: true });
@@ -187,13 +187,13 @@ test.describe("H6 200 percent equivalent CSS layout", () => {
     test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
 
     test("primary pages retain reachable tools and local scrolling in the shorter canvas", async ({ page }) => {
-        for (const route of ["/projects", "/repositories", "/extensions", "/settings"]) {
+        for (const route of ["/projects", "/resources/repositories", "/extensions", "/settings"]) {
             await openHarness(page, route);
             await expectCanvasFits(page);
             await expectHeaderFits(page);
             if (route === "/projects") {
                 await expectReachable(page, page.getByRole("button", { name: "Create project", exact: true }));
-            } else if (route === "/repositories") {
+            } else if (route === "/resources/repositories") {
                 await expectReachable(page, page.getByRole("button", { name: "Add repository", exact: true }));
             } else {
                 const body = page.locator(".utility-workspace-body");

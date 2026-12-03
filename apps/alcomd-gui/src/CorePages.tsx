@@ -97,6 +97,7 @@ import { useProjectUnityLaunch, type ProjectUnityLaunchAction } from "./ProjectU
 import { ProjectTemplatesWorkspace } from "./ProjectTemplatesWorkspace";
 import { CreateProjectDialog, RestoreProjectDialog } from "./ProjectCreationDialogs";
 import { capabilities, capabilityUnavailableTitle, useCapability, useCapabilityState, useReconnect } from "./capabilities";
+import { resourcePaths, settingsPaths, type ResourceSection, type SettingsCategory } from "./workspace-paths";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 
 interface PageProps {
@@ -256,11 +257,11 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
         const value = await loadPackageWorkspace(client, project[1]!, has(capabilities.packagesCandidates), {}, performance.now() + 100, signal);
         return withPreloadWork(value, value.candidateRead ?? Promise.resolve());
     } };
-    const detail = /^\/(repositories|operations|extensions)\/([^/]+)$/.exec(path);
+    const detail = /^\/(resources\/repositories|operations|extensions)\/([^/]+)$/.exec(path);
     if (detail) {
         let id: string;
         try { id = decodeURIComponent(detail[2]!); } catch { return undefined; }
-        if (detail[1] === "repositories" && has(capabilities.repositoriesRead)) return { scopes: ["repositories"], load: () => client.repositoryGet(id) };
+        if (`/${detail[1]}` === resourcePaths.repositories && has(capabilities.repositoriesRead)) return { scopes: ["repositories"], load: () => client.repositoryGet(id) };
         if (detail[1] === "operations" && has(capabilities.operations)) return { scopes: ["operations"], load: () => client.operationGet(id) };
         if (detail[1] === "extensions" && has(capabilities.extensionsLifecycle)) return { scopes: ["extensions"], load: () => client.extensionGet(id) };
     }
@@ -272,13 +273,16 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
             const view = { search: events.metadata("projects", "search", ""), sort: events.metadata<ProjectListSort>("projects", "sort", "modified"), descending: events.metadata("projects", "descending", true) };
             return { scopes: ["projects"], key: JSON.stringify(view), load: (signal) => loadProjectRows(client, events, view, signal) };
         }
-        case "/repositories": return has(capabilities.repositoriesRead) ? { scopes: ["repositories"], load: async (signal) => {
+        case resourcePaths.repositories: return has(capabilities.repositoriesRead) ? { scopes: ["repositories"], load: async (signal) => {
             const [list, display] = await Promise.all([readRepositoryList(client, signal), client.settingsGet().then((settings) => ({ settings }), (caught: unknown) => ({ error: normalizeRequestError(caught) }))]);
             return { ...list, ...display };
         } } : undefined;
-        case "/user-packages": return has(capabilities.packagesUserPackages) ? { scopes: ["user-packages"], load: (signal) => listAllUserPackages(client, signal) } : undefined;
-        case "/templates": return has(capabilities.projectTemplates) ? { scopes: ["templates"], load: () => client.projectTemplatesList() } : undefined;
-        case "/settings": return { scopes: [], load: () => client.settingsGet() };
+        case resourcePaths["user-packages"]: return has(capabilities.packagesUserPackages) ? { scopes: ["user-packages"], load: (signal) => listAllUserPackages(client, signal) } : undefined;
+        case resourcePaths.templates: return has(capabilities.projectTemplates) ? { scopes: ["templates"], load: () => client.projectTemplatesList() } : undefined;
+        case settingsPaths.general:
+        case settingsPaths.associations:
+        case settingsPaths.appearance:
+        case settingsPaths.clients: return { scopes: [], load: () => client.settingsGet() };
         case "/operations": return has(capabilities.operations) ? { scopes: ["operations"], load: () => client.operationsList() } : undefined;
         case "/logs": return has(capabilities.logsRead) ? { scopes: ["operation-log"], key: String(events.metadata("operation-log", "sequence", "")), load: () => readInitialOperationLogs(client, events) } : undefined;
         case "/extensions": return has(capabilities.extensionsLifecycle) ? { scopes: ["extensions"], load: () => client.extensionsList() } : undefined;
@@ -1940,7 +1944,7 @@ export function RepositoriesPage({ client, navigate }: PageProps) {
         ]);
         return { ...list, ...displaySettings };
     }, [client]);
-    return <UtilityWorkspace table loading={<TableLoading label={t("Repositories")} columns={repositoryColumns(t)} />} changes={["repositories"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="/repositories" navigate={navigate} />} tools={(_, refresh) => <RepositoryToolbar client={client} onChanged={refresh} />}>
+    return <UtilityWorkspace table loading={<TableLoading label={t("Repositories")} columns={repositoryColumns(t)} />} changes={["repositories"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="repositories" navigate={navigate} />} tools={(_, refresh) => <RepositoryToolbar client={client} onChanged={refresh} />}>
         {(value, refresh) => <RepositoryTable client={client} onChanged={refresh} {...value} />}
     </UtilityWorkspace>;
 }
@@ -2094,10 +2098,15 @@ function RepositoryBrowser({ client, repository, onChanged, initial, dialog }: {
     return <><div className="repository-browser-heading"><h2>{t("Packages")}</h2>{refresh}</div>{content}</>;
 }
 
-function ResourceNavigation({ current, navigate }: { current: string; navigate(path: string): void }) {
+function ResourceNavigation({ current, navigate }: { current: ResourceSection; navigate(path: string): void }) {
     const { t, locale } = useTranslation();
     const canUseUserPackages = useCapability(capabilities.packagesUserPackages);
-    return <nav aria-label={t("Resources")} className="resource-navigation"><SegmentedButtons preload label={t("Resource sections")} value={current} onChange={navigate} options={[{ value: "/repositories", label: t("Repositories") }, { value: "/user-packages", label: t("User Packages"), disabled: !canUseUserPackages, title: capabilityUnavailableTitle(canUseUserPackages, capabilities.packagesUserPackages, t) }, { value: "/templates", label: t("Templates") }]} /></nav>;
+    return <nav aria-label={t("Resources")} className="resource-navigation"><SegmentedButtons preload label={t("Resource sections")} value={resourcePaths[current]} onChange={navigate}
+        options={[
+            { value: resourcePaths.repositories, label: t("Repositories") },
+            { value: resourcePaths["user-packages"], label: t("User Packages"), disabled: !canUseUserPackages, title: capabilityUnavailableTitle(canUseUserPackages, capabilities.packagesUserPackages, t) },
+            { value: resourcePaths.templates, label: t("Templates") }
+        ]} /></nav>;
 }
 
 function ActionDisclosure({ children, title }: { children: ReactNode; title: string }) {
@@ -2125,9 +2134,9 @@ export function UserPackagesPage({ client, navigate }: PageProps) {
     const { t, locale } = useTranslation();
     const capabilityState = useCapabilityState(capabilities.packagesUserPackages);
     const load = useCallback(() => listAllUserPackages(client), [client]);
-    if (capabilityState === "checking") return <Page title={t(navigationLabels.resources)}><ResourceNavigation current="/user-packages" navigate={navigate} /><RouteState kind="loading" title={t("Checking capability")} /></Page>;
-    if (capabilityState === "unavailable") return <Page title={t(navigationLabels.resources)}><ResourceNavigation current="/user-packages" navigate={navigate} /><RouteState kind="error" title={t("Feature unavailable")} detail={t("{capability} was not negotiated by the connected daemon.", { capability: capabilities.packagesUserPackages })} /></Page>;
-    return <UtilityWorkspace table loading={<TableLoading label={t("User Packages")} headers={[t("Package"), t("Version"), t("Source"), t("Actions")]} />} changes={["user-packages"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="/user-packages" navigate={navigate} />} tools={(_, refresh) => <UserPackageEnroll client={client} onChanged={refresh} />}>{(packages, refresh) => <UserPackageManager client={client} onChanged={refresh} packages={packages} />}</UtilityWorkspace>;
+    if (capabilityState === "checking") return <Page title={t(navigationLabels.resources)}><ResourceNavigation current="user-packages" navigate={navigate} /><RouteState kind="loading" title={t("Checking capability")} /></Page>;
+    if (capabilityState === "unavailable") return <Page title={t(navigationLabels.resources)}><ResourceNavigation current="user-packages" navigate={navigate} /><RouteState kind="error" title={t("Feature unavailable")} detail={t("{capability} was not negotiated by the connected daemon.", { capability: capabilities.packagesUserPackages })} /></Page>;
+    return <UtilityWorkspace table loading={<TableLoading label={t("User Packages")} headers={[t("Package"), t("Version"), t("Source"), t("Actions")]} />} changes={["user-packages"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="user-packages" navigate={navigate} />} tools={(_, refresh) => <UserPackageEnroll client={client} onChanged={refresh} />}>{(packages, refresh) => <UserPackageManager client={client} onChanged={refresh} packages={packages} />}</UtilityWorkspace>;
 }
 
 function UserPackageEnroll({ client, onChanged }: { client: GuiRpcClient; onChanged(): void }) {
@@ -2219,7 +2228,7 @@ export function RepositoryDetailPage({ client, navigate, repositoryId }: PagePro
     const { t, locale } = useTranslation();
     const catalog = usePageReadPromise("repository.packages", () => client.repositoryPackages(repositoryId));
     const load = useCallback(() => client.repositoryGet(repositoryId), [client, repositoryId]);
-    return <UtilityWorkspace changes={["repositories"]} title={t("Repository")} back={<BackTo label={t("Repositories")} navigate={navigate} path="/repositories" />} load={load}>{(detail, refresh) => <>
+    return <UtilityWorkspace changes={["repositories"]} title={t("Repository")} back={<BackTo label={t("Repositories")} navigate={navigate} path={resourcePaths.repositories} />} load={load}>{(detail, refresh) => <>
         <dl className="detail-grid">
             <Detail label={t("Name")} value={repositoryDisplayName(t, detail.repository, t("Unnamed"))} />
             <Detail label={t("Source")} value={sourceText(t, locale, detail.repository)} />
@@ -2234,7 +2243,7 @@ export function RepositoryDetailPage({ client, navigate, repositoryId }: PagePro
 export function TemplatesPage({ client, navigate }: PageProps) {
     const { t } = useTranslation();
     const available = useCapability(capabilities.projectTemplates);
-    const navigation = <ResourceNavigation current="/templates" navigate={navigate} />;
+    const navigation = <ResourceNavigation current="templates" navigate={navigate} />;
     if (!available) return <section className="utility-workspace page-surface--utility" aria-labelledby="route-title">
         <PageHeader className="utility-workspace-toolbar" title={t(navigationLabels.resources)}>{navigation}</PageHeader>
     </section>;
@@ -2424,7 +2433,7 @@ export function AboutPage({ client }: PageProps) {
     </section>;
 }
 
-export function SettingsPage(props: PageProps & { settingsWriter: import("./settings-autosave").SettingsAutosave; onApplied(value: SettingsGetResult): void; }) {
+export function SettingsPage(props: PageProps & { category: SettingsCategory; settingsWriter: import("./settings-autosave").SettingsAutosave; onApplied(value: SettingsGetResult): void; }) {
     return <SettingsWorkspace {...props} />;
 }
 

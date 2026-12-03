@@ -56,6 +56,7 @@ import { guiRpcClient, type GuiRpcClient } from "./rpc";
 import type { SettingsGetResult } from "./core-models";
 import { nativeWindowStateMemory } from "./native-window-state";
 import { DesktopLinkDialog, nativeDesktopLinks, type DesktopLinkInbox } from "./DesktopLinkDialog";
+import { defaultWorkspacePath, repositoryDetailPath, resourcePaths, resourcesRoot, settingsPaths, settingsRoot, type ResourceSection, type SettingsCategory } from "./workspace-paths";
 import type { WindowStateMemory } from "./window-state";
 import {
     capabilities,
@@ -75,19 +76,17 @@ type Route =
     | { kind: "project-packages"; projectId: string }
     | { kind: "project-unity"; projectId: string; afterMigrationOpen: boolean }
     | { kind: "project-backups"; projectId: string }
-    | { kind: "repositories" }
+    | { kind: "resources"; section: ResourceSection }
     | { kind: "repository-detail"; repositoryId: string }
-    | { kind: "templates" }
-    | { kind: "user-packages" }
     | { kind: "operations" }
     | { kind: "logs" }
     | { kind: "operation-detail"; operationId: string }
     | { kind: "extensions" }
     | { kind: "extension-detail"; extensionId: string }
     | { kind: "extension-ui"; extensionId: string }
-    | { kind: "settings" }
+    | { kind: "settings"; category: SettingsCategory }
     | { kind: "about" }
-    | { kind: "not-found" };
+    | { kind: "not-found"; path: string };
 
 interface AppProps {
     client?: GuiRpcClient;
@@ -115,6 +114,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         const route = readRoute(window.location.pathname, window.location.search);
         return { route, read: createPageRead(), client, connectionGeneration };
     });
+    useEffect(replaceWorkspaceRootInHistory, []);
     // A new connection must not reuse an initial result read from the previous daemon/client.
     if (navigation.client !== client || navigation.connectionGeneration !== connectionGeneration) {
         setNavigation({ ...navigation, client, connectionGeneration, read: createPageRead() });
@@ -126,16 +126,22 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
     // even when its metadata is still pending. Local loading boundaries can expose
     // the destination toolbar independently of its slower list content.
     useEffect(() => {
-        if (navigation === deferredNavigation) return;
+        if (navigation.read === deferredNavigation.read) return;
         const timer = window.setTimeout(() => setExpiredVisit(navigation.read.visit), Math.max(0, navigation.read.deferUntil - performance.now()));
         return () => window.clearTimeout(timer);
     }, [navigation, deferredNavigation]);
-    const visibleNavigation = expiredVisit === navigation.read.visit ? navigation : deferredNavigation;
+    const visibleNavigation = navigation.read === deferredNavigation.read || expiredVisit === navigation.read.visit ? navigation : deferredNavigation;
     const navigating = navigation !== visibleNavigation;
     const route = navigation.route;
     const setRoute = (next: Route) => {
         if (routePath(route) === routePath(next)) {
             if (!navigating) window.requestAnimationFrame(focusRouteTitle);
+            return;
+        }
+        // A settings tab changes the URL within the current settings workspace.
+        // Keep its read scope and form instances for history and autosave.
+        if (route.kind === "settings" && next.kind === "settings" && !navigating) {
+            setNavigation({ ...navigation, route: next });
             return;
         }
         const read = createPageRead();
@@ -157,11 +163,12 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         if (negotiatedCapabilities?.kind !== "ready") return undefined;
         const target = new URL(path, window.location.origin);
         if (target.origin !== window.location.origin) return undefined;
-        const descriptor = routePreloadRead(client, events, target.pathname, (capability) => negotiatedCapabilities.values.has(capability));
+        const pathname = defaultWorkspacePath(target.pathname) ?? target.pathname;
+        const descriptor = routePreloadRead(client, events, pathname, (capability) => negotiatedCapabilities.values.has(capability));
         if (!descriptor) return undefined;
         const stamp = events.preloadVersion(descriptor.scopes);
         const settingsRevision = settingsAuthority.current?.revision;
-        const key = JSON.stringify([target.pathname, descriptor.key, connectionGeneration, stamp, settingsRevision]);
+        const key = JSON.stringify([pathname, descriptor.key, connectionGeneration, stamp, settingsRevision]);
         const valid = () => stamp === events.preloadVersion(descriptor.scopes) && settingsRevision === settingsAuthority.current?.revision;
         return { key, slot: descriptor.slot, valid, load: async (signal: AbortSignal) => {
             const current = () => !signal.aborted && (isPreloadClaimed(signal) || valid());
@@ -273,6 +280,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
 
     useEffect(() => {
         const onPopState = () => {
+            replaceWorkspaceRootInHistory();
             const next = readRoute(window.location.pathname, window.location.search);
             // In-page anchors keep their native focus and must not start route navigation.
             if (routePath(next) === routePath(route)) return;
@@ -304,7 +312,8 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             return;
         }
         handleDirtyChange(false);
-        window.history.pushState(null, "", routePath(next));
+        const path = routePath(next);
+        if (path !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(null, "", path);
         setRoute(next);
     };
 
@@ -373,8 +382,8 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
 function RouteLoadingShell({ route }: { route: Route }) {
     const { t } = useTranslation();
     const title = route.kind === "projects" ? navigationLabels.projects
-        : ["repositories", "templates", "user-packages"].includes(route.kind) ? navigationLabels.resources
-        : ["settings", "unity"].includes(route.kind) ? navigationLabels.settings
+        : route.kind === "resources" ? navigationLabels.resources
+        : route.kind === "settings" ? navigationLabels.settings
         : ["project-detail", "project-packages"].includes(route.kind) ? "Project packages"
         : route.kind === "repository-detail" ? "Repository"
         : route.kind === "project-unity" ? "Project Unity"
@@ -396,8 +405,8 @@ function PrimaryNavigation({ client, current, navigate }: { client: GuiRpcClient
     const scrollRef = useScrollArea<HTMLElement>();
     const items: readonly NavigationItem[] = [
         { icon: projectsIcon, label: navigationLabels.projects, path: "/projects", section: "projects" },
-        { icon: packagesIcon, label: navigationLabels.resources, path: "/repositories", section: "packages" },
-        { icon: settingsIcon, label: navigationLabels.settings, path: "/settings", section: "settings" },
+        { icon: packagesIcon, label: navigationLabels.resources, path: resourcesRoot, section: "resources" },
+        { icon: settingsIcon, label: navigationLabels.settings, path: settingsRoot, section: "settings" },
         { icon: logIcon, label: navigationLabels.logs, path: "/logs", section: "logs" },
     ];
     return (
@@ -434,7 +443,7 @@ interface NavigationItem {
     readonly icon: IconAsset;
     readonly label: string;
     readonly path: string;
-    readonly section: "projects" | "packages" | "settings" | "logs";
+    readonly section: "projects" | "resources" | "settings" | "logs";
 }
 
 function NavigationFooter({ client, current, navigate }: { client: GuiRpcClient; current: Route; navigate(path: string): void }) {
@@ -525,11 +534,11 @@ function RouteContent({
     route: Route;
 }) {
     const { t } = useTranslation();
-    // This effect commits with the populated route, including an initially suspended page.
+    // The workspace mounts for a new visit. Settings subroutes keep the active control focused.
     useEffect(() => {
         const frame = window.requestAnimationFrame(focusRouteTitle);
         return () => window.cancelAnimationFrame(frame);
-    }, [route]);
+    }, []);
     const props = { client, navigate };
     switch (route.kind) {
         case "projects": return <CapabilityRoute required={[capabilities.projectsRead]}><ProjectsPage {...props} /></CapabilityRoute>;
@@ -537,17 +546,21 @@ function RouteContent({
         case "project-packages": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.repositoriesRead]}><ProjectPackagesPage {...props} projectId={route.projectId} /></CapabilityRoute>;
         case "project-unity": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.unityRead]}><ProjectUnityPage {...props} afterMigrationOpen={route.afterMigrationOpen} projectId={route.projectId} /></CapabilityRoute>;
         case "project-backups": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.backupsCreate]}><ProjectBackupsPage {...props} projectId={route.projectId} /></CapabilityRoute>;
-        case "repositories": return <CapabilityRoute required={[capabilities.repositoriesRead]}><RepositoriesPage {...props} /></CapabilityRoute>;
+        case "resources": {
+            switch (route.section) {
+                case "repositories": return <CapabilityRoute required={[capabilities.repositoriesRead]}><RepositoriesPage {...props} /></CapabilityRoute>;
+                case "templates": return <TemplatesPage {...props} />;
+                case "user-packages": return <CapabilityRoute required={[capabilities.packagesUserPackages]}><UserPackagesPage {...props} /></CapabilityRoute>;
+            }
+        }
         case "repository-detail": return <CapabilityRoute required={[capabilities.repositoriesRead]}><RepositoryDetailPage {...props} repositoryId={route.repositoryId} /></CapabilityRoute>;
-        case "templates": return <TemplatesPage {...props} />;
-        case "user-packages": return <CapabilityRoute required={[capabilities.packagesUserPackages]}><UserPackagesPage {...props} /></CapabilityRoute>;
         case "operations": return <CapabilityRoute required={[capabilities.operations]}><OperationsPage {...props} /></CapabilityRoute>;
         case "logs": return <CapabilityRoute required={[capabilities.logsRead]}><OperationLogsRoute client={props.client} /></CapabilityRoute>;
         case "operation-detail": return <CapabilityRoute required={[capabilities.operations]}><OperationDetailPage {...props} operationId={route.operationId} /></CapabilityRoute>;
         case "extensions": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionsPage {...props} /></CapabilityRoute>;
         case "extension-detail": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionDetailPage {...props} extensionId={route.extensionId} /></CapabilityRoute>;
         case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPortableUi]}><ExtensionUiPage client={client} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
-        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} settingsWriter={settingsWriter} onApplied={onSettingsApplied} /></CapabilityRoute>;
+        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} settingsWriter={settingsWriter} onApplied={onSettingsApplied} /></CapabilityRoute>;
         case "about": return <AboutPage {...props} />;
         case "not-found": return <RouteState kind="error" title={t("Page not found")} detail={t("Use the primary navigation to continue.")} />;
     }
@@ -909,21 +922,37 @@ function humanize(value: string): string {
     return value.replaceAll("_", " ");
 }
 
+function replaceWorkspaceRootInHistory(): void {
+    const { pathname, search, hash } = window.location;
+    const target = defaultWorkspacePath(pathname);
+    if (target !== undefined) window.history.replaceState(window.history.state, "", target + search + hash);
+}
+
 function readRoute(pathname: string, search = ""): Route {
-    const segments = pathname.split("/").filter(Boolean).map((segment) => decodeURIComponent(segment));
+    const notFound: Route = { kind: "not-found", path: pathname + search };
+    let segments: string[];
+    try { segments = (defaultWorkspacePath(pathname) ?? pathname).split("/").filter(Boolean).map(decodeURIComponent); }
+    catch { return notFound; }
     if (segments.length === 0) return { kind: "projects" };
     if (segments.length === 1) {
-        switch (segments[0]) {
-            case "projects": return { kind: "projects" };
-            case "repositories": return { kind: "repositories" };
-            case "templates": return { kind: "templates" };
-            case "user-packages": return { kind: "user-packages" };
-            case "operations": return { kind: "operations" };
-            case "logs": return { kind: "logs" };
-            case "extensions": return { kind: "extensions" };
-            case "settings": return { kind: "settings" };
-            case "about": return { kind: "about" };
-            default: return { kind: "not-found" };
+        switch (`/${segments[0]}`) {
+            case "/projects": return { kind: "projects" };
+            case "/operations": return { kind: "operations" };
+            case "/logs": return { kind: "logs" };
+            case "/extensions": return { kind: "extensions" };
+            case "/about": return { kind: "about" };
+        }
+        return notFound;
+    }
+    if (segments.length === 2) {
+        switch (`/${segments[0]}/${segments[1]}`) {
+            case resourcePaths.repositories: return { kind: "resources", section: "repositories" };
+            case resourcePaths.templates: return { kind: "resources", section: "templates" };
+            case resourcePaths["user-packages"]: return { kind: "resources", section: "user-packages" };
+            case settingsPaths.general: return { kind: "settings", category: "general" };
+            case settingsPaths.associations: return { kind: "settings", category: "associations" };
+            case settingsPaths.appearance: return { kind: "settings", category: "appearance" };
+            case settingsPaths.clients: return { kind: "settings", category: "clients" };
         }
     }
     if (segments[0] === "projects" && segments[1] !== undefined) {
@@ -932,13 +961,13 @@ function readRoute(pathname: string, search = ""): Route {
         if (segments.length === 3 && segments[2] === "unity") return { kind: "project-unity", projectId: segments[1], afterMigrationOpen: new URLSearchParams(search).get("afterMigration") === "open" };
         if (segments.length === 3 && segments[2] === "backups") return { kind: "project-backups", projectId: segments[1] };
     }
-    if (segments[0] === "repositories" && segments.length === 2 && segments[1] !== undefined) return { kind: "repository-detail", repositoryId: segments[1] };
+    if (segments.length === 3 && `/${segments[0]}/${segments[1]}` === resourcePaths.repositories) return { kind: "repository-detail", repositoryId: segments[2]! };
     if (segments[0] === "operations" && segments.length === 2 && segments[1] !== undefined) return { kind: "operation-detail", operationId: segments[1] };
     if (segments[0] === "extensions" && segments[1] !== undefined) {
         if (segments.length === 2) return { kind: "extension-detail", extensionId: segments[1] };
         if (segments.length === 3 && segments[2] === "ui") return { kind: "extension-ui", extensionId: segments[1] };
     }
-    return { kind: "not-found" };
+    return notFound;
 }
 
 function routePath(route: Route): string {
@@ -948,19 +977,17 @@ function routePath(route: Route): string {
         case "project-packages": return `/projects/${encodeURIComponent(route.projectId)}/packages`;
         case "project-unity": return `/projects/${encodeURIComponent(route.projectId)}/unity${route.afterMigrationOpen ? "?afterMigration=open" : ""}`;
         case "project-backups": return `/projects/${encodeURIComponent(route.projectId)}/backups`;
-        case "repositories": return "/repositories";
-        case "repository-detail": return `/repositories/${encodeURIComponent(route.repositoryId)}`;
-        case "templates": return "/templates";
-        case "user-packages": return "/user-packages";
+        case "resources": return resourcePaths[route.section];
+        case "repository-detail": return repositoryDetailPath(route.repositoryId);
         case "operations": return "/operations";
         case "logs": return "/logs";
         case "operation-detail": return `/operations/${encodeURIComponent(route.operationId)}`;
         case "extensions": return "/extensions";
         case "extension-detail": return `/extensions/${encodeURIComponent(route.extensionId)}`;
         case "extension-ui": return `/extensions/${encodeURIComponent(route.extensionId)}/ui`;
-        case "settings": return "/settings";
+        case "settings": return settingsPaths[route.category];
         case "about": return "/about";
-        case "not-found": return window.location.pathname;
+        case "not-found": return route.path;
     }
 }
 
@@ -970,10 +997,8 @@ function routeSection(route: Route): string {
         case "project-packages":
         case "project-unity":
         case "project-backups": return "projects";
-        case "repositories":
-        case "repository-detail":
-        case "templates":
-        case "user-packages": return "packages";
+        case "resources":
+        case "repository-detail": return "resources";
         case "operations":
         case "operation-detail": return "tasks";
         case "extension-detail":
@@ -987,7 +1012,7 @@ function routeSection(route: Route): string {
 function sectionLabel(section: string): string {
     switch (section) {
         case "projects": return "Projects";
-        case "packages": return "Resources";
+        case "resources": return "Resources";
         case "extensions": return "Extensions";
         case "settings": return "Settings";
         case "tasks": return navigationLabels.taskCenter;

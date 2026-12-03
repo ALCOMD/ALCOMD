@@ -31,7 +31,7 @@ test("project and template action menus use one compact style including every en
     await expect(projectTrigger).toBeFocused();
     await projectLifecycle.dispose();
 
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     const templateTrigger = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "com.vrclearn.alcomd.templates.vrchat.avatars.2022", exact: true }) }).getByRole("button", { name: "More actions for VRChat Avatars 2022", exact: true });
     const templateLifecycle = await actionMenu(templateTrigger, page.locator('md-menu[data-menu-kind="actions"][open]'));
     await expect(page.locator('md-menu[open] > md-menu-item').filter({ hasText: "Remove template" })).toHaveJSProperty("disabled", true);

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("repository fetch success preserves table and toolbar geometry without a popup", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const table = page.getByRole("table", { name: "Repositories", exact: true });
     const row = table.getByRole("row").filter({ hasText: "Example packages" });
     await expect(row).toBeVisible();
@@ -25,7 +25,7 @@ test("repository fetch success preserves table and toolbar geometry without a po
 });
 
 test("repository refresh failure leaves the row intact and a separate action still opens its confirmation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&state=package-partial-failure");
+    await page.goto("/browser-harness.html?route=/resources/repositories&state=package-partial-failure");
     const table = page.getByRole("table", { name: "Repositories", exact: true });
     const row = table.getByRole("row").filter({ hasText: "Local packages" });
     await expect(row).toBeVisible();
@@ -47,7 +47,7 @@ test("repository refresh failure leaves the row intact and a separate action sti
 
 test("successful repository operations do not create transient feedback or carry it across pages", async ({ page }) => {
     await page.clock.install();
-    await page.goto("/browser-harness.html?route=/repositories");
+    await page.goto("/browser-harness.html?route=/resources/repositories");
     const row = page.getByRole("table", { name: "Repositories", exact: true }).getByRole("row").filter({ hasText: "Example packages" });
     await row.getByRole("button", { name: "Browse packages", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
@@ -67,7 +67,7 @@ test("successful repository operations do not create transient feedback or carry
 });
 
 test("a late refresh completion cannot add feedback to another Resources section", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&hold-resource-refresh=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&hold-resource-refresh=1");
     const row = page.getByRole("table", { name: "Repositories", exact: true }).getByRole("row").filter({ hasText: "Example packages" });
     await row.getByRole("button", { name: "Browse packages", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
@@ -82,7 +82,7 @@ test("a late refresh completion cannot add feedback to another Resources section
 });
 
 test("long repository paths wrap in review while all actions remain reachable", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/repositories&resource-lifecycle=1");
+    await page.goto("/browser-harness.html?route=/resources/repositories&resource-lifecycle=1");
     await page.getByRole("button", { name: "Add repository", exact: true }).click();
     const host = page.locator("md-dialog[open]");
     await host.getByLabel("Repository URL", { exact: true }).fill(`https://fixture.example/${"long-path-segment".repeat(90)}/repository.json`);

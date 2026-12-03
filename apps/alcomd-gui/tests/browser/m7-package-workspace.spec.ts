@@ -433,7 +433,7 @@ test("Project workspace keeps permanent deletion behind its destructive review",
 });
 
 test("User Package management lists, refreshes and removes only the enrollment", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Fuser-packages&state=package-user-source");
+    await page.goto("/browser-harness.html?route=%2Fresources%2Fuser-packages&state=package-user-source");
     const row = page.getByRole("table", { name: "User Packages", exact: true }).getByRole("row").filter({ hasText: "Local avatar tools" });
     await expect(row.getByRole("cell").first()).toHaveText("Local avatar toolscom.example.avatar");
     await row.getByRole("button", { name: "Refresh", exact: true }).click();

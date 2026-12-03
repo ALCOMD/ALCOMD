@@ -19,7 +19,7 @@ async function expectSegmentsVisible(group: Locator, boundary: Locator) {
     }
 }
 
-for (const route of ["/repositories", "/settings"]) {
+for (const route of ["/resources/repositories", "/settings"]) {
     test(`${route} desktop segments stay visible without a scroll container`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width: 1920, height: 1000 });
         await page.goto(`/browser-harness.html?route=${encodeURIComponent(route)}&state=ready&theme-mode=dark`);
@@ -95,7 +95,7 @@ test("Chinese Resources segments stay clear after selecting each section", async
 
 test("Resources segments remain fully usable in an 800px desktop window", async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 800 });
-    await page.goto("/browser-harness.html?route=/repositories&state=ready");
+    await page.goto("/browser-harness.html?route=/resources/repositories&state=ready");
     const group = page.locator(".resource-navigation md-outlined-segmented-button-set");
     await expectSegmentsVisible(group, page.locator("#main-content"));
     const last = group.getByRole("button").last();

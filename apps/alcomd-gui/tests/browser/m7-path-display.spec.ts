@@ -115,7 +115,7 @@ test("create shows the default project directory without changing its request", 
 });
 
 test("user package source folders use the same UNC display rule", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/user-packages&state=package-user-source&windows-paths=1");
+    await page.goto("/browser-harness.html?route=/resources/user-packages&state=package-user-source&windows-paths=1");
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await expect(page.locator("dd").filter({ hasText: "\\\\nas\\Packages\\Avatar" })).toBeVisible();
     await expect(page.locator("dd").filter({ hasText: "\\\\?\\" })).toHaveCount(0);

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("the first delivery keeps the Templates route empty without reading the catalog", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&noProjectTemplates=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&noProjectTemplates=1");
     await expect(page.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Templates", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("table", { name: "Templates", exact: true })).toHaveCount(0);
@@ -10,7 +10,7 @@ test("the first delivery keeps the Templates route empty without reading the cat
 });
 
 test("locked templates show their declaration and have no edit or remove action", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates");
+    await page.goto("/browser-harness.html?route=/resources/templates");
     const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "com.vrclearn.alcomd.templates.vrchat.avatars.2022", exact: true }) });
     const trigger = row.getByRole("button", { name: "More actions for VRChat Avatars 2022", exact: true });
     await trigger.click();
@@ -27,7 +27,7 @@ test("locked templates show their declaration and have no edit or remove action"
 });
 
 test("creating the first template uses a fresh dialog and Cancel returns focus", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&state=empty");
+    await page.goto("/browser-harness.html?route=/resources/templates&state=empty");
     const create = page.getByRole("button", { name: "Create template", exact: true });
     await expect(page.getByText("No templates available", { exact: true })).toBeVisible();
     await create.click();

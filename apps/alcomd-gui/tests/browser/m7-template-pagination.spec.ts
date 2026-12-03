@@ -6,7 +6,7 @@ const lastTemplateId = "com.example.catalog-101";
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test("Templates exposes item 101 through the existing opaque cursor without creating a project", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-pages=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-pages=1");
     const table = page.getByRole("table", { name: "Templates", exact: true });
     await expect(table.locator("tbody tr")).toHaveCount(100);
     await expect(page.getByText("Catalog template 101", { exact: true })).toHaveCount(0);
@@ -46,7 +46,7 @@ test("Projects can select template 101 and create the project returned by Core",
 });
 
 test("Templates page failure retains all loaded rows and retries the same cursor once", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/templates&template-pages=1&template-page-error=1");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-pages=1&template-page-error=1");
     const rows = page.getByRole("table", { name: "Templates", exact: true }).locator("tbody tr");
     await expect(rows).toHaveCount(100);
     await page.getByRole("button", { name: "Load more", exact: true }).click();
