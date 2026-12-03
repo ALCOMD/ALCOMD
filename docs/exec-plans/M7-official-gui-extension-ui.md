@@ -193,7 +193,7 @@ A01–A10已按批准范围实现并分目的本地提交。最终代码候选�
 
 **全局页面切换等待上限（2026-11-08，所有者批准）。** 每次访问从导航发起计算统一的 100ms 首读等待预算。及时完成则直接呈现目标页；超过预算立即显示目标页的加载边界，不再无限停留于旧页。没有独立边界的页面使用整页共享加载状态，指示不再叠加延时；侧栏保持可导航，离页清理本次期限，旧请求不覆盖新页面。100ms 是异步首读的等待策略，不是同步渲染工作的强制抢占或 RPC 取消期限。
 
-**资源与设置子路由（2026-12-03）。** 资源页签使用 `/resources/repositories`、`/resources/user-packages`、`/resources/templates`，仓库详情使用 `/resources/repositories/:id`。常规、关联、外观和客户端分别使用 `/settings/general`、`/settings/associations`、`/settings/appearance`、`/settings/clients`。直接打开父路径 `/resources` 或 `/settings` 时，当前历史条目分别替换为 `/resources/repositories` 和 `/settings/general`。地址和浏览历史决定当前页签。设置区内共用同一次页面读取和表单实例，资源区继续按目标页预读并保留对应的局部加载边界。此前平级的资源地址会显示页面未找到。
+**资源与设置子路由（2026-12-03）。** 资源页签使用 `/resources/repositories`、`/resources/user-packages`、`/resources/templates`，仓库详情使用 `/resources/repositories/:id`。常规、关联、外观和客户端分别使用 `/settings/general`、`/settings/associations`、`/settings/appearance`、`/settings/clients`。直接打开父路径 `/resources` 或 `/settings` 时，当前历史条目分别替换为 `/resources/repositories` 和 `/settings/general`。地址和浏览历史决定当前页签。设置外壳共用设置读取、表单实例和自动保存。资源、设置关联和设置客户端的独立读取共用导航预读和 100ms 上限。就绪时直接呈现，超时后各读取区域继续加载。离开页签释放该次读取与视图，返回时按新访问读取；当前页签手动刷新期间保留已显示的行。此前平级的资源地址会显示页面未找到。
 
 **整页顶部加载条（2026-11-08，所有者要求）。** 整页首读、连接能力检查及无局部读取边界的页面使用页面主体上沿的 4px Material 不定线性进度条，宽度限定在主内容画布，不覆盖侧栏或标题栏，不占布局空间，不截获输入。沿用主题色、减少动画策略及状态/进度的可访问语义；整页加载不显示原来的内容区加载标题。项目列表/卡片、包列表、弹窗和已有局部工作区继续使用本地加载边界，不因全局条而增加页面切换动画。没有新增依赖或公共合同。前端检查/构建通过；首轮 67 项中 64 通过、3 项新增动画检查误将 Material 内部 progressbar 视为自定义元素宿主而失败，修正测试定位后导航/管理页 28/28 通过；产品源码未再改变，其余 39 项复用首轮结果，零自动重试和跳过。480/1440 像素截图、动画/减少动画、100ms 边界和可访问性证据位于 `target/m7-page-loading-bar-20261108/`。尚未重建含该动画的原生 GUI。
 

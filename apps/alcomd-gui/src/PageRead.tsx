@@ -3,7 +3,7 @@ import { createContext, use, useContext } from "react";
 export type PageReadResult<T> = { kind: "ready"; value: T } | { kind: "error"; error: unknown };
 
 let nextVisit = 0;
-export type PageReadKey = "primary" | "settings.unity" | "settings.repositories" | "about.status" | "repository.packages";
+export type PageReadKey = "primary" | "settings.associations" | "settings.clients" | "about.status" | "repository.packages";
 
 /** At most three initial read slots per visit, shared across render retries, never across visits. */
 export function createPageRead() {
@@ -13,7 +13,9 @@ export function createPageRead() {
         settled: new Map<PageReadKey, PageReadResult<unknown>>() };
 }
 
-export const PageReadContext = createContext<ReturnType<typeof createPageRead> | undefined>(undefined);
+export type PageReadScope = ReturnType<typeof createPageRead>;
+
+export const PageReadContext = createContext<PageReadScope | undefined>(undefined);
 export const LocalPageReadContext = createContext(false);
 
 /** Observe the same initial request without suspending the page title/toolbar. */
@@ -22,11 +24,11 @@ export function useInitialPageRequest<T>(load: () => Promise<T>) {
     const scope = useContext(PageReadContext);
     const promise = usePageReadPromise("primary", load, !local && scope !== undefined);
     const settled = !local ? scope?.settled.get("primary") as PageReadResult<T> | undefined : undefined;
-    return { promise, settled };
+    return { promise, settled, deadline: local ? undefined : scope?.deferUntil };
 }
 
 /** Start a visit's read before its deferred component mounts; never share across visits. */
-export function primePageRead<T>(scope: ReturnType<typeof createPageRead>, key: PageReadKey, load: () => Promise<T>): Promise<PageReadResult<T>> {
+export function primePageRead<T>(scope: PageReadScope, key: PageReadKey, load: () => Promise<T>): Promise<PageReadResult<T>> {
     if (!scope.results.has(key)) {
         scope.results.set(key, Promise.resolve().then(load).then(
             (value): PageReadResult<T> => ({ kind: "ready", value }),

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { UtilityActionDialog } from "./UtilityActionDialog";
 import { Button } from "./Material";
 import { PageHeader } from "./PageHeader";
-import { PageLoadingState } from "./LoadingState";
+import { LoadingDeadlineContext, PageLoadingState } from "./LoadingState";
 import { useInitialPageRequest } from "./PageRead";
 import { ScrollArea } from "./ScrollArea";
 import { useReconnect } from "./capabilities";
@@ -55,7 +55,7 @@ export function UtilityWorkspace<T>({
     const events = useCoreEvents();
     const scopeKey = changes.join("|");
     const load = useCallback(() => events && scopeKey ? events.consistentRead(scopeKey.split("|"), sourceLoad) : sourceLoad(), [events, scopeKey, sourceLoad]);
-    const { promise: initialPromise, settled } = useInitialPageRequest(load);
+    const { promise: initialPromise, settled, deadline } = useInitialPageRequest(load);
     const initial = useRef(settled).current;
     const initialLoader = useRef(load).current;
     const [state, setState] = useState<WorkspaceState<T>>(() => ({
@@ -127,6 +127,7 @@ export function UtilityWorkspace<T>({
     const value = state.loader === load ? state.value : undefined;
     const error = state.loader === load ? state.error : undefined;
     const pending = state.loader !== load || state.pending;
+    const loadingDeadline = generation === 0 && load === initialLoader ? deadline : undefined;
     useEffect(() => { if (value !== undefined) events?.noteDisplayedData(); }, [events, value]);
     const retry = () => {
         if (error?.code === "daemon_unavailable") reconnect?.();
@@ -141,7 +142,7 @@ export function UtilityWorkspace<T>({
     const toolbar = value === undefined ? null : tools?.(value, refresh);
     return (
         <section className="utility-workspace page-surface--utility" aria-busy={value === undefined && pending && loading === undefined} aria-labelledby="route-title">
-            {value === undefined && pending && loading === undefined ? <PageLoadingState title={t("Loading page…")} delayed /> : null}
+            {value === undefined && pending && loading === undefined ? <PageLoadingState title={t("Loading page…")} delayed deadline={loadingDeadline} /> : null}
             <PageHeader className="utility-workspace-toolbar" leading={back} title={title}>
                 {navigation}
                 {action === undefined && toolbar == null ? null : <div className="utility-workspace-actions">
@@ -161,7 +162,7 @@ export function UtilityWorkspace<T>({
             <ScrollArea aria-busy={value === undefined && pending} className={`utility-workspace-body${table ? " utility-workspace-body--table" : ""}`}>
                 {value === undefined ? failure : null}
                 {value === undefined ? (
-                    pending ? loading ?? null : null
+                    pending && loading !== undefined ? <LoadingDeadlineContext.Provider value={loadingDeadline}>{loading}</LoadingDeadlineContext.Provider> : null
                 ) : (
                     <>
                         {action === undefined || !actionOpen ? null : (

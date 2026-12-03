@@ -83,7 +83,8 @@ declare global {
         resumePackageProject?: () => void;
         resumePackageBulk?: () => void;
         resumePackagePlan?: () => void;
-        clientReadGate?: () => Promise<void>;
+        clientReadGate?: (method: "aiClientsList" | "aiRuntimeSnapshot" | "clientsList") => Promise<void>;
+        clientLoadingShown: boolean;
         settingsWrites: Array<{ expectedRevision: number; revision: number }>;
         settingsRequests: Array<{ expectedRevision: number; update: Parameters<GuiRpcClient["settingsUpdate"]>[1] }>;
         settingsReads: number;
@@ -269,8 +270,11 @@ class BrowserUnityWindows implements GuiUnityWindows {
 
 class DeterministicGuiClient implements GuiRpcClient {
     async aiRuntimeSnapshot(): ReturnType<GuiRpcClient["aiRuntimeSnapshot"]> {
+        if (window.clientReadGate) await window.clientReadGate("aiRuntimeSnapshot");
+        if (query.has("aiRuntimeUnavailable")) throw { code: "daemon_unavailable", message: "" };
+        const connections = query.has("aiConnection") ? [{ connectionId: "mcp-connection-fixture", clientId: "connected-ai", connectedAtMs: 1, activeCallCount: 0 }] : [];
         const rows = {items:[],totalTracked:0,truncated:false};
-        return {instanceId:"core-fixture",observedAtMs:1,canReadConnections:true,canReadRequests:true,coverageIncomplete:false,connections:rows,requests:rows};
+        return {instanceId:"core-fixture",observedAtMs:1,canReadConnections:true,canReadRequests:true,coverageIncomplete:false,connections:{items:connections,totalTracked:connections.length,truncated:false},requests:rows};
     }
     async aiTransportSnapshot(): ReturnType<GuiRpcClient["aiTransportSnapshot"]> {
         const rows = {items:[],totalTracked:0,truncated:false};
@@ -338,7 +342,11 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     private readonly aiClients = new Map<string, Awaited<ReturnType<GuiRpcClient["aiClientCreate"]>>>();
     async aiClientsList(): ReturnType<GuiRpcClient["aiClientsList"]> {
-        if (window.clientReadGate) await window.clientReadGate();
+        if (window.clientReadGate) await window.clientReadGate("aiClientsList");
+        if (query.has("seedAiLoading")) return { items: [
+            { clientId: "connected-ai", principalId: "mcp:connected-ai", displayName: "Connected assistant", revision: 1, createdAtMs: 1, revokedAtMs: null },
+            { clientId: "offline-ai", principalId: "mcp:offline-ai", displayName: "Offline assistant", revision: 1, createdAtMs: 1, revokedAtMs: null },
+        ], nextCursor: null };
         return { items: Array.from(this.aiClients.values()), nextCursor: null };
     }
     async aiClientCreate(params: Parameters<GuiRpcClient["aiClientCreate"]>[0]): ReturnType<GuiRpcClient["aiClientCreate"]> {
@@ -362,7 +370,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         return { clientId: current.clientId, revision, credentialId: crypto.randomUUID(), credential: "browser-fixture-one-time-credential" };
     }
     async clientsList(): ReturnType<GuiRpcClient["clientsList"]> {
-        if (window.clientReadGate) await window.clientReadGate();
+        if (window.clientReadGate) await window.clientReadGate("clientsList");
         const optionalConnections = Number(query.has("nativeConnections"));
         return { coreInstanceId: "core-fixture", coverageIncomplete: false, items: [
             { programKey: "org.test.gui", programId: "org.test.gui", displayName: "Installed GUI", kind: "gui", registrationSource: "installation",

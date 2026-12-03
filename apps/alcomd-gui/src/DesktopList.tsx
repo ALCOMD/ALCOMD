@@ -19,9 +19,9 @@ export interface DesktopListColumn {
     sortDirection?: DesktopListSortDirection;
 }
 
-export function TableLoading({ label, headers, columns, minWidth = 640 }: { label: string; headers?: readonly string[]; columns?: readonly DesktopListColumn[]; minWidth?: number }) {
+export function TableLoading({ label, headers, columns, minWidth = 640, deadline }: { label: string; headers?: readonly string[]; columns?: readonly DesktopListColumn[]; minWidth?: number; deadline?: number }) {
     const { t } = useTranslation();
-    return <DesktopList label={label} columns={columns ?? (headers ?? []).map((header, index) => ({ key: String(index), header }))} minWidth={minWidth} rows={[]} emptyMessage={<LoadingState title={t("Loading")} variant="bar" />} />;
+    return <DesktopList label={label} columns={columns ?? (headers ?? []).map((header, index) => ({ key: String(index), header }))} minWidth={minWidth} rows={[]} emptyMessage={<LoadingState title={t("Loading")} variant="bar" deadline={deadline} />} />;
 }
 
 export interface DesktopListRow {

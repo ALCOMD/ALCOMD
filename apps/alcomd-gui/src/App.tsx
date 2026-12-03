@@ -42,7 +42,7 @@ import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, Op
 import { PortableUiRenderer } from "./PortableUiRenderer";
 import { PageHeader } from "./PageHeader";
 import { PageLoadingState } from "./LoadingState";
-import { createPageRead, PageReadContext, primePageRead } from "./PageRead";
+import { createPageRead, PageReadContext, primePageRead, type PageReadScope } from "./PageRead";
 import { PreloadContext, RoutePreloadContext, useRoutePreload } from "./Preload";
 import { PreloadCache, isPreloadClaimed, preloadWork } from "./preload-cache";
 import { ScrollArea, useScrollArea } from "./ScrollArea";
@@ -112,12 +112,14 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
     }
     const [navigation, setNavigation] = useState(() => {
         const route = readRoute(window.location.pathname, window.location.search);
-        return { route, read: createPageRead(), client, connectionGeneration };
+        const read = createPageRead();
+        return { route, read, workspaceRead: read, client, connectionGeneration };
     });
     useEffect(replaceWorkspaceRootInHistory, []);
     // A new connection must not reuse an initial result read from the previous daemon/client.
     if (navigation.client !== client || navigation.connectionGeneration !== connectionGeneration) {
-        setNavigation({ ...navigation, client, connectionGeneration, read: createPageRead() });
+        const read = createPageRead();
+        setNavigation({ ...navigation, client, connectionGeneration, read, workspaceRead: read });
     }
     const deferredNavigation = useDeferredValue(navigation);
     const [expiredVisit, setExpiredVisit] = useState<number>();
@@ -138,13 +140,9 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             if (!navigating) window.requestAnimationFrame(focusRouteTitle);
             return;
         }
-        // A settings tab changes the URL within the current settings workspace.
-        // Keep its read scope and form instances for history and autosave.
-        if (route.kind === "settings" && next.kind === "settings" && !navigating) {
-            setNavigation({ ...navigation, route: next });
-            return;
-        }
         const read = createPageRead();
+        // Settings forms share the workspace, while read-only panels belong to each tab visit.
+        const workspaceRead = route.kind === "settings" && next.kind === "settings" ? navigation.workspaceRead : read;
         const intent = describePreload(routePath(next));
         const prepared = intent && preloads.take<unknown>(intent.key);
         if (prepared) void primePageRead(read, intent!.slot ?? "primary", () => prepared);
@@ -152,7 +150,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             && negotiatedCapabilities.values.has(capabilities.projectsRead) && negotiatedCapabilities.values.has(capabilities.repositoriesRead)) {
             primePackageWorkspaceRead(client, events, read, next.projectId, negotiatedCapabilities.values.has(capabilities.packagesCandidates));
         }
-        setNavigation({ route: next, client, connectionGeneration, read });
+        setNavigation({ route: next, client, connectionGeneration, read, workspaceRead });
     };
     const [pendingRoute, setPendingRoute] = useState<Route>();
     const [appearance, setAppearance] = useState<AppearanceSettings>(defaultAppearance);
@@ -164,6 +162,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         const target = new URL(path, window.location.origin);
         if (target.origin !== window.location.origin) return undefined;
         const pathname = defaultWorkspacePath(target.pathname) ?? target.pathname;
+        if (visibleNavigation.route.kind === "settings" && (pathname === settingsPaths.general || pathname === settingsPaths.appearance)) return undefined;
         const descriptor = routePreloadRead(client, events, pathname, (capability) => negotiatedCapabilities.values.has(capability));
         if (!descriptor) return undefined;
         const stamp = events.preloadVersion(descriptor.scopes);
@@ -343,17 +342,18 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
                         navigate={navigate}
                     />
                     <main className="main-content" id="main-content" aria-busy={navigating} tabIndex={-1}>
-                        <div className="route-content" inert={navigating}>
+                        <div className="route-content" inert={navigating && navigation.workspaceRead !== visibleNavigation.workspaceRead}>
                             <RouteFallbackContext.Provider value={<RouteLoadingShell route={visibleNavigation.route} />}>
                             <Suspense fallback={<RouteLoadingShell route={visibleNavigation.route} />}>
-                                <PageReadContext.Provider value={visibleNavigation.read}>
-                                    <RouteErrorBoundary key={visibleNavigation.read.visit}><RouteContent
+                                <PageReadContext.Provider value={visibleNavigation.workspaceRead}>
+                                    <RouteErrorBoundary key={visibleNavigation.workspaceRead.visit}><RouteContent
                                         client={client}
                                         locale={locale}
                                         navigate={navigate}
                                         onDirtyChange={handleDirtyChange}
                                         onSettingsApplied={applySettings}
                                         settingsWriter={settingsWriter}
+                                        read={visibleNavigation.read}
                                         route={visibleNavigation.route}
                                     /></RouteErrorBoundary>
                                 </PageReadContext.Provider>
@@ -523,6 +523,7 @@ function RouteContent({
     onDirtyChange,
     onSettingsApplied,
     settingsWriter,
+    read,
     route
 }: {
     client: GuiRpcClient;
@@ -531,6 +532,7 @@ function RouteContent({
     onDirtyChange(dirty: boolean): void;
     onSettingsApplied(value: SettingsGetResult): void;
     settingsWriter: SettingsAutosave;
+    read: PageReadScope;
     route: Route;
 }) {
     const { t } = useTranslation();
@@ -560,7 +562,7 @@ function RouteContent({
         case "extensions": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionsPage {...props} /></CapabilityRoute>;
         case "extension-detail": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionDetailPage {...props} extensionId={route.extensionId} /></CapabilityRoute>;
         case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPortableUi]}><ExtensionUiPage client={client} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
-        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} settingsWriter={settingsWriter} onApplied={onSettingsApplied} /></CapabilityRoute>;
+        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} read={read} settingsWriter={settingsWriter} onApplied={onSettingsApplied} /></CapabilityRoute>;
         case "about": return <AboutPage {...props} />;
         case "not-found": return <RouteState kind="error" title={t("Page not found")} detail={t("Use the primary navigation to continue.")} />;
     }

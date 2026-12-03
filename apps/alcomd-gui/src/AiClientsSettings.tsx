@@ -7,19 +7,22 @@ import type { GuiRpcClient } from "./rpc";
 import { AiManagementRequests } from "./AiManagementRequests";
 import { AiOAuthSettings } from "./AiOAuthSettings";
 import { AiConnectionActivity } from "./AiConnectionActivity";
+import type { AiClientsRead } from "./settings-reads";
 
 type AiClient = Awaited<ReturnType<GuiRpcClient["aiClientsList"]>>["items"][number];
 type Change =
     | { kind: "create"; displayName: string; key: string }
     | { kind: "issue" | "revoke"; target: AiClient; key: string };
 
-export function AiClientsSettings({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
+export function AiClientsSettings({ client, initial }: { client: GuiRpcClient; initial: AiClientsRead }) {
+    const [registrations, runtime] = initial;
     const { t } = useTranslation();
-    const [items, setItems] = useState<AiClient[]>([]);
-    const [cursor, setCursor] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [loaded, setLoaded] = useState(false);
-    const [error, setError] = useState<string>();
+    const initialPage = registrations.status === "fulfilled" ? registrations.value : undefined;
+    const [items, setItems] = useState<AiClient[]>(() => initialPage?.items ?? []);
+    const [cursor, setCursor] = useState(() => initialPage?.nextCursor ?? null);
+    const [loading, setLoading] = useState(false);
+    const [loaded, setLoaded] = useState(initialPage !== undefined);
+    const [error, setError] = useState(() => registrations.status === "rejected" ? normalizeRequestError(registrations.reason).code : undefined);
     const [name, setName] = useState("");
     const [change, setChange] = useState<Change>();
     const [writing, setWriting] = useState(false);
@@ -45,11 +48,8 @@ export function AiClientsSettings({ client, hidden, refreshGeneration }: { clien
             if (request === sequence.current) setLoading(false);
         }
     }, [client]);
-    useEffect(() => {
-        void load();
-        return () => { ++sequence.current; };
-    }, [load, refreshGeneration]);
-    const showProgress = useDelayedPending(!loaded && loading && !hidden);
+    useEffect(() => () => { ++sequence.current; }, [client]);
+    const showProgress = useDelayedPending(!loaded && loading);
 
     function review(next: Change) {
         setWriteError(undefined);
@@ -84,7 +84,7 @@ export function AiClientsSettings({ client, hidden, refreshGeneration }: { clien
             setWriting(false);
         }
     }
-    return <section className="settings-section" aria-label={t("AI clients")} hidden={hidden}>
+    return <section className="settings-section" aria-label={t("AI clients")}>
         <h2>{t("AI clients")}</h2>
         <form onSubmit={event => { event.preventDefault(); if (name.trim()) review({ kind: "create", displayName: name, key: crypto.randomUUID() }); }}>
             <TextField label={t("Client name")} value={name} maxLength={128} required onInput={setName} />
@@ -117,12 +117,10 @@ export function AiClientsSettings({ client, hidden, refreshGeneration }: { clien
             <p>{t("Copy this credential to the AI client before closing.")}</p><code>{secret}</code>
             <DialogCloseButton>{t("Close")}</DialogCloseButton>
         </Dialog>}
-        {!hidden && <>
-            <AiManagementRequests client={client} revision={revision} showSecret={setSecret}
-                changed={() => { setRevision(value => value + 1); void load(); }} />
-            <AiOAuthSettings client={client} revision={revision} showSecret={setSecret}
-                changed={() => setRevision(value => value + 1)} />
-            <AiConnectionActivity client={client} />
-        </>}
+        <AiManagementRequests client={client} revision={revision} showSecret={setSecret}
+            changed={() => { setRevision(value => value + 1); void load(); }} />
+        <AiOAuthSettings client={client} revision={revision} showSecret={setSecret}
+            changed={() => setRevision(value => value + 1)} />
+        <AiConnectionActivity client={client} initialRuntime={runtime} />
     </section>;
 }

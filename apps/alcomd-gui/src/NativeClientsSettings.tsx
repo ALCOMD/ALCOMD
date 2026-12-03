@@ -9,14 +9,16 @@ import { displayPath } from "./display-path";
 import { useTranslation } from "./i18n";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
+import type { NativeClientsPage } from "./settings-reads";
 
 type RegistryPage<Row> = { coreInstanceId: string; items: Row[]; nextCursor?: string };
 const programKindLabels = { gui: "GUI", cli: "CLI", mcp: "MCP" } as const;
 
-function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Row>>, refreshGeneration = 0) {
-    const [page, setPage] = useState<RegistryPage<Row>>();
-    const [busy, setBusy] = useState(true);
-    const [error, setError] = useState<string>();
+function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Row>>, initial?: PromiseSettledResult<RegistryPage<Row>>) {
+    const loadOnMount = initial === undefined;
+    const [page, setPage] = useState(() => initial?.status === "fulfilled" ? initial.value : undefined);
+    const [busy, setBusy] = useState(loadOnMount);
+    const [error, setError] = useState(() => initial?.status === "rejected" ? normalizeRequestError(initial.reason).code : undefined);
     const sequence = useRef(0);
     const load = useCallback(async (cursor?: string) => {
         const request = ++sequence.current;
@@ -34,27 +36,27 @@ function useRegistryPage<Row>(read: (cursor?: string) => Promise<RegistryPage<Ro
         }
     }, [read]);
     useEffect(() => {
-        void load();
+        if (loadOnMount) void load();
         return () => { ++sequence.current; };
-    }, [load, refreshGeneration]);
+    }, [loadOnMount, load]);
     return { page, load, busy, error };
 }
 
-export function NativeClientsSettings({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
+export function NativeClientsSettings({ client, initial }: { client: GuiRpcClient; initial?: PromiseSettledResult<NativeClientsPage> }) {
     const { t } = useTranslation();
     const available = useCapability(capabilities.clientRegistry);
-    return available ? <Programs client={client} hidden={hidden} refreshGeneration={refreshGeneration} /> : <SettingsSection title={t("Native clients")} hidden={hidden}>
+    return available ? <Programs client={client} initial={initial} /> : <SettingsSection title={t("Native clients")}>
         <p className="field-hint">{t("The Core does not provide client discovery.")}</p>
     </SettingsSection>;
 }
 
-function Programs({ client, hidden, refreshGeneration }: { client: GuiRpcClient; hidden: boolean; refreshGeneration: number }) {
+function Programs({ client, initial }: { client: GuiRpcClient; initial?: PromiseSettledResult<NativeClientsPage> }) {
     const { t } = useTranslation();
     const read = useCallback((cursor?: string) => client.clientsList({ cursor }), [client]);
-    const { page, load, error, busy } = useRegistryPage<ClientProgramSummary>(read, refreshGeneration);
-    const showProgress = useDelayedPending(!page && busy && !hidden);
+    const { page, load, error, busy } = useRegistryPage<ClientProgramSummary>(read, initial);
+    const showProgress = useDelayedPending(!page && busy);
     const [selected, setSelected] = useState<ClientProgramSummary>();
-    return <SettingsSection title={t("Native clients")} hidden={hidden} actions={
+    return <SettingsSection title={t("Native clients")} actions={
         <Button type="button" variant="text" disabled={busy} onClick={() => void load()}>{t("Refresh list")}</Button>
     }>
         {error && <p role="alert">{t(requestErrorMessage(error))}</p>}

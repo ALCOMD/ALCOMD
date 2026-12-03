@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createTranslator } from "../../src/i18n";
 
 for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
@@ -87,49 +87,145 @@ test("Settings child routes open directly and follow browser history", async ({ 
     await expect(clients).toHaveAttribute("aria-pressed", "true");
 });
 
-test("client tables wait for their first result and keep their rows while refreshing", async ({ page }) => {
-    const holdClientReads = () => {
-        window.clientReadGate = () => new Promise<void>(resolve => {
-            window.addEventListener("release-client-reads", () => resolve(), { once: true });
-        });
+const clientMethods = ["aiClientsList", "aiRuntimeSnapshot", "clientsList"];
+
+function holdClientReads() {
+    window.clientReadGate = method => new Promise<void>(resolve => {
+        window.addEventListener(`release-${method}`, () => resolve(), { once: true });
+    });
+}
+
+function releaseClientReads(methods: string[]) {
+    delete window.clientReadGate;
+    for (const method of methods) window.dispatchEvent(new Event(`release-${method}`));
+}
+
+function clientReads(page: Page) {
+    return page.evaluate(methods => window.coreEvents.rpcRequests.map(({ method }) => method)
+        .filter(method => methods.includes(method)).sort(), clientMethods);
+}
+
+function clientTables(page: Page) {
+    return {
+        native: page.getByRole("region", { name: "Native clients", exact: true }),
+        ai: page.getByRole("region", { name: "AI clients", exact: true }),
     };
-    const releaseClientReads = () => {
-        delete window.clientReadGate;
-        window.dispatchEvent(new Event("release-client-reads"));
-    };
+}
+
+async function openSettingsWithHeldClients(page: Page) {
+    await page.clock.install();
     await page.addInitScript(holdClientReads);
-    await page.goto("/browser-harness.html?route=/settings&state=ready");
-    const navigation = page.getByRole("navigation", { name: "Settings sections" });
-    const native = page.getByRole("region", { name: "Native clients", exact: true });
-    const ai = page.getByRole("region", { name: "AI clients", exact: true });
-    await navigation.getByRole("button", { name: "Clients", exact: true }).click();
+    await page.goto("/browser-harness.html?route=/settings&state=ready&seedAiLoading=1");
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    expect(await clientReads(page)).toEqual([]);
+    return page.getByRole("navigation", { name: "Settings sections", exact: true })
+        .getByRole("button", { name: "Clients", exact: true });
+}
+
+test("Client tab hover prepares a quick first read that appears with the rows", async ({ page }) => {
+    const clients = await openSettingsWithHeldClients(page);
+    await clients.dispatchEvent("pointerover", { pointerType: "mouse", isPrimary: true, composed: true });
+    await page.clock.runFor(49);
+    expect(await clientReads(page)).toEqual([]);
+    await page.clock.runFor(1);
+    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    await page.evaluate(() => {
+        window.clientLoadingShown = false;
+        new MutationObserver(records => {
+            for (const record of records) for (const node of record.addedNodes) {
+                if (node instanceof Element && (node.matches("md-linear-progress") || node.querySelector("md-linear-progress"))) {
+                    window.clientLoadingShown = true;
+                }
+            }
+        }).observe(document.getElementById("main-content")!, { childList: true, subtree: true });
+    });
+    await clients.evaluate((button: HTMLElement) => button.click());
+    await page.clock.runFor(50);
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    await page.evaluate(releaseClientReads, clientMethods);
+    const { native, ai } = clientTables(page);
+    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
+    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.clientLoadingShown)).toBe(false);
+    expect(await clientReads(page)).toEqual(clientMethods);
+    await page.clock.resume();
+});
+
+test("Client tab waits for 99ms and shows its loading sections at the 100ms deadline", async ({ page }) => {
+    const clients = await openSettingsWithHeldClients(page);
+    await clients.dispatchEvent("pointerdown", { pointerType: "mouse", isPrimary: true, button: 0, composed: true });
+    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await clients.evaluate((button: HTMLElement) => button.click());
+    await page.clock.runFor(99);
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    const { native, ai } = clientTables(page);
+    await expect(native).toHaveCount(0);
+    await expect(ai).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expect(clients).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#settings-projectDirectory")).toBeHidden();
     for (const section of [native, ai]) {
         await expect(section.getByRole("progressbar", { name: "Loading" })).toBeVisible();
         await expect(section.getByRole("table")).toHaveCount(0);
     }
+    await page.clock.resume();
+    await page.evaluate(() => window.dispatchEvent(new Event("release-clientsList")));
+    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
+    await expect(ai.getByRole("progressbar", { name: "Loading" })).toBeVisible();
+    await page.evaluate(releaseClientReads, clientMethods);
+    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    expect(await clientReads(page)).toEqual(clientMethods);
+});
 
-    await expect(ai.getByText("No registered AI clients.", { exact: true })).toHaveCount(0);
+test("Leaving the Client tab discards its visit and reentry reads both lists again", async ({ page }) => {
+    const clients = await openSettingsWithHeldClients(page);
+    await clients.focus();
+    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await clients.evaluate((button: HTMLElement) => button.click());
+    await page.clock.runFor(50);
+    await page.evaluate(() => window.history.back());
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await page.evaluate(releaseClientReads, clientMethods);
+    await page.clock.runFor(100);
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    const { native, ai } = clientTables(page);
+    const tables = page.locator('table[aria-label="Native clients"]').or(page.getByText("Offline assistant", { exact: true }));
+    await expect(tables).toHaveCount(0);
 
-    await page.evaluate(releaseClientReads);
+    await clients.evaluate((button: HTMLElement) => button.click());
+    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
+    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    await expect.poll(() => clientReads(page)).toEqual([...clientMethods, ...clientMethods].sort());
+    await page.evaluate(() => window.history.back());
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expect(tables).toHaveCount(0);
+    await page.clock.resume();
+});
+
+test("Manual client refresh keeps both lists populated", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings/clients&state=ready&seedAiLoading=1");
+    const { native, ai } = clientTables(page);
     const gui = native.getByRole("cell", { name: /Installed GUI/ });
-    const emptyAi = ai.getByText("No registered AI clients.", { exact: true });
+    const assistant = ai.getByText("Offline assistant", { exact: true });
     await expect(gui).toBeVisible();
-    await expect(emptyAi).toBeVisible();
-
-    await navigation.getByRole("button", { name: "General", exact: true }).click();
+    await expect(assistant).toBeVisible();
     await page.evaluate(holdClientReads);
-    await navigation.getByRole("button", { name: "Clients", exact: true }).click();
     const refreshButtons = [
         native.getByRole("button", { name: "Refresh list", exact: true }),
         ai.locator(":scope > md-text-button").getByRole("button", { name: "Refresh list", exact: true })
     ];
-    for (const refresh of refreshButtons) await expect(refresh).toBeDisabled();
-    for (const section of [native, ai]) {
-        await expect(section.getByRole("progressbar")).toHaveCount(0);
+    for (const refresh of refreshButtons) {
+        await refresh.click();
+        await expect(refresh).toBeDisabled();
     }
+    for (const section of [native, ai]) await expect(section.getByRole("progressbar")).toHaveCount(0);
     await expect(gui).toBeVisible();
-    await expect(emptyAi).toBeVisible();
-    await page.evaluate(releaseClientReads);
+    await expect(assistant).toBeVisible();
+    await page.evaluate(releaseClientReads, clientMethods);
     for (const refresh of refreshButtons) await expect(refresh).toBeEnabled();
 });
 

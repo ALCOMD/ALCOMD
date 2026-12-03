@@ -79,8 +79,8 @@ import { FilePicker } from "./FilePicker";
 import { useProjectDirectory } from "./use-project-directory";
 import { ScrollArea } from "./ScrollArea";
 import { PageHeader } from "./PageHeader";
-import { LoadingState, PageLoadingState, useDelayedPending } from "./LoadingState";
-import { LocalPageReadContext, PageReadContext, primePageRead, useInitialPageRead, useInitialPageRequest, usePageReadPromise, type createPageRead, type PageReadResult } from "./PageRead";
+import { LoadingDeadlineContext, LoadingState, PageLoadingState, useDelayedPending } from "./LoadingState";
+import { LocalPageReadContext, PageReadContext, primePageRead, useInitialPageRead, useInitialPageRequest, usePageReadPromise, type createPageRead, type PageReadResult, type PageReadScope } from "./PageRead";
 import { navigationLabels } from "./navigation-labels";
 import { UtilityActionDialog } from "./UtilityActionDialog";
 import { UtilityWorkspace } from "./UtilityWorkspace";
@@ -98,6 +98,7 @@ import { ProjectTemplatesWorkspace } from "./ProjectTemplatesWorkspace";
 import { CreateProjectDialog, RestoreProjectDialog } from "./ProjectCreationDialogs";
 import { capabilities, capabilityUnavailableTitle, useCapability, useCapabilityState, useReconnect } from "./capabilities";
 import { resourcePaths, settingsPaths, type ResourceSection, type SettingsCategory } from "./workspace-paths";
+import { readSettingsAssociations, readSettingsClients } from "./settings-reads";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 
 interface PageProps {
@@ -114,9 +115,10 @@ interface ResourcePageProps<T> {
     changes?: readonly ChangeScope[];
     loading?: ReactNode;
     initialRequest?: Promise<PageReadResult<T>>;
+    initialDeadline?: number;
 }
 
-function ResourcePage<T>({ load: sourceLoad, reload, children, empty, emptyTitle = "Nothing here yet", changes = [], loading, initialRequest }: ResourcePageProps<T>) {
+function ResourcePage<T>({ load: sourceLoad, reload, children, empty, emptyTitle = "Nothing here yet", changes = [], loading, initialRequest, initialDeadline }: ResourcePageProps<T>) {
     const { t, locale } = useTranslation();
     const localRead = useContext(LocalPageReadContext);
     const events = useCoreEvents();
@@ -174,7 +176,10 @@ function ResourcePage<T>({ load: sourceLoad, reload, children, empty, emptyTitle
     useEffect(() => { if (state.value !== undefined) events?.noteDisplayedData(); }, [events, state.value]);
     useEffect(() => () => { waiters.current.splice(0).forEach((waiter) => waiter.resolve()); }, []);
     if (state.loading) {
-        if (loading !== undefined) return loading;
+        if (loading !== undefined) {
+            const deadline = state.generation === 0 && load === initialLoader ? initialDeadline : undefined;
+            return <LoadingDeadlineContext.Provider value={deadline}>{loading}</LoadingDeadlineContext.Provider>;
+        }
         return localRead ? <LoadingState title={t("Loading")} detail={t("Reading the current ALCOMD state…")} />
             : <PageLoadingState title={t("Loading")} detail={t("Reading the current ALCOMD state…")} />;
     }
@@ -280,9 +285,19 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
         case resourcePaths["user-packages"]: return has(capabilities.packagesUserPackages) ? { scopes: ["user-packages"], load: (signal) => listAllUserPackages(client, signal) } : undefined;
         case resourcePaths.templates: return has(capabilities.projectTemplates) ? { scopes: ["templates"], load: () => client.projectTemplatesList() } : undefined;
         case settingsPaths.general:
-        case settingsPaths.associations:
-        case settingsPaths.appearance:
-        case settingsPaths.clients: return { scopes: [], load: () => client.settingsGet() };
+        case settingsPaths.appearance: return { scopes: [], load: () => client.settingsGet() };
+        case settingsPaths.associations: return {
+            scopes: ["unity"], slot: "settings.associations", load: async () => {
+                const prepared = await readSettingsAssociations(client, has(capabilities.unityRead));
+                return withPreloadWork(prepared, Promise.all([prepared.desktop, prepared.unity]));
+            }
+        };
+        case settingsPaths.clients: return {
+            scopes: [], slot: "settings.clients", load: async () => {
+                const prepared = await readSettingsClients(client, has(capabilities.clientRegistry));
+                return withPreloadWork(prepared, Promise.all([prepared.native, prepared.ai]));
+            }
+        };
         case "/operations": return has(capabilities.operations) ? { scopes: ["operations"], load: () => client.operationsList() } : undefined;
         case "/logs": return has(capabilities.logsRead) ? { scopes: ["operation-log"], key: String(events.metadata("operation-log", "sequence", "")), load: () => readInitialOperationLogs(client, events) } : undefined;
         case "/extensions": return has(capabilities.extensionsLifecycle) ? { scopes: ["extensions"], load: () => client.extensionsList() } : undefined;
@@ -303,7 +318,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     const [sort, setSort] = useViewState<ProjectListSort>("projects", "sort", "modified");
     const [descending, setDescending] = useViewState("projects", "descending", true);
     const load = useCallback(() => loadProjectRows(client, coreEvents, { search, sort, descending }), [client, coreEvents, search, sort, descending]);
-    const { promise: initialPromise, settled } = useInitialPageRequest(load);
+    const { promise: initialPromise, settled, deadline } = useInitialPageRequest(load);
     const initial = useRef(settled).current;
     const [state, setState] = useState<{
         error?: RpcError;
@@ -417,6 +432,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     }, [coreEvents, state.projects, state.loading]);
 
     const projects = state.projects;
+    const loadingDeadline = load === initialLoad ? deadline : undefined;
     const updateProject = () => { void refresh(); };
     const refreshAllProjects = async () => {
         try {
@@ -478,7 +494,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 </div>
             ) : null}
             <div className="projects-content" aria-busy={state.loading}>
-                {state.loading && !state.loaded && view === "grid" ? <LoadingState title={t("Loading projects")} variant="bar" /> : null}
+                {state.loading && !state.loaded && view === "grid" ? <LoadingState title={t("Loading projects")} variant="bar" deadline={loadingDeadline} /> : null}
                 {state.error !== undefined && !state.loaded ? <ErrorState error={state.error} retry={retryProjects} /> : null}
                 {state.loaded && projects.length === 0 ? (
                     <section className="projects-empty" role="status">
@@ -486,7 +502,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                         <p>{search.length === 0 ? t("Register an existing Unity project from the toolbar.") : t("Change the search text to see other projects.")}</p>
                     </section>
                 ) : null}
-                {(projects.length > 0 || state.loading) && view === "list" ? <ProjectsTable loading={state.loading && !state.loaded} client={client} descending={descending} navigate={navigate} onChanged={() => void refresh()} onProjectChanged={updateProject} onSort={updateSort} projects={projects} sort={sort} /> : null}
+                {(projects.length > 0 || state.loading) && view === "list" ? <ProjectsTable loading={state.loading && !state.loaded} loadingDeadline={loadingDeadline} client={client} descending={descending} navigate={navigate} onChanged={() => void refresh()} onProjectChanged={updateProject} onSort={updateSort} projects={projects} sort={sort} /> : null}
                 {projects.length > 0 && view === "grid" ? <ScrollArea className="projects-grid">{projects.map((project) => <ProjectCard client={client} key={project.projectId ?? project.rootPath} onChanged={updateProject} onRefresh={() => void refresh()} project={project} navigate={navigate} />)}</ScrollArea> : null}
             </div>
             <DirectorySelectionDialog
@@ -535,6 +551,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
 
 function ProjectsTable({
     loading = false,
+    loadingDeadline,
     client,
     descending,
     navigate,
@@ -545,6 +562,7 @@ function ProjectsTable({
     sort
 }: {
     loading?: boolean;
+    loadingDeadline?: number;
     client: GuiRpcClient;
     descending: boolean;
     navigate(path: string): void;
@@ -567,7 +585,7 @@ function ProjectsTable({
         sortableColumn(t("Last modified"), "modified", 0),
         { key: "actions", header: <span className="visually-hidden">{t("Actions")}</span>, width: 0, className: "projects-column-actions", cellFlow: "wrap" }
     ];
-    return <DesktopList className="projects-list" columns={columns} emptyMessage={loading ? <LoadingState title={t("Loading projects")} variant="bar" /> : undefined} label={t("Projects")} minWidth={720} rows={projects.map((project) => {
+    return <DesktopList className="projects-list" columns={columns} emptyMessage={loading ? <LoadingState title={t("Loading projects")} variant="bar" deadline={loadingDeadline} /> : undefined} label={t("Projects")} minWidth={720} rows={projects.map((project) => {
         const id = project.projectId;
         const notice = projectDirectoryNotice(t, project);
         return { key: id ?? project.rootPath, className: project.directoryState === "missing" ? "project-row--missing" : undefined, cells: [
@@ -2049,7 +2067,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     </>;
 }
 
-function RepositoryBrowser({ client, repository, onChanged, initial, dialog }: { client: GuiRpcClient; repository: RepositorySnapshot; onChanged(): void; initial?: Promise<PageReadResult<Awaited<ReturnType<GuiRpcClient["repositoryPackages"]>>>>; dialog?: { title: string; onClose(): void } }) {
+function RepositoryBrowser({ client, repository, onChanged, initial, initialDeadline, dialog }: { client: GuiRpcClient; repository: RepositorySnapshot; onChanged(): void; initial?: Promise<PageReadResult<Awaited<ReturnType<GuiRpcClient["repositoryPackages"]>>>>; initialDeadline?: number; dialog?: { title: string; onClose(): void } }) {
     const { t, locale } = useTranslation();
     const [settings, setSettings] = useState<SettingsGetResult>();
     const [settingsError, setSettingsError] = useState(false);
@@ -2085,7 +2103,7 @@ function RepositoryBrowser({ client, repository, onChanged, initial, dialog }: {
     if (repositoryId === undefined) return null;
     const refresh = <RepositoryRefresh client={client} repository={repository} onChanged={() => { setGeneration((value) => value + 1); onChanged(); }} />;
     const content = isBuiltinRepository(repository) && repository.refreshedAtMs === 0 ? <p>{t("Pending first sync")}</p> :
-        <ResourcePage initialRequest={initial} changes={["repositories"]} load={load} loading={<TableLoading label={t("Repository packages")} columns={repositoryPackageColumns(t)} minWidth={320} />}>{(catalog) => <>
+        <ResourcePage initialRequest={initial} initialDeadline={initialDeadline} changes={["repositories"]} load={load} loading={<TableLoading label={t("Repository packages")} columns={repositoryPackageColumns(t)} minWidth={320} />}>{(catalog) => <>
             {settingsError || display.error ? <Button variant="text" type="button" onClick={display.reload}>{t("Reload filters")}</Button> : null}
             <RepositoryPackageCatalog client={client} repositoryId={repositoryId} initial={catalog}
                 visibility={{ groups: display.snapshot?.settings.packages.hiddenRepositoryPackages, busy: display.busy,
@@ -2226,6 +2244,7 @@ function UserPackageDetails({ client, userPackageId }: { client: GuiRpcClient; u
 
 export function RepositoryDetailPage({ client, navigate, repositoryId }: PageProps & { repositoryId: string }) {
     const { t, locale } = useTranslation();
+    const deadline = useContext(PageReadContext)?.deferUntil;
     const catalog = usePageReadPromise("repository.packages", () => client.repositoryPackages(repositoryId));
     const load = useCallback(() => client.repositoryGet(repositoryId), [client, repositoryId]);
     return <UtilityWorkspace changes={["repositories"]} title={t("Repository")} back={<BackTo label={t("Repositories")} navigate={navigate} path={resourcePaths.repositories} />} load={load}>{(detail, refresh) => <>
@@ -2235,7 +2254,7 @@ export function RepositoryDetailPage({ client, navigate, repositoryId }: PagePro
             <Detail label={t("Revision")} value={String(detail.repository.revision ?? "—")} />
             <Detail label={t("Issues")} value={String(detail.repository.issues.length)} />
         </dl>
-        <LocalPageReadContext.Provider value={true}><RepositoryBrowser key={detail.repository.repositoryId} client={client} repository={detail.repository} onChanged={refresh} initial={catalog} /></LocalPageReadContext.Provider>
+        <LocalPageReadContext.Provider value={true}><RepositoryBrowser key={detail.repository.repositoryId} client={client} repository={detail.repository} onChanged={refresh} initial={catalog} initialDeadline={deadline} /></LocalPageReadContext.Provider>
         <ActionDisclosure title={t("Manage repository")}><RepositoryActions client={client} onChanged={refresh} repository={detail.repository} /></ActionDisclosure>
     </>}</UtilityWorkspace>;
 }
@@ -2416,6 +2435,7 @@ export function ExtensionDetailPage({ client, navigate, extensionId }: PageProps
 
 export function AboutPage({ client }: PageProps) {
     const { t } = useTranslation();
+    const deadline = useContext(PageReadContext)?.deferUntil;
     const initialStatus = usePageReadPromise("about.status", () => client.systemStatus());
     const load = useCallback(() => client.systemStatus(), [client]);
     return <section className="utility-workspace page-surface--utility" aria-labelledby="route-title">
@@ -2423,7 +2443,7 @@ export function AboutPage({ client }: PageProps) {
         <ScrollArea className="utility-workspace-body">
             <dl className="detail-grid"><Detail label={t("Product")} value={productFamily} /><Detail label={t("GUI version")} value={guiVersion} /></dl>
             <LocalPageReadContext.Provider value={true}>
-                <ResourcePage initialRequest={initialStatus} load={load} loading={<PageLoadingState title={t("Loading page…")} delayed />}>{(status) => <dl className="detail-grid"><Detail label={t("Daemon")} value={status.daemonVersion} /><Detail label="RPC" value={`v${status.rpcVersion}`} /><Detail label={t("State")} value={humanize(t, status.state)} /></dl>}</ResourcePage>
+                <ResourcePage initialRequest={initialStatus} initialDeadline={deadline} load={load} loading={<PageLoadingState title={t("Loading page…")} delayed />}>{(status) => <dl className="detail-grid"><Detail label={t("Daemon")} value={status.daemonVersion} /><Detail label="RPC" value={`v${status.rpcVersion}`} /><Detail label={t("State")} value={humanize(t, status.state)} /></dl>}</ResourcePage>
             </LocalPageReadContext.Provider>
             <ProductUpdateSection />
             <SelectiveImportSection />
@@ -2433,7 +2453,7 @@ export function AboutPage({ client }: PageProps) {
     </section>;
 }
 
-export function SettingsPage(props: PageProps & { category: SettingsCategory; settingsWriter: import("./settings-autosave").SettingsAutosave; onApplied(value: SettingsGetResult): void; }) {
+export function SettingsPage(props: PageProps & { category: SettingsCategory; read: PageReadScope; settingsWriter: import("./settings-autosave").SettingsAutosave; onApplied(value: SettingsGetResult): void; }) {
     return <SettingsWorkspace {...props} />;
 }
 

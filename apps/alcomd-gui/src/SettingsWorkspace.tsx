@@ -14,7 +14,7 @@ import { DesktopList, TableLoading } from "./DesktopList";
 import { Button, LoadingButton, Checkbox, Dialog, DialogCloseButton, PathField, Progress, SegmentedButtons, Select, TextField } from "./Material";
 import { UtilityWorkspace } from "./UtilityWorkspace";
 import { LoadingState } from "./LoadingState";
-import { usePageReadPromise, type PageReadResult } from "./PageRead";
+import { primePageRead, type PageReadResult, type PageReadScope } from "./PageRead";
 import { navigationLabels } from "./navigation-labels";
 import { ThemeControls, themePreferences } from "./ThemeControls";
 import { displayPath } from "./display-path";
@@ -27,28 +27,29 @@ import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, use
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 import { SettingsSection } from "./SettingsSection";
 import { settingsPaths, type SettingsCategory } from "./workspace-paths";
+import { readDesktopAssociations, readSettingsAssociations, readSettingsClients, type AssociationHandler, type DesktopAssociation,
+    type DesktopAssociations, type SettingsAssociationsRead, type SettingsClientsRead } from "./settings-reads";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 interface SettingsWorkspaceProps {
     client: GuiRpcClient;
     category: SettingsCategory;
     navigate(path: string): void;
+    read: PageReadScope;
     settingsWriter: SettingsAutosave;
     onApplied(value: SettingsGetResult): void;
 }
 
-export function SettingsWorkspace({ client, category, navigate, settingsWriter, onApplied }: SettingsWorkspaceProps) {
+export function SettingsWorkspace({ client, category, navigate, read, settingsWriter, onApplied }: SettingsWorkspaceProps) {
     const { t } = useTranslation();
     const load = useCallback(() => client.settingsGet(), [client]);
     const canReadUnity = useCapability(capabilities.unityRead);
+    const canReadNative = useCapability(capabilities.clientRegistry);
     const canManageProjects = useCapability(capabilities.projectsRegistry);
-    const initialUnity = usePageReadPromise("settings.unity", () => canReadUnity ? client.unityInstallationsList() : Promise.resolve(undefined));
-    const [visit, setVisit] = useState({ category, clientVisits: Number(category === "clients") });
-    if (visit.category !== category) {
-        setVisit({ category, clientVisits: visit.clientVisits + Number(category === "clients") });
-    }
-    // The initial settings render already starts the first read for both lists.
-    const clientRefreshGeneration = Math.max(0, visit.clientVisits - 1);
+    const associations = category === "associations"
+        ? primePageRead(read, "settings.associations", () => readSettingsAssociations(client, canReadUnity)) : undefined;
+    const clients = category === "clients"
+        ? primePageRead(read, "settings.clients", () => readSettingsClients(client, canReadNative)) : undefined;
     const [unityGeneration, setUnityGeneration] = useState(0);
     const [projectReset, setProjectReset] = useState(0);
     const [backupReset, setBackupReset] = useState(0);
@@ -59,7 +60,7 @@ export function SettingsWorkspace({ client, category, navigate, settingsWriter, 
         <SettingsResetBoundary><UtilityWorkspace title={t(navigationLabels.settings)} load={load}
             tools={() => saving.failed ? <Button disabled={saving.saving} onClick={() => void settingsWriter.retry()} type="button" variant="text">{t("Retry saving settings")}</Button> : null} navigation={
             <nav className="resource-navigation" aria-label={t("Settings sections")}>
-                <SegmentedButtons label={t("Settings sections")} value={settingsPaths[category]} onChange={navigate}
+                <SegmentedButtons preload label={t("Settings sections")} value={settingsPaths[category]} onChange={navigate}
                     options={[
                         { value: settingsPaths.general, label: t("General") },
                         { value: settingsPaths.associations, label: t("Associations") },
@@ -99,28 +100,51 @@ export function SettingsWorkspace({ client, category, navigate, settingsWriter, 
                         <Checkbox checked={settings.backups.includeLibrary} label={t("Keep Library cache by default")}
                             onChange={(includeLibrary) => settingsWriter.change({ backups: { includeLibrary } })} />
                     </SettingsSection>
-                    <DesktopAssociationSections hidden={category !== "associations"}
-                        enabled={settings.integrations.handleVccLinks}
-                        acceptedEnabled={accepted.settings.integrations.handleVccLinks}
-                        disabled={saving.saving || saving.failed}
-                        onChange={(handleVccLinks) => settingsWriter.change({ integrations: { handleVccLinks } })} />
+                    <Suspense fallback={<SettingsSection title={t("Desktop associations")}><Progress label={t("Loading")} /></SettingsSection>}>
+                        {associations && <DesktopAssociationSections initialRead={associations}
+                            enabled={settings.integrations.handleVccLinks}
+                            acceptedEnabled={accepted.settings.integrations.handleVccLinks}
+                            disabled={saving.saving || saving.failed}
+                            onChange={(handleVccLinks) => settingsWriter.change({ integrations: { handleVccLinks } })} />}
+                    </Suspense>
                     <div className="settings-unity-group" role="group" aria-label="Unity" hidden={category !== "associations"}>
                         <UnityHubSettingsSection client={client} settingsWriter={settingsWriter} snapshot={snapshot} onInstallationsChanged={() => setUnityGeneration((value) => value + 1)} />
-                        <Suspense fallback={<SettingsSection title={t("Unity installations")}><TableLoading label={t("Unity installations")} columns={[{ key: "version", header: t("Version"), width: "20%" }, { key: "path", header: t("Path"), className: "settings-path" }, { key: "source", header: t("Source"), width: 160 }]} /></SettingsSection>}>
-                            <UnitySettingsSection client={client} initialRead={initialUnity} externalGeneration={unityGeneration} />
+                        <Suspense fallback={<SettingsSection title={t("Unity installations")}><TableLoading label={t("Unity installations")} deadline={read.deferUntil} columns={[{ key: "version", header: t("Version"), width: "20%" }, { key: "path", header: t("Path"), className: "settings-path" }, { key: "source", header: t("Source"), width: 160 }]} /></SettingsSection>}>
+                            {associations && <UnitySettingsSection client={client} initialRead={associations} externalGeneration={unityGeneration} />}
                         </Suspense>
                         <UnityDefaultArgumentsSettings settingsWriter={settingsWriter} snapshot={snapshot} />
                     </div>
                     <NetworkProxySettings hidden={category !== "general"} proxy={accepted.settings.network.proxy}
                         settingsWriter={settingsWriter} disabled={saving.saving || saving.failed} />
                     <SettingsEditor category={category} settingsWriter={settingsWriter} snapshot={snapshot} onApplied={onApplied} />
-                    <NativeClientsSettings client={client} hidden={category !== "clients"} refreshGeneration={clientRefreshGeneration} />
-                    <AiClientsSettings client={client} hidden={category !== "clients"} refreshGeneration={clientRefreshGeneration} />
+                    <Suspense fallback={<SettingsSection title={t("Native clients")}><Progress label={t("Loading")} /></SettingsSection>}>
+                        {clients && <NativeClientsPanel client={client} initialRead={clients} />}
+                    </Suspense>
+                    <Suspense fallback={<SettingsSection title={t("AI clients")}><Progress label={t("Loading")} /></SettingsSection>}>
+                        {clients && <AiClientsPanel client={client} initialRead={clients} />}
+                    </Suspense>
                 </div>
                 );
             }}
         </UtilityWorkspace></SettingsResetBoundary>
     );
+}
+
+interface ClientsPanelProps {
+    client: GuiRpcClient;
+    initialRead: Promise<PageReadResult<SettingsClientsRead>>;
+}
+
+function NativeClientsPanel({ client, initialRead }: ClientsPanelProps) {
+    const initial = use(initialRead);
+    const result = initial.kind === "ready" ? use(initial.value.native) : { status: "rejected", reason: initial.error } as const;
+    return <NativeClientsSettings client={client} initial={result} />;
+}
+
+function AiClientsPanel({ client, initialRead }: ClientsPanelProps) {
+    const initial = use(initialRead);
+    const failed = { status: "rejected", reason: initial.kind === "error" ? initial.error : undefined } as const;
+    return <AiClientsSettings client={client} initial={initial.kind === "ready" ? use(initial.value.ai) : [failed, failed]} />;
 }
 
 function NetworkProxySettings({ hidden, proxy, settingsWriter, disabled }: {
@@ -172,35 +196,26 @@ function NetworkProxySettings({ hidden, proxy, settingsWriter, disabled }: {
     </SettingsSection>;
 }
 
-type AssociationHandler = "alcomd" | "other" | "none" | "unknown";
-interface DesktopAssociation {
-    id: string;
-    value: string;
-    handler: AssociationHandler;
-}
-interface DesktopAssociations {
-    protocols: DesktopAssociation[];
-    files: DesktopAssociation[];
-    canRegisterVcc: boolean;
-    vccRegistered: boolean | null;
-    canOpenDefaultApps: boolean;
-}
-
-function DesktopAssociationSections({ hidden, enabled, acceptedEnabled, disabled, onChange }: {
-    hidden: boolean; enabled: boolean; acceptedEnabled: boolean; disabled: boolean; onChange(enabled: boolean): void;
+function DesktopAssociationSections({ initialRead, enabled, acceptedEnabled, disabled, onChange }: {
+    initialRead: Promise<PageReadResult<SettingsAssociationsRead>>;
+    enabled: boolean; acceptedEnabled: boolean; disabled: boolean; onChange(enabled: boolean): void;
 }) {
     const { t } = useTranslation();
     const desktop = isTauri();
-    const [snapshot, setSnapshot] = useState<DesktopAssociations>();
+    const initial = use(initialRead);
+    const initialDesktop = initial.kind === "ready" ? use(initial.value.desktop) : undefined;
+    const [snapshot, setSnapshot] = useState<DesktopAssociations | undefined>(initialDesktop?.status === "fulfilled" ? initialDesktop.value : undefined);
     const [revision, setRevision] = useState(0);
-    const [readFailed, setReadFailed] = useState(false);
+    const [readFailed, setReadFailed] = useState(initial.kind === "error" || initialDesktop?.status === "rejected");
     const [feedback, setFeedback] = useState("");
     const [busy, setBusy] = useState(false);
+    const readAt = useRef({ acceptedEnabled, revision });
     const refresh = useCallback(() => setRevision((value) => value + 1), []);
     useEffect(() => {
-        if (hidden || !desktop) return;
+        if (!desktop || (acceptedEnabled === readAt.current.acceptedEnabled && revision === readAt.current.revision)) return;
+        readAt.current = { acceptedEnabled, revision };
         let active = true;
-        void invoke<DesktopAssociations>("gui_desktop_associations").then((value) => {
+        void readDesktopAssociations().then((value) => {
             if (!active) return;
             setSnapshot(value);
             setReadFailed(false);
@@ -210,12 +225,12 @@ function DesktopAssociationSections({ hidden, enabled, acceptedEnabled, disabled
             setReadFailed(true);
         });
         return () => { active = false; };
-    }, [acceptedEnabled, desktop, hidden, revision]);
+    }, [acceptedEnabled, desktop, revision]);
     useEffect(() => {
-        if (hidden || !desktop) return;
+        if (!desktop) return;
         window.addEventListener("focus", refresh);
         return () => window.removeEventListener("focus", refresh);
-    }, [desktop, hidden, refresh]);
+    }, [desktop, refresh]);
     const perform = async (action: "register" | "defaultApps") => {
         setBusy(true);
         setFeedback("");
@@ -229,12 +244,12 @@ function DesktopAssociationSections({ hidden, enabled, acceptedEnabled, disabled
         }
     };
 
-    if (!desktop) return <SettingsSection title={t("Desktop associations")} hidden={hidden}>
+    if (!desktop) return <SettingsSection title={t("Desktop associations")}>
         <p className="field-hint">{t("Desktop association status is available in the desktop app.")}</p>
     </SettingsSection>;
 
     return <>
-        <SettingsSection title={t("Link protocols")} hidden={hidden} actions={<>
+        <SettingsSection title={t("Link protocols")} actions={<>
             <Button onClick={refresh} type="button" variant="text">{t("Refresh association status")}</Button>
             {snapshot?.canOpenDefaultApps ? <Button disabled={busy} onClick={() => void perform("defaultApps")} type="button" variant="text">{t("Open default apps settings")}</Button> : null}
         </>}>
@@ -248,7 +263,7 @@ function DesktopAssociationSections({ hidden, enabled, acceptedEnabled, disabled
             </div> : null}
             {feedback === "" ? null : <p role="alert">{t(feedback)}</p>}
         </SettingsSection>
-        <SettingsSection title={t("File associations")} hidden={hidden}>
+        <SettingsSection title={t("File associations")}>
             {snapshot === undefined ? null : <AssociationList entries={snapshot.files} />}
         </SettingsSection>
     </>;
@@ -573,16 +588,17 @@ function UnityHubSettingsSection({ client, settingsWriter, snapshot, onInstallat
     );
 }
 
-function UnitySettingsSection({ client, initialRead, externalGeneration }: { client: GuiRpcClient; externalGeneration: number; initialRead: Promise<PageReadResult<Awaited<ReturnType<GuiRpcClient["unityInstallationsList"]>> | undefined>> }) {
+function UnitySettingsSection({ client, initialRead, externalGeneration }: { client: GuiRpcClient; externalGeneration: number; initialRead: Promise<PageReadResult<SettingsAssociationsRead>> }) {
     const { t } = useTranslation();
     const available = useCapability(capabilities.unityRead);
     const manage = useCapability(capabilities.unityManage);
     const initial = use(initialRead);
-    const [loaded, setLoaded] = useState(initial.kind === "ready");
-    const [items, setItems] = useState<UnityInstallation[]>(initial.kind === "ready" ? initial.value?.installations ?? [] : []);
-    const [cursor, setCursor] = useState<string | undefined>(initial.kind === "ready" ? initial.value?.nextCursor : undefined);
+    const initialUnity = initial.kind === "ready" ? use(initial.value.unity) : { status: "rejected", reason: initial.error } as const;
+    const [loaded, setLoaded] = useState(initialUnity.status === "fulfilled");
+    const [items, setItems] = useState<UnityInstallation[]>(initialUnity.status === "fulfilled" ? initialUnity.value?.installations ?? [] : []);
+    const [cursor, setCursor] = useState<string | undefined>(initialUnity.status === "fulfilled" ? initialUnity.value?.nextCursor : undefined);
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<RpcError | undefined>(initial.kind === "error" ? normalizeRequestError(initial.error) : undefined);
+    const [error, setError] = useState<RpcError | undefined>(initialUnity.status === "rejected" ? normalizeRequestError(initialUnity.reason) : undefined);
     const [mutation, setMutation] = useState<"refresh" | "select" | "register" | "remove">();
     const [actionError, setActionError] = useState<RpcError>();
     const [removing, setRemoving] = useState<UnityInstallation>();
@@ -604,6 +620,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     const busyRef = useRef(false);
     const readAgain = useRef(false);
     const readFailure = useRef<unknown>(undefined);
+    const initialGeneration = useRef(externalGeneration).current;
 
     const read = useCallback(async (next?: string) => {
         if (busyRef.current) { readAgain.current = true; return; }
@@ -631,9 +648,9 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     const retryRead = useCoreInvalidation("settings:unity", ["unity"], async () => { await read(); if (readFailure.current !== undefined) throw readFailure.current; });
 
     useEffect(() => {
-        if (available && externalGeneration > 0) void read();
+        if (available && externalGeneration !== initialGeneration) void read();
         return () => { requestRef.current += 1; busyRef.current = false; };
-    }, [available, read, externalGeneration]);
+    }, [available, read, externalGeneration, initialGeneration]);
 
     const mutate = async (action: "refresh" | "select" | "remove") => {
         if (!manage || actionPending.current || (action === "remove" && removing === undefined)) return;

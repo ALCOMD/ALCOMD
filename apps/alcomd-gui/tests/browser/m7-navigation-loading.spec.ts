@@ -500,15 +500,15 @@ for (const origin of ["Projects", "Resources", "Logs"]) {
         await expect(page.locator(".route-content .settings-workspace")).toHaveCount(0);
         await expect(page.locator(".route-content")).not.toHaveAttribute("inert", "");
         await expect(page.locator(".page-loading-state")).toBeAttached();
-        await page.clock.runFor(160);
         await expect(page.locator(".page-loading-state md-linear-progress")).toBeVisible();
         await page.evaluate(() => window.dispatchEvent(new Event("test-settings-ready")));
         await page.clock.resume();
         await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeFocused();
-        await expect(page.locator('table[aria-label="Unity installations"] tbody tr')).toHaveCount(1);
+        await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+        await expect(page.locator('table[aria-label="Unity installations"]')).toHaveCount(0);
         await expect(page.locator("#main-content")).toHaveAttribute("aria-busy", "false");
         const samples = await page.evaluate(() => window.pageFrames);
-        expect(samples.every((frame) => frame.opaque && (!frame.settings || frame.unityRows === 1))).toBe(true);
+        expect(samples.every((frame) => frame.opaque && frame.unityRows === 0)).toBe(true);
         expect(await page.evaluate(() => window.pageAnimationCalls)).toBe(0);
     });
 }
@@ -516,6 +516,8 @@ for (const origin of ["Projects", "Resources", "Logs"]) {
 test("Settings shows other sections while only Unity installations are loading, without requesting repositories", async ({ page }) => {
     await page.clock.install();
     await open(page, "holdSettings=1&holdUnity=1&holdRepositories=1");
+    const unityReads = () => page.evaluate(() => window.coreEvents.rpcRequests.filter(({ method }) => method === "unityInstallationsList").length);
+    const before = await unityReads();
     await frames(page);
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
     await navigation(page, "Settings").evaluate((button: HTMLElement) => button.click());
@@ -524,17 +526,27 @@ test("Settings shows other sections while only Unity installations are loading, 
     await expect(page.locator(".route-content .projects-page")).toBeHidden();
     await expect(page.getByRole("region", { name: "Projects", exact: true })).toBeVisible();
     await expect(page.locator(".page-loading-state")).toHaveCount(0);
-    await selectSettingsSection(page, "associations");
-    await page.clock.runFor(160);
+    expect(await unityReads()).toBe(before);
+    const associations = page.getByRole("navigation", { name: "Settings sections", exact: true })
+        .getByRole("button", { name: "Associations", exact: true });
+    await associations.focus();
+    await expect.poll(unityReads).toBe(before + 1);
+    await associations.evaluate((button: HTMLElement) => button.click());
+    await page.clock.runFor(99);
+    await expect(page.locator("#settings-projectDirectory")).toBeVisible();
+    await page.clock.runFor(1);
+    await expect(associations).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("table", { name: "Unity installations", exact: true }).locator("thead")).toBeVisible();
     await expect(page.getByRole("table", { name: "Unity installations", exact: true }).getByRole("progressbar")).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("test-unity-ready")));
     await page.clock.resume();
     await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();
-    await expect(page.locator(".utility-workspace-toolbar nav.resource-navigation").getByRole("button").nth(1)).toBeFocused();
+    await expect(associations).toBeFocused();
+    await expect(page.getByRole("table", { name: "Unity installations", exact: true }).locator("tbody tr[data-row-key]")).toHaveCount(1);
+    expect(await unityReads()).toBe(before + 1);
     await expect(page.locator("#main-content")).toHaveAttribute("aria-busy", "false");
     await expect(page.getByRole("region", { name: "Packages", exact: true })).toHaveCount(0);
-    expect(await page.evaluate(() => window.pageFrames.every((frame) => frame.opaque && (!frame.settings || frame.unityRows === 1)))).toBe(true);
+    expect(await page.evaluate(() => window.pageFrames.every((frame) => frame.opaque))).toBe(true);
 });
 
 test("abandoned pending reads cannot replace the latest route", async ({ page }) => {
@@ -544,7 +556,6 @@ test("abandoned pending reads cannot replace the latest route", async ({ page })
     await navigation(page, "Settings").evaluate((button: HTMLElement) => button.click());
     await page.clock.runFor(100);
     await expect(page.locator("#route-title")).toHaveText("Settings");
-    await page.clock.runFor(160);
     await expect(page.locator(".route-content .page-loading-state md-linear-progress")).toBeVisible();
     await navigation(page, "Logs").evaluate((button: HTMLElement) => button.click());
     await page.clock.resume();
@@ -566,7 +577,6 @@ test("a failed pending read commits a real error with a retry action", async ({ 
     await page.clock.runFor(100);
     await expect(page.locator("#route-title")).toHaveText("Resources");
     await expect(page.locator(".page-loading-state")).toHaveCount(0);
-    await page.clock.runFor(160);
     await expect(page.locator(".desktop-list-empty md-linear-progress")).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("test-repositories-ready", { detail: "error" })));
     await page.clock.resume();
@@ -582,12 +592,13 @@ test("Settings never requests repository visibility data across its sections", a
     await page.evaluate(() => window.h5Settings.failNext("repositories.list", "permission_denied"));
     await navigation(page, "Settings").click();
     await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeFocused();
-    await expect(page.locator('table[aria-label="Unity installations"] tbody tr')).toHaveCount(1);
+    await expect(page.locator('table[aria-label="Unity installations"]')).toHaveCount(0);
     await selectSettingsSection(page, "associations");
     await expect(page.getByRole("table", { name: "Unity installations", exact: true }).locator("tbody tr")).toHaveCount(1);
     for (const section of ["appearance", "general"] as const) await selectSettingsSection(page, section);
     await expect(page.getByRole("region", { name: "Projects", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Backups", exact: true })).toBeVisible();
+    await expect(page.locator('table[aria-label="Unity installations"]')).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(await page.evaluate(() => window.h5Settings.requests.filter((request) => request.method === "repositories.list"))).toEqual([]);
 });
