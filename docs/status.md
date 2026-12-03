@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-**2026-12-03：PR #22 已处理扩展权限与 State1 审查意见。** GUI 接通项目模板和仓库的普通资源权限，State1 接受已批准的 64 字符模板声明键。Windows 与 Ubuntu 原先的客户端登记 Clippy 错误和 macOS 基线的启动器未用代码告警均已修复。首轮 PR 的 CodeQL 通过，macOS 因未分配到托管 runner 被取消。修订候选复验见实施记录。[实施与验收记录](exec-plans/extension-resource-registry.md)
+**2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)
 
 **2026-12-03：固有资源注册和独立 VRChat 扩展已在隔离工作树实现。** Core 首启提供通用空白模板，VRChat 资源随扩展启停登记和撤下。仓库按固有区和用户区排序，原生导出按选定范围与顺序去重，TXT 仅供导入。Windows 隔离原生 IPC 已验证独立扩展的安装、启用和禁用。Windows 整仓测试 1,151 项通过、27 项忽略，Chromium 定向复验 94 项通过。格式、`cargo xtask check`、前端类型检查和生产构建通过。严格 Clippy 受基线五处测试 `unwrap` 阻挡，三平台 Hosted CI、CodeQL 和正式签名尚未执行。[实施与验收记录](exec-plans/extension-resource-registry.md)
 

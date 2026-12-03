@@ -15,7 +15,7 @@ for (const width of [320, 640, 800, 1024, 1280]) {
         }
         await expectCanvasFits(page);
         await expectHeaderFits(page);
-        await expect(page.locator('.page-header [data-icon-name="refresh"]')).toHaveCount(0);
+        await expectReachable(page, page.locator(".page-header").getByRole("button", { name: "Refresh all projects", exact: true }));
         await expectReachable(page, page.getByLabel("Search projects", { exact: true }));
         await expectReachable(page, page.getByRole("button", { name: "Create project", exact: true }));
         await expectReachable(page, page.getByRole("button", { name: "More project creation options", exact: true }));
@@ -53,7 +53,9 @@ for (const width of [320, 640, 800, 1024, 1280]) {
 
         await test.step("Settings reflows its ordinary rows without page-wide horizontal scrolling", async () => {
             await openHarness(page, "/settings");
-            await expect(page.locator("#settings-motion")).toBeAttached();
+            await expect(page).toHaveURL((url) => url.pathname === "/settings/general");
+            const projectLocation = page.getByRole("textbox", { name: "Default project location", exact: true });
+            await expect(projectLocation).toBeAttached();
             const body = page.locator(".utility-workspace-body");
             await expectCanvasFits(page);
             // The owner permits the wider Settings segments to overflow at 640px
@@ -62,10 +64,9 @@ for (const width of [320, 640, 800, 1024, 1280]) {
             await expectNoHorizontalOverflow(body);
             if (width === 320) {
                 // Only the default group is required at this intentionally narrow width.
-                await expectReachable(page, page.getByRole("textbox", { name: "Default project location", exact: true }), body);
+                await expectReachable(page, projectLocation, body);
                 await expectReachable(page, page.getByRole("textbox", { name: "Default backup location", exact: true }), body);
             } else {
-                await selectSettingsSection(page, "general");
                 for (const checkbox of await page.getByRole("region", { name: "Packages", exact: true }).locator("md-checkbox").all()) {
                     expect((await checkbox.boundingBox())!.width).toBeGreaterThanOrEqual(18);
                 }

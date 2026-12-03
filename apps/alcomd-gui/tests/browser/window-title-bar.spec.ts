@@ -86,7 +86,22 @@ test("a shared modal leaves the title bar interactive and blocks the page behind
     await page.goto("/browser-harness.html?route=/resources/repositories&window-title-bar=custom");
 
     const add = page.getByRole("button", { name: "Add repository", exact: true });
-    await add.click();
+    const lifecycle = await page.evaluateHandle(() => ({
+        opened: new Promise<void>((resolve) => {
+            const onOpened = (event: Event) => {
+                if (!(event.target instanceof HTMLElement) || !event.target.matches("md-dialog")) return;
+                document.removeEventListener("opened", onOpened, true);
+                resolve();
+            };
+            document.addEventListener("opened", onOpened, true);
+        })
+    }));
+    try {
+        await add.click();
+        await lifecycle.evaluate((events) => events.opened);
+    } finally {
+        await lifecycle.dispose();
+    }
     const dialog = page.getByRole("dialog", { name: "Add repository", exact: true });
     await expect(dialog).toBeVisible();
     const titleBar = page.locator(".window-title-bar");

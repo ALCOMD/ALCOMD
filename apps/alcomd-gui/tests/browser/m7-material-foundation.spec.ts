@@ -92,7 +92,9 @@ test("shared Material foundation renders real controls with React 19 interaction
 
 test("Core and Portable UI share Material controls and the same MD3 theme source", async ({ page }) => {
     await openHarness(page, "/projects");
-    await expect(page.locator('.page-header [data-icon-name="refresh"]')).toHaveCount(0);
+    const projectsHeader = page.locator(".page-header");
+    await expect(projectsHeader.getByRole("button", { name: "Refresh all projects", exact: true })).toBeVisible();
+    await expect(projectsHeader.locator('[data-icon-name="refresh"]')).toHaveCount(1);
     const corePrimary = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--md-sys-color-primary").trim());
 
     await openHarness(page, "/extensions/org.example.mcp-inspector/ui");
@@ -353,7 +355,9 @@ test("Projects toolbar uses semantic Material icons without replacing clear acti
     });
     await openHarness(page, "/projects");
     const main = page.getByRole("main");
-    await expect(main.locator('.page-header [data-icon-name="refresh"]')).toHaveCount(0);
+    const toolbar = main.locator(".projects-toolbar");
+    await expect(toolbar.getByRole("button", { name: "Refresh all projects", exact: true })).toBeVisible();
+    await expect(toolbar.locator('md-icon-button [data-icon-name="refresh"]')).toHaveCount(1);
     const viewToggle = main.locator(".projects-toolbar md-text-button").filter({ hasText: "List view" });
     await expect(main.getByRole("button", { name: "List view", exact: true })).toBeVisible();
     await expect(viewToggle.locator('.alcomd-icon[slot="icon"]')).toHaveAttribute("data-icon-name", "view_list");

@@ -20,7 +20,7 @@ test("Projects last-modified order uses authoritative timestamps, stable ties an
     await expect(listNames(page)).toHaveText(descending);
 
     const before = await page.evaluate(() => ({ count: window.projectSnapshots.length, snapshot: window.projectSnapshots.at(-1)! }));
-    await expect(page.locator('.page-header [data-icon-name="refresh"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Refresh all projects", exact: true })).toBeVisible();
     await page.evaluate(() => window.coreEvents.emit("project", "00000000-0000-4000-8000-000000000102", "project.refreshed", 2));
     await expect.poll(() => page.evaluate(() => window.projectSnapshots.length)).toBeGreaterThan(before.count);
     const after = await page.evaluate(() => window.projectSnapshots.at(-1)!);

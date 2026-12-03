@@ -210,7 +210,13 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
         const main = page.getByRole("main");
         const heading = main.getByRole("heading", { level: 1, name: title, exact: true });
         await expect(heading).toBeVisible();
-        await expect(main.locator('.page-header [data-icon-name="refresh"]')).toHaveCount(0);
+        if (route === "/settings") await expect(page).toHaveURL((url) => url.pathname === "/settings/general");
+        const pageHeader = main.locator(".page-header");
+        const isProjectsList = route === "/" || route === "/projects";
+        await expect(pageHeader.locator('[data-icon-name="refresh"]')).toHaveCount(isProjectsList ? 1 : 0);
+        if (isProjectsList) {
+            await expect(pageHeader.getByRole("button", { name: "Refresh all projects", exact: true })).toBeVisible();
+        }
         const refresh = main.locator(".package-workspace-toolbar .package-refresh-action")
             .filter({ has: page.locator('[data-icon-name="refresh"]') });
         const hasRefresh = route === "/projects/00000000-0000-4000-8000-000000000101" || route === "/projects/00000000-0000-4000-8000-000000000101/packages";
