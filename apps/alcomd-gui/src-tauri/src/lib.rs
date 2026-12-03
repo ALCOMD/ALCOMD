@@ -526,14 +526,14 @@ async fn gui_repository_list_cancel_registration(
 #[tauri::command]
 async fn gui_repository_list_preview_export(
     state: State<'_, GuiClientState>,
-    format: Option<alcomd_protocol::RepositoryListFormat>,
+    include_intrinsic: Option<bool>,
 ) -> Result<alcomd_protocol::RepositoryListPreview, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .repository_configuration_preview_export(format.unwrap_or_default())
+                .repository_configuration_preview_export(include_intrinsic.unwrap_or_default())
                 .await
         }
         None => return Err(daemon_unavailable()),
@@ -546,7 +546,7 @@ async fn gui_repository_list_export_file(
     state: State<'_, GuiClientState>,
     target_path: String,
     expected_fingerprint: String,
-    format: Option<alcomd_protocol::RepositoryListFormat>,
+    include_intrinsic: Option<bool>,
     idempotency_key: String,
 ) -> Result<alcomd_protocol::RepositoryListExportResult, RpcError> {
     let mut client = state.work.lock().await;
@@ -557,7 +557,7 @@ async fn gui_repository_list_export_file(
                 .repository_configuration_export_file(
                     target_path,
                     expected_fingerprint,
-                    format.unwrap_or_default(),
+                    include_intrinsic.unwrap_or_default(),
                     idempotency_key,
                 )
                 .await

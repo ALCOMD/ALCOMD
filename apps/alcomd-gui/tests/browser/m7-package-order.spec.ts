@@ -8,7 +8,7 @@ function row(packageId: string, sources: string[], installed = false) {
         ...(installed ? { installedVersion: "1.0.0" } : {}),
         evidence: { providers: sources.map((id) => {
             const source: CandidateSource = id === "user" ? { kind: "user_package", user_package_id: id } : { kind: "repository", repository_id: id };
-            return { source, sourceRevision: 1, sourceKind: id === "user" ? "user-package" as const : "remote" as const, displayOrder: ({ official: 0, curated: 1, user: 2, third: 3, fourth: 4 } as Record<string, number>)[id] ?? 5 };
+            return { source, sourceRevision: 1, origin: { kind: "userAdded" as const }, sourceKind: id === "user" ? "user-package" as const : "remote" as const, displayOrder: ({ official: 0, curated: 1, user: 2, third: 3, fourth: 4 } as Record<string, number>)[id] ?? 5 };
         }) }
     };
 }

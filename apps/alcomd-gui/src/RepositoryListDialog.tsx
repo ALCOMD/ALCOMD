@@ -1,6 +1,6 @@
 import { displayPath } from "./display-path";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { RepositoryListImportItem, RepositoryListImportPreview, RepositoryListImportPreviewParams, RepositoryListInspection, RepositoryListPreview, RepositoryListExportResult, RepositoryListFormat, RpcError } from "@alcomd/sdk";
+import type { RepositoryListImportItem, RepositoryListImportPreview, RepositoryListImportPreviewParams, RepositoryListInspection, RepositoryListPreview, RepositoryListExportResult, RpcError } from "@alcomd/sdk";
 import type { GuiRpcClient } from "./rpc";
 import { RegisterRepositoryPanel, useActionScope } from "./CoreActions";
 import { Button, Checkbox, Dialog, DialogCloseButton, MenuItem, PathField, Progress, TextField, useDialogActive } from "./Material";
@@ -19,7 +19,7 @@ export function RepositoryToolbar({ client, onChanged }: { client: GuiRpcClient;
     const manage = useCapability(capabilities.repositoriesRegistry);
     const files = useCapability(capabilities.repositoriesListFiles);
     const importAvailable = useCapability(capabilities.repositoriesListImport);
-    const [dialog, setDialog] = useState<"add" | "import" | "export" | "export-legacy">();
+    const [dialog, setDialog] = useState<"add" | "import" | "export">();
     const menu = useRef<HTMLElement | null>(null);
     const primary = useRef<HTMLElement | null>(null);
     const previous = useRef<typeof dialog>(undefined);
@@ -31,12 +31,11 @@ export function RepositoryToolbar({ client, onChanged }: { client: GuiRpcClient;
     return <>
         <SplitButton disabled={!manage} label={t("Add repository")} menuButtonRef={menu} primaryRef={primary} menuLabel={t("Repository list actions")} onClick={() => setDialog("add")} title={capabilityUnavailableTitle(manage, capabilities.repositoriesRegistry, t)}>
             <MenuItem disabled={!files || !manage || !importAvailable} label={t("Import list")} onClick={() => setDialog("import")} title={capabilityUnavailableTitle(files, capabilities.repositoriesListFiles, t) ?? capabilityUnavailableTitle(importAvailable, capabilities.repositoriesListImport, t)} />
-            <MenuItem disabled={!files} label={t("Compatibility export (.txt)")} onClick={() => setDialog("export-legacy")} title={capabilityUnavailableTitle(files, capabilities.repositoriesListFiles, t)} />
             <MenuItem disabled={!files} label={t("Export list")} onClick={() => setDialog("export")} title={capabilityUnavailableTitle(files, capabilities.repositoriesListFiles, t)} />
         </SplitButton>
         {dialog === "add" ? <UtilityActionDialog title={t("Add repository")} onClose={close}><RegisterRepositoryPanel client={client} onChanged={onChanged} /></UtilityActionDialog> : null}
         {dialog === "import" ? <ImportRepositoryList client={client} onChanged={onChanged} onClose={close} /> : null}
-        {dialog === "export" || dialog === "export-legacy" ? <ExportRepositoryList client={client} format={dialog === "export-legacy" ? "legacy" : "native"} onClose={close} /> : null}
+        {dialog === "export" ? <ExportRepositoryList client={client} onClose={close} /> : null}
     </>;
 }
 
@@ -291,7 +290,7 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     </Dialog>;
 }
 
-function ExportRepositoryList({ client, format, onClose }: { client: GuiRpcClient; format: RepositoryListFormat; onClose(): void }) {
+function ExportRepositoryList({ client, onClose }: { client: GuiRpcClient; onClose(): void }) {
     const { t } = useTranslation();
     const current = useActionScope(client);
     const [preview, setPreview] = useState<RepositoryListPreview>();
@@ -300,17 +299,18 @@ function ExportRepositoryList({ client, format, onClose }: { client: GuiRpcClien
     const pending = useRef(false);
     const [error, setError] = useState<RpcError>();
     const [saved, setSaved] = useState<RepositoryListExportResult>();
-    const [fileName, setFileName] = useState(format === "native" ? "repositories.alcomdrepositories" : "repositories.txt");
+    const [includeIntrinsic, setIncludeIntrinsic] = useState(false);
+    const [fileName, setFileName] = useState("repositories.alcomdrepositories");
     const [destinationFile, setDestinationFile] = useState("");
-    const nameValid = fileName.length > 0 && fileName.length <= 255 && !/[\\/:*?"<>|\u0000-\u001f]/.test(fileName) && !/[. ]$/.test(fileName);
+    const nameValid = fileName.toLowerCase().endsWith(".alcomdrepositories") && fileName.length <= 255 && !/[\\/:*?"<>|\u0000-\u001f]/.test(fileName) && !/[. ]$/.test(fileName);
     const load = async () => {
         if (pending.current) return;
         pending.current = true; setBusy(true); setError(undefined); setPreview(undefined); setSaved(undefined); setConfirmed(false);
-        try { const result = await client.repositoryListPreviewExport(format); if (current()) setPreview(result); }
+        try { const result = await client.repositoryListPreviewExport(includeIntrinsic); if (current()) setPreview(result); }
         catch (caught) { if (current()) setError(safeError(caught)); }
         finally { pending.current = false; if (current()) setBusy(false); }
     };
-    useEffect(() => { void load(); }, [client, format]);
+    useEffect(() => { void load(); }, [client, includeIntrinsic]);
     const save = async () => {
         if (!preview || !confirmed || pending.current || saved || !nameValid) return;
         pending.current = true; setBusy(true); setError(undefined);
@@ -318,19 +318,18 @@ function ExportRepositoryList({ client, format, onClose }: { client: GuiRpcClien
             const path = await client.selectRepositoryListFile("save", fileName, destinationFile);
             if (!current() || path === undefined) return;
             setDestinationFile(path);
-            const result = await client.repositoryListExportFile(path, preview.fingerprint, format);
+            const result = await client.repositoryListExportFile(path, preview.fingerprint, includeIntrinsic);
             if (current()) setSaved(result);
         } catch (caught) { if (current()) { const failure = safeError(caught); setError(failure); if (failure.code === "repository_list_changed") { setPreview(undefined); setConfirmed(false); } } }
         finally { pending.current = false; if (current()) setBusy(false); }
     };
-    const reasonText = { local_source: "Local source cannot be represented by this URL list.", authentication_not_supported: "Authentication settings cannot be represented by this URL list.", unsupported_source: "This source cannot be represented by this URL list." };
-    return <Dialog wide open dismissible={!busy} title={t(format === "native" ? "Export list" : "Compatibility export (.txt)")} onClose={onClose} actions={<><DialogCloseButton disabled={busy} variant="text">{t("Close")}</DialogCloseButton><Button disabled={busy} onClick={() => void load()} type="button" variant="text">{t("Preview again")}</Button>{saved ? null : <Button disabled={busy || !confirmed || !preview || preview.exportableCount === 0 || !nameValid} onClick={() => void save()} type="button">{t("Save new list file")}</Button>}</>}>
+    return <Dialog wide open dismissible={!busy} title={t("Export list")} onClose={onClose} actions={<><DialogCloseButton disabled={busy} variant="text">{t("Close")}</DialogCloseButton><Button disabled={busy} onClick={() => void load()} type="button" variant="text">{t("Preview again")}</Button>{saved ? null : <Button disabled={busy || !confirmed || !preview || preview.exportableCount === 0 || !nameValid} onClick={() => void save()} type="button">{t("Save new list file")}</Button>}</>}>
         {error ? <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div> : null}
+        <Checkbox checked={includeIntrinsic} disabled={busy} label={t("Include intrinsic repositories")} onChange={(checked) => { setPreview(undefined); setConfirmed(false); setIncludeIntrinsic(checked); }} />
         {preview ? <>
-            <p>{t(format === "native" ? "Includes repository sources, display names, order, enabled states and package switches." : "Compatible text export includes repository addresses and authentication. Names and switches are not included.")}</p>
-            <p>{t("{count} repositories can be exported · {excluded} excluded · {bytes} bytes", { count: preview.exportableCount, excluded: preview.excluded.length, bytes: preview.byteCount })}</p>
+            <p>{t("Includes repository sources, display names, order, enabled states and package switches.")}</p>
+            <p>{t("{count} repositories can be exported · {bytes} bytes", { count: preview.exportableCount, bytes: preview.byteCount })}</p>
             <div>{t("This file can contain repository credentials in plain text, including authentication headers. Keep it private.")}</div>
-            {preview.excluded.length ? <ScrollArea className="repository-list-entries"><ul className="repository-list-items">{preview.excluded.map((entry) => <li key={entry.repositoryId}><code>{entry.repositoryId}</code><span>{t(reasonText[entry.reason])}</span></li>)}</ul></ScrollArea> : null}
             <p>{t("Only a new file can be created. Existing files are preserved; choose a different name if the destination exists.")}</p>
             {!saved ? <><TextField disabled={busy} error={!nameValid} errorText={!nameValid ? t("Enter a file name without path separators or reserved characters.") : undefined} id="repository-list-file-name" label={t("New list file name")} maxLength={255} onInput={(value) => { setFileName(value); setError(undefined); }} value={fileName} /><p>{t("Choose the destination folder. A new file with this name will be created there.")}</p></> : null}
             {!saved ? <Checkbox checked={confirmed} disabled={busy} label={t("I have reviewed the export scope and understand the file can contain credentials.")} onChange={setConfirmed} /> : <div data-notification-result="repositoryListExportFile"><p>{t("Saved {count} repositories ({bytes} bytes).", { count: saved.exportedCount, bytes: saved.byteCount })}</p><code>{saved.sha256}</code></div>}

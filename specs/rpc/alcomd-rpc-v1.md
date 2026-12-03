@@ -445,7 +445,7 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 | `projects.initializeVpm` | `projects.initialize-vpm.v1` | `projects.read`、`projects.manage`、`unity.read` | 为缺少 VPM 清单的已登记 Unity 工程创建空清单 |
 | `projects.unregister` | `projects.registry.v1` | `projects.manage` | 只删 registry row，不删目录 |
 | `repositories.inspect` | `repositories.read.v1` | `repositories.read` | 读取 local/remote source，不修改 registry；远程预览可供同一连接确认登记时复用 |
-| `repositories.list` | `repositories.read.v1` | `repositories.read` | 按实际来源优先级分页，官方及精选仓库固定在前 |
+| `repositories.list` | `repositories.read.v1` | `repositories.read` | 按实际来源优先级分页，固有来源区在用户附加来源区之前 |
 | `repositories.get` | `repositories.read.v1` | `repositories.read` | 读取一个 last-known-good snapshot |
 | `repositories.packages` | `repositories.read.v1` | `repositories.read` | raw package/version identity 分页 |
 | `repositories.register` | `repositories.registry.v1` | `repositories.manage` | 完整读取成功后写 registry/cache；同一连接可复用 60 秒内同一规范化远程来源的预览 |
@@ -453,8 +453,8 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 | `repositories.refreshAll` | `repositories.registry.v1` | `repositories.read` + `repositories.manage` | Core 滚动刷新调用者已登记的仓库，复用共享下载额度 |
 | `repositories.setCredentials` | `repositories.registry.v1` | 本机所有者及 `repositories.manage` | 用仓库 revision 和幂等键替换认证引用，显式 `credentials: null` 清除 |
 | `repositories.setDisplayName` | `repositories.registry.v1` | `repositories.manage` | 设置已登记仓库的本地显示名，显式 `displayName: null` 清除 |
-| `repositories.move` | `repositories.registry.v1` | 本机所有者及 `repositories.manage` | 按顺序指纹移动普通仓库 |
-| `repositories.unregister` | `repositories.registry.v1` | `repositories.manage` | 只删 registry/cache，保留 local source；Core 的内置仓库返回 `permission_denied` |
+| `repositories.move` | `repositories.registry.v1` | 本机所有者及 `repositories.manage` | 按顺序指纹在所属区内移动仓库 |
+| `repositories.unregister` | `repositories.registry.v1` | `repositories.manage` | 只删 registry/cache，保留 local source。固有仓库由其提供者管理，直接删除返回 `permission_denied` |
 
 `projects.refreshAll` 接收 `idempotencyKey`。Core 读取授权范围内的全部登记项目，校验目录身份，更新发生变化的登记快照。单项失败保留原快照，其余项目继续刷新。具备自动登记所需权限时，Core 只在启用自动发现的情况下扫描配置的项目目录。
 
@@ -468,16 +468,16 @@ Core 核对项目目录和 Unity 写入状态，创建仅包含空 `dependencies
 `revision_conflict`，客户端从首页重读。
 
 `repositories.move` 接收 `repositoryId`、`beforeRepositoryId`、`expectedOrderFingerprint`
-和 `idempotencyKey`。显式传 `beforeRepositoryId: null` 可移动到末尾。移动目标和锚点限普通仓库。
+和 `idempotencyKey`。显式传 `beforeRepositoryId: null` 可移动到所属区末尾。指定锚点时，锚点与被移动项必须属于同一区。
 Core 在一个事务中核对顺序指纹、保存顺序并写入幂等回执。返回 `changed` 和 `replayed`。
 新请求的指纹过期时返回 `revision_conflict`。仓库顺序变更可通过 `repository.order-changed` 事件刷新相关视图。
 Core 在同一版本的合格仓库来源之间按列表顺序选择，已关闭来源仍保留列表位置。
 
-显示名适用于内置与用户仓库。输入最多 128 个 Unicode 标量值，拒绝控制字符。
+显示名适用于固有与用户附加仓库。输入最多 128 个 Unicode 标量值，拒绝控制字符。
 Core 去掉首尾空白，空值恢复默认名称。读取及写入结果中的 `displayName` 仅在设置覆盖值时出现。
 沿用仓库修订及幂等键，只有实际变化才写入 `repository.display-name-changed` 事件。
 已登记仓库的读取和写入结果提供 `actions.canRemove` 与 `actions.canEditAuthentication`。
-Core 结合调用者权限和仓库来源判定资格，并用 `builtin` 标识官方或精选来源。预览结果只描述读取到的来源。
+Core 结合调用者权限和仓库类别判定资格。`origin` 表示 `userAdded` 或 `intrinsic`，固有来源以 `provider` 标识 Core 或已启用的扩展。用户附加区内按规范化来源位置去重，固有区及跨区的同源条目分别登记。普通来源预览使用 `userAdded`。
 
 本机所有者可在 `repositories.inspect` 和 `repositories.register` 传入写入专用 `credentials`。
 `headers` 最多 16 项，完整凭据 JSON 上限 2560 字节。旧 `allowedOrigins` 字段被拒绝，旧凭据需重新输入。
@@ -485,7 +485,7 @@ Core 结合调用者权限和仓库来源判定资格，并用 `builtin` 标识�
 `Authorization`、`Cookie`、`Cookie2`、`Proxy-Authorization` 和 `WWW-Authenticate`，其余已验证的头继续发送。
 首次下载缺少发布方摘要的 ZIP 可使用 HTTP(S)，验证后固定摘要。列表导入支持 `vcc://vpm/addRepo` 的 `headers[]`，
 内层仓库允许 HTTP(S)，忽略未知查询参数。
-读取只显示 `credentialsConfigured`，显式导出认证仓库时，文件包含该仓库的 VCC 链接及明文请求头。包计划固定仓库修订和内部引用，轮换使旧计划失效。
+读取只显示 `credentialsConfigured`，显式导出认证仓库时，专用配置文件包含该仓库的明文请求头。包计划固定仓库修订和内部引用，轮换使旧计划失效。
 
 `projects.register` 接收 Unity 工程根目录的绝对路径，由 Core 在登记前验证并读取项目结构。CLI 可先解析相对路径。local repository path 同样
 必须绝对，remote URL 只允许无 userinfo 的 HTTP(S)。DTO、枚举、长度、cursor 与可选字段由
@@ -746,25 +746,23 @@ Core 校验目标父目录的身份，只向不存在的目标发布，并在同
 模板目录通过 `projectTemplates.v1` 发布 `projectTemplates.list`、`projectTemplates.save`、
 `projectTemplates.export` 和 `projectTemplates.remove` 的本机入口。M8 的 MCP 调用
 使用同一方法，列表沿用项目流程协商，写入通过 `project-templates.edit.v1` 协商并检查 `projects.manage`。
-列表按 ID 分页，记录包含 ID、显示名、可选 Unity 版本、修订和锁定标记。变更提交
-`project-template.changed` 事件，内部 UUID 只用于关联事件。同 ID 同内容复用记录，
-同 ID 异内容需提供现有修订。锁定记录拒绝替换或删除。
+列表按内容 `id` 和登记 `recordId` 分页。记录另包含固有或用户附加的 `origin`、显示名、可选 Unity 版本、修订和锁定标记。变更提交 `project-template.changed` 事件。用户模板同内容 ID、同内容的导入复用原记录，替换须同时提供 `recordId` 与 `expectedRevision`。多个固有模板可共享内容 ID，锁定记录拒绝替换或删除。停用扩展后其模板退出可见目录，已受理的任务仍持有归档引用。
 
 保存支持已选模板文件、已登记项目及手动填写三种来源。原生 `.alcomdtemplate` 归档须在
 `ProjectSettings/ProjectVersion.txt` 声明一个完整 Unity 版本。仅保留 ID 的内置 Blank 归档可省略该文件，并在创建时使用显式选择的完整版本。
 vrc-get 的 `.alcomtemplate` 文件来源接受当前 1.0 JSON 交换格式。Core 使用账号可见的基础
 模板和范围内的编辑器版本生成原生归档。内置 Blank 优先采用范围内最高的已登记 Unity 版本，
-无匹配登记时使用范围内的内置默认版本。同名 VPM 依赖须同时满足两个范围。交集无法在单一原生范围中
+无匹配登记时使用范围内的默认编辑器版本。同名 VPM 依赖须同时满足两个范围。交集无法在单一原生范围中
 保持预发布匹配语义，或文件引用外部 `.unitypackage` 时，导入以 `invalid_request` 失败。
 项目来源要求所选项目的 `projects.read` 和当前修订，两个可选开关默认关闭。
-手动创建必须指定 `baseTemplate: {id,revision}`，可以选择内置模板或用户模板。成品内容包含继承的工程文件，模板记录和导出文件不保存基底 ID 或修订。GUI 默认选择内置 Blank。基础归档与修订在接受事务中冻结并保留引用，恢复或执行期间不重新跟随目录记录；派生归档复制基础工程文件、UPM 清单和 VPM 依赖/锁，再按填写的包 ID 覆盖或追加直接依赖。基础模板声明完整版本时必须精确匹配，Blank 允许任意合法完整版本。保存结果自包含，后续替换或删除基础模板不改变派生模板。
+手动创建必须指定 `baseTemplate: {recordId,revision}`，可以选择固有模板或用户模板。成品内容包含继承的工程文件，模板记录和导出文件不保存基底 ID 或修订。GUI 默认选择内置 Blank。基础归档与修订在接受事务中冻结并保留引用，恢复或执行期间不重新跟随目录记录；派生归档复制基础工程文件、UPM 清单和 VPM 依赖/锁，再按填写的包 ID 覆盖或追加直接依赖。基础模板声明完整版本时必须精确匹配，Blank 允许任意合法完整版本。保存结果自包含，后续替换或删除基础模板不改变派生模板。
 保存与导出使用持久幂等任务，接受后返回 `{operationId,replayed}`。
-保存成功结果为 `{template}`，导出成功结果为 `{id,revision}`。
-移除要求 `{id,expectedRevision,idempotencyKey}`。删除事务保存同一调用者的回执
-`{id,revision}`，相同请求可找回原回执，即使同 ID 已重建。
-导出目标通过独占发布产生。模板归档内部为标准 ZIP 及 VCC 目录结构。
+保存成功结果为 `{template}`，导出成功结果为 `{recordId,revision}`。
+移除要求 `{recordId,expectedRevision,idempotencyKey}`。删除事务保存同一调用者的回执
+`{recordId,revision}`，相同请求可找回原回执，即使同内容 ID 已重建。
+导出目标通过独占发布产生，使用选中的原生模板归档。归档包含标准 ZIP 及 VCC 目录结构，登记 ID 和来源由 Core 目录管理。
 
-`projects.create` 以 `template: {id, revision}` 选择当前归档，在接受事务中冻结模板。
+`projects.create` 以 `template: {recordId, revision}` 选择当前归档，在接受事务中冻结模板。
 过期引用返回 `revision_conflict`。使用模板依赖仍检查 `packages.read`、`repositories.read`
 和 `packages.manage`。除保留 ID 的内置 Blank 外，请求的 Unity 版本必须与模板声明精确匹配。以前登记的其他无版本模板须
 补全后替换才能用于创建项目。安装锁定或求解后的包后才发布。
@@ -1008,7 +1006,7 @@ permission 与稳定错误由 `m7-unity-project-version.proposal.schema.json`、
 项目所有者批准单个只读 `packages.queryProjectCandidates`，协商 capability
 `packages.candidates.v1`；RPC major 仍为 1，复用原读权限。候选列表使用当前项目和来源快照。
 
-候选 summary 新增 `description?`、`installedYanked?` 和必需的 `presentationState`（complete/partial/unobserved）；缺失撤回信息表示未知。provider 新增 `displayName?`、`name?`、`builtin?`、`sourceKind` 和 `displayOrder`，只返回可见来源。所有候选页必需返回 `presentationComplete`。summary 的可选 `requestedRange` 与 installed 均来自本次正常读取的项目清单。关键词/别名仅由 Core 搜索，不下发；完整仓库清单只供管理/筛选。Core 在普通首读直接读取项目文件，分页/筛选使用有界内存快照。请求的 `expectedRevision` 与响应 `snapshot.projectRevision` 都是项目内容修订。候选快照绑定项目内容、来源和设置证据，收藏或活动时间变化不使现有游标失效。规范形状见候选 Schema。
+候选 summary 新增 `description?`、`installedYanked?` 和必需的 `presentationState`（complete/partial/unobserved）；缺失撤回信息表示未知。provider 提供 `displayName?`、`name?`、`origin`、`sourceKind` 和 `displayOrder`，只返回可见来源。所有候选页必需返回 `presentationComplete`。summary 的可选 `requestedRange` 与 installed 均来自本次正常读取的项目清单。关键词/别名仅由 Core 搜索，不下发；完整仓库清单只供管理/筛选。Core 在普通首读直接读取项目文件，分页/筛选使用有界内存快照。请求的 `expectedRevision` 与响应 `snapshot.projectRevision` 都是项目内容修订。候选快照绑定项目内容、来源和设置证据，收藏或活动时间变化不使现有游标失效。规范形状见候选 Schema。
 所有调用必须同时满足 `projects.read + repositories.read + packages.read + settings.read`
 及既有 Principal / Project / source scope。此查询与后续 Package Plan 使用同一应用层。
 
@@ -1083,29 +1081,20 @@ P6 snake_case wire 的直接替换，不接受旧字段或混合格式，不增�
 预览和写入结果均最多 4096 项，继续受 RPC 帧限制。重用同一确认键恢复丢失的写入回执。
 `cancelListRegistration` 按准备或写入阶段的键停止接纳新项。`stopped: true` 表示 Core 已记录停止，包括停止先于请求到达。
 
-旧兼容导出预览基于 Core 一致的用户仓库快照，范围独立于 GUI 当前页，排除 VRChat 官方及精选内置仓库。
-fingerprint 绑定输出字节数、范围、修订、内部凭据引用及排除项。执行时变化在创建文件前返回
-repository_list_changed，要求重新预览。
-无凭据的仓库直接写入完整 URL，保留查询参数及顺序。认证仓库由 Core 从凭据存储读取请求头，
-写入含明文凭据的 VCC 链接。GUI 提示并取得显式确认，RPC 响应和日志不返回明文，不自动上传。
-本地或不支持的来源逐项列出排除原因。
-
 仅允许新建输出文件：已存在目标返回 repository_list_target_exists 并保持原文件；Core 数据和
 已登记项目内目标拒绝。写入失败只清理本次创建且身份匹配的半成品，不删除其他文件；保存选择
 取消不调用写 RPC。稳定错误另包括 repository_list_invalid、repository_list_target_invalid、
 repository_list_io_error；普通错误与日志均不包含原始秘密。
 
-仓库导出默认使用原生完整配置，显式选择 VCC TXT 时使用独立的文本交换格式。
-`previewListExport` / `exportListFile` 增加可选 `format: native|legacy`，省略保持 legacy；
-GUI 默认显式发送 native，兼容按钮发送 legacy。native 预览/导出额外要求 local-owner 和
-`settings.read`；native 导入在原有权限外要求 `settings.read`、`settings.manage`。
-格式见 [存储库配置文件 v1](../formats/repository-configuration-v1.md)：包含全部内置/本地/远程来源、
-自定义显示名、数组顺序、仓库开关、包开关及文件内认证。
+仓库导出使用 `.alcomdrepositories`。`previewListExport` 和 `exportListFile` 接受可选
+`includeIntrinsic: boolean`，默认 false。先按范围取记录，再按当前顺序保留同源首项。
+导出文件不存类别或提供者。预览指纹绑定范围与实际输出配置，无关索引刷新不使预览过期。
+写入要求本机所有者，现有设置读取权限继续适用。格式参见 [存储库配置文件 v1](../formats/repository-configuration-v1.md)。
 `inspectListFile` 按内容识别，native 结果带 `format: native`，每项可带 `configuration`，
 source 另支持 `{kind: local, path}`；认证仍仅预览 `credentialsConfigured`，不返回值。
 native 导入按来源映射本机 ID 并恢复已有项，保留文件未包含的仓库，逐项结果新增 `updated`。
 `previewListImport` 的 `overwriteExisting` 默认 true。false 时只新增并将新来源追加，已有配置和认证保持。
-VCC TXT 继续使用追加语义。native 导出指纹只绑定实际输出配置，不绑定无关索引刷新修订。
+VCC TXT 导入继续使用追加语义。
 配置保存不宣称跨 SQLite/设置文件原子性，未完整保存返回
 `repository_list_configuration_failed`，已生效项保留并要求核对后重新预览。
 

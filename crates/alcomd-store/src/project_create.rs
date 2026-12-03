@@ -864,6 +864,22 @@ impl ProjectCreateStore for crate::StateStoreHandle {
         .await
     }
 
+    async fn project_template_find_content(
+        &self,
+        owner: PrincipalId,
+        content_id: String,
+    ) -> Result<ProjectTemplateRecord, ProjectCreateError> {
+        self.request_worker(
+            move |connection| {
+                project_templates::find_content(connection, &owner, &content_id)?
+                    .map(|(record, _)| record)
+                    .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::TemplateStale))
+            },
+            unavailable,
+        )
+        .await
+    }
+
     async fn project_template_edit_replay(
         &self,
         owner: PrincipalId,

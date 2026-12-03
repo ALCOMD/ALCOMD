@@ -8,10 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use alcomd_application::{
     PreparedRepositoryList, REPOSITORY_LIST_MAX_BYTES, REPOSITORY_LIST_MAX_ENTRIES,
     RepositoryCredentials, RepositoryListEntry, RepositoryListEntryStatus as Status,
-    RepositoryListError as Error, RepositoryListExclusion, RepositoryListFiles,
-    RepositoryListFormat, RepositoryListInspection, RepositoryListPreview, RepositoryListRecord,
-    RepositoryListSnapshot, RepositorySource, VRCHAT_CURATED_REPOSITORY_ID,
-    VRCHAT_OFFICIAL_REPOSITORY_ID,
+    RepositoryListError as Error, RepositoryListFiles, RepositoryListFormat,
+    RepositoryListInspection, RepositoryListPreview, RepositoryListRecord, RepositoryListSnapshot,
+    RepositorySource,
 };
 use alcomd_platform::file_identity_key;
 use reqwest::Url;
@@ -74,23 +73,17 @@ impl RepositoryListFiles for RepositoryListFileAdapter {
         .map_err(|_| Error("repository_list_io_error"))?
     }
 
-    async fn prepare(
-        &self,
-        records: Vec<RepositoryListRecord>,
-    ) -> Result<PreparedRepositoryList, Error> {
-        tokio::task::spawn_blocking(move || {
-            prepare_list(&records, crate::repository_auth::load_from_vault)
-        })
-        .await
-        .map_err(|_| Error("repository_list_io_error"))?
-    }
-
     async fn prepare_configuration(
         &self,
         records: Vec<RepositoryListRecord>,
+        include_intrinsic: bool,
     ) -> Result<PreparedRepositoryList, Error> {
         tokio::task::spawn_blocking(move || {
-            configuration::prepare(records, crate::repository_auth::load_from_vault)
+            configuration::prepare(
+                records,
+                include_intrinsic,
+                crate::repository_auth::load_from_vault,
+            )
         })
         .await
         .map_err(|_| Error("repository_list_io_error"))?
@@ -129,6 +122,7 @@ fn parse_list(
     let mut seen: HashSet<String> = snapshot
         .repositories
         .iter()
+        .filter(|record| !record.origin.is_intrinsic())
         .filter_map(|record| match &record.source {
             RepositorySource::Remote { url } => Some(url.clone()),
             RepositorySource::Local { .. } => None,
@@ -280,86 +274,6 @@ fn vcc_list_headers_are_excluded_from_the_normalized_http_source() {
     }
 }
 
-fn prepare_list(
-    records: &[RepositoryListRecord],
-    load_credentials: impl Fn(&str) -> Result<RepositoryCredentials, alcomd_application::M3Error>,
-) -> Result<PreparedRepositoryList, Error> {
-    if records.len() > REPOSITORY_LIST_MAX_ENTRIES {
-        return Err(Error("repository_list_invalid"));
-    }
-    let mut bytes = Vec::new();
-    let mut excluded = Vec::new();
-    let mut scope = Vec::new();
-    let mut exportable_count = 0;
-    for record in records {
-        if matches!(
-            record.repository_id.as_str(),
-            VRCHAT_OFFICIAL_REPOSITORY_ID | VRCHAT_CURATED_REPOSITORY_ID
-        ) {
-            continue;
-        }
-        // The fingerprint includes scope and revisions, including excluded sources.
-        scope.push(serde_json::json!([
-            record.repository_id,
-            record.revision,
-            record.source,
-            record.credential_reference
-        ]));
-        let reason = match &record.source {
-            RepositorySource::Local { .. } => Some("local_source"),
-            RepositorySource::Remote { url } => match parse_source(url) {
-                Ok(_) if !url.contains(['#', '\r', '\n']) => {
-                    if let Some(reference) = &record.credential_reference {
-                        let credentials = load_credentials(reference)
-                            .map_err(|_| Error("repository_list_io_error"))?;
-                        let mut link =
-                            Url::parse("vcc://vpm/addRepo").expect("constant export URL");
-                        let mut query = link.query_pairs_mut();
-                        query.append_pair("url", url);
-                        for (name, value) in credentials.headers {
-                            query.append_pair("headers[]", &format!("{name}:{value}"));
-                        }
-                        drop(query);
-                        bytes.extend_from_slice(link.as_str().as_bytes());
-                    } else {
-                        bytes.extend_from_slice(url.as_bytes());
-                    }
-                    bytes.push(b'\n');
-                    exportable_count += 1;
-                    None
-                }
-                Err((_, "authentication_not_supported")) => Some("authentication_not_supported"),
-                _ => Some("unsupported_source"),
-            },
-        };
-        if let Some(reason) = reason {
-            excluded.push(RepositoryListExclusion {
-                repository_id: record.repository_id.clone(),
-                reason,
-            });
-        }
-        if bytes.len() > REPOSITORY_LIST_MAX_BYTES {
-            return Err(Error("repository_list_invalid"));
-        }
-    }
-    let binding = serde_json::to_vec(&serde_json::json!({"format":"alcomd-repository-list-v1", "scope":scope,
-        "exclusions":excluded.iter().map(|entry| (&entry.repository_id, entry.reason)).collect::<Vec<_>>() }))
-        .map_err(|_| Error("repository_list_invalid"))?;
-    let mut fingerprint = Sha256::new();
-    fingerprint.update((bytes.len() as u64).to_le_bytes());
-    fingerprint.update(binding);
-    Ok(PreparedRepositoryList {
-        preview: RepositoryListPreview {
-            exportable_count,
-            excluded,
-            byte_count: bytes.len() as u32,
-            fingerprint: hex(&fingerprint.finalize()),
-        },
-        sha256: hex(&Sha256::digest(&bytes)),
-        bytes,
-    })
-}
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -494,7 +408,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_configuration_round_trip_includes_builtin_local_flags_names_and_credentials() {
+    fn native_configuration_round_trip_includes_selected_local_flags_names_and_credentials() {
         let mut configured = remote("user", "https://repository.test/index.json");
         configured.configuration = alcomd_application::RepositoryConfiguration {
             display_name: Some("My renamed repository".into()),
@@ -509,12 +423,9 @@ mod tests {
         let records = vec![
             configured.clone(),
             local,
-            remote(
-                VRCHAT_OFFICIAL_REPOSITORY_ID,
-                "https://official.test/index.json",
-            ),
+            remote("official", "https://official.test/index.json"),
         ];
-        let prepared = configuration::prepare(records.clone(), |_| {
+        let prepared = configuration::prepare(records.clone(), true, |_| {
             Ok(RepositoryCredentials {
                 headers: std::collections::BTreeMap::from([(
                     "Authorization".into(),
@@ -524,7 +435,6 @@ mod tests {
         })
         .expect("configuration export");
         assert_eq!(prepared.preview.exportable_count, 3);
-        assert!(prepared.preview.excluded.is_empty());
         let inspection = parse_list(&prepared.bytes, &RepositoryListSnapshot::default())
             .expect("configuration import");
         assert_eq!(inspection.format, RepositoryListFormat::Native);
@@ -568,7 +478,7 @@ mod tests {
         assert!(!format!("{inspection:?}").contains("owned-fixture-secret"));
         let mut unrelated_revision = records.clone();
         unrelated_revision[0].revision += 1;
-        let original = configuration::prepare(records, |_| {
+        let original = configuration::prepare(records, true, |_| {
             Ok(RepositoryCredentials {
                 headers: std::collections::BTreeMap::from([(
                     "Authorization".into(),
@@ -577,7 +487,7 @@ mod tests {
             })
         })
         .expect("original");
-        let unchanged = configuration::prepare(unrelated_revision, |_| {
+        let unchanged = configuration::prepare(unrelated_revision, true, |_| {
             Ok(RepositoryCredentials {
                 headers: std::collections::BTreeMap::from([(
                     "Authorization".into(),
@@ -596,6 +506,7 @@ mod tests {
     fn native_configuration_rejects_invalid_version_fields_and_duplicate_switches() {
         let prepared = configuration::prepare(
             vec![remote("one", "https://repository.test/index.json")],
+            false,
             |_| panic!("no credentials"),
         )
         .expect("configuration");
@@ -651,6 +562,7 @@ mod tests {
             revision: 1,
             order_key: 1,
             source: RepositorySource::Remote { url: url.into() },
+            origin: alcomd_application::ResourceOrigin::UserAdded,
             credential_reference: None,
             configuration: alcomd_application::RepositoryConfiguration {
                 display_name: None,
@@ -658,13 +570,6 @@ mod tests {
                 disabled_package_ids: Vec::new(),
             },
         }
-    }
-
-    fn prepare_public(snapshot: &RepositoryListSnapshot) -> PreparedRepositoryList {
-        prepare_list(&snapshot.repositories, |_| {
-            panic!("anonymous export must not load credentials")
-        })
-        .expect("repository list fixture")
     }
 
     #[test]
@@ -692,14 +597,9 @@ mod tests {
             repositories: vec![remote("a", "https://example.test/index.json?z=2&a=1&a=3")],
             project_roots: vec![],
         };
-        let prepared = prepare_public(&snapshot);
         assert_eq!(
-            prepared.bytes,
-            b"https://example.test/index.json?z=2&a=1&a=3\n"
-        );
-        assert_eq!(
-            parse_list(&prepared.bytes, &snapshot)
-                .expect("repository list fixture")
+            parse_list(text.as_bytes(), &snapshot)
+                .expect("review duplicate URL")
                 .entries[0]
                 .status,
             Status::Duplicate
@@ -722,88 +622,70 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_export_reimports_exact_headers_and_binds_the_credential_revision() {
-        let mut record = remote("a", "https://example.test/index.json?z=2&a=1");
-        record.credential_reference = Some("current-reference".into());
-        let credentials = RepositoryCredentials {
-            headers: std::collections::BTreeMap::from([
-                (
-                    "Authorization".into(),
-                    "Bearer isolated-export-fixture".into(),
-                ),
-                ("X-Token".into(), "#%& value".repeat(200)),
-            ]),
-        };
-        let export = |record| {
-            prepare_list(&[record], |_| Ok(credentials.clone())).expect("authenticated export")
-        };
-        let prepared = export(record.clone());
-        assert!(prepared.bytes.len() > 2048);
-        let parsed = parse_list(&prepared.bytes, &RepositoryListSnapshot::default())
-            .expect("export can be reimported");
-        assert_eq!(parsed.entries[0].source, Some(record.source.clone()));
-        assert_eq!(parsed.entries[0].credentials, Some(credentials.clone()));
-        assert!(!format!("{:?}", prepared.preview).contains("isolated-export-fixture"));
-        record.credential_reference = Some("rotated-reference".into());
-        assert_ne!(
-            prepared.preview.fingerprint,
-            export(record).preview.fingerprint
-        );
-    }
-
-    #[test]
-    fn full_snapshot_and_scope_fingerprint_are_not_a_gui_page() {
-        let mut snapshot = RepositoryListSnapshot {
-            repositories: (0..230)
-                .map(|index| {
-                    remote(
-                        &format!("{index:04}"),
-                        &format!("https://example.test/{index}?b=2&a=1"),
-                    )
-                })
-                .collect(),
-            project_roots: vec![],
-        };
-        snapshot.repositories.push(RepositoryListRecord {
-            repository_id: "local".into(),
-            revision: 1,
-            order_key: 1,
-            source: RepositorySource::Local {
-                path: "/local".into(),
+    fn repository_export_filters_then_keeps_the_first_visible_source() {
+        use alcomd_application::{ResourceOrigin, ResourceProvider};
+        let url = "https://shared.test/repository.json";
+        let mut first = remote("first", url);
+        first.origin = ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension {
+                extension_id: "test.first".into(),
             },
-            credential_reference: None,
-            configuration: alcomd_application::RepositoryConfiguration {
-                display_name: None,
-                enabled: true,
-                disabled_package_ids: Vec::new(),
+        };
+        first.configuration.display_name = Some("First".into());
+        let mut second = first.clone();
+        second.repository_id = "second".into();
+        second.origin = ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension {
+                extension_id: "test.second".into(),
             },
-        });
-        snapshot.repositories.extend([
-            remote(
-                VRCHAT_OFFICIAL_REPOSITORY_ID,
-                "https://official.test/index.json",
+        };
+        second.configuration.display_name = Some("Second".into());
+        let mut user = remote("user", url);
+        user.configuration.display_name = Some("User".into());
+        for (entries, include, expected) in [
+            (
+                vec![first.clone(), second.clone(), user.clone()],
+                false,
+                "User",
             ),
-            remote(
-                VRCHAT_CURATED_REPOSITORY_ID,
-                "https://curated.test/index.json",
+            (
+                vec![first.clone(), second.clone(), user.clone()],
+                true,
+                "First",
             ),
-        ]);
-        let prepared = prepare_public(&snapshot);
-        assert_eq!(prepared.preview.exportable_count, 230);
-        assert_eq!(prepared.preview.excluded[0].reason, "local_source");
-        assert_eq!(
-            prepared.bytes.iter().filter(|byte| **byte == b'\n').count(),
-            230
-        );
-        snapshot
-            .repositories
-            .iter_mut()
-            .find(|record| record.repository_id == "local")
-            .expect("repository list fixture")
-            .revision += 1;
+            (vec![second.clone(), first.clone(), user], true, "Second"),
+        ] {
+            let export = configuration::prepare(entries, include, |_| panic!("anonymous"))
+                .expect("archive scoped configuration");
+            assert_eq!(export.preview.exportable_count, 1);
+            let doc: serde_json::Value =
+                serde_json::from_slice(&export.bytes).expect("native document");
+            assert_eq!(
+                doc["repositories"][0]["configuration"]["displayName"],
+                expected
+            );
+            assert!(doc["repositories"][0].get("origin").is_none());
+            let snapshot = RepositoryListSnapshot {
+                repositories: vec![first.clone(), second.clone()],
+                project_roots: Vec::new(),
+            };
+            assert_eq!(
+                parse_list(&export.bytes, &snapshot)
+                    .expect("ordinary import preview")
+                    .entries[0]
+                    .status,
+                Status::Candidate
+            );
+        }
+        let user = remote("other", "https://other.test/index.json");
+        let export = |include| {
+            configuration::prepare(vec![user.clone()], include, |_| panic!("anonymous"))
+                .expect("preview selected scope")
+        };
+        assert_eq!(export(false).sha256, export(true).sha256);
         assert_ne!(
-            prepared.preview.fingerprint,
-            prepare_public(&snapshot).preview.fingerprint
+            export(false).preview.fingerprint,
+            export(true).preview.fingerprint
         );
     }
 
@@ -917,7 +799,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stale_preview_is_rejected_before_file_creation_and_file_io_requires_owner() {
+    async fn configuration_file_io_requires_owner() {
         use alcomd_application::{
             AccessContext, Permission, PrincipalId, RepositoryListApplication,
         };
@@ -937,26 +819,6 @@ mod tests {
         fs::create_dir(&data).expect("repository list fixture");
         let app =
             RepositoryListApplication::new(store.clone(), RepositoryListFileAdapter::new(data));
-        let owner = AccessContext::local_owner();
-        let preview = app.preview(&owner).await.expect("repository list fixture");
-        store
-            .0
-            .lock()
-            .expect("repository list fixture")
-            .repositories[0]
-            .revision += 1;
-        let output = root.join("stale.txt");
-        assert_eq!(
-            app.export(
-                &owner,
-                output.to_str().expect("repository list fixture").into(),
-                preview.fingerprint
-            )
-            .await
-            .err(),
-            Some(Error("repository_list_changed"))
-        );
-        assert!(!output.exists());
         let external = AccessContext::new(
             PrincipalId::parse("extension:fixture").expect("repository list fixture"),
             [Permission::RepositoriesRead],
@@ -966,14 +828,19 @@ mod tests {
             Some(Error("permission_denied"))
         );
         assert_eq!(
-            app.export(&external, "nonexistent".into(), "0".repeat(64))
-                .await
-                .err(),
+            app.export_file(
+                &external,
+                "unknown.alcomdrepositories".into(),
+                "0".repeat(64),
+                false
+            )
+            .await
+            .err(),
             Some(Error("permission_denied"))
         );
         let denied = AccessContext::new(PrincipalId::local_owner(), []);
         assert_eq!(
-            app.preview(&denied).await.err(),
+            app.preview_export(&denied, false).await.err(),
             Some(Error("permission_denied"))
         );
         fs::remove_dir_all(root).expect("repository list fixture");

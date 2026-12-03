@@ -179,10 +179,8 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
+                "recordId": {
+                    "$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m7-project-create.json#/$defs/recordId"
                 },
                 "cursor": {
                     "anyOf": [
@@ -210,13 +208,19 @@
                 }
             },
             "required": [
-                "id"
+                "recordId"
             ]
         },
         "template": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "recordId": {
+                    "$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m7-project-create.json#/$defs/recordId"
+                },
+                "origin": {
+                    "$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m3-project-repository.json#/$defs/resourceOrigin"
+                },
                 "id": {
                     "type": "string",
                     "minLength": 1,
@@ -241,6 +245,8 @@
             },
             "required": [
                 "id",
+                "recordId",
+                "origin",
                 "name",
                 "revision",
                 "locked"
@@ -384,10 +390,8 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
+                "recordId": {
+                    "$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m7-project-create.json#/$defs/recordId"
                 },
                 "expectedRevision": {
                     "type": "integer",
@@ -407,7 +411,7 @@
                 }
             },
             "required": [
-                "id",
+                "recordId",
                 "expectedRevision",
                 "changes",
                 "confirm",

@@ -90,7 +90,6 @@ pub fn check_installation_data(data: &DataConfig) -> io::Result<()> {
     preflight_data_layout(&alcomd_platform::state_database_location(data)?)
 }
 
-mod builtin_repositories;
 mod client_registry_rpc;
 mod desktop_rpc;
 mod events_rpc;
@@ -272,17 +271,9 @@ async fn run_initialized_daemon<F>(
 where
     F: Future<Output = ()>,
 {
-    let mut initial_repository_sync =
-        builtin_repositories::start(&applications.store, &applications.m3).await?;
-    let result = run_listener(
-        &mut listener,
-        applications,
-        shutdown,
-        &mut initial_repository_sync,
-    )
-    .await;
-    initial_repository_sync.shutdown().await;
-    result.map_err(BindError::Io)
+    run_listener(&mut listener, applications, shutdown)
+        .await
+        .map_err(BindError::Io)
 }
 
 /// Initializes the selected user's store and optionally serves IPC after publishing the install.
@@ -447,7 +438,7 @@ async fn initialize_daemon_with_adapters(
             })?;
     let project_create = alcomd_application::ProjectCreateApplication::with_locks(
         store.clone(),
-        project_create_engine,
+        project_create_engine.clone(),
         Arc::clone(&locks),
     );
     project_create
@@ -492,6 +483,9 @@ async fn initialize_daemon_with_adapters(
         alcomd_extensions::ExtensionEngine::new(store.clone(), data_root.join("extensions"))
             .map_err(|_| BindError::Io(io::Error::other("Extension engine initialization failed")))?
             .with_tools_validator(extension_runtime.host_executable())
+            .with_template_importer(project_create.template_archive_write_lock(), move |bytes| {
+                project_create_engine.prepare_extension_template(bytes)
+            })
             .with_source_fetcher(match source {
                 Some(source) => source,
                 None => Arc::new(
@@ -631,7 +625,6 @@ async fn run_listener<F>(
     listener: &mut IpcListener,
     applications: Arc<Applications>,
     shutdown: F,
-    initial_repository_sync: &mut tokio::task::JoinSet<()>,
 ) -> io::Result<()>
 where
     F: Future<Output = ()>,
@@ -676,12 +669,11 @@ where
                 }
             }
             () = &mut idle, if connections.is_empty() => {
-                if discovery_tasks.is_empty() && repository_refresh_tasks.is_empty() && initial_repository_sync.is_empty() {
+                if discovery_tasks.is_empty() && repository_refresh_tasks.is_empty() {
                     break;
                 }
                 idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
             }
-            _ = initial_repository_sync.join_next(), if !initial_repository_sync.is_empty() => {}
             _ = discovery_tick.tick() => discovery_requested = true,
             () = applications.repository_refresh_requested.notified(), if repository_refresh_tasks.is_empty() => {
                 let maintenance = applications.repository_auto_refresh.clone();
@@ -849,7 +841,7 @@ async fn serve_connection(
                     if action.response["result"]["operationId"].is_string() =>
                     Some(test_support::McpWriteResponseKind::Backup),
                 Some(alcomd_protocol::METHOD_PROJECT_TEMPLATES_REMOVE)
-                    if action.response["result"]["id"].is_string()
+                    if action.response["result"]["recordId"].is_string()
                         && action.response["result"]["revision"].is_u64() =>
                     Some(test_support::McpWriteResponseKind::TemplateRemoval),
                 _ => None,

@@ -133,7 +133,7 @@ pub struct CandidateStoreSnapshot {
 pub struct CandidateSourceMetadata {
     pub display_name: Option<String>,
     pub name: Option<String>,
-    pub builtin: Option<BuiltinRepository>,
+    pub origin: ResourceOrigin,
     pub display_order: u32,
     pub kind: CandidateFilterSource,
     pub search_name: String,

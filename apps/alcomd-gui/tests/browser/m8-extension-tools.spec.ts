@@ -7,7 +7,7 @@ test("provider business access is optional, global, keyboard accessible and fail
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
     const access = dialog.getByRole("switch", { name: "Read repositories", exact: true });
-    await expect(dialog.getByRole("switch")).toHaveCount(12);
+    await expect(dialog.getByRole("switch")).toHaveCount(14);
     await expect(access).not.toBeChecked();
     await expect(dialog.getByText("Required to enable", { exact: true })).toHaveCount(0);
     await page.evaluate(() => window.h4Management.hold("extensions.setGrant", true));

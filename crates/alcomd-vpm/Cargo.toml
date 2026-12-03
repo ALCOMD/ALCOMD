@@ -10,6 +10,7 @@ publish.workspace = true
 
 [features]
 test-kill-gates = []
+migration-templates = []
 
 [dependencies]
 alcomd-domain.workspace = true

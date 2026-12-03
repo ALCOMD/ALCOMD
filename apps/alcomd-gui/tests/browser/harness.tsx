@@ -528,16 +528,16 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.listImportStopped = true;
         return this.value({ stopped: true });
     }
-    repositoryListPreviewExport(format: import("@alcomd/sdk").RepositoryListFormat = "native"): ReturnType<GuiRpcClient["repositoryListPreviewExport"]> {
-        window.resourceRequests.push({ method: "repositories.previewListExport", params: {format} });
+    repositoryListPreviewExport(includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListPreviewExport"]> {
+        window.resourceRequests.push({ method: "repositories.previewListExport", params: { includeIntrinsic } });
         this.listPreviewReads += 1;
-        return this.value({ exportableCount: format === "native" ? 231 : 230, excluded: format === "native" ? [] : [{ repositoryId: LOCAL_REPOSITORY_ID, reason: "local_source" }], byteCount: format === "native" ? 30000 : 12000, fingerprint: String(this.listPreviewReads).repeat(64) });
+        return this.value({ exportableCount: includeIntrinsic ? 232 : 231, byteCount: includeIntrinsic ? 31000 : 30000, fingerprint: String(this.listPreviewReads).repeat(64) });
     }
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, format: import("@alcomd/sdk").RepositoryListFormat = "native"): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
-        window.resourceRequests.push({ method: "repositories.exportListFile", params: { targetPath, expectedFingerprint,format } });
+    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
+        window.resourceRequests.push({ method: "repositories.exportListFile", params: { targetPath, expectedFingerprint, includeIntrinsic } });
         this.listExportAttempts += 1;
         if (this.listExportAttempts === 1 && query.get("list-export-error")) return Promise.reject({ code: query.get("list-export-error") });
-        return this.value({ exportedCount: format === "native" ? 231 : 230, byteCount: format === "native" ? 30000 : 12000, sha256: HASH });
+        return this.value({ exportedCount: includeIntrinsic ? 232 : 231, byteCount: includeIntrinsic ? 31000 : 30000, sha256: HASH });
     }
     private candidateSourceWasDelayed = false;
     private repositoryDetailFailed = false;
@@ -602,6 +602,10 @@ class DeterministicGuiClient implements GuiRpcClient {
     private repositoryRefreshCompleted = false;
     private repositoryRefreshAttempts = new Map<string, number>();
     private orderedRepositories = [repository(), localRepository(), { ...localRepository(), repositoryId: "00000000-0000-4000-8000-000000000113", name: "Last repository" }];
+    private intrinsicRepositories: RepositorySnapshot[] = [
+        { ...repository(), repositoryId: "00000000-0000-4000-8000-000000000141", origin: { kind: "intrinsic", provider: { kind: "extension", extensionId: "com.example.sources" } }, actions: { canRemove: false, canEditAuthentication: false }, source: { kind: "remote", url: "https://intrinsic.example.invalid/index.json" }, name: "Official", refreshedAtMs: 0 },
+        { ...repository(), repositoryId: "00000000-0000-4000-8000-000000000142", origin: { kind: "intrinsic", provider: { kind: "extension", extensionId: "com.example.other-sources" } }, actions: { canRemove: false, canEditAuthentication: false }, source: { kind: "remote", url: "https://intrinsic.example.invalid/index.json" }, name: "Curated" },
+    ];
     private repositoryOrderRevision = 1;
     private refreshedRepositoryRevisions = new Map<string, number>();
     private userPackageRemoved = false;
@@ -615,7 +619,10 @@ class DeterministicGuiClient implements GuiRpcClient {
     private templateDetails = new Map<string, Pick<Awaited<ReturnType<GuiRpcClient["projectTemplateGet"]>>, "dependencies" | "attachments">>();
     private templateRemovals = new Map<string, { id: string; revision: number; expectedRevision: number }>();
     private projectTemplates = [...builtinTemplates(), ...(query.has("template-existing")
-        ? [userTemplate(USER_TEMPLATE_ID, query.has("template-same-name") ? "VRChat Avatars 2022" : "Existing fixture")] : [])];
+        ? [userTemplate(USER_TEMPLATE_ID, query.has("template-same-name") ? "VRChat Avatars 2022" : "Existing fixture")] : []),
+        ...(query.has("template-duplicate-provider") ? [{ ...builtinTemplates()[1]!,
+            recordId: templateRecordId(9), origin: {kind: "intrinsic" as const, provider: {kind: "extension" as const, extensionId: "com.example.other-vrchat"}}
+        }] : [])];
     private templateRevision = 8;
     private templateRequestsByKey = new Map<string, string>();
     private creationRequests = new Map<string, { fingerprint: string; projectId: string; operationId: string }>();
@@ -1103,11 +1110,10 @@ class DeterministicGuiClient implements GuiRpcClient {
             repositoryId: `04000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
             name: `Repository ${index + 1}`
         })) });
-        if (query.has("builtin-repositories")) return this.value({ orderFingerprint, repositories: [
-            { ...repository(), repositoryId: "7e2233c8-0b3f-4cf2-aeb4-57d3d240b101", builtin: "official" as const, actions: { canRemove: false, canEditAuthentication: false }, source: { kind: "remote" as const, url: "https://vrchat.github.io/packages/index.json" }, name: "Official", refreshedAtMs: 0 },
-            { ...repository(), repositoryId: "7e2233c8-0b3f-4cf2-aeb4-57d3d240b102", builtin: "curated" as const, actions: { canRemove: false, canEditAuthentication: false }, source: { kind: "remote" as const, url: "https://vrchat-community.github.io/vpm-listing-curated/index.json" }, name: "Curated" },
+        if (query.has("intrinsic-repositories")) return this.value({ orderFingerprint, repositories: [
+            ...this.intrinsicRepositories,
             ...(query.has("repository-order") ? this.orderedRepositories : [repository()]),
-        ].map((record) => this.lifecycleRepositories.get(record.repositoryId) ?? record) });
+        ].map((record) => this.lifecycleRepositories.get(record.repositoryId!) ?? record) });
         if (["package-multiple", "package-partial-failure"].includes(this.mode) || query.get("twoInstalled")) {
             return cursor === undefined
                 ? this.value({ orderFingerprint, repositories: [this.refreshedRepository(repository())], nextCursor: { registeredAtMs: 1_690_000_000_000, id: REPOSITORY_ID, orderFingerprint } })
@@ -1214,11 +1220,14 @@ class DeterministicGuiClient implements GuiRpcClient {
             throw { code: "revision_conflict" };
         }
         if (expectedOrderFingerprint !== String(this.repositoryOrderRevision).padStart(64, "0")) throw { code: "revision_conflict" };
-        const previous = this.orderedRepositories.findIndex((item) => item.repositoryId === repositoryId);
-        const [item] = this.orderedRepositories.splice(previous, 1);
-        if (!item) throw { code: "repository_not_registered" };
-        const next = beforeRepositoryId === null ? this.orderedRepositories.length : this.orderedRepositories.findIndex((item) => item.repositoryId === beforeRepositoryId);
-        this.orderedRepositories.splice(next, 0, item);
+        const group = this.intrinsicRepositories.some((item) => item.repositoryId === repositoryId) ? this.intrinsicRepositories : this.orderedRepositories;
+        const previous = group.findIndex((item) => item.repositoryId === repositoryId);
+        if (previous < 0) throw { code: "repository_not_registered" };
+        const target = beforeRepositoryId === null ? group.length : group.findIndex((item) => item.repositoryId === beforeRepositoryId);
+        if (target < 0) throw { code: "invalid_request" };
+        const next = target > previous ? target - 1 : target;
+        const [item] = group.splice(previous, 1);
+        group.splice(next, 0, item!);
         if (previous !== next) this.repositoryOrderRevision++;
         return this.value({ changed: previous !== next, replayed: false });
     }
@@ -1237,7 +1246,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (query.has("hold-resource-refresh")) await new Promise<void>((resolve) => window.addEventListener("test-resource-refresh-ready", () => resolve(), { once: true }));
         const attempts = (this.repositoryRefreshAttempts.get(repositoryId) ?? 0) + 1;
         this.repositoryRefreshAttempts.set(repositoryId, attempts);
-        if (query.has("builtin-repositories") && repositoryId.startsWith("7e2233c8-")) {
+        if (query.has("intrinsic-repositories") && this.intrinsicRepositories.some((item) => item.repositoryId === repositoryId)) {
             const current = (await this.repositoriesList()).repositories.find((record) => record.repositoryId === repositoryId)!;
             if (current.revision !== expectedRevision) throw { code: "revision_conflict" };
             const next = { ...current, revision: expectedRevision + 1, refreshedAtMs: Date.now() };
@@ -1271,7 +1280,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
 
     private resourceRepository(source: Parameters<GuiRpcClient["repositoriesInspect"]>[0]): RepositorySnapshot {
-        return { repositoryId: source.kind === "local" ? LOCAL_REPOSITORY_ID : REPOSITORY_ID, source, actions: { canRemove: true, canEditAuthentication: source.kind === "remote" }, declaredId: source.kind === "local" ? "local-example" : "example", name: source.kind === "local" ? "Local packages" : "Example packages", issues: [], revision: 1, refreshedAtMs: 1_700_000_000_000 };
+        return { repositoryId: source.kind === "local" ? LOCAL_REPOSITORY_ID : REPOSITORY_ID, source, origin: { kind: "userAdded" }, actions: { canRemove: true, canEditAuthentication: source.kind === "remote" }, declaredId: source.kind === "local" ? "local-example" : "example", name: source.kind === "local" ? "Local packages" : "Example packages", issues: [], revision: 1, refreshedAtMs: 1_700_000_000_000 };
     }
 
     async packageQueryProjectCandidates(params: Parameters<GuiRpcClient["packageQueryProjectCandidates"]>[0]): ReturnType<GuiRpcClient["packageQueryProjectCandidates"]> {
@@ -1362,9 +1371,9 @@ class DeterministicGuiClient implements GuiRpcClient {
             }
             if (query.get("noUpdate") && installed) target.relation = "same_precedence";
             const providers: PackageCandidateSummary["providers"] = [];
-            if (visibleRemote && packageId !== "com.example.local" && !(packageId === "com.example.remote" && ["missing", "unavailable"].includes(query.get("remoteEvidence") ?? ""))) providers.push({ name: "Example packages", sourceKind: "remote", displayOrder: 3, source: { kind: "repository", repository_id: REPOSITORY_ID }, sourceRevision: 2 });
-            if (visibleLocal && (packageId === "com.example.local" || (packageId === "com.example.remote" && query.get("twoInstalled")) || (installed && (query.get("versions") || query.get("ambiguous"))))) providers.push({ name: "Local packages", sourceKind: "local", displayOrder: 4, source: { kind: "repository", repository_id: LOCAL_REPOSITORY_ID }, sourceRevision: 2 });
-            if (packageId === "com.example.avatar" && this.mode === "package-user-source" && !this.settings.settings.packages.hideLocalUserPackages) providers.push({ name: "Local avatar tools", sourceKind: "user-package", displayOrder: 2, source: { kind: "user_package", user_package_id: USER_PACKAGE_ID }, sourceRevision: 2 });
+            if (visibleRemote && packageId !== "com.example.local" && !(packageId === "com.example.remote" && ["missing", "unavailable"].includes(query.get("remoteEvidence") ?? ""))) providers.push({ name: "Example packages", origin: { kind: "userAdded" }, sourceKind: "remote", displayOrder: 3, source: { kind: "repository", repository_id: REPOSITORY_ID }, sourceRevision: 2 });
+            if (visibleLocal && (packageId === "com.example.local" || (packageId === "com.example.remote" && query.get("twoInstalled")) || (installed && (query.get("versions") || query.get("ambiguous"))))) providers.push({ name: "Local packages", origin: { kind: "userAdded" }, sourceKind: "local", displayOrder: 4, source: { kind: "repository", repository_id: LOCAL_REPOSITORY_ID }, sourceRevision: 2 });
+            if (packageId === "com.example.avatar" && this.mode === "package-user-source" && !this.settings.settings.packages.hideLocalUserPackages) providers.push({ name: "Local avatar tools", origin: { kind: "userAdded" }, sourceKind: "user-package", displayOrder: 2, source: { kind: "user_package", user_package_id: USER_PACKAGE_ID }, sourceRevision: 2 });
             let update: PackageCandidateSummary["update"] = choice.kind === "candidate" ? installed ? query.get("noUpdate") ? { kind: "no_update", reason: "same_precedence" } : { kind: "target", candidate: target } : { kind: "no_update", reason: "not_installed" } : { kind: "unavailable", reasons: choice.kind === "ambiguous" ? [choice.reason] : choice.reasons };
             if (query.get("knownExclusion") && packageId === "com.example.remote") { target.relation = "older"; update = { kind: "no_update", reason: "installed_newer" }; }
             const stableCandidate = { ...target };
@@ -1701,30 +1710,30 @@ class DeterministicGuiClient implements GuiRpcClient {
 
     async projectTemplateGet(params: Parameters<GuiRpcClient["projectTemplateGet"]>[0]): ReturnType<GuiRpcClient["projectTemplateGet"]> {
         window.templateRequests.push({ method: "projectTemplates.get", params: structuredClone(params) });
-        const template = this.projectTemplates.find(({ id }) => id === params.id);
+        const template = this.projectTemplates.find(({ recordId }) => recordId === params.recordId);
         if (!template) throw { code: "template_not_found" };
-        const detail = this.templateDetails.get(params.id) ?? { dependencies: [], attachments: [] };
+        const detail = this.templateDetails.get(params.recordId) ?? { dependencies: [], attachments: [] };
         return this.value({ template, ...detail, nextCursor: null });
     }
 
     projectTemplateEdit(params: Parameters<GuiRpcClient["projectTemplateEdit"]>[0]): ReturnType<GuiRpcClient["projectTemplateEdit"]> {
         window.templateRequests.push({ method: "projectTemplates.edit", params: structuredClone(params) });
         return this.beginTemplateOperation("projectTemplates.save", params.idempotencyKey, () => {
-            const existing = this.projectTemplates.find(({ id }) => id === params.id);
+            const existing = this.projectTemplates.find(({ recordId }) => recordId === params.recordId);
             if (existing?.revision !== params.expectedRevision) throw { code: "revision_conflict" };
             if (existing.locked || !params.confirm) throw { code: "invalid_request" };
             const { changes } = params;
-            const detail = this.templateDetails.get(params.id) ?? { dependencies: [], attachments: [] };
+            const detail = this.templateDetails.get(params.recordId) ?? { dependencies: [], attachments: [] };
             const dependencies = new Map(detail.dependencies.map((entry) => [entry.packageId, entry]));
             for (const id of changes.removeDependencies ?? []) dependencies.delete(id);
             for (const entry of changes.setDependencies ?? []) dependencies.set(entry.packageId, entry);
-            this.templateDetails.set(params.id, {
+            this.templateDetails.set(params.recordId, {
                 dependencies: [...dependencies.values()],
                 attachments: [...detail.attachments.filter((path) => !changes.removeAttachments?.includes(path)),
                     ...(changes.addAttachments ?? []).map(({ targetPath }) => targetPath)]
             });
             const template = { ...existing, name: changes.name ?? existing.name, revision: ++this.templateRevision };
-            this.projectTemplates = this.projectTemplates.map((entry) => entry.id === template.id ? template : entry);
+            this.projectTemplates = this.projectTemplates.map((entry) => entry.recordId === template.recordId ? template : entry);
             browserCoreEvents.emit("project-template", TEMPLATE_EVENT_ID, "project-template.changed", template.revision);
             return { template };
         });
@@ -1742,26 +1751,26 @@ class DeterministicGuiClient implements GuiRpcClient {
     projectTemplatesSave(params: Parameters<GuiRpcClient["projectTemplatesSave"]>[0]): ReturnType<GuiRpcClient["projectTemplatesSave"]> {
         window.templateRequests.push({ method: "projectTemplates.save", params: structuredClone(params) });
         return this.beginTemplateOperation("projectTemplates.save", params.idempotencyKey, () => {
-            const { source, expectedRevision } = params;
+            const { source, recordId, expectedRevision } = params;
             if (query.has("template-package-error")) throw { code: "template_dependency_unsatisfied", packageId: "com.example.missing" };
             const archive = source.kind === "file"
                 ? query.has("template-file-replace") ? { id: USER_TEMPLATE_ID, name: "Imported replacement" } : { id: "com.example.imported", name: "Imported template" }
                 : source;
-            const existing = this.projectTemplates.find((item) => item.id === archive.id);
+            const existing = this.projectTemplates.find((item) => recordId === undefined ? !item.locked && item.id === archive.id : item.recordId === recordId);
             if (expectedRevision === undefined && existing !== undefined) throw { code: "template_conflict" };
             if (expectedRevision !== undefined && existing?.revision !== expectedRevision) throw { code: "revision_conflict" };
             if (existing?.locked) throw { code: "template_builtin_immutable" };
             if (source.kind === "project" && (source.projectId !== PROJECT_ID || source.expectedProjectRevision !== this.currentProjectRevision)) throw { code: "revision_conflict" };
             if (source.kind === "manual") {
-                const base = this.projectTemplates.find((template) => template.id === source.baseTemplate.id)
-                    ?? (query.has("template-pages") ? Array.from({ length: 101 }, (_, index) => catalogTemplate(index + 1)).find(({ id }) => id === source.baseTemplate.id) : undefined);
+                const base = this.projectTemplates.find((template) => template.recordId === source.baseTemplate.recordId)
+                    ?? (query.has("template-pages") ? Array.from({ length: 101 }, (_, index) => catalogTemplate(index + 1)).find(({ recordId }) => recordId === source.baseTemplate.recordId) : undefined);
                 if (base?.revision !== source.baseTemplate.revision) throw { code: "revision_conflict" };
                 if (base.editorVersion !== undefined && base.editorVersion !== source.unityVersion) throw { code: "template_dependency_unsatisfied" };
             }
             const editorVersion = source.kind === "manual" ? source.unityVersion : source.kind === "project" ? this.currentUnityVersion : "2022.3.22f1";
-            const template = { id: archive.id, name: archive.name, editorVersion,
+            const template: ProjectTemplateRecord = { id: archive.id, recordId: existing?.recordId ?? crypto.randomUUID(), origin: { kind: "userAdded" }, name: archive.name, editorVersion,
                 revision: ++this.templateRevision, locked: false };
-            this.projectTemplates = [...this.projectTemplates.filter((item) => item.id !== template.id), template];
+            this.projectTemplates = [...this.projectTemplates.filter((item) => item.recordId !== template.recordId), template];
             browserCoreEvents.emit("project-template", TEMPLATE_EVENT_ID, "project-template.changed", template.revision);
             return { template };
         });
@@ -1770,8 +1779,8 @@ class DeterministicGuiClient implements GuiRpcClient {
     projectTemplatesExport(params: Parameters<GuiRpcClient["projectTemplatesExport"]>[0]): ReturnType<GuiRpcClient["projectTemplatesExport"]> {
         window.templateRequests.push({ method: "projectTemplates.export", params: structuredClone(params) });
         return this.beginTemplateOperation("projectTemplates.export", params.idempotencyKey, () => {
-            if (!this.projectTemplates.some((item) => item.id === params.id && item.revision === params.revision)) throw { code: "revision_conflict" };
-            return { id: params.id, revision: params.revision };
+            if (!this.projectTemplates.some((item) => item.recordId === params.recordId && item.revision === params.revision)) throw { code: "revision_conflict" };
+            return { recordId: params.recordId, revision: params.revision };
         });
     }
 
@@ -1801,18 +1810,18 @@ class DeterministicGuiClient implements GuiRpcClient {
         window.templateRequests.push({ method: "projectTemplates.remove", params });
         const prior = this.templateRemovals.get(params.idempotencyKey);
         if (prior) {
-            if (prior.id !== params.id || prior.expectedRevision !== params.expectedRevision) return Promise.reject({ code: "idempotency_conflict" });
-            return this.value({ id: prior.id, revision: prior.revision });
+            if (prior.id !== params.recordId || prior.expectedRevision !== params.expectedRevision) return Promise.reject({ code: "idempotency_conflict" });
+            return this.value({ recordId: prior.id, revision: prior.revision });
         }
-        const existing = this.projectTemplates.find((item) => item.id === params.id);
+        const existing = this.projectTemplates.find((item) => item.recordId === params.recordId);
         if (existing?.revision !== params.expectedRevision) return Promise.reject({ code: "revision_conflict" });
         if (existing.locked) return Promise.reject({ code: "template_builtin_immutable" });
         this.projectTemplates = this.projectTemplates.filter((item) => item !== existing);
         const revision = ++this.templateRevision;
-        this.templateRemovals.set(params.idempotencyKey, { id: params.id, revision, expectedRevision: params.expectedRevision });
+        this.templateRemovals.set(params.idempotencyKey, { id: params.recordId, revision, expectedRevision: params.expectedRevision });
         browserCoreEvents.emit("project-template", TEMPLATE_EVENT_ID, "project-template.changed", revision);
         if (query.has("template-remove-unknown")) return Promise.reject({ code: "daemon_unavailable" });
-        return this.value({ id: params.id, revision });
+        return this.value({ recordId: params.recordId, revision });
     }
 
     async projectsCreate(params: Parameters<GuiRpcClient["projectsCreate"]>[0]): ReturnType<GuiRpcClient["projectsCreate"]> {
@@ -1830,8 +1839,8 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (this.mode === "create-error") throw { code: "project_create_target_exists" };
         if (input.template !== undefined) {
             const requested = input.template;
-            const record = this.projectTemplates.find(({ id }) => id === requested.id)
-                ?? (query.has("template-pages") ? Array.from({ length: 101 }, (_, index) => catalogTemplate(index + 1)).find(({ id }) => id === requested.id) : undefined);
+            const record = this.projectTemplates.find(({ recordId }) => recordId === requested.recordId)
+                ?? (query.has("template-pages") ? Array.from({ length: 101 }, (_, index) => catalogTemplate(index + 1)).find(({ recordId }) => recordId === requested.recordId) : undefined);
             if (record?.revision !== requested.revision) throw { code: "revision_conflict" };
             if (record.editorVersion === "6000.0.67f1" && !this.settings.settings.packages.showPrerelease) throw { code: "prerelease_packages_hidden" };
             if (record.editorVersion !== undefined && record.editorVersion !== input.unityVersion) throw { code: "invalid_request" };
@@ -1867,7 +1876,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     extensionsList(): ReturnType<GuiRpcClient["extensionsList"]> { return this.value({ extensions: this.mode === "empty" ? [] : [extension(DISCORD_ID), extension(MCP_ID)] }); }
     extensionPermissionsList(extensionId: string): ReturnType<GuiRpcClient["extensionPermissionsList"]> {
         if (this.permissionReadFailing) return Promise.reject({ code: "store_unavailable" });
-        return this.value({ availablePermissions: ["background.run", "projects.read", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"] as import("@alcomd/sdk").ExtensionPermissionGrant["permission"][], extensionId, grantRevision: 3, requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"], grants: [] });
+        return this.value({ availablePermissions: ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"] as import("@alcomd/sdk").ExtensionPermissionGrant["permission"][], extensionId, grantRevision: 3, requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"], grants: [] });
     }
     extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {
@@ -1974,8 +1983,8 @@ function project(projectId = PROJECT_ID, name = "Sample", favorite = false) {
     const emptyVpm = projectType.startsWith("upm-") || vpmManifest === "missing";
     return { projectId, directoryState, registeredAtMs: 1_690_000_000_000, lastModifiedAtMs: 1_700_000_000_000, favorite, rootPath, displayName, projectType, unityVersion: query.get("project-unity-version") ?? (query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1"), vpmManifest, upmManifest: "valid", directDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "^1.2.0" }], lockedDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "1.2.3" }], issues: [], revision: 2, contentRevision: 2 };
 }
-function repository() { return { repositoryId: REPOSITORY_ID, source: { kind: "remote" as const, url: "https://packages.example.invalid/index.json" }, actions: { canRemove: true, canEditAuthentication: true }, declaredId: "example", name: "Example packages", declaredUrl: "https://packages.example.invalid/index.json", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
-function localRepository() { return { repositoryId: LOCAL_REPOSITORY_ID, source: { kind: "local" as const, path: "<private-local-repository>" }, actions: { canRemove: true, canEditAuthentication: false }, declaredId: "local-example", name: "Local packages", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
+function repository() { return { repositoryId: REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "remote" as const, url: "https://packages.example.invalid/index.json" }, actions: { canRemove: true, canEditAuthentication: true }, declaredId: "example", name: "Example packages", declaredUrl: "https://packages.example.invalid/index.json", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
+function localRepository() { return { repositoryId: LOCAL_REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "local" as const, path: "<private-local-repository>" }, actions: { canRemove: true, canEditAuthentication: false }, declaredId: "local-example", name: "Local packages", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
 function userPackage(revision = 1) { return { userPackageId: USER_PACKAGE_ID, sourceRootPath: "<private-user-package>", packageId: "com.example.avatar", version: "1.2.3", displayName: "Local avatar tools", revision, archiveSha256: HASH, createdAtMs: 1_700_000_000_000, updatedAtMs: revision === 1 ? 1_700_000_000_000 : 1_700_000_001_000 }; }
 function installation() { return { installationId: INSTALLATION_ID, executablePath: query.has("windows-paths") ? "\\\\?\\C:\\Program Files\\Unity\\Hub\\Editor\\2022.3.22f1\\Editor\\Unity.exe" : "<private-editor>", filesystemIdentity: "opaque", unityVersion: query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1", architecture: "x86_64", sourceKind: "manual", revision: 2, observedAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000 }; }
 function migrationInstallation() { return { ...installation(), installationId: MIGRATION_INSTALLATION_ID, executablePath: "<private-editor-migration>", filesystemIdentity: "opaque-migration", unityVersion: query.has("unity6") ? "6000.0.67f1" : "2022.3.23f1" }; }
@@ -1983,28 +1992,31 @@ function launchConfig(arguments_: string[], revision: number) { return { project
 function launch() { return { launchId: "00000000-0000-4000-8000-000000000107", projectId: PROJECT_ID, installationId: INSTALLATION_ID, state: "opening", spawnAccepted: true, createdAtMs: 1_700_000_000_000 }; }
 function builtinTemplates(): ProjectTemplateRecord[] {
     const versions = ["2022.3.22f1", "2019.4.31f1", "6000.0.67f1"];
-    return [{ id: "com.vrclearn.alcomd.templates.blank", name: "Blank", revision: 1, locked: true }, ...[false, true].flatMap((worlds) => versions.map((editorVersion, index) => {
+    return [{ id: "com.vrclearn.alcomd.templates.blank", recordId: templateRecordId(1), origin: {kind: "intrinsic", provider: {kind: "core"}}, name: "Blank", revision: 1, locked: true }, ...[false, true].flatMap((worlds) => versions.map((editorVersion, index) => {
         const id = worlds ? WORLD_TEMPLATE_ID : TEMPLATE_ID;
         const year = editorVersion.slice(0, 4);
-        return { id: id + "." + year,
+        return { id: id + "." + year, recordId: templateRecordId(2 + index + (worlds ? 3 : 0)),
+            origin: {kind: "intrinsic" as const, provider: {kind: "extension" as const, extensionId: "com.vrclearn.alcomd.vrchat"}},
             name: `VRChat ${worlds ? "Worlds" : "Avatars"} ${year === "6000" ? "· " + editorVersion : year}`, editorVersion,
             revision: year === "6000" ? (worlds ? 7 : 6) : 2 + index + (worlds ? 2 : 0), locked: true };
     }))];
 }
 
+function templateRecordId(index: number) { return "00000000-0000-4000-8000-" + String(index).padStart(12, "0"); }
+
 function userTemplate(id: string, name: string): ProjectTemplateRecord {
-    return { id, name, editorVersion: "2022.3.22f1", revision: 8, locked: false };
+    return { id, recordId: templateRecordId(8), origin: {kind: "userAdded"}, name, editorVersion: "2022.3.22f1", revision: 8, locked: false };
 }
 
 function catalogTemplate(index: number) {
     const suffix = String(index).padStart(3, "0");
-    return { ...userTemplate("com.example.catalog-" + suffix, "Catalog template " + suffix), revision: 10 + index };
+    return { ...userTemplate("com.example.catalog-" + suffix, "Catalog template " + suffix), recordId: templateRecordId(100 + index), revision: 10 + index };
 }
 
 function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "extracting" } }; }
 function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, projectRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
 function extension(extensionId: string): ExtensionRecord { return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, publisherFingerprint: `ed25519-sha256:${HASH}`, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } }; }
-function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, publisherFingerprint: `ed25519-sha256:${HASH}`, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
+function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, publisherFingerprint: `ed25519-sha256:${HASH}`, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing #root element");

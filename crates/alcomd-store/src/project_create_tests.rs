@@ -47,22 +47,30 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
     let owner = PrincipalId::local_owner();
     let builtin = declaration("com.example.builtin", Vec::new());
     project_templates::seed(&mut connection, &owner, vec![builtin.clone()]).expect("seed");
-    let locked = project_templates::save(&mut connection, &owner, builtin.clone(), None, 1)
-        .expect("same ID and content returns original builtin");
+    let locked = project_templates::list(&connection, &owner, 100, None)
+        .expect("seeded catalogue")
+        .templates
+        .remove(0);
     assert!(locked.locked);
     assert_eq!(
-        project_templates::remove(&mut connection, &owner, &builtin.id, locked.revision, 1)
-            .expect_err("builtin cannot be removed")
-            .code(),
+        project_templates::remove(
+            &mut connection,
+            &owner,
+            &locked.record_id,
+            locked.revision,
+            1
+        )
+        .expect_err("builtin cannot be removed")
+        .code(),
         ProjectCreateErrorCode::TemplateLocked
     );
     let mut conflict = builtin;
     conflict.name = "Different".to_owned();
     assert_eq!(
         project_templates::save(&mut connection, &owner, conflict, None, 2)
-            .expect_err("same ID, different content")
+            .expect_err("Core template ID is reserved")
             .code(),
-        ProjectCreateErrorCode::TemplateConflict
+        ProjectCreateErrorCode::TemplateLocked
     );
     let mut user = declaration(
         "com.example.user",
@@ -76,7 +84,7 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
     let saved = project_templates::save(&mut connection, &owner, user.clone(), None, 3)
         .expect("same display name is allowed");
     let reference = ProjectTemplateRef {
-        id: user.id.clone(),
+        record_id: saved.record_id.clone(),
         revision: saved.revision,
     };
     let mut rejected = acceptance(&owner, input(Some(reference.clone())));
@@ -90,7 +98,7 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
     let mut incompatible = acceptance(
         &owner,
         input(Some(ProjectTemplateRef {
-            id: locked.declaration.id.clone(),
+            record_id: locked.record_id.clone(),
             revision: locked.revision,
         })),
     );
@@ -107,7 +115,7 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
     let old = project_templates::save(&mut connection, &owner, old, None, 9)
         .expect("existing template record without a version");
     let old_reference = ProjectTemplateRef {
-        id: old.declaration.id.clone(),
+        record_id: old.record_id.clone(),
         revision: old.revision,
     };
     assert_eq!(
@@ -120,14 +128,8 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
         .code(),
         ProjectCreateErrorCode::DependencyUnsatisfied
     );
-    project_templates::remove(
-        &mut connection,
-        &owner,
-        &old.declaration.id,
-        old.revision,
-        10,
-    )
-    .expect("retire fixture record before checking the catalogue");
+    project_templates::remove(&mut connection, &owner, &old.record_id, old.revision, 10)
+        .expect("retire fixture record before checking the catalogue");
 
     let accepted = accept(
         &mut connection,
@@ -135,8 +137,14 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
         10,
     )
     .expect("freeze revision");
-    let deletion = project_templates::remove(&mut connection, &owner, &user.id, saved.revision, 20)
-        .expect("remove selected declaration");
+    let deletion = project_templates::remove(
+        &mut connection,
+        &owner,
+        &saved.record_id,
+        saved.revision,
+        20,
+    )
+    .expect("remove selected declaration");
     let mut replacement = user.clone();
     replacement.dependencies.clear();
     replacement.archive_sha256 = "ef".repeat(32);
@@ -253,6 +261,99 @@ fn reseeding_replaces_retired_builtins_and_preserves_user_templates() {
         project_templates::list(&connection, &owner, 100, None).expect("read reseeded catalogue"),
         page
     );
+}
+
+#[test]
+fn extension_templates_with_one_content_id_are_independently_visible_and_frozen() {
+    let dir = crate::events_tests::Directory::new();
+    let mut connection = sqlite::initialize_connection(&dir.database()).expect("isolated store");
+    let owner = PrincipalId::local_owner();
+    let first = "dev.test.template-first";
+    let second = "dev.test.template-second";
+    let original = declaration("com.example.shared-template", Vec::new());
+    let mut alternative = original.clone();
+    alternative.archive_sha256 = "cd".repeat(32);
+    let transaction = begin(&mut connection).expect("fixture transaction");
+    for (id, state, template) in [
+        (first, "installed_disabled", original.clone()),
+        (second, "enabled", alternative.clone()),
+    ] {
+        transaction.execute(
+            "INSERT INTO extensions (extension_id,version,api_major,package_digest,manifest_digest,
+             component_digest,publisher_fingerprint,principal_id,live_package_locator,desired_state,
+             quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms)
+             VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,?1,'fixture',?3,'clear',1,1,1,1,1)",
+            params![id, "f".repeat(79), state],
+        ).expect("extension fixture");
+        project_templates::publish_extension_templates(
+            &transaction,
+            &owner,
+            id,
+            &[("shared".into(), template)],
+            2,
+        )
+        .expect("publish same content ID from independent providers");
+    }
+    transaction.commit().expect("publish fixture");
+
+    let before =
+        project_templates::list(&connection, &owner, 100, None).expect("visible providers");
+    assert_eq!(before.templates.len(), 1);
+    assert_eq!(before.templates[0].declaration, alternative);
+
+    connection
+        .execute(
+            "UPDATE extensions SET desired_state='enabled' WHERE extension_id=?1",
+            [first],
+        )
+        .expect("enable");
+    project_templates::seed(&mut connection, &owner, Vec::new())
+        .expect("Core seed never retires extension rows");
+    let page = project_templates::list(&connection, &owner, 1, None).expect("first duplicate");
+    let other_page = project_templates::list(&connection, &owner, 1, page.next_cursor)
+        .expect("second duplicate");
+    let rows = [page.templates[0].clone(), other_page.templates[0].clone()];
+    assert_ne!(rows[0].record_id, rows[1].record_id);
+    let first_record = rows
+        .iter()
+        .find(|row| row.declaration == original)
+        .expect("first provider");
+    let reference = ProjectTemplateRef {
+        record_id: first_record.record_id.clone(),
+        revision: first_record.revision,
+    };
+    let queued = super::project_template_jobs::accept(
+        &mut connection,
+        &owner,
+        ProjectTemplateJobRequest::Export {
+            reference: reference.clone(),
+            destination_file: "/fixture/template.alcomdtemplate".into(),
+        },
+        &IdempotencyKey::parse("export-first-provider").expect("key"),
+        "{}",
+        3,
+    )
+    .expect("freeze original provider");
+
+    connection
+        .execute(
+            "UPDATE extensions SET desired_state='installed_disabled' WHERE extension_id=?1",
+            [first],
+        )
+        .expect("disable");
+    assert!(
+        project_templates::get(&connection, &owner, &reference.record_id)
+            .expect("hidden row")
+            .is_none()
+    );
+    assert_eq!(
+        project_templates::list(&connection, &owner, 100, None).expect("remaining provider"),
+        before
+    );
+    let work = super::project_template_jobs::begin_work(&mut connection, queued.operation_id, 4)
+        .expect("start frozen export")
+        .expect("queued");
+    assert_eq!(work.export_declaration, Some(original));
 }
 
 #[test]
@@ -407,7 +508,7 @@ fn blank_catalogue_reference_accepts_a_selected_editor_but_other_versionless_tem
     assert!(record.locked);
     for (index, version) in ["2019.4.31f1", "2022.3.99f1"].into_iter().enumerate() {
         let mut request = input(Some(ProjectTemplateRef {
-            id: blank.id.clone(),
+            record_id: record.record_id.clone(),
             revision: record.revision,
         }));
         request.unity_version = version.to_owned();
@@ -421,7 +522,7 @@ fn blank_catalogue_reference_accepts_a_selected_editor_but_other_versionless_tem
     let record = project_templates::save(&mut connection, &owner, other, None, 3)
         .expect("historical missing editor");
     let request = input(Some(ProjectTemplateRef {
-        id: record.declaration.id,
+        record_id: record.record_id,
         revision: record.revision,
     }));
     assert_eq!(

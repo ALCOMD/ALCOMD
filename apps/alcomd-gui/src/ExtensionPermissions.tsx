@@ -18,6 +18,7 @@ export function hasPermissionRequests(value: { requiredPermissions?: unknown; op
 export function permissionName(permission: string, t: Translate): string {
     if (permission === "background.run") return t("Run in background");
     if (permission === "projects.read") return t("Read projects");
+    if (permission === "projects.manage") return t("Save project templates");
     if (permission === "unity.sessions.read") return t("Read active Unity sessions");
     if (permission === "local-ipc.connect") return t("Connect to local applications");
     if (permission === "mcp.clients.read") return t("Read MCP clients");
@@ -26,6 +27,7 @@ export function permissionName(permission: string, t: Translate): string {
     if (permission === "mcp.subscription-streams.read") return t("Read MCP subscription streams");
     if (permission === "mcp.requests.read") return t("Read MCP Core calls");
     if (permission === "repositories.read") return t("Read repositories");
+    if (permission === "repositories.manage") return t("Add repositories");
     if (permission === "packages.read") return t("Read package information");
     if (permission === "packages.manage") return t("Change project packages");
     if (permission === "operations.read") return t("Read operation results");
@@ -37,6 +39,7 @@ function permissionDescription(permission: string, t: Translate): string {
     switch (permission) {
         case "background.run": return t("Run background tasks when this extension's page is closed.");
         case "projects.read": return t("View basic information about all current and future projects.");
+        case "projects.manage": return t("Save templates from this extension to your project template library.");
         case "unity.sessions.read": return t("Observe which registered projects are open in Unity.");
         case "local-ipc.connect": return t("Connect only to the local applications approved when enabling this extension.");
         case "mcp.connections.read": return t("View all MCP clients’ connections to Core.");
@@ -45,6 +48,7 @@ function permissionDescription(permission: string, t: Translate): string {
         case "mcp.clients.read": return t("View all registered MCP clients and their grants.");
         case "mcp.clients.manage": return t("Create and permanently revoke MCP clients.");
         case "repositories.read": return t("Read repository and package source information.");
+        case "repositories.manage": return t("Add repositories that you can manage in ALCOMD.");
         case "packages.read": return t("Read available packages and prepare package change plans.");
         case "packages.manage": return t("Apply explicitly confirmed package change plans to current and future projects.");
         case "operations.read": return t("Read the invoking client’s operation status and results.");
@@ -54,7 +58,7 @@ function permissionDescription(permission: string, t: Translate): string {
 }
 
 function editablePermission(permission: string): permission is ExtensionPermissionGrant["permission"] {
-    return permission === "background.run" || permission === "projects.read" || permission === "mcp.clients.read" || permission === "mcp.clients.manage" || permission === "mcp.connections.read" || permission === "mcp.requests.read" || permission === "mcp.subscription-streams.read" || permission === "repositories.read" || permission === "packages.read" || permission === "packages.manage" || permission === "operations.read" || permission === "operations.cancel" || permission === "unity.sessions.read" || permission === "local-ipc.connect";
+    return permission === "background.run" || permission === "projects.read" || permission === "projects.manage" || permission === "mcp.clients.read" || permission === "mcp.clients.manage" || permission === "mcp.connections.read" || permission === "mcp.requests.read" || permission === "mcp.subscription-streams.read" || permission === "repositories.read" || permission === "repositories.manage" || permission === "packages.read" || permission === "packages.manage" || permission === "operations.read" || permission === "operations.cancel" || permission === "unity.sessions.read" || permission === "local-ipc.connect";
 }
 
 export function ExtensionPermissionRequests({ required, optional }: { required: string[]; optional: string[] }) {

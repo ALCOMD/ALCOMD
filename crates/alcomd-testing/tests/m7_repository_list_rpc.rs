@@ -141,7 +141,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             .replayed
     );
     let old_preview = client
-        .repository_configuration_preview_export(alcomd_protocol::RepositoryListFormat::Legacy)
+        .repository_configuration_preview_export(false)
         .await
         .expect("preview");
     assert_eq!(old_preview.exportable_count, 1);
@@ -214,13 +214,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             .expect_err("local owner has an independent receipt"),
         "repository_already_registered",
     );
-    let output = fixture.0.join("export.txt");
+    let output = fixture.0.join("export.alcomdrepositories");
     assert_code(
         client
             .repository_configuration_export_file(
                 output.to_str().expect("path").into(),
                 old_preview.fingerprint,
-                alcomd_protocol::RepositoryListFormat::Legacy,
+                false,
                 "export-fixture-1".into(),
             )
             .await
@@ -229,16 +229,15 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     assert!(!output.exists());
     let preview = client
-        .repository_configuration_preview_export(alcomd_protocol::RepositoryListFormat::Legacy)
+        .repository_configuration_preview_export(false)
         .await
         .expect("fresh preview");
-    assert_eq!(preview.exportable_count, 1);
-    assert_eq!(preview.excluded.len(), 1);
+    assert_eq!(preview.exportable_count, 2);
     let exported = client
         .repository_configuration_export_file(
             output.to_str().expect("path").into(),
             preview.fingerprint.clone(),
-            alcomd_protocol::RepositoryListFormat::Legacy,
+            false,
             "export-fixture-2".into(),
         )
         .await
@@ -247,39 +246,38 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         .repository_configuration_export_file(
             output.to_str().expect("path").into(),
             preview.fingerprint.clone(),
-            alcomd_protocol::RepositoryListFormat::Legacy,
+            false,
             "export-fixture-2".into(),
         )
         .await
         .expect("replay successful publication even though the file now exists");
-    assert_eq!(replay.exported_count, 1);
-    assert_eq!(exported.exported_count, 1);
-    assert_eq!(
-        fs::read_to_string(&output).expect("complete output"),
-        format!("{url}\n")
-    );
+    assert_eq!(replay.exported_count, 2);
+    assert_eq!(exported.exported_count, 2);
+    let written = fs::read(&output).expect("complete output");
+    let first_file: serde_json::Value = serde_json::from_slice(&written).expect("native format");
+    assert_eq!(first_file["repositories"][0]["source"]["url"], url);
     assert_code(
         client
             .repository_configuration_export_file(
                 output.to_str().expect("path").into(),
                 preview.fingerprint.clone(),
-                alcomd_protocol::RepositoryListFormat::Legacy,
+                false,
                 "export-fixture-3".into(),
             )
             .await
             .expect_err("no overwrite"),
         "repository_list_target_exists",
     );
-    assert_eq!(
-        fs::read_to_string(&output).expect("preserved"),
-        format!("{url}\n")
-    );
+    assert_eq!(fs::read(&output).expect("preserved"), written);
     assert_code(
         client
             .repository_configuration_export_file(
-                data.join("blocked.txt").to_str().expect("path").into(),
+                data.join("blocked.alcomdrepositories")
+                    .to_str()
+                    .expect("path")
+                    .into(),
                 preview.fingerprint,
-                alcomd_protocol::RepositoryListFormat::Legacy,
+                false,
                 "export-fixture-4".into(),
             )
             .await
@@ -383,33 +381,19 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         .await
         .expect("no change");
     assert!(!no_op.changed && !no_op.replayed);
-    assert_code(
-        client
-            .repository_move(RepositoryMoveParams {
-                repository_id: alcomd_application::VRCHAT_OFFICIAL_REPOSITORY_ID.into(),
-                before_repository_id: None,
-                expected_order_fingerprint: moved.order_fingerprint.clone(),
-                idempotency_key: "reject-builtin-move".into(),
-            })
-            .await
-            .expect_err("built-in cannot be moved"),
-        "invalid_request",
-    );
-
     let native = alcomd_protocol::RepositoryListFormat::Native;
     let preview = actor
-        .repository_configuration_preview_export(native)
+        .repository_configuration_preview_export(false)
         .await
         .expect("native RPC preview");
     assert_eq!(preview.exportable_count, 2, "native includes local sources");
-    assert!(preview.excluded.is_empty());
     let native_path = fixture.0.join("repositories.alcomdrepositories");
     let path = native_path.to_string_lossy().into_owned();
     client
         .repository_configuration_export_file(
             path.clone(),
             preview.fingerprint,
-            native,
+            false,
             "native-export".into(),
         )
         .await

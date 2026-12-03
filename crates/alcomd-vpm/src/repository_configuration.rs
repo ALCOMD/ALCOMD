@@ -132,7 +132,7 @@ pub(super) fn parse(
         let duplicate = snapshot
             .repositories
             .iter()
-            .any(|record| record.source == source);
+            .any(|record| !record.origin.is_intrinsic() && record.source == source);
         entries.push(RepositoryListEntry {
             line: (index + 1) as u32,
             status: if duplicate {
@@ -157,13 +157,23 @@ pub(super) fn parse(
 
 pub(super) fn prepare(
     records: Vec<RepositoryListRecord>,
+    include_intrinsic: bool,
     load_credentials: impl Fn(&str) -> Result<RepositoryCredentials, alcomd_application::M3Error>,
 ) -> Result<PreparedRepositoryList, Error> {
-    if records.len() > REPOSITORY_LIST_MAX_ENTRIES {
-        return Err(Error("repository_list_invalid"));
-    }
     let mut repositories = Vec::new();
-    for record in records {
+    let mut seen = HashSet::new();
+    for record in records
+        .into_iter()
+        .filter(|row| include_intrinsic || !row.origin.is_intrinsic())
+    {
+        let location =
+            serde_json::to_string(&record.source).map_err(|_| Error("repository_list_invalid"))?;
+        if !seen.insert(location) {
+            continue;
+        }
+        if repositories.len() >= REPOSITORY_LIST_MAX_ENTRIES {
+            return Err(Error("repository_list_invalid"));
+        }
         let credentials = record
             .credential_reference
             .map(|reference| {
@@ -188,12 +198,14 @@ pub(super) fn prepare(
         return Err(Error("repository_list_invalid"));
     }
     let sha256 = hex(&Sha256::digest(&bytes));
+    let mut preview_hash = Sha256::new();
+    preview_hash.update([u8::from(include_intrinsic)]);
+    preview_hash.update(&bytes);
     Ok(PreparedRepositoryList {
         preview: RepositoryListPreview {
             exportable_count: count,
-            excluded: Vec::new(),
             byte_count: bytes.len() as u32,
-            fingerprint: sha256.clone(),
+            fingerprint: hex(&preview_hash.finalize()),
         },
         bytes,
         sha256,

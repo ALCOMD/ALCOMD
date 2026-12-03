@@ -16,12 +16,22 @@ interface RepositoryDrag {
 export function useRepositoryDrag(move: (id: string, before: string | null) => void) {
     const drag = useRef<RepositoryDrag | undefined>(undefined);
     const suppressClick = useRef(false);
-    const [drop, setDrop] = useState<string | null>();
+    const [drop, setDrop] = useState<{ id: string; before: string | null }>();
     useEffect(() => () => cancelAnimationFrame(drag.current?.frame ?? 0), []);
 
     const update = (active: RepositoryDrag) => {
-        const table = active.handle.closest("table");
-        const rows = table?.querySelectorAll<HTMLTableRowElement>("tr.repository-order-movable") ?? [];
+        const group = active.handle.closest("tbody");
+        const otherGroups = group?.parentElement?.querySelectorAll<HTMLTableSectionElement>("tbody") ?? [];
+        for (const other of otherGroups) {
+            if (other === group) continue;
+            const { top, bottom } = other.getBoundingClientRect();
+            if (active.y >= top && active.y < bottom) {
+                active.position = undefined;
+                setDrop(undefined);
+                return;
+            }
+        }
+        const rows = group?.querySelectorAll<HTMLTableRowElement>("tr.repository-order-movable") ?? [];
         let position: string | null = null;
         for (const row of rows) {
             const id = row.dataset.rowKey;
@@ -34,7 +44,7 @@ export function useRepositoryDrag(move: (id: string, before: string | null) => v
         }
         if (active.position !== position) {
             active.position = position;
-            setDrop(position);
+            setDrop({ id: active.id, before: position });
         }
     };
     const scroll = (active: RepositoryDrag) => {
@@ -56,9 +66,9 @@ export function useRepositoryDrag(move: (id: string, before: string | null) => v
         cancelAnimationFrame(active.frame);
         setDrop(undefined);
         if (active.handle.hasPointerCapture(pointer)) active.handle.releasePointerCapture(pointer);
-        if (active.position !== undefined) {
+        if (active.frame !== 0) {
             suppressClick.current = true;
-            if (commit) move(id, active.position);
+            if (commit && active.position !== undefined) move(id, active.position);
         }
     };
 
@@ -76,9 +86,9 @@ export function useRepositoryDrag(move: (id: string, before: string | null) => v
                 onPointerMove(event: PointerEvent<HTMLButtonElement>) {
                     const active = drag.current;
                     if (active?.id !== id || active.pointer !== event.pointerId) return;
-                    if (active.position === undefined && Math.abs(event.clientY - active.startY) < 4) return;
+                    if (active.frame === 0 && Math.abs(event.clientY - active.startY) < 4) return;
                     active.y = event.clientY;
-                    if (active.position === undefined) active.frame = requestAnimationFrame(() => scroll(active));
+                    if (active.frame === 0) active.frame = requestAnimationFrame(() => scroll(active));
                     update(active);
                 },
                 onPointerUp(event: PointerEvent<HTMLButtonElement>) {

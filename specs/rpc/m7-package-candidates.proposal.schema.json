@@ -1066,12 +1066,7 @@
                     "minLength": 1,
                     "maxLength": 4096
                 },
-                "builtin": {
-                    "enum": [
-                        "official",
-                        "curated"
-                    ]
-                },
+                "origin": {"$ref": "#/$defs/ResourceOrigin"},
                 "sourceKind": {
                     "enum": [
                         "remote",
@@ -1088,10 +1083,26 @@
             "required": [
                 "source",
                 "sourceRevision",
+                "origin",
                 "sourceKind",
                 "displayOrder"
             ],
             "additionalProperties": false
+        },
+        "ResourceOrigin": {
+            "oneOf": [
+                {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"const": "userAdded"}}},
+                {
+                    "type": "object", "additionalProperties": false, "required": ["kind", "provider"],
+                    "properties": {
+                        "kind": {"const": "intrinsic"},
+                        "provider": {"oneOf": [
+                            {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"const": "core"}}},
+                            {"type": "object", "additionalProperties": false, "required": ["kind", "extensionId"], "properties": {"kind": {"const": "extension"}, "extensionId": {"type": "string", "minLength": 3, "maxLength": 255}}}
+                        ]}
+                    }
+                }
+            ]
         },
         "PresentationState": {
             "enum": [

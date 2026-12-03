@@ -273,7 +273,7 @@ fn project_assets_wire_contract_requires_revision_confirmation_and_closed_change
     );
 
     let payload = json!({
-        "id":"com.example.asset-test","expectedRevision":2,"confirm":true,
+        "recordId":"00000000-0000-4000-8000-000000000005","expectedRevision":2,"confirm":true,
         "changes":{"addAttachments":[{"sourceFile":"/fixture/file.txt","targetPath":"Assets/file.txt"}]},
         "idempotencyKey":"test-edit"
     });
@@ -2178,7 +2178,7 @@ fn project_creation_and_template_archives_round_trip() {
     );
     assert_eq!(
         contract["$defs"]["removeParams"]["required"],
-        json!(["id", "expectedRevision", "idempotencyKey"])
+        json!(["recordId", "expectedRevision", "idempotencyKey"])
     );
     assert_eq!(contract["x-alcomd-max-canonical-declaration-bytes"], 24_576);
     assert_eq!(
@@ -2679,22 +2679,16 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
 }
 
 #[test]
-fn repository_exchange_defaults_to_native_and_preserves_explicit_vcc_text() {
+fn repository_export_defaults_to_user_sources_and_rejects_obsolete_formats() {
     use alcomd_protocol::*;
-    let native: RepositoryListPreviewParams =
-        serde_json::from_value(json!({})).expect("parse default native preview");
-    assert_eq!(native.format, RepositoryListFormat::Native);
-    assert_eq!(
-        serde_json::to_value(native).expect("serialize default preview"),
-        json!({})
-    );
-    let text = json!({"format":"legacy"});
-    let explicit: RepositoryListPreviewParams =
-        serde_json::from_value(text.clone()).expect("parse explicit format");
-    assert_eq!(explicit.format, RepositoryListFormat::Legacy);
-    assert_eq!(
-        serde_json::to_value(explicit).expect("serialize explicit format"),
-        text
+    let default: RepositoryListPreviewParams =
+        serde_json::from_value(json!({})).expect("default scope");
+    assert!(!default.include_intrinsic);
+    let included: RepositoryListPreviewParams =
+        serde_json::from_value(json!({"includeIntrinsic":true})).expect("explicit scope");
+    assert!(included.include_intrinsic);
+    assert!(
+        serde_json::from_value::<RepositoryListPreviewParams>(json!({"format":"legacy"})).is_err()
     );
     assert_eq!(
         serde_json::to_value(RepositoryListImportItem::Updated { line: 1 }).expect("updated wire"),

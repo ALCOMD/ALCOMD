@@ -196,9 +196,12 @@ export type RepositorySource =
     | { kind: "local"; path: string }
     | { kind: "remote"; url: string };
 
+export type ResourceProvider = { kind: "core" } | { kind: "extension"; extensionId: string };
+export type ResourceOrigin = { kind: "userAdded" } | { kind: "intrinsic"; provider: ResourceProvider };
+
 export interface RepositorySnapshot {
     credentialsConfigured?: boolean;
-    builtin?: "official" | "curated";
+    origin: ResourceOrigin;
     actions?: { canRemove: boolean; canEditAuthentication: boolean };
     repositoryId?: string;
     source: RepositorySource;
@@ -452,6 +455,7 @@ export interface ProjectsApplyUnityMigrationResult { operationId: string; replay
 export interface ExtensionsListResult { extensions: ExtensionRecord[]; nextCursor?: string }
 
 export interface ExtensionPlan {
+    resources: { repositories: string[]; templates: string[] };
     installationSource?: import("./index.js").ExtensionInstallationSource;
     installationTerms?: import("./index.js").ExtensionInstallationTerms;
     mcpTools: import("./index.js").McpToolPreview[];

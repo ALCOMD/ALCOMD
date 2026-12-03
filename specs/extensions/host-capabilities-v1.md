@@ -57,3 +57,9 @@ raw socket、arbitrary filesystem、shell/process control 永久不由本合同�
 It keeps existing Core IPC observations unchanged and uses current Client + Extension
 authority. See [contract](mcp-transport-v1.md) and the independent closed Schema/WIT.
 No write, report, bind, credential or background capability is exposed to guests.
+
+## M6 ordinary resource writes
+
+`alcomd:extension/host-resources@1.0.0` is available through the optional `resources-v1` world. The signed extension opts in through its required or optional interfaces. A UI action can call `register-repository` with an anonymous HTTPS URL or `save-template` with an archive path under the extension’s signed `component/templates/` directory. The client and extension each need `repositories.manage` or `projects.manage`, respectively.
+
+The results contain only the new ordinary repository ID or accepted template operation ID and a replay flag. The accepted template save follows the regular Core task lifecycle. A lost response reports write-outcome-unknown. Core sets resource ownership and the idempotency key from the current client and action.

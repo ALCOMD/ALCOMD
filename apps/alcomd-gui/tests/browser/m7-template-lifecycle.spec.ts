@@ -22,7 +22,7 @@ test("template editing submits the displayed revision, declaration changes and t
     await closeCompletedTemplate(dialog);
     await expect(row(page, userId)).toContainText("Edited fixture");
     expect(await request(page, "projectTemplates.edit")).toMatchObject({
-        id: userId,
+        recordId: "00000000-0000-4000-8000-000000000008",
         expectedRevision: expect.any(Number),
         confirm: true,
         changes: { name: "Edited fixture", setDependencies: [{ packageId: "com.example.assets", versionRange: "^1.0.0" }],
@@ -52,7 +52,7 @@ test("manual creation submits one exact editor and the package list as a tracked
     await expect(row(page, avatarId).getByRole("cell", { name: "Built-in", exact: true })).toBeVisible();
     expect(await request(page, "projectTemplates.save")).toEqual({
         source: { kind: "manual", id: "com.example.avatar-tools", name: "Avatar starter", unityVersion: "2022.3.22f1",
-            baseTemplate: { id: "com.vrclearn.alcomd.templates.blank", revision: 1 },
+            baseTemplate: { recordId: "00000000-0000-4000-8000-000000000001", revision: 1 },
             dependencies: [{ packageId: "com.example.avatar", versionRange: "^1.2.3" }] },
         idempotencyKey: expect.any(String)
     });
@@ -144,7 +144,7 @@ test("user template replacement binds the selected revision and supports removal
     await closeCompletedTemplate(dialog);
     await expect(row(page, userId)).toContainText("Imported replacement");
     expect(await request(page, "projectTemplates.save")).toEqual({
-        source: { kind: "file", sourceFile: "C:\\Fixture\\input.alcomdtemplate" }, expectedRevision: 8, idempotencyKey: expect.any(String)
+        source: { kind: "file", sourceFile: "C:\\Fixture\\input.alcomdtemplate" }, recordId: "00000000-0000-4000-8000-000000000008", expectedRevision: 8, idempotencyKey: expect.any(String)
     });
     await selectActionMenuItem(row(page, userId).getByRole("button", { name: "More actions for Imported replacement", exact: true }), page.getByRole("menuitem", { name: "Remove template", exact: true }));
     await dialog.getByRole("button", { name: "Remove template", exact: true }).click();
@@ -164,7 +164,7 @@ test("a lost template removal response is retried with the original key", async 
     const requests = await page.evaluate(() => window.templateRequests.filter(({ method }) => method === "projectTemplates.remove"));
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
-    expect(requests[0]?.params).toMatchObject({ id: userId, expectedRevision: expect.any(Number), idempotencyKey: expect.any(String) });
+    expect(requests[0]?.params).toMatchObject({ recordId: "00000000-0000-4000-8000-000000000008", expectedRevision: expect.any(Number), idempotencyKey: expect.any(String) });
 });
 
 test("built-in export submits the chosen new file path and shows task completion", async ({ page }) => {
@@ -177,18 +177,31 @@ test("built-in export submits the chosen new file path and shows task completion
     await dialog.getByRole("button", { name: "Export template", exact: true }).click();
     await expect(dialog.getByRole("status")).toContainText("succeeded");
     expect(await request(page, "projectTemplates.export")).toEqual({
-        id: avatarId, revision: 2, destinationFile: "C:\\Fixture\\avatars.alcomdtemplate", idempotencyKey: expect.any(String)
+        recordId: "00000000-0000-4000-8000-000000000002", revision: 2, destinationFile: "C:\\Fixture\\avatars.alcomdtemplate", idempotencyKey: expect.any(String)
     });
 });
 
+test("export uses the selected provider entry when two templates share a content ID", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/resources/templates&template-duplicate-provider");
+    const table = page.getByRole("table", { name: "Templates", exact: true });
+    await expect(table.getByRole("row").filter({ hasText: avatarId })).toHaveCount(2);
+    const selected = table.getByRole("row").filter({ hasText: "com.example.other-vrchat" });
+    await selectActionMenuItem(selected.getByRole("button", { name: /More actions/ }), page.getByRole("menuitem", { name: "Export template", exact: true }));
+    const dialog = page.locator("md-dialog[open]");
+    await dialog.getByRole("button", { name: "Choose directory", exact: true }).click();
+    await dialog.getByRole("button", { name: "Export template", exact: true }).click();
+    await expect(dialog.getByRole("status")).toContainText("succeeded");
+    expect(await request(page, "projectTemplates.export")).toMatchObject({ recordId: "00000000-0000-4000-8000-000000000009", revision: 2 });
+});
+
 test("saving a different template under an existing ID reports a task conflict", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/resources/templates");
-    const dialog = await create(page, avatarId, "Unrelated template");
+    await page.goto("/browser-harness.html?route=/resources/templates&template-existing");
+    const dialog = await create(page, userId, "Unrelated template");
     await dialog.getByRole("button", { name: "Save template", exact: true }).click();
     await expectRequestError(dialog.getByRole("alert"), "template_conflict");
     await dialog.getByRole("button", { name: "Back", exact: true }).click();
     await expect(dialog.getByLabel("Display name", { exact: true })).toHaveValue("Unrelated template");
-    await expect(row(page, avatarId)).toContainText("VRChat Avatars 2022");
+    await expect(row(page, userId)).toContainText("Existing fixture");
 });
 
 test("a failed template operation shows the package reported by Core", async ({ page }) => {
@@ -250,7 +263,7 @@ test("manual templates default to Blank and inherit a chosen base's fixed Editor
     await closeCompletedTemplate(dialog);
     expect(await request(page, "projectTemplates.save")).toMatchObject({ source: {
         kind: "manual", id: "com.example.derived", unityVersion: "2019.4.31f1",
-        baseTemplate: { id: "com.vrclearn.alcomd.templates.vrchat.avatars.2019", revision: 3 }
+        baseTemplate: { recordId: "00000000-0000-4000-8000-000000000003", revision: 3 }
     } });
 });
 
@@ -265,7 +278,7 @@ test("manual base pagination preserves the draft on failure and accepts user tem
     await dialog.getByRole("option", { name: /^Catalog template 101/ }).click();
     await expect(dialog.getByRole("button", { name: "Save template", exact: true })).toBeEnabled();
     await dialog.getByRole("button", { name: "Save template", exact: true }).click();
-    expect(await request(page, "projectTemplates.save")).toMatchObject({ source: { baseTemplate: { id: "com.example.catalog-101", revision: 111 } } });
+    expect(await request(page, "projectTemplates.save")).toMatchObject({ source: { baseTemplate: { recordId: "00000000-0000-4000-8000-000000000201", revision: 111 } } });
 });
 
 test("a changed base revision preserves the manual draft and requires explicit reselection", async ({ page }) => {
@@ -282,7 +295,7 @@ test("a changed base revision preserves the manual draft and requires explicit r
     await choose();
     await dialog.getByRole("button", { name: "Save template", exact: true }).click();
     await closeCompletedTemplate(dialog);
-    expect(await request(page, "projectTemplates.save")).toMatchObject({ source: { baseTemplate: { id: "com.example.fixture", revision: 9 } } });
+    expect(await request(page, "projectTemplates.save")).toMatchObject({ source: { baseTemplate: { recordId: "00000000-0000-4000-8000-000000000008", revision: 9 } } });
 });
 
 for (const [width, theme] of [[1280, "light"], [640, "dark"]] as const) {

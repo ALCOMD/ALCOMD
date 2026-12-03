@@ -167,7 +167,8 @@ async function visitFixtureRoute(page: Page, path: string) {
         window.history.pushState(null, "", nextPath);
         window.dispatchEvent(new PopStateEvent("popstate"));
     }, path);
-    await expect(page).toHaveURL(new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    const expectedPath = path === "/settings" ? "/settings/general" : path;
+    await expect(page).toHaveURL((url) => url.pathname === expectedPath);
 }
 
 async function assertExternalFixtureText(page: Page, path: string) {

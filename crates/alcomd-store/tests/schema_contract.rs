@@ -111,6 +111,7 @@ fn state1_initializes_and_reopens_preserving_current_rows_and_sequence() {
             "repository_package_versions",
             "unity_installations",
             "user_package_sources",
+            "visible_repositories",
         ]
     );
     let revision: i64 = db

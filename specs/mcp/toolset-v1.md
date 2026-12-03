@@ -85,7 +85,7 @@ MCP、GUI 与 CLI 复用 Core 的已登记来源、可见性、解析与归档�
 
 ## 仓库管理
 
-仓库工具使用与 GUI 和 CLI 相同的 `repositories.*` 方法及分页游标。检查本地或远程来源后，Core 返回仓库快照和绑定到调用者与凭据的预览 ID。登记时确认该 ID，Core 重新核对来源和内容。来源变动须重新检查。登记、刷新和移除均使用原幂等键重试，内置仓库遵守相同的移除保护。身份认证请求头仅在检查时提供。[工具合同](operations-v1.schema.json)
+仓库工具使用与 GUI 和 CLI 相同的 `repositories.*` 方法及分页游标。检查来源后，Core 返回仓库快照和绑定到调用者与凭据的预览 ID。登记时确认该 ID，Core 重新核对来源和内容。来源变动须重新检查。登记、刷新和移除均使用原幂等键重试。固有条目遵守提供者的移除规则，允许与同源的用户附加条目共存。身份认证请求头仅在检查时提供。[工具合同](operations-v1.schema.json)
 
 导入仓库文件时，先用 `alcomd_inspect_repository_file` 查看 Core 所在机器上的文件清单，然后用 `alcomd_preview_repository_import` 下载并解析仓库。准备阶段接收文件路径、`expected_fingerprint` 和 `idempotency_key`，可传 `overwrite_existing: false` 保留已有配置。返回值包含 `preview_id` 和逐行仓库、包摘要及错误信息。传入 `previous_preview_id` 可重试失败项，再同时给出 `package_line` 和 `package_offset` 可读取单行的后续包。用户确认已审阅的预览后，才可用 `alcomd_import_repository_file` 提交 `preview_id`、`idempotency_key` 和 `confirm: true`。`alcomd_cancel_repository_import` 按准备或登记阶段的原键停止接纳新项。[工具合同](operations-v1.schema.json)
 
@@ -94,7 +94,7 @@ MCP、GUI 与 CLI 复用 Core 的已登记来源、可见性、解析与归档�
 项目登记、创建和复制预演使用各自的原生 Core 方法。路径使用 Core 所在机器的文件系统。参数及结果见[项目工具 Schema](project-catalog-v1.schema.json)和[备份及复制确认工具 Schema](project-workflows-v1.schema.json)。
 
 - `alcomd_register_project` 接收现有项目目录的绝对路径，也可用相对路径在默认项目目录中选择项目。
-- `alcomd_create_project` 接收单独的目录名，父目录可使用默认项目目录，也可通过 `parent_path` 指定绝对路径。`alcomd_list_project_templates` 提供可用于创建的模板 ID 和修订。含包的模板沿用现有包与仓库能力。
+- `alcomd_create_project` 接收单独的目录名，父目录可使用默认项目目录，也可通过 `parent_path` 指定绝对路径。`alcomd_list_project_templates` 提供可用于创建的模板 `record_id` 和修订。同一内容 `id` 可来自多个固有模板。含包的模板沿用现有包与仓库能力。
 - `alcomd_plan_project_copy` 冻结源项目修订和目标父目录身份。目标提供单独的目录名，父目录可使用默认项目目录或指定绝对路径。确认后用 `alcomd_apply_project_copy` 提交原 Plan。
 - `alcomd_create_backup` 生成 Unity 工程根目录结构的普通 ZIP。可指定完整的 `destination_path`，也可使用默认备份位置。
 - `alcomd_restore_backup` 接收 `archive_path` 和显式确认，可恢复默认备份目录之外的文件。可以用 `destination_path` 指定完整的新项目目录，也可以用 `project_name` 在默认项目目录中命名。两项均省略时使用 ZIP 文件名。

@@ -47,3 +47,5 @@ The additive `alcomd:extension/background-integration-v1@1.0.0` world includes t
 
 `extension-error.code` 是 machine fact。`diagnostic-id` 只允许用于 `internal-error`，不得包含 path、trap backtrace、
 environment、argv、token 或 extension-owned value。lease/grant/scope error 在 guest boundary 分别保持稳定。
+
+`alcomd:extension/resources-v1@1.0.0` 包含 Portable UI world，并可导入 `alcomd:extension/host-resources@1.0.0`。签名清单须协商此接口。普通仓库登记接受匿名 HTTPS URL，普通模板保存接受当前签名包内的归档路径。Core 只在已授权的 UI action 执行写入，并采用该动作的实际调用者、会话和幂等键。

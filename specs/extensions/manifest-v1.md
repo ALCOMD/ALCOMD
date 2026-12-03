@@ -95,6 +95,14 @@ The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID 
 Plan冻结条款与权限声明。GUI先确认作者条款，再集中确认required权限；最后一次确认才调用带consent的applyInstall。拒绝不提交，不产生安装/授权Operation。Core以相同Plan fingerprint验证同意；安装登记与初始required grants同事务提交；optional/未声明默认关闭。条款同意不构成包安全认证，不替代签名、沙箱及双Principal检查。用户发起的安装完成后仍为 `installed_disabled`。随包入口仅接受没有安装条款和必需权限的已验证包。 CLI 命令和 MCP 工具在启用后按各自声明发现。
 
 
+## 声明固有资源
+
+可选 `[resources].catalog = "component/resources.json"` 指向签名包内的封闭 JSON 对象。[资源声明 Schema](resources-v1.schema.json)
+`repositories` 数组元素有 `key`、`url`，`templates` 数组元素有 `key`、`archive`。
+同一数组的键唯一，可使用以小写 ASCII 字母开头、至多 64 个小写 ASCII 字母、数字或连字符的键。仓库使用匿名 HTTPS。模板归档位于 `component/templates/`，文件名由资源键样式与 `.alcomdtemplate` 后缀组成。
+
+安装校验签名与内容。启用时 Core 发布资源，禁用、隔离或进入卸载时撤下该扩展的贡献。
+
 ## 声明命令和工具
 
 必填 `[entrypoints].component` 指向签名后端。可选 `[ui].protocol = "portable-v1"`、`[cli].commands = "component/cli-commands.json"` 和 `[mcp].tools = "component/mcp-tools.json"` 分别声明三个入口。启用后即可发现已声明的入口。Core 在调用时核实签名声明中的业务操作、调用者与扩展权限。CLI 的局部命令名由完整扩展 ID 隔离。[命令声明](cli-commands-v1.schema.json) · [工具声明](mcp-tools-provider-v1.schema.json)

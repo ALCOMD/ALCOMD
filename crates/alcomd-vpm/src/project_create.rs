@@ -37,6 +37,70 @@ pub struct ProjectCreateEngine<S> {
 }
 
 impl<S> ProjectCreateEngine<S> {
+    /// Imports the ordinary archive bytes selected from a verified signed extension.
+    pub fn prepare_extension_template(
+        &self,
+        bytes: &[u8],
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
+        self.templates.import_signed(bytes)
+    }
+
+    #[cfg(feature = "migration-templates")]
+    pub fn historical_templates(
+        &self,
+    ) -> Result<Vec<ProjectTemplateDeclaration>, ProjectCreateError> {
+        self.templates.historical_templates()
+    }
+
+    #[cfg(feature = "migration-templates")]
+    pub fn prepare_migrated_manual_template(
+        &self,
+        id: String,
+        name: String,
+        unity_version: String,
+        dependencies: Vec<alcomd_application::ProjectTemplateDependency>,
+        base: ProjectTemplateDeclaration,
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
+        self.templates
+            .manual(id, name, unity_version, dependencies, base)
+    }
+
+    #[cfg(feature = "migration-templates")]
+    pub fn export_migrated_template(
+        &self,
+        id: String,
+        name: String,
+        unity_version: String,
+        dependencies: Vec<(String, String)>,
+        historical_base: &str,
+        destination: &str,
+    ) -> Result<(), ProjectCreateError> {
+        let base = self
+            .historical_templates()?
+            .into_iter()
+            .find(|template| template.id == historical_base)
+            .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::TemplateStale))?;
+        let declaration = self.prepare_migrated_manual_template(
+            id,
+            name,
+            unity_version,
+            dependencies
+                .into_iter()
+                .map(
+                    |(package_id, version_range)| alcomd_application::ProjectTemplateDependency {
+                        package_id,
+                        version_range,
+                    },
+                )
+                .collect(),
+            base,
+        )?;
+        let operation = OperationId::new();
+        self.templates
+            .export(&declaration, destination, operation)?;
+        self.templates.finish_export(destination, operation)
+    }
+
     pub fn new(
         store: S,
         reader: VpmReader,
@@ -161,6 +225,13 @@ impl<S: RepositoryArchivePinStore> ProjectCreateAdapter for ProjectCreateEngine<
         base: Option<ProjectTemplateDeclaration>,
     ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         self.templates.prepare(source, project, base)
+    }
+
+    fn prepare_extension_template(
+        &self,
+        bytes: &[u8],
+    ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
+        self.templates.import_signed(bytes)
     }
 
     fn builtin_templates(&self) -> Result<Vec<ProjectTemplateDeclaration>, ProjectCreateError> {
@@ -841,8 +912,8 @@ mod tests {
                 name: name.to_owned(),
                 target_parent: self.root.to_str().expect("fixture path").to_owned(),
                 unity_version: unity_version.to_owned(),
-                template: declaration.as_ref().map(|value| ProjectTemplateRef {
-                    id: value.id.clone(),
+                template: declaration.as_ref().map(|_| ProjectTemplateRef {
+                    record_id: OperationId::new().to_string(),
                     revision: 1,
                 }),
             };
@@ -897,11 +968,16 @@ mod tests {
             .expect("read external")
             .expect("recognized format");
         assert_eq!(parsed.base_ids.len(), 1);
+        assert_eq!(
+            parsed.base_ids[0],
+            "com.vrclearn.alcomd.vrchat.templates.avatars.2022"
+        );
         let base = engine
-            .builtin_templates()
-            .expect("builtins")
+            .templates
+            .historical_templates()
+            .expect("licensed template fixtures")
             .into_iter()
-            .find(|template| template.id == parsed.base_ids[0])
+            .find(|template| template.id.ends_with(".avatars.2022"))
             .expect("compatible base");
         let declaration = engine
             .materialize_external_template(parsed, base, &[])
@@ -968,10 +1044,23 @@ mod tests {
         assert!(engine.read_external_template(source_path).is_err());
     }
 
+    fn template_fixtures<S: RepositoryArchivePinStore>(
+        engine: &ProjectCreateEngine<S>,
+    ) -> Vec<ProjectTemplateDeclaration> {
+        let mut templates = engine.builtin_templates().expect("stock blank");
+        templates.extend(
+            engine
+                .templates
+                .historical_templates()
+                .expect("licensed VRChat fixtures"),
+        );
+        templates
+    }
+
     #[test]
     fn builtins_export_and_import_with_the_same_archive_format() {
         let fixture = Fixture::new();
-        for declaration in fixture.engine.builtin_templates().expect("builtins") {
+        for declaration in template_fixtures(&fixture.engine) {
             let path = fixture
                 .root
                 .join(format!("{}.alcomdtemplate", declaration.id));
@@ -1058,13 +1147,7 @@ mod tests {
     #[test]
     fn derived_templates_preserve_base_assets_settings_manifests_and_locked_versions() {
         let fixture = Fixture::new();
-        for (index, base) in fixture
-            .engine
-            .builtin_templates()
-            .expect("builtins")
-            .into_iter()
-            .enumerate()
-        {
+        for (index, base) in template_fixtures(&fixture.engine).into_iter().enumerate() {
             let version = base
                 .editor_version
                 .clone()
@@ -1081,7 +1164,7 @@ mod tests {
                             version_range: "^1.0.0".to_owned(),
                         }],
                         base_template: ProjectTemplateRef {
-                            id: base.id.clone(),
+                            record_id: OperationId::new().to_string(),
                             revision: 1,
                         },
                     },
@@ -1175,7 +1258,10 @@ mod tests {
                         name: "User-derived child".to_owned(),
                         unity_version: version,
                         dependencies: Vec::new(),
-                        base_template: ProjectTemplateRef { id, revision: 2 },
+                        base_template: ProjectTemplateRef {
+                            record_id: OperationId::new().to_string(),
+                            revision: 2,
+                        },
                     },
                     None,
                     Some(derived.clone()),
@@ -1240,7 +1326,7 @@ mod tests {
                         version_range: "*".to_owned(),
                     }],
                     base_template: ProjectTemplateRef {
-                        id: base.id.clone(),
+                        record_id: OperationId::new().to_string(),
                         revision: 1,
                     },
                 },
@@ -1553,7 +1639,11 @@ mod tests {
         let fixture = Fixture::new();
         let engine = &fixture.engine;
         let catalog = sdk_fixture(engine);
-        let builtins = engine.builtin_templates().expect("builtins");
+        assert_eq!(
+            engine.builtin_templates().expect("stock templates").len(),
+            1
+        );
+        let builtins = template_fixtures(engine);
         assert_eq!(builtins.len(), 7);
         let mut ids = BTreeSet::new();
         let mut v3 = zip::ZipArchive::new(std::io::Cursor::new(
@@ -1715,9 +1805,7 @@ mod tests {
         let fixture = Fixture::new();
         let engine = &fixture.engine;
         let all = sdk_fixture(engine);
-        for template in engine
-            .builtin_templates()
-            .expect("builtin archive catalog")
+        for template in template_fixtures(engine)
             .into_iter()
             .filter(|t| t.editor_version.as_deref() == Some("6000.0.67f1"))
         {

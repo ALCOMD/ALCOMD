@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const cursor = "opaque template cursor:100/+=";
-const lastTemplateId = "com.example.catalog-101";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -34,7 +33,7 @@ test("Projects can select template 101 and create the project returned by Core",
     await expect(dialog.getByRole("textbox", { name: "Unity version", exact: true })).toHaveJSProperty("readOnly", true);
     await dialog.getByRole("button", { name: "Create project", exact: true }).click();
     expect(await page.evaluate(() => window.templateRequests.filter((request) => request.method === "projects.create"))).toEqual([
-        { method: "projects.create", params: { template: { id: lastTemplateId, revision: 111 }, target: { kind: "absolute", parentPath: "C:\\Fixture\\Avatar", name: "From page two" }, unityVersion: "2022.3.22f1", idempotencyKey: expect.any(String) } }
+        { method: "projects.create", params: { template: { recordId: "00000000-0000-4000-8000-000000000201", revision: 111 }, target: { kind: "absolute", parentPath: "C:\\Fixture\\Avatar", name: "From page two" }, unityVersion: "2022.3.22f1", idempotencyKey: expect.any(String) } }
     ]);
     const completion = page.locator("md-dialog[open]").filter({ has: page.locator(".operation-follow") });
     await expect(completion.getByText("Task completed.", { exact: true })).toBeVisible();
@@ -64,11 +63,11 @@ test("Create template paging retains the selected template and draft after failu
     await dialog.getByLabel("Create project name", { exact: true }).fill("Keep this draft");
     await dialog.getByRole("button", { name: "Load more templates", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("Your loaded items are still available.");
-    await expect(dialog.locator("#project-create-template")).toHaveJSProperty("value", "com.example.catalog-050");
+    await expect(dialog.locator("#project-create-template")).toHaveJSProperty("value", "00000000-0000-4000-8000-000000000150");
     await expect(dialog.locator("#project-create-template md-select-option")).toHaveCount(100);
     await dialog.getByRole("button", { name: "Retry loading more", exact: true }).click();
     await expect(dialog.locator("#project-create-template md-select-option")).toHaveCount(101);
-    await expect(dialog.locator("#project-create-template")).toHaveJSProperty("value", "com.example.catalog-050");
+    await expect(dialog.locator("#project-create-template")).toHaveJSProperty("value", "00000000-0000-4000-8000-000000000150");
     await expect(dialog.getByLabel("Create project name", { exact: true })).toHaveValue("Keep this draft");
     expect(await dialog.locator("#project-create-template md-select-option").evaluateAll((options) => new Set(options.map((option) => (option as HTMLElement & { value: string }).value)).size)).toBe(101);
 });

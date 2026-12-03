@@ -142,8 +142,7 @@ pub struct CandidateProvider {
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub builtin: Option<crate::BuiltinRepository>,
+    pub origin: crate::ResourceOrigin,
     pub source_kind: crate::CandidateFilterSource,
     pub display_order: u32,
     pub source: PackageSourceSelector,

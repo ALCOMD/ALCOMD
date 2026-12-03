@@ -414,14 +414,9 @@ where
     let test_applications = Arc::clone(&applications);
     let task = tokio::spawn(async move {
         let mut listener = task_listener.lock().await;
-        let result = super::run_listener(
-            &mut listener,
-            applications,
-            shutdown,
-            &mut tokio::task::JoinSet::new(),
-        )
-        .await
-        .map_err(BindError::Io);
+        let result = super::run_listener(&mut listener, applications, shutdown)
+            .await
+            .map_err(BindError::Io);
         drop(listener);
         drop(temporary_data);
         result
@@ -744,43 +739,184 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn idle_shutdown_finishes_startup_sync_and_releases_the_real_endpoint() {
+    async fn idle_shutdown_releases_the_real_endpoint_after_empty_repository_startup() {
         let _serial = IPC_TEST_LOCK.lock().await;
         let fixture = Fixture::new();
-        let (mut listener, applications) = crate::initialize_daemon_with_directories(
-            fixture.ipc.clone(),
-            DataConfig::isolated(fixture.directory.0.join("data")),
-            Arc::new(TestStorageDirectories(fixture.directory.0.join("user"))),
+        let mut daemon = start_lifecycle_daemon(&fixture).await;
+        let client = connect_lifecycle_client(&fixture.ipc).await;
+        let repositories = alcomd_application::M3RegistryStore::list_repositories(
+            &daemon.applications.store,
+            alcomd_application::PrincipalId::local_owner(),
+            None,
+            10,
         )
         .await
-        .expect("initialize isolated Core");
-        let (finish, completion) = oneshot::channel();
-        let daemon = tokio::spawn(async move {
-            let mut sync = tokio::task::JoinSet::new();
-            sync.spawn(async move {
-                completion.await.expect("complete startup work");
-            });
-            crate::run_listener(
-                &mut listener,
-                applications,
-                std::future::pending(),
-                &mut sync,
+        .expect("startup repository list");
+        assert!(repositories.repositories.is_empty());
+        drop(client);
+        assert_idle_stopped(&mut daemon).await;
+        drop(daemon);
+        drop(DaemonInstance::acquire(&fixture.ipc).expect("automatic exit released the endpoint"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "requires the separately built, synthetic-signed ALCOMD_VRCHAT_TEST_PACKAGE"]
+    async fn independent_vrchat_package_enables_in_isolated_core_without_client_transport() {
+        use alcomd_application::{
+            AccessContext, ExtensionDesiredState, ExtensionInstallConsent, ExtensionSourceKind,
+            IdempotencyKey, OperationState, ResourceOrigin, ResourceProvider, StateStore,
+            oauth_hex,
+        };
+
+        let path = std::env::var("ALCOMD_VRCHAT_TEST_PACKAGE").expect("fixture path");
+        let _serial = IPC_TEST_LOCK.lock().await;
+        let fixture = Fixture::new();
+        let mut daemon = start_lifecycle_daemon(&fixture).await;
+        let apps = &daemon.applications;
+        let access = AccessContext::local_owner();
+        let now = || crate::current_time_ms().expect("clock");
+        let key = |value| IdempotencyKey::parse(value).expect("fixture key");
+        let evidence = apps
+            .m6
+            .inspect_install(&access, ExtensionSourceKind::LocalOwnerSelected, path)
+            .await
+            .expect("production package engine");
+        let extension_id = evidence.extension_id.clone();
+        assert_eq!(extension_id, "com.vrclearn.alcomd.vrchat");
+        let package_digest = evidence.package_digest;
+        let plan = apps
+            .m6
+            .plan_install(&access, evidence, None, package_digest, now())
+            .await
+            .expect("install plan");
+        let operation = apps
+            .m6
+            .apply(
+                &access,
+                plan.plan_id,
+                key("vrchat-core-install"),
+                "install",
+                Some(ExtensionInstallConsent {
+                    plan_fingerprint: oauth_hex(&plan.plan_fingerprint),
+                    installation_terms_accepted: false,
+                    required_permissions_accepted: false,
+                }),
+                now(),
             )
             .await
-        });
-        drop(connect_lifecycle_client(&fixture.ipc).await);
-        tokio::time::sleep(Duration::from_millis(1300)).await;
-        assert!(
-            !daemon.is_finished(),
-            "in-flight startup work must not be cut off"
-        );
-        finish.send(()).expect("release startup synchronization");
-        tokio::time::timeout(Duration::from_secs(8), daemon)
+            .expect("accept install")
+            .operation_id;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let state = apps
+                    .store
+                    .get_operation(access.principal().clone(), operation)
+                    .await
+                    .expect("install job")
+                    .state;
+                if state == OperationState::Succeeded {
+                    break;
+                }
+                assert_ne!(state, OperationState::Failed);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("install job completion");
+
+        let installed = apps
+            .m6
+            .get(&access, extension_id.clone())
             .await
-            .expect("automatic exit deadline")
-            .expect("join production listener loop")
-            .expect("graceful exit");
-        drop(DaemonInstance::acquire(&fixture.ipc).expect("automatic exit released the endpoint"));
+            .expect("installed package");
+        assert_eq!(
+            installed.desired_state,
+            ExtensionDesiredState::InstalledDisabled
+        );
+        let origin = ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension {
+                extension_id: extension_id.clone(),
+            },
+        };
+        assert!(
+            apps.m3
+                .list_repositories(&access, None, 10)
+                .await
+                .expect("installed repositories")
+                .repositories
+                .is_empty()
+        );
+        assert!(
+            !apps
+                .project_create
+                .list_templates(&access, None, None)
+                .await
+                .expect("installed templates")
+                .templates
+                .iter()
+                .any(|template| template.origin == origin)
+        );
+
+        let enabled = apps
+            .m6
+            .enable(
+                &access,
+                extension_id.clone(),
+                installed.revision,
+                key("vrchat-core-enable"),
+                now(),
+            )
+            .await
+            .expect("enable independent package");
+        let repositories = apps
+            .m3
+            .list_repositories(&access, None, 10)
+            .await
+            .expect("enabled repositories")
+            .repositories;
+        assert_eq!(repositories.len(), 2);
+        assert!(repositories.iter().all(|repo| repo.origin == origin));
+        assert_eq!(
+            apps.project_create
+                .list_templates(&access, None, None)
+                .await
+                .expect("enabled templates")
+                .templates
+                .iter()
+                .filter(|template| template.origin == origin)
+                .count(),
+            6
+        );
+
+        apps.m6
+            .disable(
+                &access,
+                extension_id,
+                enabled.revision,
+                key("vrchat-core-disable"),
+                now(),
+            )
+            .await
+            .expect("disable independent package");
+        assert!(
+            apps.m3
+                .list_repositories(&access, None, 10)
+                .await
+                .expect("disabled repositories")
+                .repositories
+                .is_empty()
+        );
+        assert!(
+            !apps
+                .project_create
+                .list_templates(&access, None, None)
+                .await
+                .expect("disabled templates")
+                .templates
+                .iter()
+                .any(|template| template.origin == origin)
+        );
+        assert_idle_stopped(&mut daemon).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -3,8 +3,8 @@ use alcomd_application::{
     IdempotencyKey, M3Error, M3ErrorCode, PackageCursor, PackagePage, PrincipalId, ProjectId,
     ProjectObservation, ProjectPage, ProjectRecord, RegistryCursor, RepositoryId,
     RepositoryObservation, RepositoryPackageVersion, RepositoryPage, RepositoryRecord,
-    RepositorySource, RepositoryValidators, ResolverPackageMetadata, Revision, SyncWrite,
-    UnregisterResult, VRCHAT_CURATED_REPOSITORY_ID, VRCHAT_OFFICIAL_REPOSITORY_ID,
+    RepositorySource, RepositoryValidators, ResolverPackageMetadata, ResourceOrigin,
+    ResourceProvider, Revision, SyncWrite, UnregisterResult,
 };
 use alcomd_application::{ProjectListSort, ProjectListView, ProjectViewPage, project_display_name};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -231,7 +231,8 @@ pub(super) fn repository_list_snapshot(
 ) -> Result<alcomd_application::RepositoryListSnapshot, M3Error> {
     let mut statement = connection
         .prepare(&ordered_repository_query(
-            "SELECT r.repository_id, r.revision, r.source_kind, r.source_locator, r.credential_reference, r.display_name, r.priority
+            "SELECT r.repository_id, r.revision, r.source_kind, r.source_locator, r.credential_reference, r.display_name, r.priority,
+                    r.provider_kind, r.provider_id
              FROM repository_order o JOIN repositories r USING(repository_id) ORDER BY o.list_rank",
         ))
         .map_err(sql_failure)?;
@@ -245,13 +246,22 @@ pub(super) fn repository_list_snapshot(
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, i64>(6)?,
+                read_resource_origin(row, 7)?,
             ))
         })
         .map_err(sql_failure)?;
     let mut repositories = Vec::new();
     for row in rows {
-        let (repository_id, rev, kind, locator, credential_reference, display_name, priority) =
-            row.map_err(sql_failure)?;
+        let (
+            repository_id,
+            rev,
+            kind,
+            locator,
+            credential_reference,
+            display_name,
+            priority,
+            origin,
+        ) = row.map_err(sql_failure)?;
         let source = match kind.as_str() {
             "local" => RepositorySource::Local { path: locator },
             "remote" => RepositorySource::Remote { url: locator },
@@ -259,6 +269,7 @@ pub(super) fn repository_list_snapshot(
         };
         repositories.push(alcomd_application::RepositoryListRecord {
             repository_id,
+            origin,
             revision: revision(rev)?.get(),
             order_key: u64::try_from(priority).map_err(|_| internal())?,
             source,
@@ -1527,14 +1538,15 @@ fn load_repository_summary(
         bool,
         bool,
         Option<String>,
+        ResourceOrigin,
     );
     let row: Row = connection.query_row(
         "SELECT source_kind, source_locator, source_identity_key, declared_id, name, declared_url,
                 etag, last_modified, issues_json, revision, registered_at_ms, refreshed_at_ms,
-                resolver_indexed, credential_reference IS NOT NULL, display_name
-         FROM repositories WHERE owner_principal_id=?1 AND repository_id=?2",
+                resolver_indexed, credential_reference IS NOT NULL, display_name, provider_kind, provider_id
+         FROM visible_repositories WHERE owner_principal_id=?1 AND repository_id=?2",
         params![owner.as_str(), id.to_string()],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?,row.get(12)?,row.get(13)?,row.get(14)?)),
+        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?,row.get(12)?,row.get(13)?,row.get(14)?,read_resource_origin(row, 15)?)),
     ).optional().map_err(sql_failure)?.ok_or_else(|| M3Error::new(M3ErrorCode::RepositoryNotRegistered))?;
     let source = match row.0.as_str() {
         "local" => RepositorySource::Local { path: row.1 },
@@ -1543,6 +1555,7 @@ fn load_repository_summary(
     };
     Ok(RepositoryRecord {
         repository_id: id,
+        origin: row.15,
         display_name: row.14,
         observation: RepositoryObservation {
             source,
@@ -1563,6 +1576,24 @@ fn load_repository_summary(
         resolver_indexed: row.12,
         credentials_configured: row.13,
     })
+}
+
+pub(crate) fn read_resource_origin(
+    row: &Row<'_>,
+    provider_column: usize,
+) -> rusqlite::Result<ResourceOrigin> {
+    let kind: Option<String> = row.get(provider_column)?;
+    let id: Option<String> = row.get(provider_column + 1)?;
+    match (kind.as_deref(), id) {
+        (None, None) => Ok(ResourceOrigin::UserAdded),
+        (Some("core"), None) => Ok(ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Core,
+        }),
+        (Some("extension"), Some(extension_id)) => Ok(ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension { extension_id },
+        }),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }
 }
 
 fn insert_packages(
@@ -1635,13 +1666,19 @@ struct RepositoryInsertOptions<'a> {
     priority: u64,
     resolver_indexed: bool,
     display_name: Option<&'a str>,
+    origin: &'a ResourceOrigin,
+    declaration_key: Option<&'a str>,
 }
 
-fn next_repository_priority(connection: &Connection, owner: &PrincipalId) -> Result<u64, M3Error> {
+fn next_repository_priority(
+    connection: &Connection,
+    owner: &PrincipalId,
+    origin_kind: &str,
+) -> Result<u64, M3Error> {
     let priority = connection
         .query_row(
-            "SELECT coalesce(max(priority), 0) + 1 FROM repositories WHERE owner_principal_id=?1",
-            [owner.as_str()],
+            "SELECT coalesce(max(priority), 0) + 1 FROM repositories WHERE owner_principal_id=?1 AND origin_kind=?2",
+            params![owner.as_str(), origin_kind],
             |row| row.get::<_, i64>(0),
         )
         .map_err(sql_failure)?;
@@ -1657,13 +1694,24 @@ fn insert_repository(
     options: RepositoryInsertOptions<'_>,
 ) -> Result<(), M3Error> {
     let (kind, locator) = source_parts(&observation.source);
+    let (origin_kind, provider_kind, provider_id) = match options.origin {
+        ResourceOrigin::UserAdded => ("userAdded", None, None),
+        ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Core,
+        } => ("intrinsic", Some("core"), None),
+        ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension { extension_id },
+        } => ("intrinsic", Some("extension"), Some(extension_id.as_str())),
+    };
     transaction
         .execute(
             "INSERT INTO repositories (
             repository_id, owner_principal_id, source_kind, source_locator, source_identity_key,
             declared_id, name, declared_url, etag, last_modified, issues_json, revision,
-            registered_at_ms, refreshed_at_ms, updated_at_ms, priority, resolver_indexed, display_name
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            registered_at_ms, refreshed_at_ms, updated_at_ms, priority, resolver_indexed, display_name,
+            origin_kind, provider_kind, provider_id, declaration_key
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                   ?19, ?20, ?21, ?22)",
             params![
                 id.to_string(),
                 owner.as_str(),
@@ -1683,6 +1731,10 @@ fn insert_repository(
                 integer(options.priority)?,
                 options.resolver_indexed,
                 options.display_name,
+                origin_kind,
+                provider_kind,
+                provider_id,
+                options.declaration_key,
             ],
         )
         .map_err(sql_failure)?;
@@ -1694,56 +1746,122 @@ fn insert_repository(
     )
 }
 
-pub(super) fn ensure_builtin_repositories(
-    connection: &mut Connection,
+pub(crate) fn stage_extension_repositories(
+    transaction: &Transaction<'_>,
     owner: &PrincipalId,
-    defaults: Vec<(RepositoryId, RepositoryObservation)>,
+    extension_id: &str,
+    sources: &[(String, String)],
     now_ms: u64,
-) -> Result<Vec<RepositoryRecord>, M3Error> {
-    let transaction = begin(connection)?;
-    let mut records = Vec::with_capacity(defaults.len());
-    for (id, observation) in defaults {
+) -> Result<(), M3Error> {
+    let origin = ResourceOrigin::Intrinsic {
+        provider: ResourceProvider::Extension {
+            extension_id: extension_id.to_owned(),
+        },
+    };
+    for (declaration_key, url) in sources {
         let existing = transaction
             .query_row(
-                "SELECT repository_id FROM repositories
-                 WHERE owner_principal_id=?1 AND source_identity_key=?2",
-                params![owner.as_str(), observation.source_identity_key],
+                "SELECT source_locator FROM repositories
+                 WHERE owner_principal_id=?1 AND provider_id=?2 AND declaration_key=?3",
+                params![owner.as_str(), extension_id, declaration_key],
                 |row| row.get::<_, String>(0),
             )
             .optional()
             .map_err(sql_failure)?;
-        let id = if let Some(existing) = existing {
-            RepositoryId::parse(&existing).map_err(|_| internal())?
-        } else {
-            insert_repository(
-                &transaction,
-                owner,
-                id,
-                &observation,
-                Revision::INITIAL,
-                RepositoryInsertOptions {
-                    registered_at_ms: now_ms,
-                    now_ms,
-                    priority: next_repository_priority(&transaction, owner)?,
-                    resolver_indexed: false,
-                    display_name: None,
-                },
-            )?;
-            insert_event(
-                &transaction,
-                owner,
-                "repository",
-                &id.to_string(),
-                Revision::INITIAL,
-                "repository.registered",
-                now_ms,
-            )?;
-            id
+        if let Some(existing) = existing {
+            if existing != *url {
+                return Err(M3Error::new(M3ErrorCode::RepositorySourceInvalid));
+            }
+            continue;
+        }
+        let id = RepositoryId::new();
+        let observation = RepositoryObservation {
+            source: RepositorySource::Remote { url: url.clone() },
+            source_identity_key: url.as_bytes().to_vec(),
+            declared_id: None,
+            name: None,
+            declared_url: None,
+            issues: Vec::new(),
+            packages: Vec::new(),
+            validators: RepositoryValidators::default(),
+            refreshed_at_ms: 0,
         };
-        records.push(load_repository_summary(&transaction, owner, id)?);
+        insert_repository(
+            transaction,
+            owner,
+            id,
+            &observation,
+            Revision::INITIAL,
+            RepositoryInsertOptions {
+                registered_at_ms: now_ms,
+                now_ms,
+                priority: next_repository_priority(transaction, owner, "intrinsic")?,
+                resolver_indexed: false,
+                display_name: None,
+                origin: &origin,
+                declaration_key: Some(declaration_key),
+            },
+        )?;
+        insert_event(
+            transaction,
+            owner,
+            "repository",
+            &id.to_string(),
+            Revision::INITIAL,
+            "repository.registered",
+            now_ms,
+        )?;
     }
-    transaction.commit().map_err(sql_failure)?;
-    Ok(records)
+    Ok(())
+}
+
+pub(crate) fn remove_extension_repositories(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+) -> Result<(), M3Error> {
+    transaction
+        .execute(
+            "DELETE FROM repositories WHERE owner_principal_id=?1 AND provider_id=?2",
+            params![owner.as_str(), extension_id],
+        )
+        .map_err(sql_failure)?;
+    Ok(())
+}
+
+// A provider transition changes source eligibility even if its cached index is unchanged.
+pub(crate) fn notify_extension_repositories(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+    now_ms: u64,
+) -> Result<(), M3Error> {
+    let rows = transaction.prepare(
+        "SELECT repository_id, revision FROM repositories WHERE owner_principal_id=?1 AND provider_id=?2 ORDER BY repository_id",
+    ).map_err(sql_failure)?
+        .query_map(params![owner.as_str(), extension_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(sql_failure)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_failure)?;
+    for (id, current) in rows {
+        let next = revision(current)?.checked_next().ok_or_else(internal)?;
+        transaction
+            .execute(
+                "UPDATE repositories SET revision=?1, updated_at_ms=?2 WHERE repository_id=?3",
+                params![integer(next.get())?, integer(now_ms)?, id],
+            )
+            .map_err(sql_failure)?;
+        insert_event(
+            transaction,
+            owner,
+            "repository",
+            &id,
+            next,
+            "repository.observed",
+            now_ms,
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn register_repository(
@@ -1764,6 +1882,12 @@ pub(super) fn register_repository(
     let owner = scope.owner;
     let transaction = begin(connection)?;
     scope.require(&transaction)?;
+    super::m6_resources::require_current_write(
+        &transaction,
+        scope.caller(),
+        app::Permission::RepositoriesManage,
+    )
+    .map_err(|_| M3Error::new(M3ErrorCode::PermissionDenied))?;
     if let Some(mut response) = existing_response::<SyncWrite<RepositoryRecord>>(
         &transaction,
         scope.caller(),
@@ -1777,8 +1901,8 @@ pub(super) fn register_repository(
     }
     let duplicate = transaction
         .query_row(
-            "SELECT 1 FROM repositories WHERE source_identity_key=?1",
-            params![observation.source_identity_key],
+            "SELECT 1 FROM repositories WHERE owner_principal_id=?1 AND origin_kind='userAdded' AND source_identity_key=?2",
+            params![owner.as_str(), observation.source_identity_key],
             |_| Ok(()),
         )
         .optional()
@@ -1797,9 +1921,11 @@ pub(super) fn register_repository(
         RepositoryInsertOptions {
             registered_at_ms: now_ms,
             now_ms,
-            priority: next_repository_priority(&transaction, owner)?,
+            priority: next_repository_priority(&transaction, owner, "userAdded")?,
             resolver_indexed: true,
             display_name: None,
+            origin: &ResourceOrigin::UserAdded,
+            declaration_key: None,
         },
     )?;
     if let Some(reference) = credential {
@@ -1815,6 +1941,7 @@ pub(super) fn register_repository(
     observation.packages.clear();
     let record = RepositoryRecord {
         repository_id: id,
+        origin: ResourceOrigin::UserAdded,
         display_name: None,
         observation,
         revision: Revision::INITIAL,
@@ -1873,7 +2000,7 @@ pub(super) fn credential_reference(
     id: RepositoryId,
 ) -> Result<Option<String>, M3Error> {
     connection.query_row(
-        "SELECT credential_reference FROM repositories WHERE owner_principal_id=?1 AND repository_id=?2",
+        "SELECT credential_reference FROM visible_repositories WHERE owner_principal_id=?1 AND repository_id=?2",
         params![owner.as_str(), id.to_string()],
         |row| row.get(0),
     ).optional().map_err(sql_failure)?.ok_or_else(|| M3Error::new(M3ErrorCode::RepositoryNotRegistered))
@@ -2035,6 +2162,9 @@ pub(super) fn set_credential_reference(
     if current.revision != expected {
         return Err(M3Error::new(M3ErrorCode::RevisionConflict));
     }
+    if current.origin.is_intrinsic() {
+        return Err(M3Error::new(M3ErrorCode::PermissionDenied));
+    }
     if !alcomd_application::repository_supports_authentication(&current.observation.source) {
         return Err(M3Error::new(M3ErrorCode::RepositorySourceInvalid));
     }
@@ -2094,12 +2224,8 @@ pub(super) fn ordered_repository_query(select: &str) -> String {
     format!(
         "WITH repository_order AS (
             SELECT repository_id, ROW_NUMBER() OVER (ORDER BY
-                CASE repository_id
-                    WHEN '{VRCHAT_OFFICIAL_REPOSITORY_ID}' THEN 0
-                    WHEN '{VRCHAT_CURATED_REPOSITORY_ID}' THEN 1
-                    ELSE 2
-                END, priority, repository_id) AS list_rank
-            FROM repositories WHERE owner_principal_id=?1
+                origin_kind, priority, repository_id) AS list_rank
+            FROM visible_repositories WHERE owner_principal_id=?1
         ) {select}"
     )
 }
@@ -2108,6 +2234,7 @@ struct OrderedRepository {
     id: String,
     registered_at_ms: i64,
     order_key: i64,
+    intrinsic: bool,
 }
 
 fn repository_order(
@@ -2116,7 +2243,7 @@ fn repository_order(
 ) -> Result<Vec<OrderedRepository>, M3Error> {
     let mut statement = connection
         .prepare(&ordered_repository_query(
-            "SELECT r.repository_id, r.registered_at_ms, r.priority
+            "SELECT r.repository_id, r.registered_at_ms, r.priority, r.origin_kind='intrinsic'
          FROM repository_order o JOIN repositories r USING(repository_id) ORDER BY o.list_rank",
         ))
         .map_err(sql_failure)?;
@@ -2126,6 +2253,7 @@ fn repository_order(
                 id: row.get(0)?,
                 registered_at_ms: row.get(1)?,
                 order_key: row.get(2)?,
+                intrinsic: row.get(3)?,
             })
         })
         .map_err(sql_failure)?
@@ -2214,6 +2342,22 @@ pub(super) fn move_repository(
         return Err(M3Error::new(M3ErrorCode::RevisionConflict));
     }
     let missing = || M3Error::new(M3ErrorCode::RepositoryNotRegistered);
+    let intrinsic = order
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(missing)?
+        .intrinsic;
+    if let Some(before_id) = &before
+        && order
+            .iter()
+            .find(|entry| entry.id == *before_id)
+            .ok_or_else(missing)?
+            .intrinsic
+            != intrinsic
+    {
+        return Err(M3Error::new(M3ErrorCode::InvalidInput));
+    }
+    order.retain(|entry| entry.intrinsic == intrinsic);
     let from = order
         .iter()
         .position(|entry| entry.id == id)
@@ -2228,11 +2372,12 @@ pub(super) fn move_repository(
     let to = if target > from { target - 1 } else { target };
     let changed = from != to;
     if changed {
+        // Use the current priority slots so inactive providers keep their positions.
+        let order_keys: Vec<_> = order.iter().map(|entry| entry.order_key).collect();
         let entry = order.remove(from);
         order.insert(to, entry);
-        for (index, entry) in order.into_iter().enumerate() {
-            let order_key = index as u64 + 1;
-            if integer(order_key)? == entry.order_key {
+        for (entry, order_key) in order.into_iter().zip(order_keys) {
+            if order_key == entry.order_key {
                 continue;
             }
             let id = RepositoryId::parse(&entry.id).map_err(|_| internal())?;
@@ -2242,7 +2387,7 @@ pub(super) fn move_repository(
                 owner,
                 &current,
                 current.display_name.as_deref(),
-                order_key,
+                u64::try_from(order_key).map_err(|_| internal())?,
                 "repository.order-changed",
                 now_ms,
             )?;
@@ -2469,11 +2614,11 @@ pub(super) fn refresh_repository(
     } else {
         current.revision
     };
-    let priority = transaction
+    let (priority, declaration_key) = transaction
         .query_row(
-            "SELECT priority FROM repositories WHERE repository_id=?1",
+            "SELECT priority, declaration_key FROM repositories WHERE repository_id=?1",
             [id.to_string()],
-            |row| row.get::<_, i64>(0),
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
         )
         .map_err(sql_failure)?;
     let pins = load_repository_archive_pins(&transaction, id)?;
@@ -2496,6 +2641,8 @@ pub(super) fn refresh_repository(
             priority: u64::try_from(priority).map_err(|_| internal())?,
             resolver_indexed: true,
             display_name: current.display_name.as_deref(),
+            origin: &current.origin,
+            declaration_key: declaration_key.as_deref(),
         },
     )?;
     restore_repository_archive_pins(&transaction, id, pins)?;
@@ -2531,6 +2678,7 @@ pub(super) fn refresh_repository(
     let record = RepositoryRecord {
         repository_id: id,
         display_name: current.display_name,
+        origin: current.origin,
         observation,
         revision: next,
         registered_at_ms: current.registered_at_ms,
@@ -2665,6 +2813,9 @@ pub(super) fn unregister_repository(
         return Ok(response);
     }
     let current = load_repository_summary(&transaction, owner, id)?;
+    if current.origin.is_intrinsic() {
+        return Err(M3Error::new(M3ErrorCode::PermissionDenied));
+    }
     if current.revision != expected {
         return Err(M3Error::new(M3ErrorCode::RevisionConflict));
     }
@@ -2734,6 +2885,9 @@ pub(super) fn apply_repository_list_metadata(
     for change in changes {
         let id = RepositoryId::parse(&change.repository_id).map_err(|_| internal())?;
         let current = load_repository_summary(&transaction, owner, id)?;
+        if current.origin.is_intrinsic() {
+            return Err(M3Error::new(M3ErrorCode::PermissionDenied));
+        }
         let priority=transaction.query_row("SELECT priority FROM repositories WHERE owner_principal_id=?1 AND repository_id=?2",params![owner.as_str(),id.to_string()],|row|row.get::<_,i64>(0)).map_err(sql_failure)?;
         let priority = u64::try_from(priority).map_err(|_| internal())?;
         if current.display_name == change.display_name && priority == change.priority {
@@ -2794,4 +2948,212 @@ fn write_repository_metadata(
         )
         .map_err(sql_failure)?;
     insert_event(transaction, owner, "repository", &id, next, event, now_ms)
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn provider_visibility_duplicate_locations_and_order_are_independent() {
+        let mut database = crate::sqlite::current_schema_fixture();
+        let owner = PrincipalId::local_owner();
+        let access = RepositoryAccess::new(owner.clone()).expect("local owner");
+        let first = "com.example.first";
+        let second = "com.example.second";
+        let url = "https://same.example.invalid/index.json";
+        for extension in [first, second] {
+            database.execute(
+                "INSERT INTO extensions(extension_id, version, api_major, package_digest, manifest_digest, component_digest,
+                    publisher_fingerprint, principal_id, live_package_locator, desired_state, quarantine_state,
+                    grant_revision, lifecycle_generation, revision, installed_at_ms, updated_at_ms)
+                 VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,?3,'fixture','installed_disabled','clear',1,1,1,1,1)",
+                params![extension, format!("ed25519-sha256:{}", "1".repeat(64)), format!("extension:{extension}")],
+            ).expect("install provider fixture");
+        }
+        assert!(
+            repository_order(&database, &owner)
+                .expect("list installed but disabled providers")
+                .is_empty()
+        );
+        let transaction = begin(&mut database).expect("open repository activation transaction");
+        let declaration = [("catalog".to_owned(), url.to_owned())];
+        stage_extension_repositories(&transaction, &owner, first, &declaration, 2)
+            .expect("stage first provider");
+        stage_extension_repositories(&transaction, &owner, second, &declaration, 2)
+            .expect("stage second provider");
+        let first_id: String = transaction
+            .query_row(
+                "SELECT repository_id FROM repositories WHERE provider_id=?1",
+                [first],
+                |row| row.get(0),
+            )
+            .expect("read first provider repository ID");
+        let second_id: String = transaction
+            .query_row(
+                "SELECT repository_id FROM repositories WHERE provider_id=?1",
+                [second],
+                |row| row.get(0),
+            )
+            .expect("read second provider repository ID");
+        let user_id = RepositoryId::new();
+        insert_repository(
+            &transaction,
+            &owner,
+            user_id,
+            &RepositoryObservation {
+                source: RepositorySource::Remote { url: url.into() },
+                source_identity_key: url.as_bytes().to_vec(),
+                declared_id: None,
+                name: None,
+                declared_url: None,
+                issues: Vec::new(),
+                packages: Vec::new(),
+                validators: RepositoryValidators::default(),
+                refreshed_at_ms: 2,
+            },
+            Revision::INITIAL,
+            RepositoryInsertOptions {
+                registered_at_ms: 2,
+                now_ms: 2,
+                priority: 1,
+                resolver_indexed: true,
+                display_name: None,
+                origin: &ResourceOrigin::UserAdded,
+                declaration_key: None,
+            },
+        )
+        .expect("add the same location as a user repository");
+        assert_eq!(
+            repository_order(&transaction, &owner)
+                .expect("list before enabling providers")
+                .len(),
+            1
+        );
+        transaction
+            .execute("UPDATE extensions SET desired_state='enabled'", [])
+            .expect("enable both providers");
+        transaction.commit().expect("commit activation");
+
+        let order = |db: &Connection| -> Vec<String> {
+            repository_order(db, &owner)
+                .expect("read current repository order")
+                .into_iter()
+                .map(|row| row.id)
+                .collect()
+        };
+        let first_repository = RepositoryId::parse(&first_id).expect("parse first repository ID");
+        let second_repository =
+            RepositoryId::parse(&second_id).expect("parse second repository ID");
+        let settings = app::ConfigSnapshot::default().settings.packages;
+        assert_eq!(
+            order(&database),
+            [first_id.clone(), second_id.clone(), user_id.to_string()]
+        );
+        assert!(
+            crate::m4::repository_catalog_needs_refresh(&database, &owner, &settings)
+                .expect("check newly enabled sources for pending indexing")
+        );
+        {
+            let transaction = begin(&mut database).expect("open provider transaction");
+            stage_extension_repositories(&transaction, &owner, first, &declaration, 3)
+                .expect("replay the same declaration");
+            let conflicting = [
+                ("additional".to_owned(), url.to_owned()),
+                (
+                    "catalog".to_owned(),
+                    "https://other.example.invalid/index.json".to_owned(),
+                ),
+            ];
+            assert_eq!(
+                stage_extension_repositories(&transaction, &owner, first, &conflicting, 3)
+                    .expect_err("a declaration cannot repurpose its registered location")
+                    .code(),
+                M3ErrorCode::RepositorySourceInvalid,
+            );
+        }
+        assert_eq!(
+            order(&database),
+            [first_id.clone(), second_id.clone(), user_id.to_string()]
+        );
+        assert_eq!(
+            load_repository_summary(&database, &owner, first_repository)
+                .expect("load active intrinsic repository")
+                .origin,
+            ResourceOrigin::Intrinsic {
+                provider: ResourceProvider::Extension {
+                    extension_id: first.into()
+                }
+            }
+        );
+        let moves = app::RepositoryMove {
+            id: second_repository,
+            before: Some(first_repository),
+            expected_order_fingerprint: app::repository_order_fingerprint(order(&database)),
+        };
+        let invalid = app::RepositoryMove {
+            before: Some(user_id),
+            ..moves.clone()
+        };
+        let key =
+            IdempotencyKey::parse("move-same-url").expect("parse repository ordering request key");
+        assert_eq!(
+            move_repository(&mut database, &access, invalid, &key, 3)
+                .expect_err("reject a move across repository groups")
+                .code(),
+            M3ErrorCode::InvalidInput
+        );
+        assert!(
+            move_repository(&mut database, &access, moves, &key, 3)
+                .expect("move the second repository within the intrinsic group")
+                .changed
+        );
+        assert_eq!(
+            order(&database),
+            [second_id.clone(), first_id.clone(), user_id.to_string()]
+        );
+
+        let transaction = begin(&mut database).expect("open quarantine transaction");
+        transaction
+            .execute(
+                "UPDATE extensions SET quarantine_state='quarantined' WHERE extension_id=?1",
+                [second],
+            )
+            .expect("quarantine the second provider");
+        notify_extension_repositories(&transaction, &owner, second, 4)
+            .expect("invalidate snapshots of the quarantined provider");
+        transaction.commit().expect("commit quarantine");
+        assert_eq!(order(&database), [first_id.clone(), user_id.to_string()]);
+        assert_eq!(
+            load_repository_summary(&database, &owner, second_repository)
+                .expect_err("hide a quarantined provider from direct reads")
+                .code(),
+            M3ErrorCode::RepositoryNotRegistered
+        );
+        database
+            .execute(
+                "UPDATE extensions SET quarantine_state='clear' WHERE extension_id=?1",
+                [second],
+            )
+            .expect("clear the second provider quarantine");
+        assert_eq!(
+            order(&database),
+            [second_id.clone(), first_id.clone(), user_id.to_string()]
+        );
+        let transaction = begin(&mut database).expect("open provider removal transaction");
+        remove_extension_repositories(&transaction, &owner, first)
+            .expect("remove only the first provider's repositories");
+        transaction.commit().expect("commit provider removal");
+        assert_eq!(order(&database), [second_id, user_id.to_string()]);
+        database
+            .execute(
+                "UPDATE extensions SET desired_state='installed_disabled' WHERE extension_id=?1",
+                [second],
+            )
+            .expect("disable the surviving provider");
+        assert!(
+            !crate::m4::repository_catalog_needs_refresh(&database, &owner, &settings)
+                .expect("check refresh eligibility after disabling the source")
+        );
+    }
 }

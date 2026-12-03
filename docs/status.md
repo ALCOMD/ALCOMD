@@ -4,6 +4,10 @@
 
 ## 当前阶段
 
+**2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)
+
+**2026-12-03：固有资源注册和独立 VRChat 扩展已在隔离工作树实现。** Core 首启提供通用空白模板，VRChat 资源随扩展启停登记和撤下。仓库按固有区和用户区排序，原生导出按选定范围与顺序去重，TXT 仅供导入。Windows 隔离原生 IPC 已验证独立扩展的安装、启用和禁用。Windows 整仓测试 1,151 项通过、27 项忽略，Chromium 定向复验 94 项通过。格式、`cargo xtask check`、前端类型检查和生产构建通过。严格 Clippy 受基线五处测试 `unwrap` 阻挡，三平台 Hosted CI、CodeQL 和正式签名尚未执行。[实施与验收记录](exec-plans/extension-resource-registry.md)
+
 **2026-12-03：资源和设置页签已接入子路由。** 父路径会在当前历史条目中替换为默认子页地址 `/resources/repositories` 和 `/settings/general`。直达、前进后退、侧栏归属、仓库详情返回、设置表单保留及原有加载边界已通过浏览器复验，GUI 检查和生产构建通过。扩展回归仅剩一项页头刷新图标断言，隔离 HEAD 夹具复现同一失败。[M7 实施记录](exec-plans/M7-official-gui-extension-ui.md#v3-包管理行为对齐)
 
 **2026-12-03：设置关联和客户端接入全局导航等待。** 目标页签按交互意图预读，首读就绪直接显示，满 100ms 继续在目标页分区加载。离页释放列表和读取状态，设置表单和自动保存保存在设置外壳。浏览器复验覆盖 99/100ms、快速首帧、列表分别完成、取消与重入、原地刷新保留行。GUI 检查和生产构建通过。[M7 实施记录](exec-plans/M7-official-gui-extension-ui.md#v3-包管理行为对齐)

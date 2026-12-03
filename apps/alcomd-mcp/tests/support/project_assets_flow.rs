@@ -76,8 +76,11 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
     let revision = saved["result"]["template"]["revision"]
         .as_u64()
         .expect("template saved");
+    let record_id = saved["result"]["template"]["record_id"]
+        .as_str()
+        .expect("template record ID");
     let input = ProjectTemplateGetParams {
-        id: id.into(),
+        record_id: record_id.into(),
         cursor: None,
         limit: None,
     };
@@ -93,7 +96,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
 
     let output = root.join("output.alcomdtemplate");
     let export = data(call(&connection, &mut trace, "export_project_template", json!({
-        "id":id,"revision":revision,"confirm":true,
+        "record_id":record_id,"revision":revision,"confirm":true,
         "destination_file":output.to_string_lossy(),"idempotency_key":"template-lifecycle-export"
     })).await.expect("export tool"));
     let exported = terminal(
@@ -103,10 +106,10 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
     )
     .await;
     assert_eq!(exported["state"], "succeeded", "{exported}");
-    assert_eq!(exported["result"]["id"], id);
+    assert_eq!(exported["result"]["record_id"], record_id);
     assert!(output.is_file());
 
-    let remove = json!({"id":id,"expected_revision":revision,"confirm":true,"idempotency_key":"template-lifecycle-remove"});
+    let remove = json!({"record_id":record_id,"expected_revision":revision,"confirm":true,"idempotency_key":"template-lifecycle-remove"});
     let gate = daemon.truncate_next_mcp_template_removal_response().await;
     let (lost, committed) = tokio::join!(
         call(
@@ -119,7 +122,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
             let receipt = tokio::time::timeout(Duration::from_secs(10), gate.committed_result())
                 .await
                 .expect("durably committed removal before reply");
-            assert_eq!(receipt["id"], id);
+            assert_eq!(receipt["recordId"], record_id);
             assert!(
                 owner.template_get(input.clone()).await.is_err(),
                 "committed deletion is visible during the held response"
@@ -142,11 +145,14 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
         .await
         .expect("recover the committed removal with its original key"),
     );
-    assert_eq!(removed, committed);
+    assert_eq!(
+        removed,
+        json!({"record_id":committed["recordId"],"revision":committed["revision"]})
+    );
     assert!(owner.template_get(input.clone()).await.is_err());
     assert!(
         matches!(owner.project_templates_remove(ProjectTemplatesRemoveParams {
-        id: id.into(), expected_revision: revision, idempotency_key: "template-lifecycle-remove".into(),
+        record_id: record_id.into(), expected_revision: revision, idempotency_key: "template-lifecycle-remove".into(),
     }).await, Err(alcomd_client::ClientError::Remote(e)) if e.code == "revision_conflict")
     );
 
@@ -170,8 +176,15 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
     )
     .await;
     assert_eq!(imported["state"], "succeeded", "{imported}");
+    let restored_id = imported["result"]["template"]["record_id"]
+        .as_str()
+        .expect("recreated record ID");
+    assert_ne!(restored_id, record_id);
     let restored = owner
-        .template_get(input)
+        .template_get(ProjectTemplateGetParams {
+            record_id: restored_id.into(),
+            ..input
+        })
         .await
         .expect("owner reads recreated template");
     assert!(restored.template.revision > revision);
@@ -201,9 +214,18 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
         .expect("same key conflict"),
         "idempotency_conflict",
     );
+    let blank_id = owner
+        .project_templates_list(Default::default())
+        .await
+        .expect("templates")
+        .templates
+        .into_iter()
+        .find(|template| template.id == alcomd_application::BLANK_PROJECT_TEMPLATE_ID)
+        .expect("Core blank template")
+        .record_id;
     let blank = owner
         .template_get(ProjectTemplateGetParams {
-            id: "com.vrclearn.alcomd.templates.blank".into(),
+            record_id: blank_id,
             cursor: None,
             limit: None,
         })
@@ -215,7 +237,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
             &mut trace,
             "remove_project_template",
             json!({
-                "id":blank.template.id,"expected_revision":blank.template.revision,
+                "record_id":blank.template.record_id,"expected_revision":blank.template.revision,
                 "confirm":true,"idempotency_key":"template-lifecycle-protect"
             }),
         )
@@ -369,26 +391,32 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     assert_eq!(new.entries[1].state, InstalledEvidence::VersionMismatch);
     assert_eq!(new.entries[1].observed_version.as_deref(), Some("2.0.0"));
 
-    let blank = "com.vrclearn.alcomd.templates.blank";
+    let blank = owner
+        .project_templates_list(Default::default())
+        .await
+        .expect("templates")
+        .templates
+        .remove(0)
+        .record_id;
     let detail = data(
         call(
             &connection,
             &mut trace,
             "get_project_template",
-            json!({"id":blank}),
+            json!({"record_id":blank}),
         )
         .await
         .expect("isolated project assets fixture"),
     );
     assert_eq!(detail["template"]["locked"], true);
     error(call(&connection, &mut trace, "edit_project_template", json!({
-        "id":blank,"expected_revision":detail["template"]["revision"],"changes":{"name":"Denied"},
+        "record_id":blank,"expected_revision":detail["template"]["revision"],"changes":{"name":"Denied"},
         "confirm":true,"idempotency_key":"assets-edit-locked"
     })).await.expect("isolated project assets fixture"), "template_builtin_immutable");
     let template_id = "com.example.assets";
     let save = owner.project_templates_save(serde_json::from_value(json!({
         "source":{"kind":"manual","id":template_id,"name":"Original template","unityVersion":"2022.3.22f1",
-            "baseTemplate":{"id":blank,"revision":detail["template"]["revision"]},"dependencies":[]},
+            "baseTemplate":{"recordId":blank,"revision":detail["template"]["revision"]},"dependencies":[]},
         "idempotencyKey":"assets-template"
     })).expect("isolated project assets fixture")).await.expect("isolated project assets fixture");
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -409,15 +437,24 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     })
     .await
     .expect("isolated project assets fixture");
+    let record_id = owner
+        .project_templates_list(Default::default())
+        .await
+        .expect("templates")
+        .templates
+        .into_iter()
+        .find(|template| template.id == template_id)
+        .expect("ordinary fixture")
+        .record_id;
     let before = owner
         .template_get(ProjectTemplateGetParams {
-            id: template_id.into(),
+            record_id: record_id.clone(),
             cursor: None,
             limit: None,
         })
         .await
         .expect("isolated project assets fixture");
-    let edit = json!({"id":template_id,"expected_revision":before.template.revision,"changes":{
+    let edit = json!({"record_id":record_id,"expected_revision":before.template.revision,"changes":{
         "name":"Edited template","set_dependencies":[{"package_id":"com.example.fixture","version_range":"^1.0.0"}],
         "add_attachments":[{"source_file":source.to_string_lossy(),"target_path":"Assets/test.txt"},
             {"source_file":second_source.to_string_lossy(),"target_path":"Assets/second.txt"}]
@@ -453,7 +490,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     let exported_path = root.join("edited.alcomdtemplate");
     let exported = owner
         .project_templates_export(ProjectTemplatesExportParams {
-            id: template_id.into(),
+            record_id: record_id.clone(),
             revision: finished["result"]["template"]["revision"]
                 .as_u64()
                 .expect("reported resource revision"),
@@ -510,7 +547,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
             &connection,
             &mut trace,
             "get_project_template",
-            json!({"id":template_id,"limit":1}),
+            json!({"record_id":record_id,"limit":1}),
         )
         .await
         .expect("isolated project assets fixture"),
@@ -521,7 +558,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
         "com.example.fixture"
     );
     assert_eq!(first["attachments"], json!(["Assets/second.txt"]));
-    let more = json!({"id":template_id,"limit":1,"cursor":first["next_cursor"]});
+    let more = json!({"record_id":record_id,"limit":1,"cursor":first["next_cursor"]});
     let second = data(
         call(
             &connection,
@@ -537,13 +574,13 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     let private_sample = directory.join("must-not-export.txt");
     std::fs::write(&private_sample, "private fixture").expect("isolated project assets fixture");
     error(call(&connection, &mut trace, "edit_project_template", json!({
-        "id":template_id,"expected_revision":first["template"]["revision"],"changes":{"add_attachments":[{
+        "record_id":record_id,"expected_revision":first["template"]["revision"],"changes":{"add_attachments":[{
             "source_file":private_sample.to_string_lossy(),"target_path":"Assets/private.txt"
         }]},"confirm":true,"idempotency_key":"assets-edit-private"
     })).await.expect("isolated project assets fixture"), "invalid_request");
 
     let accepted = owner.template_edit(serde_json::from_value(json!({
-        "id":template_id,"expectedRevision":first["template"]["revision"],
+        "recordId":record_id,"expectedRevision":first["template"]["revision"],
         "changes":{"removeAttachments":["Assets/second.txt"],"removeDependencies":["com.example.fixture"]},
         "confirm":true,"idempotencyKey":"assets-native-edit"
     })).expect("isolated project assets fixture")).await.expect("isolated project assets fixture");
@@ -551,7 +588,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
         loop {
             let current = owner
                 .template_get(ProjectTemplateGetParams {
-                    id: template_id.into(),
+                    record_id: record_id.clone(),
                     cursor: None,
                     limit: None,
                 })
@@ -606,7 +643,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
             &connection,
             &mut trace,
             "get_project_template",
-            json!({"id":template_id})
+            json!({"record_id":record_id})
         )
         .await
         .is_err()

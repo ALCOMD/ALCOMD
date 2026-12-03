@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use alcomd_application::{
     ExtensionFilesystemJournalEntry, ExtensionJournalPhase, ExtensionJournalState,
@@ -17,6 +18,21 @@ pub struct ExtensionEngine<S: M6Store> {
     root: PathBuf,
     tools_validator: Option<PathBuf>,
     source_fetcher: Option<std::sync::Arc<dyn alcomd_application::ExtensionSourceFetcher>>,
+    template_importer: Option<TemplateImporter>,
+}
+
+type PrepareTemplate = dyn Fn(
+        &[u8],
+    ) -> Result<
+        alcomd_application::ProjectTemplateDeclaration,
+        alcomd_application::ProjectCreateError,
+    > + Send
+    + Sync;
+
+#[derive(Clone)]
+struct TemplateImporter {
+    lock: Arc<tokio::sync::Mutex<()>>,
+    prepare: Arc<PrepareTemplate>,
 }
 
 impl<S: M6Store> ExtensionEngine<S> {
@@ -35,7 +51,103 @@ impl<S: M6Store> ExtensionEngine<S> {
             root,
             tools_validator: None,
             source_fetcher: None,
+            template_importer: None,
         })
+    }
+
+    pub fn with_template_importer(
+        mut self,
+        lock: Arc<tokio::sync::Mutex<()>>,
+        prepare: impl Fn(
+            &[u8],
+        ) -> Result<
+            alcomd_application::ProjectTemplateDeclaration,
+            alcomd_application::ProjectCreateError,
+        > + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.template_importer = Some(TemplateImporter {
+            lock,
+            prepare: Arc::new(prepare),
+        });
+        self
+    }
+
+    async fn prepare_resources(
+        &self,
+        verified: &VerifiedExtensionPackage,
+    ) -> Result<alcomd_application::ExtensionResources, M6Error> {
+        let repositories = verified
+            .resources
+            .repositories
+            .iter()
+            .map(|item| (item.key.clone(), item.url.clone()))
+            .collect();
+        if verified.resources.templates.is_empty() {
+            return Ok(alcomd_application::ExtensionResources {
+                repositories,
+                ..Default::default()
+            });
+        }
+        let importer = self
+            .template_importer
+            .clone()
+            .ok_or_else(|| error(M6ErrorCode::ApiUnsupported))?;
+        let archive_guard = importer.lock.lock_owned().await;
+        let inputs = verified
+            .resources
+            .templates
+            .iter()
+            .map(|item| {
+                let archive = verified
+                    .resource_archives
+                    .get(&item.archive)
+                    .ok_or_else(|| error(M6ErrorCode::PackageInvalid))?;
+                Ok((item.key.clone(), archive.clone()))
+            })
+            .collect::<Result<Vec<_>, M6Error>>()?;
+        let templates = tokio::task::spawn_blocking(move || {
+            inputs
+                .into_iter()
+                .map(|(key, bytes)| {
+                    (importer.prepare)(&bytes)
+                        .map(|template| (key, template))
+                        .map_err(|cause| error(M6ErrorCode::PackageInvalid).with_source(cause))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))??;
+        Ok(alcomd_application::ExtensionResources {
+            repositories,
+            templates,
+            archive_guard: Some(archive_guard),
+        })
+    }
+
+    async fn inspect_installed(
+        &self,
+        record: alcomd_application::ExtensionRecord,
+        live_locator: String,
+    ) -> Result<VerifiedExtensionPackage, M6Error> {
+        let path = PathBuf::from(live_locator);
+        let verified = tokio::task::spawn_blocking(move || inspect_extension_directory(&path))
+            .await
+            .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
+            .map_err(map_package_error)?;
+        self.validate_tools(&verified).await?;
+        if record.extension_id != verified.manifest.id
+            || record.version != verified.manifest.version
+            || record.api_major != verified.manifest.api
+            || record.package_digest != verified.package_digest
+            || record.publisher_fingerprint != verified.publisher_fingerprint
+            || record.ui_protocol != manifest_ui_protocol(&verified)
+            || !required_interfaces_supported(&verified.manifest.interfaces.required)
+        {
+            return Err(error(M6ErrorCode::PackageInvalid));
+        }
+        Ok(verified)
     }
 
     pub fn with_source_fetcher(
@@ -62,6 +174,7 @@ impl<S: M6Store> ExtensionEngine<S> {
         let declarations = serde_json::to_vec(&crate::EntryPreflight {
             ui: verified.manifest.ui.is_some(),
             background: verified.manifest.background_integration().enabled,
+            host_resources: verified.manifest.host_resources(),
             tools: verified.mcp_tools.clone(),
             commands: verified.cli_commands.clone(),
         })
@@ -296,6 +409,7 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                 .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
                 .map_err(map_package_error)?;
         self.validate_tools(&verified).await?;
+        let _resources = self.prepare_resources(&verified).await?;
         package_evidence(source_kind, canonical, identity, verified)
     }
 
@@ -304,23 +418,24 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         record: alcomd_application::ExtensionRecord,
         live_locator: String,
     ) -> Result<alcomd_application::ExtensionBackgroundIntegration, M6Error> {
-        let path = PathBuf::from(live_locator);
-        let verified = tokio::task::spawn_blocking(move || inspect_extension_directory(&path))
-            .await
-            .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
-            .map_err(map_package_error)?;
-        self.validate_tools(&verified).await?;
-        if record.extension_id != verified.manifest.id
-            || record.version != verified.manifest.version
-            || record.api_major != verified.manifest.api
-            || record.package_digest != verified.package_digest
-            || record.publisher_fingerprint != verified.publisher_fingerprint
-            || record.ui_protocol != manifest_ui_protocol(&verified)
-            || !required_interfaces_supported(&verified.manifest.interfaces.required)
-        {
-            return Err(error(M6ErrorCode::PackageInvalid));
-        }
+        let verified = self.inspect_installed(record, live_locator).await?;
         Ok(verified.manifest.background_integration())
+    }
+
+    async fn verify_activation(
+        &self,
+        record: alcomd_application::ExtensionRecord,
+        live_locator: String,
+    ) -> Result<
+        (
+            alcomd_application::ExtensionBackgroundIntegration,
+            alcomd_application::ExtensionResources,
+        ),
+        M6Error,
+    > {
+        let verified = self.inspect_installed(record, live_locator).await?;
+        let resources = self.prepare_resources(&verified).await?;
+        Ok((verified.manifest.background_integration(), resources))
     }
 
     async fn install(
@@ -631,6 +746,20 @@ fn package_evidence(
         optional_permissions: package.manifest.permissions.optional,
         mcp_tools,
         cli_commands,
+        resources: alcomd_application::ExtensionResourcePreview {
+            repositories: package
+                .resources
+                .repositories
+                .into_iter()
+                .map(|r| r.url)
+                .collect(),
+            templates: package
+                .resources
+                .templates
+                .into_iter()
+                .map(|t| t.key)
+                .collect(),
+        },
         required_interfaces: package.manifest.interfaces.required,
         optional_interfaces: package.manifest.interfaces.optional,
         ui_protocol,
@@ -648,6 +777,7 @@ fn required_interfaces_supported(interfaces: &[String]) -> bool {
                     | "alcomd:mcp-transport/observations@1.0.0"
                     | "alcomd:mcp-management/clients@1.0.0"
                     | "alcomd:extension/host-operations@1.0.0"
+                    | "alcomd:extension/host-resources@1.0.0"
             )
     })
 }

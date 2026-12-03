@@ -1,4 +1,3 @@
-import { BLANK_PROJECT_TEMPLATE_ID } from "@alcomd/sdk";
 import type { ProjectTemplatesListResult, ProjectTemplateAttachment, ProjectTemplateDependency, ProjectTemplateEditParams, ProjectTemplateGetResult, ProjectTemplateRecord, ProjectTemplateSource, ProjectTemplatesExportParams, ProjectTemplatesRemoveParams, ProjectTemplatesSaveParams, RpcError } from "@alcomd/sdk";
 import { closeIcon, moreVertIcon } from "@alcomd/ui/icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -18,7 +17,7 @@ import { useCoreEvents } from "./core-events-ui";
 import { navigationLabels } from "./navigation-labels";
 import { normalizeRequestError, requestErrorMessage } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
-import { CreateUnityVersionField, fixedVersionTemplateLabel, useCreateUnityVersion } from "./use-create-unity-version";
+import { CreateUnityVersionField, isBlankProjectTemplate, templateOptions, useCreateUnityVersion } from "./use-create-unity-version";
 
 type SourceKind = ProjectTemplateSource["kind"];
 type Selection = { kind: "save"; source: SourceKind; template?: ProjectTemplateRecord }
@@ -76,8 +75,11 @@ export function ProjectTemplatesWorkspace({ client, navigation }: { client: GuiR
                         { key: "source", header: t("Template source") },
                         { key: "actions", header: t("Actions") }
                     ]}
-                    rows={templates.map((template) => ({ key: template.id, cells: [
-                        <strong>{template.id === BLANK_PROJECT_TEMPLATE_ID ? t("Blank") : template.name}</strong>,
+                    rows={templates.map((template) => ({ key: template.recordId, cells: [
+                        <><strong>{isBlankProjectTemplate(template) ? t("Blank") : template.name}</strong>
+                            {template.origin.kind === "intrinsic" && template.origin.provider.kind === "extension"
+                                ? <><br /><span>{template.origin.provider.extensionId}</span></> : null}
+                        </>,
                         <span className="template-id">{template.id}</span>,
                         t(template.locked ? "Built-in" : "User template"),
                         <TemplateRowActions onSelect={select} template={template} />
@@ -160,14 +162,14 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
     const operations = useAcceptedOperations(client);
     const operation = operationId === undefined ? undefined : operations.snapshot(operationId)?.operation;
     const unity = useCreateUnityVersion(client, base?.editorVersion, open && selection.kind === "save" && source === "manual");
-    const detailId = canReadDetail && (selection.kind === "view" || selection.kind === "edit") ? record?.id : undefined;
+    const detailId = canReadDetail && (selection.kind === "view" || selection.kind === "edit") ? record?.recordId : undefined;
 
     useEffect(() => {
         if (!open || detailId === undefined) return;
         let active = true;
         setDetail(undefined);
         setDetailError(undefined);
-        void client.projectTemplateGet({ id: detailId }).then((result) => {
+        void client.projectTemplateGet({ recordId: detailId }).then((result) => {
             if (!active) return;
             setDetail(result);
             setName(result.template.name);
@@ -213,7 +215,7 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
         };
         if (base === undefined || !baseValid || unity.version.trim() === "" || dependencies.some(({ packageId, versionRange }) => packageId.trim() === "" || versionRange.trim() === "")) return undefined;
         return { kind: "manual", id: id.trim(), name: name.trim(), unityVersion: unity.version.trim(),
-            baseTemplate: { id: base.id, revision: base.revision },
+            baseTemplate: { recordId: base.recordId, revision: base.revision },
             dependencies: dependencies.map(({ packageId, versionRange }) => ({ packageId: packageId.trim(), versionRange: versionRange.trim() })) };
     }
 
@@ -229,18 +231,18 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
         const removeDependencies = detail.dependencies.filter(({ packageId }) => !byId.has(packageId)).map(({ packageId }) => packageId);
         const nameChanged = name.trim() !== detail.template.name;
         if (!nameChanged && !setDependencies.length && !removeDependencies.length && !addAttachments.length && !removeAttachments.length) return undefined;
-        return { kind: "edit", params: { id: detail.template.id, expectedRevision: detail.template.revision, confirm: true, changes: {
+        return { kind: "edit", params: { recordId: detail.template.recordId, expectedRevision: detail.template.revision, confirm: true, changes: {
             ...(nameChanged ? { name: name.trim() } : {}), setDependencies, removeDependencies, removeAttachments,
             addAttachments: addAttachments.map(({ sourceFile, targetPath }) => ({ sourceFile, targetPath: targetPath.trim() }))
         } } };
     }
 
     const request: Request | undefined = selection.kind === "export" && destinationFile !== "" ? {
-        kind: "export", params: { id: selection.template.id, revision: selection.template.revision, destinationFile }
+        kind: "export", params: { recordId: selection.template.recordId, revision: selection.template.revision, destinationFile }
     } : selection.kind === "remove" ? {
-        kind: "remove", params: { id: selection.template.id, expectedRevision: selection.template.revision }
+        kind: "remove", params: { recordId: selection.template.recordId, expectedRevision: selection.template.revision }
     } : selection.kind === "edit" ? editRequest() : selectedSource === undefined ? undefined : {
-        kind: "save", params: { source: selectedSource, ...(record === undefined ? {} : { expectedRevision: record.revision }) }
+        kind: "save", params: { source: selectedSource, ...(record === undefined ? {} : { recordId: record.recordId, expectedRevision: record.revision }) }
     };
 
     function submit() {
@@ -325,7 +327,7 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
                         <fieldset className="template-declarations">
                             <legend>{t("Attachments")}</legend>
                             <PagedItems initialItems={detail.attachments} initialCursor={detail.nextCursor ?? undefined} loadMore={async (cursor) => {
-                                const next = await client.projectTemplateGet({ id: detail.template.id, cursor });
+                                const next = await client.projectTemplateGet({ recordId: detail.template.recordId, cursor });
                                 return { items: next.attachments, nextCursor: next.nextCursor ?? undefined };
                             }}>
                                 {(attachments, pagination) => <>
@@ -477,26 +479,20 @@ function TemplateBaseOptions({ disabled, onSelect, onValid, templates, value }: 
     value: ProjectTemplateRecord | undefined;
 }) {
     const { t } = useTranslation();
-    const selected = templates.find((template) => template.id === value?.id);
+    const selected = templates.find((template) => template.recordId === value?.recordId);
     const valid = value !== undefined && selected?.revision === value.revision;
     useEffect(() => {
         onValid(valid);
         if (value === undefined) {
-            const blank = templates.find(({ id }) => id === BLANK_PROJECT_TEMPLATE_ID);
+            const blank = templates.find(isBlankProjectTemplate);
             if (blank !== undefined) onSelect(blank);
         }
     }, [onSelect, onValid, templates, valid, value]);
-    const names = new Map<string, number>();
-    for (const template of templates) names.set(template.name, (names.get(template.name) ?? 0) + 1);
     return <>
         <div className="project-create-unity-version"><span>{t("Base template")}</span>
-        <Select className="alcomd-select--constrained" disabled={disabled || templates.length === 0} label={t("Base template")} value={valid ? value.id : ""}
-            onChange={(id) => { const next = templates.find((template) => template.id === id); if (next) onSelect(next); }}
-            options={templates.map((template) => {
-                const name = template.id === BLANK_PROJECT_TEMPLATE_ID ? t("Blank") : template.name;
-                const label = fixedVersionTemplateLabel(name, template.editorVersion);
-                return { value: template.id, label: names.get(template.name) === 1 ? label : `${label} (${template.id})` };
-            })} /></div>
+        <Select className="alcomd-select--constrained" disabled={disabled || templates.length === 0} label={t("Base template")} value={valid ? value.recordId : ""}
+            onChange={(recordId) => { const next = templates.find((template) => template.recordId === recordId); if (next) onSelect(next); }}
+            options={templateOptions(templates, t("Blank"))} /></div>
         {value !== undefined && !valid ? <p role="alert">{t("The selected template changed. Select it again.")}</p> : null}
     </>;
 }

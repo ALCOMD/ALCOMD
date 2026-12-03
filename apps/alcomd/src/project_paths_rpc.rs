@@ -270,7 +270,7 @@ pub(super) async fn dispatch_create(
         target_parent: parent,
         unity_version: params.unity_version,
         template: params.template.map(|template| app::ProjectTemplateRef {
-            id: template.id,
+            record_id: template.record_id,
             revision: template.revision,
         }),
     };

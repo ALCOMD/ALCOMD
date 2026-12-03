@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use alcomd_application::{
     IdempotencyKey, LogTarget, Permission, PrincipalId, ProjectCreateError, ProjectCreateErrorCode,
     ProjectTemplateDeclaration, ProjectTemplatePage, ProjectTemplateRecord, ProjectTemplateRef,
+    ResourceOrigin, ResourceProvider,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
@@ -11,6 +12,9 @@ use super::operation_logs::{self, CommittedStep};
 use super::project_create::{begin, db_error, integer, internal};
 
 const MAX_DECLARATION_BYTES: usize = 24 * 1024;
+const VISIBLE: &str = "(extension_id IS NULL OR EXISTS (
+    SELECT 1 FROM extensions active WHERE active.extension_id=project_templates.extension_id
+    AND active.desired_state='enabled' AND active.quarantine_state='clear'))";
 
 pub(super) fn archive_references(
     connection: &Connection,
@@ -34,23 +38,33 @@ pub(super) fn list(
     limit: usize,
     cursor: Option<String>,
 ) -> Result<ProjectTemplatePage, ProjectCreateError> {
-    if limit == 0 || limit > 100 || cursor.as_ref().is_some_and(|value| value.len() > 128) {
+    if limit == 0 || limit > 100 {
         return Err(ProjectCreateError::new(
             ProjectCreateErrorCode::InvalidInput,
         ));
     }
+    let (content_id, record_id) = match cursor.as_deref() {
+        None => ("", ""),
+        Some(cursor) => cursor
+            .split_once(':')
+            .filter(|(content_id, record_id)| {
+                alcomd_application::valid_project_template_id(content_id)
+                    && Uuid::parse_str(record_id).is_ok_and(|id| id.to_string() == *record_id)
+            })
+            .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::InvalidInput))?,
+    };
     let sql_limit = i64::try_from(limit + 1).map_err(|_| internal())?;
     let mut statement = connection
-        .prepare(
-            "SELECT declaration_json, revision, locked, aggregate_id
+        .prepare(&format!(
+            "SELECT declaration_json, revision, locked, aggregate_id, extension_id
              FROM project_templates
-             WHERE owner_principal_id=?1 AND template_id>?2
-             ORDER BY template_id LIMIT ?3",
-        )
+             WHERE owner_principal_id=?1 AND (template_id, aggregate_id)>(?2, ?3) AND {VISIBLE}
+             ORDER BY template_id, aggregate_id LIMIT ?4",
+        ))
         .map_err(db_error)?;
     let mut templates = statement
         .query_map(
-            params![owner.as_str(), cursor.as_deref().unwrap_or(""), sql_limit],
+            params![owner.as_str(), content_id, record_id, sql_limit],
             decode,
         )
         .map_err(db_error)?
@@ -59,7 +73,9 @@ pub(super) fn list(
         .map_err(db_error)?;
     let next_cursor = if templates.len() > limit {
         templates.truncate(limit);
-        templates.last().map(|record| record.declaration.id.clone())
+        templates
+            .last()
+            .map(|record| format!("{}:{}", record.declaration.id, record.record_id))
     } else {
         None
     };
@@ -74,7 +90,7 @@ pub(super) fn frozen(
     owner: &PrincipalId,
     reference: &ProjectTemplateRef,
 ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
-    match get(connection, owner, &reference.id)? {
+    match get(connection, owner, &reference.record_id)? {
         Some((record, _)) if record.revision == reference.revision => Ok(record.declaration),
         _ => Err(stale()),
     }
@@ -85,11 +101,11 @@ pub(super) fn save(
     connection: &mut Connection,
     owner: &PrincipalId,
     declaration: ProjectTemplateDeclaration,
-    expected_revision: Option<u64>,
+    target: Option<&ProjectTemplateRef>,
     now_ms: u64,
 ) -> Result<ProjectTemplateRecord, ProjectCreateError> {
     let transaction = begin(connection)?;
-    let saved = save_in_transaction(&transaction, owner, declaration, expected_revision, now_ms)?;
+    let saved = save_in_transaction(&transaction, owner, declaration, target, now_ms)?;
     transaction.commit().map_err(db_error)?;
     Ok(saved)
 }
@@ -98,19 +114,25 @@ pub(super) fn save_in_transaction(
     transaction: &Transaction<'_>,
     owner: &PrincipalId,
     declaration: ProjectTemplateDeclaration,
-    expected_revision: Option<u64>,
+    target: Option<&ProjectTemplateRef>,
     now_ms: u64,
 ) -> Result<ProjectTemplateRecord, ProjectCreateError> {
-    let existing = get(transaction, owner, &declaration.id)?;
-    let encoded = encode(&declaration)?;
-    let aggregate_id = if let Some(expected) = expected_revision {
-        let (current, aggregate_id) = editable(existing, expected)?;
+    let aggregate_id = if let Some(reference) = target {
+        let (current, aggregate_id) = editable(
+            get(transaction, owner, &reference.record_id)?,
+            reference.revision,
+        )?;
+        if current.declaration.id != declaration.id {
+            return Err(ProjectCreateError::new(
+                ProjectCreateErrorCode::TemplateConflict,
+            ));
+        }
         if current.declaration == declaration {
             return Ok(current);
         }
         aggregate_id
     } else {
-        if let Some((current, _)) = existing {
+        if let Some((current, _)) = get_local_content(transaction, owner, &declaration.id, false)? {
             if current.declaration == declaration {
                 return Ok(current);
             }
@@ -118,15 +140,21 @@ pub(super) fn save_in_transaction(
                 ProjectCreateErrorCode::TemplateConflict,
             ));
         }
+        if get_local_content(transaction, owner, &declaration.id, true)?.is_some() {
+            return Err(ProjectCreateError::new(
+                ProjectCreateErrorCode::TemplateLocked,
+            ));
+        }
         Uuid::new_v4().to_string()
     };
     let revision = allocate_revision(transaction)?;
-    if expected_revision.is_some() {
+    if target.is_some() {
+        let encoded = encode(&declaration)?;
         transaction
             .execute(
                 "UPDATE project_templates SET declaration_json=?1, revision=?2
-                 WHERE owner_principal_id=?3 AND template_id=?4",
-                params![encoded, integer(revision)?, owner.as_str(), declaration.id],
+                 WHERE owner_principal_id=?3 AND aggregate_id=?4",
+                params![encoded, integer(revision)?, owner.as_str(), aggregate_id],
             )
             .map_err(db_error)?;
     } else {
@@ -134,10 +162,10 @@ pub(super) fn save_in_transaction(
             transaction,
             owner,
             &declaration,
-            &encoded,
             &aggregate_id,
             revision,
             false,
+            None,
         )?;
     }
     changed(
@@ -157,6 +185,8 @@ pub(super) fn save_in_transaction(
         now_ms,
     )?;
     Ok(ProjectTemplateRecord {
+        record_id: aggregate_id,
+        origin: ResourceOrigin::UserAdded,
         declaration,
         revision,
         locked: false,
@@ -190,7 +220,7 @@ pub(super) fn remove_idempotent(
     super::m8_workflows::require(&transaction, caller, &[Permission::ProjectsManage])
         .map_err(|_| ProjectCreateError::new(ProjectCreateErrorCode::PermissionDenied))?;
     let fingerprint =
-        serde_json::json!({"id": id, "expectedRevision": expected_revision}).to_string();
+        serde_json::json!({"recordId": id, "expectedRevision": expected_revision}).to_string();
     let prior = transaction
         .query_row(
             "SELECT request_fingerprint,response_json FROM idempotency_records
@@ -233,11 +263,18 @@ fn remove_in_transaction(
     let revision = allocate_revision(transaction)?;
     transaction
         .execute(
-            "DELETE FROM project_templates WHERE owner_principal_id=?1 AND template_id=?2",
-            params![owner.as_str(), id],
+            "DELETE FROM project_templates WHERE owner_principal_id=?1 AND aggregate_id=?2",
+            params![owner.as_str(), aggregate_id],
         )
         .map_err(db_error)?;
-    changed(transaction, owner, &aggregate_id, revision, id, now_ms)?;
+    changed(
+        transaction,
+        owner,
+        &aggregate_id,
+        revision,
+        &record.declaration.id,
+        now_ms,
+    )?;
     log_change(
         transaction,
         owner,
@@ -257,7 +294,7 @@ pub(super) fn seed(
     let transaction = begin(connection)?;
     let mut retired = {
         let mut statement = transaction
-            .prepare("SELECT template_id FROM project_templates WHERE owner_principal_id=?1 AND locked=1")
+            .prepare("SELECT template_id FROM project_templates WHERE owner_principal_id=?1 AND locked=1 AND extension_id IS NULL")
             .map_err(db_error)?;
         statement
             .query_map([owner.as_str()], |row| row.get::<_, String>(0))
@@ -271,12 +308,9 @@ pub(super) fn seed(
             return Err(internal());
         }
         retired.remove(&declaration.id);
-        if let Some((existing, _)) = get(&transaction, owner, &declaration.id)? {
-            if !existing.locked {
-                return Err(ProjectCreateError::new(
-                    ProjectCreateErrorCode::TemplateConflict,
-                ));
-            }
+        if let Some((existing, aggregate_id)) =
+            get_local_content(&transaction, owner, &declaration.id, true)?
+        {
             if existing.declaration == declaration {
                 continue;
             }
@@ -285,28 +319,27 @@ pub(super) fn seed(
             transaction
                 .execute(
                     "UPDATE project_templates SET declaration_json=?1, revision=?2
-                     WHERE owner_principal_id=?3 AND template_id=?4 AND locked=1",
-                    params![encoded, integer(revision)?, owner.as_str(), declaration.id],
+                     WHERE owner_principal_id=?3 AND aggregate_id=?4",
+                    params![encoded, integer(revision)?, owner.as_str(), aggregate_id],
                 )
                 .map_err(db_error)?;
             continue;
         }
-        let encoded = encode(&declaration)?;
         let revision = allocate_revision(&transaction)?;
         insert(
             &transaction,
             owner,
             &declaration,
-            &encoded,
             &Uuid::new_v4().to_string(),
             revision,
             true,
+            None,
         )?;
     }
     for id in retired {
         transaction
             .execute(
-                "DELETE FROM project_templates WHERE owner_principal_id=?1 AND template_id=?2 AND locked=1",
+                "DELETE FROM project_templates WHERE owner_principal_id=?1 AND template_id=?2 AND locked=1 AND extension_id IS NULL",
                 params![owner.as_str(), id],
             )
             .map_err(db_error)?;
@@ -321,13 +354,149 @@ pub(super) fn get(
 ) -> Result<Option<(ProjectTemplateRecord, String)>, ProjectCreateError> {
     connection
         .query_row(
-            "SELECT declaration_json, revision, locked, aggregate_id
-             FROM project_templates WHERE owner_principal_id=?1 AND template_id=?2",
+            &format!(
+                "SELECT declaration_json, revision, locked, aggregate_id, extension_id
+             FROM project_templates WHERE owner_principal_id=?1 AND aggregate_id=?2 AND {VISIBLE}"
+            ),
             params![owner.as_str(), id],
             decode,
         )
         .optional()
         .map_err(db_error)
+}
+
+fn get_local_content(
+    connection: &Connection,
+    owner: &PrincipalId,
+    content_id: &str,
+    locked: bool,
+) -> Result<Option<(ProjectTemplateRecord, String)>, ProjectCreateError> {
+    connection.query_row(
+        "SELECT declaration_json, revision, locked, aggregate_id, extension_id FROM project_templates
+         WHERE owner_principal_id=?1 AND template_id=?2 AND locked=?3 AND extension_id IS NULL",
+        params![owner.as_str(), content_id, locked],
+        decode,
+    ).optional().map_err(db_error)
+}
+
+pub(super) fn publish_extension_templates(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+    declarations: &[(String, ProjectTemplateDeclaration)],
+    now_ms: u64,
+) -> Result<(), ProjectCreateError> {
+    let mut keys = BTreeSet::new();
+    for (key, declaration) in declarations {
+        if !keys.insert(key.as_str()) {
+            return Err(ProjectCreateError::new(
+                ProjectCreateErrorCode::InvalidInput,
+            ));
+        }
+        let existing = transaction.query_row(
+            "SELECT declaration_json, revision, locked, aggregate_id, extension_id FROM project_templates
+             WHERE owner_principal_id=?1 AND extension_id=?2 AND declaration_key=?3",
+            params![owner.as_str(), extension_id, key],
+            decode,
+        ).optional().map_err(db_error)?;
+        if existing
+            .as_ref()
+            .is_some_and(|(record, _)| &record.declaration == declaration)
+        {
+            continue;
+        }
+        let revision = allocate_revision(transaction)?;
+        let encoded = encode(declaration)?;
+        let record_id =
+            if let Some((_, record_id)) = existing {
+                transaction.execute(
+                "UPDATE project_templates SET template_id=?1, declaration_json=?2, revision=?3
+                 WHERE aggregate_id=?4",
+                params![declaration.id, encoded, integer(revision)?, record_id],
+            ).map_err(db_error)?;
+                record_id
+            } else {
+                let record_id = Uuid::new_v4().to_string();
+                insert(
+                    transaction,
+                    owner,
+                    declaration,
+                    &record_id,
+                    revision,
+                    true,
+                    Some((extension_id, key)),
+                )?;
+                record_id
+            };
+        changed(
+            transaction,
+            owner,
+            &record_id,
+            revision,
+            &declaration.id,
+            now_ms,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn notify_extension_templates(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+    now_ms: u64,
+) -> Result<(), ProjectCreateError> {
+    let records = transaction.prepare(
+        "SELECT aggregate_id, template_id FROM project_templates WHERE owner_principal_id=?1 AND extension_id=?2",
+    ).map_err(db_error)?.query_map(params![owner.as_str(), extension_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }).map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)?;
+    for (record_id, content_id) in records {
+        let revision = allocate_revision(transaction)?;
+        transaction
+            .execute(
+                "UPDATE project_templates SET revision=?1 WHERE aggregate_id=?2",
+                params![integer(revision)?, record_id],
+            )
+            .map_err(db_error)?;
+        changed(
+            transaction,
+            owner,
+            &record_id,
+            revision,
+            &content_id,
+            now_ms,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn purge_extension_templates(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+) -> Result<(), ProjectCreateError> {
+    transaction
+        .execute(
+            "DELETE FROM project_templates WHERE owner_principal_id=?1 AND extension_id=?2",
+            params![owner.as_str(), extension_id],
+        )
+        .map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn find_content(
+    connection: &Connection,
+    owner: &PrincipalId,
+    content_id: &str,
+) -> Result<Option<(ProjectTemplateRecord, String)>, ProjectCreateError> {
+    connection.query_row(
+        &format!("SELECT declaration_json, revision, locked, aggregate_id, extension_id FROM project_templates
+         WHERE owner_principal_id=?1 AND template_id=?2 AND {VISIBLE}
+         ORDER BY locked, aggregate_id LIMIT 1"),
+        params![owner.as_str(), content_id],
+        decode,
+    ).optional().map_err(db_error)
 }
 
 fn decode(row: &Row<'_>) -> rusqlite::Result<(ProjectTemplateRecord, String)> {
@@ -337,13 +506,28 @@ fn decode(row: &Row<'_>) -> rusqlite::Result<(ProjectTemplateRecord, String)> {
     })?;
     let revision =
         u64::try_from(row.get::<_, i64>(1)?).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let locked: bool = row.get(2)?;
+    let record_id: String = row.get(3)?;
+    let extension_id: Option<String> = row.get(4)?;
+    let origin = match (locked, extension_id) {
+        (false, None) => ResourceOrigin::UserAdded,
+        (true, None) => ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Core,
+        },
+        (true, Some(extension_id)) => ResourceOrigin::Intrinsic {
+            provider: ResourceProvider::Extension { extension_id },
+        },
+        (false, Some(_)) => return Err(rusqlite::Error::InvalidQuery),
+    };
     Ok((
         ProjectTemplateRecord {
+            record_id: record_id.clone(),
+            origin,
             declaration,
             revision,
-            locked: row.get(2)?,
+            locked,
         },
-        row.get(3)?,
+        record_id,
     ))
 }
 
@@ -394,23 +578,29 @@ fn insert(
     transaction: &Transaction<'_>,
     owner: &PrincipalId,
     declaration: &ProjectTemplateDeclaration,
-    encoded: &str,
     aggregate_id: &str,
     revision: u64,
     locked: bool,
+    extension: Option<(&str, &str)>,
 ) -> Result<(), ProjectCreateError> {
+    let encoded = encode(declaration)?;
+    let (extension_id, declaration_key) =
+        extension.map_or((None, None), |(id, key)| (Some(id), Some(key)));
     transaction
         .execute(
             "INSERT INTO project_templates (
-                owner_principal_id, template_id, aggregate_id, declaration_json, revision, locked
-             ) VALUES (?1,?2,?3,?4,?5,?6)",
+                owner_principal_id, template_id, aggregate_id, declaration_json, revision, locked,
+                extension_id, declaration_key
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 owner.as_str(),
                 declaration.id,
                 aggregate_id,
                 encoded,
                 integer(revision)?,
-                locked
+                locked,
+                extension_id,
+                declaration_key,
             ],
         )
         .map_err(db_error)?;

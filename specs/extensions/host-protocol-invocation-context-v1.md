@@ -22,7 +22,7 @@ M7 直接匹配以下四种 kind，不建立通用 policy engine：
 | --- | --- | --- |
 | `background` | 既有 M6 background 行为 | 既有 M6 grant/scope 所允许的能力 |
 | `interactive-ui-render` | `activate(interactive-ui)`、`guest-ui.open`、`guest-ui.refresh` | `host-projects.get-summary`、`host-data.get` |
-| `interactive-ui-action` | `guest-ui.dispatch` | `host-projects.get-summary`、`host-data.get`、`host-data.set`、`host-data.delete` |
+| `interactive-ui-action` | `guest-ui.dispatch` | `host-projects.get-summary`、`host-data.get`、`host-data.set`、`host-data.delete`，经协商时可调用 `host-resources.register-repository` 和 `host-resources.save-template` |
 | `interactive-ui-close` | `guest-ui.close`、`deactivate(interactive-ui-idle)` | 无 |
 
 `interactive-ui-render` 对 host-data 必须保持只读。render 中的 set/delete 使用既有稳定

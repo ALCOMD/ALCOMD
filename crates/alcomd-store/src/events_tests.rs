@@ -73,6 +73,7 @@ pub(super) async fn installed_extension_for(
                 optional_permissions: vec![],
                 mcp_tools: Vec::new(),
                 cli_commands: Vec::new(),
+                resources: Default::default(),
                 required_interfaces: vec!["alcomd:extension/host-data@1.0.0".to_owned()],
                 optional_interfaces: vec![],
                 ui_protocol: None,
@@ -379,6 +380,7 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
                 &key("disable-dropped"),
                 false,
                 14,
+                None,
                 None,
             );
             let changed = result.as_ref().is_ok_and(|(_, changed)| *changed);

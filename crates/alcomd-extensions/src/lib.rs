@@ -12,7 +12,8 @@ pub use host_protocol::*;
 pub use package::{
     ExtensionManifest, ManifestUi, PackageError, PackageErrorCode, VerifiedExtensionPackage,
     extract_extension_package, inspect_extension_directory, inspect_extension_package,
-    inspect_extension_package_with_archive_digest, valid_extension_id,
+    inspect_extension_package_with_archive_digest, open_verified_ordinary_archive,
+    valid_extension_id, valid_resource_archive_path,
 };
 
 /// Stable crate identifier used by scaffold checks.

@@ -8,7 +8,9 @@ use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use anyhow::Context;
 
+#[cfg(any(target_os = "linux", windows))]
 mod command;
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) use command::run_command;
 #[cfg(windows)]
 pub(crate) use command::run_command_with_exit_code;

@@ -35,6 +35,13 @@
         "oldGuestCompatibilityRetained": false
     },
     "goldenFixture": "crates/alcomd-testing/fixtures/m7/portable-ui-abi-v1.json",
+    "optionalHostImports": {
+        "resources": {
+            "world": "alcomd:extension/resources-v1@1.0.0",
+            "interface": "alcomd:extension/host-resources@1.0.0",
+            "invocationKind": "interactive-ui-action"
+        }
+    },
     "optionalEntryExports": {
         "ui": "alcomd:extension/guest-ui@1.0.0",
         "cli": "alcomd:cli-commands/provider@1.0.0",

@@ -528,3 +528,23 @@ fn scan_forbidden_m6_publication(path: &Path) {
         );
     }
 }
+
+#[test]
+fn ordinary_resource_api_is_optional_and_keeps_resource_authority_in_core() {
+    let abi: Value = serde_json::from_str(ABI_MATRIX).expect("ABI contract");
+    let resources = &abi["optionalHostImports"]["resources"];
+    assert_eq!(resources["world"], "alcomd:extension/resources-v1@1.0.0");
+    assert_eq!(
+        resources["interface"],
+        "alcomd:extension/host-resources@1.0.0"
+    );
+    assert_eq!(resources["invocationKind"], "interactive-ui-action");
+    assert!(!WORLD_WIT.contains("host-resources"));
+    let world = include_str!("../../../specs/extensions/wit/extension-v1/resources-world.wit");
+    assert!(world.contains("include portable-ui-v1;"));
+    assert!(world.contains("import host-resources;"));
+    let wit = include_str!("../../../specs/extensions/wit/extension-v1/host-resources.wit");
+    assert_eq!(wit.matches(": func(").count(), 2);
+    assert!(wit.contains("register-repository: func(url: string)"));
+    assert!(wit.contains("save-template: func(archive: string)"));
+}

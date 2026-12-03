@@ -1298,8 +1298,8 @@ async fn frozen_sdk_oauth_repository_registry_confirmation_and_replay() {
             restored
         );
     }
-    let builtin_id = alcomd_application::VRCHAT_OFFICIAL_REPOSITORY_ID;
-    error(call(&writer,&mut trace,"remove_repository",json!({"repository_id":builtin_id.to_string(),"expected_revision":1,"idempotency_key":"protected-remove","confirm":true})).await.expect("protected built-in ID, even with builtin seeding disabled in the test"),"permission_denied");
+    let unknown_id = alcomd_application::RepositoryId::new();
+    error(call(&writer,&mut trace,"remove_repository",json!({"repository_id":unknown_id.to_string(),"expected_revision":1,"idempotency_key":"unknown-remove","confirm":true})).await.expect("unknown repository ID"),"repository_not_registered");
     let refresh = json!({"repository_id":id,"expected_revision":refresh_revision,"idempotency_key":"refresh-registered","confirm":true});
     source.set_changed(false);
     let requests_before_refresh = source.requests.lock().await.len();

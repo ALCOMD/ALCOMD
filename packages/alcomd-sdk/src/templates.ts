@@ -1,7 +1,9 @@
+import type { ResourceOrigin } from "./core-models.js";
+
 export const BLANK_PROJECT_TEMPLATE_ID = "com.vrclearn.alcomd.templates.blank";
 
 export interface ProjectTemplateRef {
-    id: string;
+    recordId: string;
     revision: number;
 }
 
@@ -11,6 +13,8 @@ export interface ProjectTemplateDependency {
 }
 
 export interface ProjectTemplateRecord {
+    recordId: string;
+    origin: ResourceOrigin;
     id: string;
     name: string;
     editorVersion?: string;
@@ -51,12 +55,13 @@ export interface ProjectTemplatesListResult {
 
 export interface ProjectTemplatesSaveParams {
     source: ProjectTemplateSource;
+    recordId?: string;
     expectedRevision?: number;
     idempotencyKey: string;
 }
 
 export interface ProjectTemplateGetParams {
-    id: string;
+    recordId: string;
     cursor?: string;
     limit?: number;
 }
@@ -74,7 +79,7 @@ export interface ProjectTemplateAttachment {
 }
 
 export interface ProjectTemplateEditParams {
-    id: string;
+    recordId: string;
     expectedRevision: number;
     changes: {
         name?: string;
@@ -99,7 +104,7 @@ export interface ProjectTemplateSaveOperationResult {
 }
 
 export interface ProjectTemplatesExportParams {
-    id: string;
+    recordId: string;
     revision: number;
     destinationFile: string;
     idempotencyKey: string;
@@ -108,17 +113,17 @@ export interface ProjectTemplatesExportParams {
 export type ProjectTemplatesExportResult = ProjectTemplateOperationAccepted;
 
 export interface ProjectTemplateExportOperationResult {
-    id: string;
+    recordId: string;
     revision: number;
 }
 
 export interface ProjectTemplatesRemoveParams {
-    id: string;
+    recordId: string;
     expectedRevision: number;
     idempotencyKey: string;
 }
 
 export interface ProjectTemplatesRemoveResult {
-    id: string;
+    recordId: string;
     revision: number;
 }

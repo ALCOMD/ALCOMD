@@ -722,12 +722,11 @@ fn repository_record(
     value: impl Into<app::RepositoryRefreshReceipt>,
 ) -> rpc::RepositorySnapshot {
     let value = value.into();
-    let builtin = app::builtin_repository(value.repository_id);
     let actions = rpc::RepositoryActions {
-        can_remove: app::can_remove_repository(access, value.repository_id),
+        can_remove: app::can_remove_repository(access, &value.origin),
         can_edit_authentication: app::can_edit_repository_authentication(
             access,
-            value.repository_id,
+            &value.origin,
             &value.observation.source,
         ),
     };
@@ -738,12 +737,23 @@ fn repository_record(
         value.credentials_configured,
         value.display_name,
     );
-    snapshot.builtin = builtin.map(|builtin| match builtin {
-        app::BuiltinRepository::Official => rpc::BuiltinRepository::Official,
-        app::BuiltinRepository::Curated => rpc::BuiltinRepository::Curated,
-    });
+    snapshot.origin = resource_origin(value.origin);
     snapshot.actions = Some(actions);
     snapshot
+}
+
+pub(super) fn resource_origin(origin: app::ResourceOrigin) -> rpc::ResourceOrigin {
+    match origin {
+        app::ResourceOrigin::UserAdded => rpc::ResourceOrigin::UserAdded,
+        app::ResourceOrigin::Intrinsic { provider } => rpc::ResourceOrigin::Intrinsic {
+            provider: match provider {
+                app::ResourceProvider::Core => rpc::ResourceProvider::Core,
+                app::ResourceProvider::Extension { extension_id } => {
+                    rpc::ResourceProvider::Extension { extension_id }
+                }
+            },
+        },
+    }
 }
 
 pub(super) fn repository_snapshot(
@@ -767,7 +777,7 @@ pub(super) fn repository_snapshot(
         revision,
         refreshed_at_ms: value.refreshed_at_ms,
         credentials_configured,
-        builtin: None,
+        origin: rpc::ResourceOrigin::UserAdded,
         actions: None,
     }
 }
@@ -856,8 +866,9 @@ mod tests {
         let remote = app::RepositorySource::Remote {
             url: "https://example.test/index.json".into(),
         };
-        let record = |repository_id, source| app::RepositoryRecord {
+        let record = |repository_id, source, origin| app::RepositoryRecord {
             repository_id,
+            origin,
             observation: app::RepositoryObservation {
                 source,
                 source_identity_key: Vec::new(),
@@ -875,12 +886,28 @@ mod tests {
             credentials_configured: false,
             resolver_indexed: false,
         };
-        let official =
-            app::RepositoryId::parse(app::VRCHAT_OFFICIAL_REPOSITORY_ID).expect("built-in ID");
-        let built_in = repository_record(&owner, record(official, remote.clone()));
-        assert_eq!(built_in.builtin, Some(rpc::BuiltinRepository::Official));
+        let intrinsic = repository_record(
+            &owner,
+            record(
+                app::RepositoryId::new(),
+                remote.clone(),
+                app::ResourceOrigin::Intrinsic {
+                    provider: app::ResourceProvider::Extension {
+                        extension_id: "com.example.sources".to_owned(),
+                    },
+                },
+            ),
+        );
         assert_eq!(
-            built_in.actions,
+            intrinsic.origin,
+            rpc::ResourceOrigin::Intrinsic {
+                provider: rpc::ResourceProvider::Extension {
+                    extension_id: "com.example.sources".to_owned()
+                },
+            }
+        );
+        assert_eq!(
+            intrinsic.actions,
             Some(rpc::RepositoryActions {
                 can_remove: false,
                 can_edit_authentication: false
@@ -888,7 +915,7 @@ mod tests {
         );
 
         let custom = app::RepositoryId::new();
-        let registered = record(custom, remote);
+        let registered = record(custom, remote, app::ResourceOrigin::UserAdded);
         assert_eq!(
             repository_record(&owner, registered.clone()).actions,
             Some(rpc::RepositoryActions {
@@ -908,7 +935,11 @@ mod tests {
             path: "/fixture/index.json".into(),
         };
         assert_eq!(
-            repository_record(&owner, record(custom, local)).actions,
+            repository_record(
+                &owner,
+                record(custom, local, app::ResourceOrigin::UserAdded)
+            )
+            .actions,
             Some(rpc::RepositoryActions {
                 can_remove: true,
                 can_edit_authentication: false

@@ -23,6 +23,7 @@ struct PermissionEvidence {
 struct InterfaceEvidence {
     mcp_tools: Vec<alcomd_application::ExtensionEntryPreview>,
     cli_commands: Vec<alcomd_application::ExtensionEntryPreview>,
+    resources: alcomd_application::ExtensionResourcePreview,
     required: Vec<String>,
     optional: Vec<String>,
 }
@@ -438,6 +439,7 @@ fn create_install_plan_on(
     let interfaces = serde_json::to_string(&InterfaceEvidence {
         mcp_tools: draft.evidence.mcp_tools.clone(),
         cli_commands: draft.evidence.cli_commands.clone(),
+        resources: draft.evidence.resources.clone(),
         required: draft.evidence.required_interfaces.clone(),
         optional: draft.evidence.optional_interfaces.clone(),
     })
@@ -711,6 +713,7 @@ pub(super) fn begin_apply(
         if changed != 1 {
             return Err(error(M6ErrorCode::RecoveryRequired));
         }
+        notify_resource_change(&transaction, &plan.evidence.extension_id, now_ms)?;
         extension_changed = shares_local_inventory(&transaction, &plan.owner)?;
         transaction
             .execute(
@@ -1169,6 +1172,19 @@ pub(super) fn finish_uninstall(
             .map_err(store_error)?;
         append_journal(&transaction, &plan, operation_id, "data_deleted", now)?;
     }
+    let resource_owner = PrincipalId::local_owner();
+    crate::m3::remove_extension_repositories(
+        &transaction,
+        &resource_owner,
+        &plan.evidence.extension_id,
+    )
+    .map_err(|cause| unavailable().with_source(cause))?;
+    crate::project_templates::purge_extension_templates(
+        &transaction,
+        &resource_owner,
+        &plan.evidence.extension_id,
+    )
+    .map_err(|cause| unavailable().with_source(cause))?;
     transaction
         .execute(
             "DELETE FROM extensions WHERE extension_id=?1",
@@ -1352,6 +1368,7 @@ pub(super) fn set_desired(
     enable: bool,
     now_ms: u64,
     activation: Option<alcomd_application::VerifiedExtensionActivation>,
+    resources: Option<([u8; 32], alcomd_application::ExtensionResources)>,
 ) -> Result<(ExtensionRecord, bool), M6Error> {
     let transaction = transaction(connection)?;
     let method = if enable {
@@ -1362,6 +1379,7 @@ pub(super) fn set_desired(
     let fingerprint = serde_json::json!({
         "extensionId": extension_id,
         "expectedRevision": expected.get(),
+        "resourcePackageDigest": resources.as_ref().map(|(digest, _)| digest),
         "activation": activation.as_ref().map(|value| serde_json::json!({
             "packageDigest": value.package_digest,
             "targetScopes": value.target_scopes,
@@ -1431,6 +1449,28 @@ pub(super) fn set_desired(
     if enable {
         require_extension_grants(&transaction, owner, extension_id)?;
     }
+    let resource_owner = PrincipalId::local_owner();
+    if let Some((digest, resources)) = &resources {
+        if !enable || current.package_digest != *digest {
+            return Err(error(M6ErrorCode::RevisionConflict));
+        }
+        crate::m3::stage_extension_repositories(
+            &transaction,
+            &resource_owner,
+            extension_id,
+            &resources.repositories,
+            now_ms,
+        )
+        .map_err(|cause| unavailable().with_source(cause))?;
+        crate::project_templates::publish_extension_templates(
+            &transaction,
+            &resource_owner,
+            extension_id,
+            &resources.templates,
+            now_ms,
+        )
+        .map_err(|cause| unavailable().with_source(cause))?;
+    }
     transaction
         .execute(
             "UPDATE extensions SET desired_state=?1,
@@ -1456,6 +1496,7 @@ pub(super) fn set_desired(
         )
         .map_err(store_error)?;
     let result = get_extension(&transaction, owner, extension_id)?;
+    notify_resource_change(&transaction, extension_id, now_ms)?;
     super::operation_logs::committed(
         &transaction,
         owner,
@@ -1475,6 +1516,18 @@ pub(super) fn set_desired(
     let changed = shares_local_inventory(&transaction, owner)?;
     transaction.commit().map_err(store_error)?;
     Ok((result, changed))
+}
+
+fn notify_resource_change(
+    transaction: &Transaction<'_>,
+    extension_id: &str,
+    now_ms: u64,
+) -> Result<(), M6Error> {
+    let owner = PrincipalId::local_owner();
+    crate::m3::notify_extension_repositories(transaction, &owner, extension_id, now_ms)
+        .map_err(|cause| unavailable().with_source(cause))?;
+    crate::project_templates::notify_extension_templates(transaction, &owner, extension_id, now_ms)
+        .map_err(|cause| unavailable().with_source(cause))
 }
 
 pub(super) fn data_get(
@@ -2029,6 +2082,7 @@ pub(super) fn record_instance_crash(
                 [&lease.extension_id],
             )
             .map_err(store_error)?;
+        notify_resource_change(&transaction, &lease.extension_id, now_ms)?;
     }
     transaction.commit().map_err(store_error)?;
     let restart_delay_ms =
@@ -2199,6 +2253,7 @@ fn load_plan_row(row: &Row<'_>) -> rusqlite::Result<ExtensionPlanRecord> {
             optional_permissions: permissions.optional,
             mcp_tools: interfaces.mcp_tools,
             cli_commands: interfaces.cli_commands,
+            resources: interfaces.resources,
             required_interfaces: interfaces.required,
             optional_interfaces: interfaces.optional,
             ui_protocol: parse_ui_protocol(row.get(22)?)?,

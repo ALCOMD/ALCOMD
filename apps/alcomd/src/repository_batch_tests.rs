@@ -59,19 +59,45 @@ async fn repository_list_file_requires_matching_preview_and_preserves_line_numbe
         ]
     );
 
-    // Changing only a comment invalidates the exact reviewed file.
+    let preview = |fingerprint, key| {
+        files.preview_import(
+            &access,
+            &registry,
+            alcomd_application::ImportReviewRequest {
+                path: path.clone(),
+                fingerprint,
+                key,
+                overwrite_existing: true,
+                previous: None,
+                package_page: None,
+            },
+        )
+    };
     std::fs::write(&file, contents.replace("# reviewed", "# changed")).expect("edit list comment");
+    assert!(matches!(
+        preview(reviewed.fingerprint.clone(), key("changed")).await,
+        Err(RepositoryListError("repository_list_changed"))
+    ));
+    assert_eq!(counters.requests.load(Ordering::SeqCst), 0);
+
+    let reviewed_again = files
+        .inspect(&access, path.clone())
+        .await
+        .expect("inspect changed list");
+    assert_ne!(reviewed_again.fingerprint, reviewed.fingerprint);
+    let stopped = key("stop-before-import");
+    assert_eq!(files.cancel_registration(&access, &stopped), Ok(true));
+    let cancelled = preview(reviewed_again.fingerprint.clone(), stopped)
+        .await
+        .expect("stopped preview");
     assert_eq!(
-        files
-            .import(
-                &access,
-                &registry,
-                path.clone(),
-                reviewed.fingerprint.clone(),
-                key("changed")
-            )
-            .await,
-        Err(RepositoryListError("repository_list_changed")),
+        cancelled
+            .items
+            .iter()
+            .filter(|row| row.status == alcomd_application::ImportReviewStatus::Unprocessed)
+            .map(|row| row.line)
+            .collect::<Vec<_>>(),
+        [3, 6]
     );
     assert_eq!(counters.requests.load(Ordering::SeqCst), 0);
     assert!(
@@ -83,54 +109,15 @@ async fn repository_list_file_requires_matching_preview_and_preserves_line_numbe
             .is_empty()
     );
 
-    let reviewed_again = files
-        .inspect(&access, path.clone())
+    let ready = preview(reviewed_again.fingerprint.clone(), key("review"))
         .await
-        .expect("inspect changed list");
-    assert_ne!(reviewed_again.fingerprint, reviewed.fingerprint);
-    let stopped = key("stop-before-import");
-    assert_eq!(files.cancel_registration(&access, &stopped), Ok(true));
-    assert_eq!(
-        files
-            .import(
-                &access,
-                &registry,
-                path.clone(),
-                reviewed_again.fingerprint.clone(),
-                stopped
-            )
-            .await,
-        Ok(vec![
-            (3, RepositoryBatchItem::Unprocessed),
-            (6, RepositoryBatchItem::Unprocessed)
-        ]),
-    );
-    assert_eq!(counters.requests.load(Ordering::SeqCst), 0);
-    assert!(
-        registry
-            .list_repositories(&access, None, 10)
-            .await
-            .expect("unchanged registry after early stop")
-            .repositories
-            .is_empty()
-    );
-
-    assert_eq!(
-        files
-            .import(
-                &access,
-                &registry,
-                path.clone(),
-                reviewed_again.fingerprint.clone(),
-                key("import")
-            )
-            .await,
-        Ok(vec![
-            (3, RepositoryBatchItem::Added),
-            (6, RepositoryBatchItem::Added)
-        ]),
-    );
-    assert_eq!(counters.requests.load(Ordering::SeqCst), 2);
+        .expect("prepare import");
+    let applied = files
+        .apply_import(&access, &registry, ready.id, key("import"))
+        .await
+        .expect("apply reviewed TXT list");
+    assert!(applied.contains(&(3, RepositoryBatchItem::Added)));
+    assert!(applied.contains(&(6, RepositoryBatchItem::Added)));
     assert_eq!(
         registry
             .list_repositories(&access, None, 10)
@@ -140,22 +127,17 @@ async fn repository_list_file_requires_matching_preview_and_preserves_line_numbe
             .len(),
         2
     );
-    assert_eq!(
-        files
-            .import(
-                &access,
-                &registry,
-                path,
-                reviewed_again.fingerprint,
-                key("repeat")
-            )
-            .await,
-        Ok(vec![
-            (3, RepositoryBatchItem::Existing),
-            (6, RepositoryBatchItem::Existing)
-        ]),
-    );
-    assert_eq!(counters.requests.load(Ordering::SeqCst), 2);
+    let requests = counters.requests.load(Ordering::SeqCst);
+    let repeated = preview(reviewed_again.fingerprint, key("repeat-review"))
+        .await
+        .expect("review import again");
+    let reapplied = files
+        .apply_import(&access, &registry, repeated.id, key("repeat"))
+        .await
+        .expect("existing sources");
+    assert!(reapplied.contains(&(3, RepositoryBatchItem::Existing)));
+    assert!(reapplied.contains(&(6, RepositoryBatchItem::Existing)));
+    assert_eq!(counters.requests.load(Ordering::SeqCst), requests);
     server.abort();
 }
 

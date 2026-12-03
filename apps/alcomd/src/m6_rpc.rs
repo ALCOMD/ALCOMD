@@ -547,6 +547,10 @@ fn record(value: app::ExtensionRecord) -> rpc::ExtensionRecord {
 
 pub(super) fn plan(value: app::ExtensionPlanRecord) -> rpc::ExtensionPlan {
     rpc::ExtensionPlan {
+        resources: rpc::ExtensionResourcePreview {
+            repositories: value.evidence.resources.repositories,
+            templates: value.evidence.resources.templates,
+        },
         installation_source: value.evidence.remote_source.as_ref().map(|source| {
             rpc::ExtensionInstallationSource {
                 url: source.url.clone(),
@@ -776,6 +780,7 @@ mod tests {
             optional_permissions: vec!["projects.read".to_owned()],
             mcp_tools: Vec::new(),
             cli_commands: Vec::new(),
+            resources: Default::default(),
             required_interfaces: vec![],
             optional_interfaces: vec![],
             ui_protocol: None,

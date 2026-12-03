@@ -93,11 +93,13 @@ mod m5;
 mod m5_backup;
 mod m5_backup_restore;
 mod m6;
+mod m6_resources;
 mod m7_candidates;
 mod m7_copy;
 mod m7_delete;
 mod m7_unity_migration;
 mod m7_user_packages;
+pub use m6_resources::OrdinaryResourceAction;
 mod m8_management;
 mod m8_mcp;
 mod m8_oauth;
@@ -285,19 +287,6 @@ impl StateStoreHandle {
         })
     }
 
-    /// Registers missing built-in repository sources and returns their metadata in input order.
-    pub async fn ensure_builtin_repositories(
-        &self,
-        owner: PrincipalId,
-        defaults: Vec<(RepositoryId, RepositoryObservation)>,
-        now_ms: u64,
-    ) -> Result<Vec<RepositoryRecord>, M3Error> {
-        self.request_m3(move |connection| {
-            m3::ensure_builtin_repositories(connection, &owner, defaults, now_ms)
-        })
-        .await
-    }
-
     async fn request<T>(
         &self,
         create: impl FnOnce(oneshot::Sender<Result<T, StoreError>>) -> Command,
@@ -346,11 +335,13 @@ impl StateStoreHandle {
         let log_context = alcomd_application::log_write_context();
         let tool_context = alcomd_application::tool_invocation();
         let workflow_context = alcomd_application::workflow_authentication();
+        let resource_context = m6_resources::current_action();
         commands
             .send(Command::M3(Box::new(move |connection| {
                 let _log = operation_logs::ContextGuard::install(log_context);
                 let _tool = m8_tools::ContextGuard::install(tool_context);
                 let _workflow = m8_workflows::ContextGuard::install(workflow_context);
+                let _resource = m6_resources::ContextGuard::install(resource_context);
                 let _ = reply.send(work(connection));
                 false
             })))
@@ -1528,6 +1519,7 @@ impl M6Store for StateStoreHandle {
                 true,
                 now_ms,
                 None,
+                None,
             )
         })
         .await
@@ -1552,6 +1544,32 @@ impl M6Store for StateStoreHandle {
                 true,
                 now_ms,
                 Some(activation),
+                None,
+            )
+        })
+        .await
+    }
+
+    async fn enable_resources(
+        &self,
+        owner: PrincipalId,
+        extension_id: String,
+        expected: Revision,
+        key: IdempotencyKey,
+        now_ms: u64,
+        evidence: alcomd_application::ExtensionEnableEvidence,
+    ) -> Result<ExtensionRecord, M6Error> {
+        self.request_extension_write(move |connection| {
+            m6::set_desired(
+                connection,
+                &owner,
+                &extension_id,
+                expected,
+                &key,
+                true,
+                now_ms,
+                evidence.activation,
+                Some((evidence.package_digest, evidence.resources)),
             )
         })
         .await
@@ -1574,6 +1592,7 @@ impl M6Store for StateStoreHandle {
                 &key,
                 false,
                 now_ms,
+                None,
                 None,
             )
         })

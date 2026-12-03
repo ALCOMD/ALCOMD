@@ -29,7 +29,7 @@ import { useProjectUnityLaunch, useUnityWindowAction, type ProjectUnityLaunchAct
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
 import { displayPath, displayChildPath } from "./display-path";
 import { backupCompressionOptions } from "./backup-compression";
-import { isBuiltinRepository, repositoryDefaultName, repositoryDisplayName } from "./repository-display";
+import { isIntrinsicRepository, repositoryDefaultName, repositoryDisplayName } from "./repository-display";
 import type { RepositoryLinkDraft } from "./repository-link";
 import { UnityArgumentsEditor } from "./UnityArgumentsEditor";
 import { ExtensionToolPreview, ExtensionPermissions, ExtensionPermissionRequests, hasPermissionRequests } from "./ExtensionPermissions";
@@ -183,7 +183,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
     const pending = useRef<"remove" | "credentials" | "name" | undefined>(undefined);
     const ready = repository.repositoryId !== undefined && repository.revision !== undefined;
     const canRemove = repository.actions?.canRemove === true;
-    const canEdit = !isBuiltinRepository(repository);
+    const canEdit = !isIntrinsicRepository(repository);
     const canEditAuthentication = repository.actions?.canEditAuthentication === true;
     const savingSettings = feedback.busy && (pending.current === "credentials" || pending.current === "name");
     const openManagement = () => {
@@ -251,7 +251,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
             {nameDraft === undefined ? null : <form onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
                 <TextField disabled={feedback.busy} label={t("Display name")}
                     onInput={(value) => setNameDraft({ ...nameDraft, value })}
-                    placeholder={repositoryDefaultName(t, repository, t("Repository"))}
+                    placeholder={repositoryDefaultName(repository, t("Repository"))}
                     supportingText={t("Leave blank to use the default name.")} value={nameDraft.value} />
                 <Button disabled={feedback.busy || nameDraft.value === nameDraft.initial} type="submit">{t("Save name")}</Button>
             </form>}
@@ -270,7 +270,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
             </div>
         </MaterialDialog>
         <MaterialDialog open={confirmRemove} title={t("Remove this repository?")} dismissible={!feedback.busy} onClose={() => { setConfirmRemove(false); setFeedback(INITIAL_FEEDBACK); }}>
-            <p><Translated message="Remove {name} from your sources?" values={{ name: <strong>{repositoryDisplayName(t, repository, t("this repository"))}</strong> }} /></p><p>{t("Packages already installed in projects stay installed.")}</p>
+            <p><Translated message="Remove {name} from your sources?" values={{ name: <strong>{repositoryDisplayName(repository, t("this repository"))}</strong> }} /></p><p>{t("Packages already installed in projects stay installed.")}</p>
             <MutationFeedback client={client} feedback={feedback} />
             <div className="dialog-actions"><DialogCloseButton disabled={feedback.busy} variant="text">{t("Cancel")}</DialogCloseButton><Button className="material-button--danger" disabled={feedback.busy || !available} onClick={() => void remove()} type="button">{t("Remove repository")}</Button></div>
         </MaterialDialog>
@@ -966,6 +966,8 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const pending = useRef(false);
     const reviewingTerms = plan?.installationTerms !== undefined && !termsAccepted;
     const reviewingPermissions = !reviewingTerms && (plan?.requiredPermissions.length ?? 0) > 0;
+    const hasInstallResources = (reviewed: ExtensionPlan) => reviewed.resources.repositories.length + reviewed.resources.templates.length > 0;
+    const reviewingResources = !reviewingTerms && !reviewingPermissions && plan !== undefined && hasInstallResources(plan);
     const apply = async (reviewed: ExtensionPlan, acceptedTerms: boolean) => {
         setSubmitted(true);
         setApplying(true);
@@ -994,12 +996,12 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
                 if (!hasPermissionRequests(reviewed)) throw { code: "internal_error" };
                 setTermsAccepted(false);
                 setPlan(reviewed);
-                if (reviewed.installationTerms === undefined && reviewed.requiredPermissions.length === 0) {
+                if (reviewed.installationTerms === undefined && reviewed.requiredPermissions.length === 0 && !hasInstallResources(reviewed)) {
                     await apply(reviewed, false);
                 } else setFeedback({ busy: false });
             } else if (reviewingTerms) {
                 setTermsAccepted(true);
-                if (plan.requiredPermissions.length === 0) await apply(plan, true);
+                if (plan.requiredPermissions.length === 0 && !hasInstallResources(plan)) await apply(plan, true);
                 else setFeedback({ busy: false });
             } else {
                 await apply(plan, termsAccepted);
@@ -1015,7 +1017,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     };
     const decline = () => {
         if (pending.current) return;
-        setRefusal(reviewingTerms ? "terms" : "permissions");
+        setRefusal(reviewingTerms ? "terms" : reviewingPermissions ? "permissions" : undefined);
         setPlan(undefined); setTermsAccepted(false); setSubmitted(false); setFeedback(INITIAL_FEEDBACK);
     };
     const chooseFile = async () => {
@@ -1061,13 +1063,18 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         </form> : <>
             <h2>{t(reviewingTerms ? "Extension terms" : reviewingPermissions ? "Required permissions" : "Install extension")}</h2>
             <dl className="dialog-summary"><div><dt>{t("Extension")}</dt><dd>{plan.extensionId}</dd></div><div><dt>{t("Version")}</dt><dd>{plan.version}</dd></div></dl>
+            {hasInstallResources(plan) ? <section aria-label={t("Resources provided when enabled")}>
+                <h3>{t("Resources provided when enabled")}</h3>
+                {plan.resources.repositories.length === 0 ? null : <><h4>{t("Repositories")}</h4><ul>{plan.resources.repositories.map((value, index) => <li key={index}>{value}</li>)}</ul></>}
+                {plan.resources.templates.length === 0 ? null : <><h4>{t("Project templates")}</h4><ul>{plan.resources.templates.map(value => <li key={value}>{value}</li>)}</ul></>}
+            </section> : null}
             {reviewingTerms ? <section className="extension-install-terms" aria-label={t("Extension terms")}><h3>{plan.installationTerms!.title}</h3><div className="extension-install-terms-text" tabIndex={0}>{plan.installationTerms!.text}</div></section> : !reviewingPermissions ? null : <>
                 <ExtensionPermissionRequests required={plan.requiredPermissions} optional={[]} />
                 <ExtensionToolPreview tools={plan.mcpTools} />
             <ExtensionToolPreview kind="cli" tools={plan.cliCommands} />
                 {canGrant ? null : <p role="alert">{t("You cannot approve extension permissions with this connection.")}</p>}
             </>}
-            {reviewingTerms || reviewingPermissions ? <div className="dialog-actions"><Button disabled={feedback.busy || submitted} onClick={decline} type="button" variant="text">{t("Decline")}</Button><LoadingButton disabled={!available || submitted || (reviewingPermissions && !canGrant)} loading={feedback.busy} onClick={() => void run()} type="button">{t(reviewingTerms && plan.requiredPermissions.length > 0 ? "Agree and continue" : "Agree and install")}</LoadingButton></div> : feedback.error === undefined || submitted ? null : <div className="dialog-actions"><LoadingButton disabled={!available} loading={feedback.busy} onClick={() => void run()} type="button">{t("Retry")}</LoadingButton></div>}
+            {reviewingTerms || reviewingPermissions || reviewingResources ? <div className="dialog-actions"><Button disabled={feedback.busy || submitted} onClick={decline} type="button" variant="text">{t("Decline")}</Button><LoadingButton disabled={!available || submitted || (reviewingPermissions && !canGrant)} loading={feedback.busy} onClick={() => void run()} type="button">{t(reviewingTerms && (plan.requiredPermissions.length > 0 || hasInstallResources(plan)) ? "Agree and continue" : "Agree and install")}</LoadingButton></div> : feedback.error === undefined || submitted ? null : <div className="dialog-actions"><LoadingButton disabled={!available} loading={feedback.busy} onClick={() => void run()} type="button">{t("Retry")}</LoadingButton></div>}
         </>}
         {submitted && operationRequestOutcomeUnknown(feedback.error) ? <div role="alert" data-notification-error={feedback.error!.code}><p>{t(requestErrorMessage(feedback.error!.code))}</p><p>{t("The result of this request is unknown.")}</p><Button disabled={feedback.busy} onClick={() => void run()} type="button">{t("Retry")}</Button></div> : feedback.operationId !== undefined ? null : <MutationFeedback client={client} feedback={feedback} onOperationTerminal={onAccepted === undefined ? () => onChanged?.() : undefined} />}
     </section>;

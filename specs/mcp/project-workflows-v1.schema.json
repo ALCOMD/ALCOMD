@@ -194,7 +194,7 @@
                 "cursor": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 165
                 },
                 "limit": {
                     "type": "integer",
@@ -213,6 +213,74 @@
                         "type": "object",
                         "additionalProperties": false,
                         "properties": {
+                            "record_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                            },
+                            "origin": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "kind"
+                                        ],
+                                        "properties": {
+                                            "kind": {
+                                                "const": "userAdded"
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "kind",
+                                            "provider"
+                                        ],
+                                        "properties": {
+                                            "kind": {
+                                                "const": "intrinsic"
+                                            },
+                                            "provider": {
+                                                "oneOf": [
+                                                    {
+                                                        "type": "object",
+                                                        "additionalProperties": false,
+                                                        "required": [
+                                                            "kind"
+                                                        ],
+                                                        "properties": {
+                                                            "kind": {
+                                                                "const": "core"
+                                                            }
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "object",
+                                                        "additionalProperties": false,
+                                                        "required": [
+                                                            "kind",
+                                                            "extension_id"
+                                                        ],
+                                                        "properties": {
+                                                            "kind": {
+                                                                "const": "extension"
+                                                            },
+                                                            "extension_id": {
+                                                                "type": "string",
+                                                                "minLength": 3,
+                                                                "maxLength": 255
+                                                            }
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    }
+                                ]
+                            },
                             "id": {
                                 "type": "string",
                                 "minLength": 1,
@@ -243,6 +311,8 @@
                             }
                         },
                         "required": [
+                            "record_id",
+                            "origin",
                             "id",
                             "name",
                             "revision",
@@ -254,7 +324,7 @@
                 "next_cursor": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 165
                 }
             },
             "required": [

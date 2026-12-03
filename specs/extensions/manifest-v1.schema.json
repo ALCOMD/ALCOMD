@@ -9,6 +9,7 @@
         "publisher_key_fingerprint", "license", "entrypoints", "interfaces", "permissions"
     ],
     "properties": {
+        "resources": {"type": "object", "additionalProperties": false, "required": ["catalog"], "properties": {"catalog": {"const": "component/resources.json"}}},
         "installation_terms": {
             "type": "object",
             "additionalProperties": false,

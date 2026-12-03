@@ -446,14 +446,14 @@ enum TemplateCommand {
         limit: Option<u32>,
     },
     Get {
-        id: String,
+        record_id: String,
         #[arg(long)]
         cursor: Option<String>,
         #[arg(long)]
         limit: Option<usize>,
     },
     Edit {
-        id: String,
+        record_id: String,
         #[arg(long)]
         expected_revision: u64,
         #[arg(long)]
@@ -464,13 +464,15 @@ enum TemplateCommand {
     Save {
         #[arg(long)]
         source: PathBuf,
-        #[arg(long)]
+        #[arg(long, requires = "record_id")]
         expected_revision: Option<u64>,
+        #[arg(long, requires = "expected_revision")]
+        record_id: Option<String>,
         #[arg(long)]
         idempotency_key: String,
     },
     Export {
-        id: String,
+        record_id: String,
         destination: PathBuf,
         #[arg(long)]
         revision: u64,
@@ -478,7 +480,7 @@ enum TemplateCommand {
         idempotency_key: String,
     },
     Remove {
-        id: String,
+        record_id: String,
         #[arg(long)]
         expected_revision: u64,
         #[arg(long)]
@@ -553,8 +555,8 @@ enum ProjectCommand {
         #[arg(long)]
         unity_version: String,
         #[arg(long, requires = "template_revision")]
-        template_id: Option<String>,
-        #[arg(long, requires = "template_id")]
+        template_record_id: Option<String>,
+        #[arg(long, requires = "template_record_id")]
         template_revision: Option<u64>,
         #[arg(long, conflicts_with = "dry_run")]
         idempotency_key: String,
@@ -700,16 +702,16 @@ enum RepositoryCommand {
         idempotency_key: String,
     },
     PreviewListExport {
-        #[arg(long, value_enum, default_value = "native")]
-        format: RepositoryExportFormat,
+        #[arg(long)]
+        include_intrinsic: bool,
     },
     /// Write the reviewed repository list to a new file on the Core machine.
     ExportListFile {
         target_path: String,
         #[arg(long)]
         expected_fingerprint: String,
-        #[arg(long, value_enum, default_value = "native")]
-        format: RepositoryExportFormat,
+        #[arg(long)]
+        include_intrinsic: bool,
         #[arg(long)]
         idempotency_key: String,
     },
@@ -881,20 +883,6 @@ enum PackageCommand {
         #[arg(long)]
         idempotency_key: String,
     },
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum RepositoryExportFormat {
-    Native,
-    VccTxt,
-}
-impl From<RepositoryExportFormat> for alcomd_protocol::RepositoryListFormat {
-    fn from(value: RepositoryExportFormat) -> Self {
-        match value {
-            RepositoryExportFormat::Native => Self::Native,
-            RepositoryExportFormat::VccTxt => Self::Legacy,
-        }
-    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -1310,40 +1298,40 @@ async fn execute(
             TemplateCommand::List { cursor, limit } => serde_json::to_value(
                 client.project_templates_list(alcomd_protocol::ProjectTemplatesListParams { cursor, limit }).await?,
             ),
-            TemplateCommand::Get { id, cursor, limit } => serde_json::to_value(
-                client.template_get(alcomd_protocol::ProjectTemplateGetParams { id, cursor, limit }).await?,
+            TemplateCommand::Get { record_id, cursor, limit } => serde_json::to_value(
+                client.template_get(alcomd_protocol::ProjectTemplateGetParams { record_id, cursor, limit }).await?,
             ),
-            TemplateCommand::Edit { id, expected_revision, changes, idempotency_key } => {
+            TemplateCommand::Edit { record_id, expected_revision, changes, idempotency_key } => {
                 let changes = serde_json::from_value(read_template_json(changes)?)
                     .map_err(|_| CliError::Usage("Invalid template changes"))?;
-                eprintln!("Apply the selected changes to template {} at revision {expected_revision}.", id.escape_debug());
+                eprintln!("Apply the selected changes to template {} at revision {expected_revision}.", record_id.escape_debug());
                 confirm_high_impact(options)?;
                 serde_json::to_value(client.template_edit(alcomd_protocol::ProjectTemplateEditParams {
-                    id, expected_revision, changes, confirm: true, idempotency_key,
+                    record_id, expected_revision, changes, confirm: true, idempotency_key,
                 }).await?)
             }
-            TemplateCommand::Save { source, expected_revision, idempotency_key } => {
+            TemplateCommand::Save { source, record_id, expected_revision, idempotency_key } => {
                 let source = serde_json::from_value(read_template_json(source)?)
                     .map_err(|_| CliError::Usage("Invalid template source"))?;
                 eprintln!("Save a template with the supplied definition or source.");
                 confirm_high_impact(options)?;
                 serde_json::to_value(client.project_templates_save(alcomd_protocol::ProjectTemplatesSaveParams {
-                    source, expected_revision, idempotency_key,
+                    source, record_id, expected_revision, idempotency_key,
                 }).await?)
             }
-            TemplateCommand::Export { id, destination, revision, idempotency_key } => {
+            TemplateCommand::Export { record_id, destination, revision, idempotency_key } => {
                 let destination = absolute_path(destination).map_err(alcomd_client::ClientError::Transport)?;
-                eprintln!("Export template {} at revision {revision} to {}.", id.escape_debug(), destination.as_str().escape_debug());
+                eprintln!("Export template {} at revision {revision} to {}.", record_id.escape_debug(), destination.as_str().escape_debug());
                 confirm_high_impact(options)?;
                 serde_json::to_value(client.project_templates_export(alcomd_protocol::ProjectTemplatesExportParams {
-                    id, revision, destination_file: destination, idempotency_key,
+                    record_id, revision, destination_file: destination, idempotency_key,
                 }).await?)
             }
-            TemplateCommand::Remove { id, expected_revision, idempotency_key } => {
-                eprintln!("Remove template {} at revision {expected_revision}.", id.escape_debug());
+            TemplateCommand::Remove { record_id, expected_revision, idempotency_key } => {
+                eprintln!("Remove template {} at revision {expected_revision}.", record_id.escape_debug());
                 confirm_high_impact(options)?;
                 serde_json::to_value(client.project_templates_remove(alcomd_protocol::ProjectTemplatesRemoveParams {
-                    id, expected_revision, idempotency_key,
+                    record_id, expected_revision, idempotency_key,
                 }).await?)
             }
         },
@@ -1419,14 +1407,14 @@ async fn execute(
                 name,
                 target_parent,
                 unity_version,
-                template_id,
+                template_record_id,
                 template_revision,
                 idempotency_key,
             } => {
                 let target = project_target(target_parent, name)?;
-                let template = template_id
+                let template = template_record_id
                     .zip(template_revision)
-                    .map(|(id, revision)| alcomd_protocol::ProjectTemplateRef { id, revision });
+                    .map(|(record_id, revision)| alcomd_protocol::ProjectTemplateRef { record_id, revision });
                 let accepted = client
                     .projects_create(alcomd_protocol::ProjectsCreateParams {
                         target,
@@ -1588,7 +1576,7 @@ async fn execute(
                 )
             }
             RepositoryCommand::CancelListRegistration {idempotency_key} => serde_json::to_value(client.repository_list_cancel_registration(alcomd_protocol::RepositoryListCancelParams{idempotency_key}).await?),
-            RepositoryCommand::PreviewListExport {format} => serde_json::to_value(client.repository_configuration_preview_export(format.into()).await?),
+            RepositoryCommand::PreviewListExport {include_intrinsic} => serde_json::to_value(client.repository_configuration_preview_export(include_intrinsic).await?),
             RepositoryCommand::Inspect {
                 source,
                 credentials_stdin,
@@ -1600,8 +1588,8 @@ async fn execute(
                     )
                     .await?,
             ),
-            RepositoryCommand::ExportListFile {target_path,expected_fingerprint,format,idempotency_key} =>
-                serde_json::to_value(client.repository_configuration_export_file(target_path,expected_fingerprint,format.into(),idempotency_key).await?),
+            RepositoryCommand::ExportListFile {target_path,expected_fingerprint,include_intrinsic,idempotency_key} =>
+                serde_json::to_value(client.repository_configuration_export_file(target_path,expected_fingerprint,include_intrinsic,idempotency_key).await?),
             RepositoryCommand::List { cursor, limit } => {
                 serde_json::to_value(client.repositories_list(cursor, limit).await?)
             }
@@ -2706,7 +2694,7 @@ mod tests {
             command:
                 ProjectCommand::Create {
                     unity_version,
-                    template_id,
+                    template_record_id,
                     template_revision,
                     ..
                 },
@@ -2715,19 +2703,19 @@ mod tests {
             panic!("project create");
         };
         assert_eq!(unity_version, "2022.3.22f1");
-        assert!(template_id.is_none() && template_revision.is_none());
+        assert!(template_record_id.is_none() && template_revision.is_none());
         assert!(Arguments::try_parse_from(arguments.clone().chain(["--dry-run"])).is_err());
         assert!(
             Arguments::try_parse_from(
                 arguments
                     .clone()
-                    .chain(["--template-id", "com.example.avatar-tools",])
+                    .chain(["--template-record-id", "com.example.avatar-tools",])
             )
             .is_err()
         );
         assert!(
             Arguments::try_parse_from(arguments.chain([
-                "--template-id",
+                "--template-record-id",
                 "com.example.avatar-tools",
                 "--template-revision",
                 "1",

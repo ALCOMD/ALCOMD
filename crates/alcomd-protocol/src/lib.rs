@@ -1281,17 +1281,31 @@ pub struct RepositorySnapshot {
     pub refreshed_at_ms: u64,
     #[serde(default)]
     pub credentials_configured: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub builtin: Option<BuiltinRepository>,
+    pub origin: ResourceOrigin,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<RepositoryActions>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BuiltinRepository {
-    Official,
-    Curated,
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ResourceOrigin {
+    #[default]
+    UserAdded,
+    Intrinsic {
+        provider: ResourceProvider,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResourceProvider {
+    Core,
+    Extension { extension_id: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3611,9 +3625,17 @@ pub struct ExtensionRecord {
     pub ui: Option<ExtensionUiDeclaration>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionResourcePreview {
+    pub repositories: Vec<String>,
+    pub templates: Vec<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPlan {
+    pub resources: ExtensionResourcePreview,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation_source: Option<ExtensionInstallationSource>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -58,9 +58,15 @@ pub(super) async fn dispatch(
             let Some(source) = template_source(params.source) else {
                 return invalid(request.id);
             };
-            let result = application
-                .save_template(access, source, params.expected_revision, key)
-                .await;
+            let target = match (params.record_id, params.expected_revision) {
+                (None, None) => None,
+                (Some(record_id), Some(revision)) => Some(app::ProjectTemplateRef {
+                    record_id,
+                    revision,
+                }),
+                _ => return invalid(request.id),
+            };
+            let result = application.save_template(access, source, target, key).await;
             template_job_action(request.id, result)
         }
         rpc::METHOD_PROJECT_TEMPLATES_EXPORT => {
@@ -69,7 +75,7 @@ pub(super) async fn dispatch(
                 return invalid(request.id);
             };
             let reference = app::ProjectTemplateRef {
-                id: params.id,
+                record_id: params.record_id,
                 revision: params.revision,
             };
             let result = application
@@ -83,13 +89,18 @@ pub(super) async fn dispatch(
                 return invalid(request.id);
             };
             match application
-                .remove_template(access, params.id.clone(), params.expected_revision, key)
+                .remove_template(
+                    access,
+                    params.record_id.clone(),
+                    params.expected_revision,
+                    key,
+                )
                 .await
             {
                 Ok(revision) => success_action(
                     request.id,
                     rpc::ProjectTemplatesRemoveResult {
-                        id: params.id,
+                        record_id: params.record_id,
                         revision,
                     },
                     None,
@@ -132,7 +143,7 @@ fn template_source(value: rpc::ProjectTemplateSource) -> Option<app::ProjectTemp
             name,
             unity_version,
             base_template: app::ProjectTemplateRef {
-                id: base_template.id,
+                record_id: base_template.record_id,
                 revision: base_template.revision,
             },
             dependencies: dependencies
@@ -166,6 +177,8 @@ pub(super) fn template_job_action(
 pub(super) fn template_record(value: app::ProjectTemplateRecord) -> rpc::ProjectTemplateRecord {
     let declaration = value.declaration;
     rpc::ProjectTemplateRecord {
+        record_id: value.record_id,
+        origin: super::m3_rpc::resource_origin(value.origin),
         id: declaration.id,
         name: declaration.name,
         editor_version: declaration.editor_version,

@@ -75,8 +75,8 @@ export interface GuiRpcClient {
     repositoryListPreviewImport(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview>;
     repositoryListImportFile(params: RepositoryListImportParams): Promise<RepositoryListImportResult>;
     repositoryListCancelRegistration(idempotencyKey: string): Promise<RepositoryListCancelResult>;
-    repositoryListPreviewExport(format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListPreview>;
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListExportResult>;
+    repositoryListPreviewExport(includeIntrinsic?: boolean): Promise<RepositoryListPreview>;
+    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic?: boolean): Promise<RepositoryListExportResult>;
     repositoriesList(cursor?: RepositoryCursor): Promise<RepositoriesListResult>;
     repositoryGet(repositoryId: string): Promise<RepositoryResult>;
     repositoryPackages(repositoryId: string, cursor?: PackageCursor): Promise<RepositoryPackagesResult>;
@@ -265,11 +265,11 @@ class TauriGuiRpcClient implements GuiRpcClient {
         const params: RepositoryListCancelParams = { idempotencyKey };
         return invokeTyped("gui_repository_list_cancel_registration", { params });
     }
-    repositoryListPreviewExport(format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListPreview> {
-        return invokeTyped("gui_repository_list_preview_export", { format });
+    repositoryListPreviewExport(includeIntrinsic?: boolean): Promise<RepositoryListPreview> {
+        return invokeTyped("gui_repository_list_preview_export", { includeIntrinsic });
     }
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, format?: import("@alcomd/sdk").RepositoryListFormat): Promise<RepositoryListExportResult> {
-        return this.externalWrite("gui_repository_list_export_file", { targetPath, expectedFingerprint, format }, false);
+    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic?: boolean): Promise<RepositoryListExportResult> {
+        return this.externalWrite("gui_repository_list_export_file", { targetPath, expectedFingerprint, includeIntrinsic }, false);
     }
     packageQueryProjectCandidates(params: ProjectCandidateRequest): Promise<ProjectCandidatePage> {
         return invokeTyped("gui_package_query_project_candidates", { params });

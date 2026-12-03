@@ -1,3 +1,5 @@
+import type { ResourceOrigin } from "./core-models.js";
+
 /** Read-only direct candidate evidence. It never authorizes Apply. */
 export type CandidateSource = { kind: "repository"; repository_id: string } | { kind: "user_package"; user_package_id: string };
 export type CandidateReason = "no_visible_candidate" | "source_unavailable" | "all_yanked" | "prerelease_excluded" | "stable_unavailable" | "unity_incompatible" | "project_unity_unknown" | "catalog_incomplete" | "metadata_invalid" | "classification_unknown" | "installed_evidence_unknown" | "legacy_metadata" | "source_ambiguous";
@@ -36,7 +38,7 @@ export interface PackageCandidateEvidence {
 export type CandidateChoice = { kind: "candidate"; candidate: PackageCandidateEvidence } | { kind: "none" | "unknown"; reasons: CandidateReason[] } | { kind: "ambiguous"; reason: "source_ambiguous" };
 export type PackageUpdateEvidence = { kind: "target"; candidate: PackageCandidateEvidence } | { kind: "no_update"; reason: "same_precedence" | "installed_newer" | "not_installed" } | { kind: "unavailable"; reasons: CandidateReason[] };
 export type PresentationState = "complete" | "partial" | "unobserved";
-export interface CandidateProvider { source: CandidateSource; sourceRevision: number; displayName?: string; name?: string; builtin?: "official" | "curated"; sourceKind: "remote" | "local" | "user-package"; displayOrder: number }
+export interface CandidateProvider { source: CandidateSource; sourceRevision: number; displayName?: string; name?: string; origin: ResourceOrigin; sourceKind: "remote" | "local" | "user-package"; displayOrder: number }
 export interface PackageCandidateSummary {
     requestedRange?: string;
     description?: string;

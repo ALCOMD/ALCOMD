@@ -7,8 +7,8 @@ use std::time::Duration;
 use alcomd_client::{AlcomdClient, ClientConfig};
 use alcomd_import::TemplateSource;
 use alcomd_protocol::{
-    CAPABILITY_PROJECT_TEMPLATES_V1, CAPABILITY_TEMPLATE_EDIT_V1, OperationState,
-    ProjectTemplateDependency, ProjectTemplateGetParams, ProjectTemplateRef, ProjectTemplateSource,
+    CAPABILITY_PROJECT_TEMPLATES_V1, OperationState, ProjectTemplateDependency,
+    ProjectTemplateRecord, ProjectTemplateRef, ProjectTemplateSource, ProjectTemplatesListParams,
     ProjectTemplatesSaveParams,
 };
 use anyhow::{Context, Result, ensure};
@@ -282,15 +282,8 @@ async fn apply(
             }
         }
         Selected::Legacy(items) => {
-            ensure!(
-                items
-                    .templates
-                    .iter()
-                    .all(|item| matches!(item.source, TemplateSource::ProjectArchive { .. }))
-                    || core.supports_capability(CAPABILITY_TEMPLATE_EDIT_V1),
-                "Core lacks template base lookup"
-            );
             for (index, template) in items.templates.iter().enumerate() {
+                let mut materialized = None;
                 let source = match &template.source {
                     TemplateSource::ProjectArchive { archive_path, .. } => {
                         archive_source(stage, archive_path)?
@@ -305,36 +298,96 @@ async fn apply(
                             unity_packages.is_empty(),
                             "template includes unsupported Unity packages"
                         );
-                        let base = core
-                            .template_get(ProjectTemplateGetParams {
-                                id: base_template.clone(),
-                                cursor: None,
-                                limit: Some(1),
-                            })
-                            .await?;
-                        ProjectTemplateSource::Manual {
-                            id: template.id.clone().context("missing template identifier")?,
-                            name: template.name.clone(),
-                            unity_version: unity_range.clone(),
-                            dependencies: dependencies
-                                .iter()
-                                .map(|(package_id, version_range)| ProjectTemplateDependency {
-                                    package_id: package_id.clone(),
-                                    version_range: version_range.clone(),
-                                })
-                                .collect(),
-                            base_template: ProjectTemplateRef {
-                                id: base_template.clone(),
-                                revision: base.template.revision,
-                            },
+                        let content_id =
+                            template.id.clone().context("missing template identifier")?;
+                        if let Some(base) = find_template(core, base_template).await? {
+                            ProjectTemplateSource::Manual {
+                                id: content_id,
+                                name: template.name.clone(),
+                                unity_version: unity_range.clone(),
+                                dependencies: dependencies
+                                    .iter()
+                                    .map(|(package_id, version_range)| ProjectTemplateDependency {
+                                        package_id: package_id.clone(),
+                                        version_range: version_range.clone(),
+                                    })
+                                    .collect(),
+                                base_template: ProjectTemplateRef {
+                                    record_id: base.record_id,
+                                    revision: base.revision,
+                                },
+                            }
+                        } else {
+                            let destination = default_staging(digest)?;
+                            let private = crate::Stage::create(
+                                destination
+                                    .parent()
+                                    .context("missing template staging parent")?,
+                            )?;
+                            let engine = alcomd_vpm::ProjectCreateEngine::new(
+                                (),
+                                alcomd_vpm::VpmReader::new()?,
+                                private.path.join("cache"),
+                            )?;
+                            let archive = private.path.join("derived.alcomdtemplate");
+                            let path = archive
+                                .to_str()
+                                .context("unsupported template staging path")?;
+                            engine.export_migrated_template(
+                                content_id,
+                                template.name.clone(),
+                                unity_range.clone(),
+                                dependencies
+                                    .iter()
+                                    .map(|(id, range)| (id.clone(), range.clone()))
+                                    .collect(),
+                                base_template,
+                                path,
+                            )?;
+                            materialized = Some(private);
+                            ProjectTemplateSource::File {
+                                source_file: path.into(),
+                            }
                         }
                     }
                 };
                 save(core, source, digest, index).await?;
+                drop(materialized);
             }
         }
     }
     Ok(selected.count())
+}
+
+async fn find_template(
+    core: &mut AlcomdClient,
+    content_id: &str,
+) -> Result<Option<ProjectTemplateRecord>> {
+    let mut cursor = None;
+    loop {
+        let page = core
+            .project_templates_list(ProjectTemplatesListParams {
+                cursor,
+                limit: Some(100),
+            })
+            .await?;
+        if let Some(template) = page.templates.into_iter().find(|template| {
+            template.id == content_id
+                && matches!(
+                    template.origin,
+                    alcomd_protocol::ResourceOrigin::UserAdded
+                        | alcomd_protocol::ResourceOrigin::Intrinsic {
+                            provider: alcomd_protocol::ResourceProvider::Core,
+                        }
+                )
+        }) {
+            return Ok(Some(template));
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(None);
+        }
+    }
 }
 
 fn archive_source(stage: Option<&Path>, relative: &str) -> Result<ProjectTemplateSource> {
@@ -358,6 +411,7 @@ async fn save(
     let receipt = core
         .project_templates_save(ProjectTemplatesSaveParams {
             source,
+            record_id: None,
             expected_revision: None,
             idempotency_key: format!("select:{digest}:template:{index}"),
         })

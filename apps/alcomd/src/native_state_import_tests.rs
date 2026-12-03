@@ -112,7 +112,7 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
     )
     .expect("staged registry");
     let record = store
-        .project_template_get(app::PrincipalId::local_owner(), child.into())
+        .project_template_find_content(app::PrincipalId::local_owner(), child.into())
         .await
         .expect("derived archive");
     assert_eq!(
@@ -130,7 +130,7 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
         BTreeSet::from(["dev.example.extra", "dev.example.shared"])
     );
     let base = store
-        .project_template_get(app::PrincipalId::local_owner(), parent.into())
+        .project_template_find_content(app::PrincipalId::local_owner(), parent.into())
         .await
         .expect("base archive");
     assert_ne!(
@@ -153,6 +153,54 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
     assert_eq!(
         fs::read(bundle.join("state.json")).expect("transfer bytes"),
         original
+    );
+}
+
+#[tokio::test]
+async fn imports_vrchat_based_user_template_without_seeding_the_vrchat_catalogue() {
+    let fixture = Fixture::new();
+    let legacy_base = "com.vrclearn.alcomd.templates.vrchat.avatars.2022";
+    let imported_id = "dev.example.vrchat-derived";
+    let bundle = fixture.bundle_with_templates(vec![manual_template(
+        imported_id,
+        legacy_base,
+        "dev.example.extra",
+    )]);
+    let destination = fixture.0.join("native");
+    let receipt = import_native_state(&bundle, &destination, None)
+        .await
+        .expect("materialize legacy base");
+    assert_eq!(
+        receipt,
+        check_native_state(&bundle, &destination, None)
+            .await
+            .expect("verify migrated archive")
+    );
+    let store = alcomd_store::StateStoreHandle::open(destination.join("state.db"))
+        .expect("isolated registry");
+    let owner = app::PrincipalId::local_owner();
+    let page = store
+        .project_templates_list(owner, 100, None)
+        .await
+        .expect("catalogue");
+    assert_eq!(page.templates.len(), 2);
+    let imported = page
+        .templates
+        .iter()
+        .find(|record| record.declaration.id == imported_id)
+        .expect("user template");
+    assert_eq!(imported.origin, app::ResourceOrigin::UserAdded);
+    assert!(
+        imported
+            .declaration
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.package_id == "com.vrchat.avatars")
+    );
+    assert!(
+        page.templates
+            .iter()
+            .all(|record| record.declaration.id != legacy_base)
     );
 }
 
@@ -289,19 +337,7 @@ fn detects_nonempty_unrecognized_state_directory_without_modification() {
     );
 }
 
-async fn core_default_catalog(
-    store: &alcomd_store::StateStoreHandle,
-) -> Vec<app::RepositoryRecord> {
-    let application = app::M3Application::new(
-        store.clone(),
-        alcomd_vpm::VpmReader::new().expect("Core repository reader"),
-    );
-    let mut sync = crate::builtin_repositories::start(store, &application)
-        .await
-        .expect("ordinary Core default repository initialization");
-    // These tests use a current-thread runtime. The normal startup path has
-    // finished planting the catalog; cancel its network tasks before yielding.
-    sync.shutdown().await;
+async fn repository_catalog(store: &alcomd_store::StateStoreHandle) -> Vec<app::RepositoryRecord> {
     store
         .list_repositories(app::PrincipalId::local_owner(), None, 100)
         .await
@@ -310,7 +346,7 @@ async fn core_default_catalog(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn reconciles_imported_repositories_after_normal_core_default_initialization() {
+async fn reconciles_imported_repositories_with_no_implicit_repositories() {
     let fixture = Fixture::new();
     let bundle = fixture.bundle();
     let destination = fixture.0.join("native");
@@ -324,14 +360,14 @@ async fn reconciles_imported_repositories_after_normal_core_default_initializati
         .await
         .expect("initialized repository catalog")
         .repositories;
-    let after = core_default_catalog(&store).await;
-    assert_eq!(after.len(), 3);
+    let after = repository_catalog(&store).await;
+    assert_eq!(after.len(), 1);
     drop(store);
     assert_eq!(
         imported,
         check_native_state(&bundle, &destination, None)
             .await
-            .expect("reconcile after normal Core plants its default repositories")
+            .expect("reconcile only repositories explicitly in the handoff")
     );
     assert_eq!(before, after, "Core startup must not change the catalog");
     assert_eq!(imported["records"]["repositories"], 1);
@@ -375,14 +411,15 @@ async fn explicit_official_repository_keeps_its_imported_identity_and_visibility
             matches!(&record.observation.source, app::RepositorySource::Remote { url } if url == official_url)
         })
         .expect("explicit official source");
-    assert_ne!(
-        original.repository_id.to_string(),
-        app::VRCHAT_OFFICIAL_REPOSITORY_ID
-    );
+    assert!(!original.origin.is_intrinsic());
     assert_eq!(original.display_name.as_deref(), Some("Offline fixture"));
     assert!(!original.credentials_configured);
-    let after = core_default_catalog(&store).await;
-    assert_eq!(after.len(), 2, "explicit official URL is not duplicated");
+    let after = repository_catalog(&store).await;
+    assert_eq!(
+        after.len(),
+        1,
+        "explicit official URL stays the only repository"
+    );
     let current = after
         .iter()
         .find(|record| record.repository_id == original.repository_id)
@@ -398,10 +435,7 @@ async fn explicit_official_repository_keeps_its_imported_identity_and_visibility
             .hidden_repository_ids
             .into_iter()
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from([
-            original.repository_id.to_string(),
-            app::VRCHAT_OFFICIAL_REPOSITORY_ID.to_owned()
-        ])
+        BTreeSet::from([original.repository_id.to_string()])
     );
     drop(store);
     assert_eq!(
@@ -413,11 +447,8 @@ async fn explicit_official_repository_keeps_its_imported_identity_and_visibility
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn reconciliation_rejects_extra_missing_and_replaced_default_repositories() {
-    for (index, drift) in ["extra", "missing", "source", "identity", "id"]
-        .into_iter()
-        .enumerate()
-    {
+async fn reconciliation_rejects_extra_missing_and_replaced_user_repositories() {
+    for (index, drift) in ["extra", "missing", "source"].into_iter().enumerate() {
         let fixture = Fixture::new();
         let bundle = fixture.bundle();
         let destination = fixture.0.join("native");
@@ -426,11 +457,8 @@ async fn reconciliation_rejects_extra_missing_and_replaced_default_repositories(
             .expect("import before catalog drift");
         let store = alcomd_store::StateStoreHandle::open(destination.join("state.db"))
             .expect("fixture repository store");
-        let catalog = core_default_catalog(&store).await;
-        let official = catalog
-            .iter()
-            .find(|record| record.repository_id.to_string() == app::VRCHAT_OFFICIAL_REPOSITORY_ID)
-            .expect("ordinary Core official repository");
+        let catalog = repository_catalog(&store).await;
+        let official = catalog.first().expect("imported ordinary repository");
         let owner = app::PrincipalId::local_owner();
         let now = crate::current_time_ms().expect("fixture time");
         if drift == "extra" {
@@ -458,24 +486,20 @@ async fn reconciliation_rejects_extra_missing_and_replaced_default_repositories(
                 .expect("remove fixture default");
             if drift != "missing" {
                 let mut observation = official.observation.clone();
-                let id = if drift == "id" {
-                    app::RepositoryId::new()
-                } else {
-                    official.repository_id
+                observation.source = app::RepositorySource::Remote {
+                    url: "https://changed.invalid/repository.json".into(),
                 };
-                if drift == "source" {
-                    observation.source = app::RepositorySource::Remote {
-                        url: "https://changed.invalid/repository.json".into(),
-                    };
-                    observation.source_identity_key =
-                        b"https://changed.invalid/repository.json".to_vec();
-                } else if drift == "identity" {
-                    observation.source_identity_key = b"another source identity".to_vec();
-                }
+                observation.source_identity_key =
+                    b"https://changed.invalid/repository.json".to_vec();
                 store
-                    .ensure_builtin_repositories(owner, vec![(id, observation)], now)
+                    .register_repository(
+                        owner,
+                        observation,
+                        key("replace", index).expect("key"),
+                        now,
+                    )
                     .await
-                    .expect("replace fixture default");
+                    .expect("replace imported repository");
             }
         }
         drop(store);
@@ -484,8 +508,7 @@ async fn reconciliation_rejects_extra_missing_and_replaced_default_repositories(
             .expect_err("repository catalog drift must be rejected");
         let expected = match drift {
             "extra" | "missing" => "repository counts differ",
-            "id" => "built-in repository is missing",
-            _ => "built-in repository source differs",
+            _ => "repository source differs",
         };
         assert!(error.to_string().contains(expected), "{drift}: {error}");
     }

@@ -5,6 +5,9 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::m9_runtime::{BackgroundIntegration, TICK_INTERVAL};
+
+#[path = "m6_resource_calls.rs"]
+mod resource_calls;
 use alcomd_application::{
     ExtensionActivationKind, ExtensionInstanceLease, ExtensionInvocationKind,
     ExtensionProjectSummary, ExtensionRuntimePoll, ExtensionStartContext, ExtensionStopReason,
@@ -57,6 +60,7 @@ struct HostProcess {
     entry_only: bool,
     integration: Option<BackgroundIntegration>,
     cleared_before_disable: bool,
+    host_resources: bool,
 }
 
 struct RuntimeInvocation {
@@ -404,6 +408,7 @@ fn start_host(
 ) -> Result<(), M6Error> {
     let component = PathBuf::from(&context.component_path);
     validate_component(&component)?;
+    let host_resources = context.background_integration.host_resources;
     let integration = BackgroundIntegration::new(context.background_integration);
     let mut processes = inner.processes.lock().map_err(|_| internal())?;
     if let Some(mut existing) = processes.remove(&context.lease.extension_id) {
@@ -433,6 +438,7 @@ fn start_host(
                 BASE_EXTENSION_WORLD
             }
             .to_owned(),
+            host_resources,
             limits: RuntimeLimits::default(),
         },
     };
@@ -459,6 +465,7 @@ fn start_host(
         entry_only: context.activation_kind == ExtensionActivationKind::BusinessEntry,
         integration,
         cleared_before_disable: false,
+        host_resources,
     };
     let activation_kind = match context.activation_kind {
         ExtensionActivationKind::BusinessEntry => "business_entry",
@@ -635,6 +642,12 @@ fn invoke(
         .ok_or_else(internal)?;
     let request_id = format!("export-{}", process.daemon_sequence);
     let context_id = invocation_context_id();
+    let action_digest = if invocation.kind == ExtensionInvocationKind::InteractiveUiAction {
+        let bytes = serde_json::to_vec(&input).map_err(|_| internal())?;
+        Some(alcomd_extensions::portable_ui_action_fingerprint(&bytes))
+    } else {
+        None
+    };
     write_host_message(
         &mut process.input,
         &HostMessage {
@@ -704,6 +717,27 @@ fn invoke(
                             input,
                             deadline,
                         )
+                    } else if capability.starts_with("host-resources.") {
+                        match (
+                            process.host_resources
+                                && capability_allowed(invocation.kind, &capability),
+                            invocation.ui_authority.as_ref(),
+                            action_digest,
+                        ) {
+                            (true, Some(authority), Some(digest)) => {
+                                Ok(tokio::runtime::Handle::current().block_on(
+                                    resource_calls::execute(
+                                        inner,
+                                        process.lease.clone(),
+                                        authority,
+                                        &capability,
+                                        input,
+                                        digest,
+                                    ),
+                                ))
+                            }
+                            _ => Err(error(M6ErrorCode::PermissionDenied)),
+                        }
                     } else {
                         route_capability(
                             inner,
@@ -1050,6 +1084,8 @@ fn capability_allowed(kind: ExtensionInvocationKind, capability: &str) -> bool {
                 | "host-mcp-clients.list"
                 | "host-mcp-clients.create"
                 | "host-mcp-clients.revoke"
+                | "host-resources.register-repository"
+                | "host-resources.save-template"
         ),
         ExtensionInvocationKind::InteractiveUiClose => false,
     }
@@ -1509,6 +1545,27 @@ mod tests {
             replayed_sequence,
         ] {
             assert!(!bound(&forged, &lease, 7));
+        }
+    }
+
+    #[test]
+    fn ordinary_resource_writes_are_ui_actions_only() {
+        for capability in [
+            "host-resources.register-repository",
+            "host-resources.save-template",
+        ] {
+            assert!(capability_allowed(
+                ExtensionInvocationKind::InteractiveUiAction,
+                capability
+            ));
+            for kind in [
+                ExtensionInvocationKind::InteractiveUiRender,
+                ExtensionInvocationKind::InteractiveUiClose,
+                ExtensionInvocationKind::Background,
+                ExtensionInvocationKind::BusinessEntry,
+            ] {
+                assert!(!capability_allowed(kind, capability));
+            }
         }
     }
 

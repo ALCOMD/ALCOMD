@@ -155,7 +155,7 @@
             "method": "repositories.previewListExport",
             "name": "alcomd_preview_repository_export",
             "title": "Preview repository export",
-            "description": "Preview the native repository exchange format by default. Explicitly select VCC TXT when required.",
+            "description": "Preview the ALCOMD repository configuration. Include intrinsic sources by setting include_intrinsic to true.",
             "effect": "read",
             "permissions": [
                 "repositories.read"
@@ -165,7 +165,7 @@
             "method": "repositories.exportListFile",
             "name": "alcomd_export_repository_file",
             "title": "Export a repository list file",
-            "description": "Write the reviewed export to the chosen path on the Core machine.",
+            "description": "Write the reviewed ALCOMD repository configuration to a new file using the same scope as the preview.",
             "effect": "apply",
             "permissions": [
                 "repositories.read",

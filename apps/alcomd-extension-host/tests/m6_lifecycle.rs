@@ -33,6 +33,151 @@ mod m9_discord_flow;
 mod state_initialization;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the separately built, synthetic-signed ALCOMD_VRCHAT_TEST_PACKAGE"]
+async fn independent_vrchat_package_publishes_resources_only_while_enabled() {
+    use alcomd_protocol::{ProjectTemplatesListParams, ResourceOrigin, ResourceProvider};
+
+    let package =
+        PathBuf::from(std::env::var_os("ALCOMD_VRCHAT_TEST_PACKAGE").expect("fixture path"));
+    let verified =
+        alcomd_extensions::inspect_extension_package(&package).expect("production package parser");
+    let extension_id = verified.manifest.id.clone();
+    assert_eq!(extension_id, "com.vrclearn.alcomd.vrchat");
+    assert_eq!(verified.resources.repositories.len(), 2);
+    assert_eq!(verified.resources.templates.len(), 6);
+    let origin = ResourceOrigin::Intrinsic {
+        provider: ResourceProvider::Extension {
+            extension_id: extension_id.clone(),
+        },
+    };
+
+    let _serial = RPC_TEST_LOCK.lock().await;
+    let fixture = TestDirectory::new();
+    let runtime = fixture.path().join("runtime");
+    fs::create_dir(&runtime).expect("isolated runtime");
+    let (ipc, config) = isolated_ipc(runtime);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        ipc,
+        DataConfig::isolated(fixture.path().join("data")),
+        wait_for_shutdown(Arc::clone(&shutdown)),
+    )
+    .await
+    .expect("isolated test Core");
+    let mut client = connect_with_retry(config).await;
+
+    let plan = client
+        .extension_plan_install(ExtensionPlanInstallParams {
+            source_kind: ExtensionSourceKind::LocalOwnerSelected,
+            package_path: package.to_string_lossy().into_owned(),
+            expected_revision: 0,
+        })
+        .await
+        .expect("plan independent package")
+        .plan;
+    let accepted = client
+        .extension_apply_install(alcomd_protocol::ExtensionInstallApplyParams {
+            consent: alcomd_protocol::ExtensionInstallConsent {
+                plan_fingerprint: plan.plan_fingerprint,
+                installation_terms_accepted: false,
+                required_permissions_accepted: false,
+            },
+            plan_id: plan.plan_id,
+            idempotency_key: "vrchat-fixture-install".to_owned(),
+        })
+        .await
+        .expect("install independent package");
+    assert_eq!(
+        wait_for_terminal(&mut client, &accepted.operation_id).await,
+        OperationState::Succeeded
+    );
+    let installed = client
+        .extension_get(extension_id.clone())
+        .await
+        .expect("installed package")
+        .extension;
+    assert_eq!(
+        installed.desired_state,
+        ExtensionDesiredState::InstalledDisabled
+    );
+    assert!(
+        client
+            .repositories_list(None, None)
+            .await
+            .expect("installed repository list")
+            .repositories
+            .is_empty()
+    );
+    assert!(
+        !client
+            .project_templates_list(ProjectTemplatesListParams::default())
+            .await
+            .expect("installed template list")
+            .templates
+            .iter()
+            .any(|item| item.origin == origin)
+    );
+
+    let enabled = client
+        .extension_enable(ExtensionLifecycleParams {
+            extension_id: extension_id.clone(),
+            expected_revision: installed.revision,
+            idempotency_key: "vrchat-fixture-enable".to_owned(),
+        })
+        .await
+        .expect("enable independent package")
+        .extension;
+    let repositories = client
+        .repositories_list(None, None)
+        .await
+        .expect("enabled repositories")
+        .repositories;
+    assert_eq!(repositories.len(), 2);
+    assert!(repositories.iter().all(|item| item.origin == origin));
+    let templates = client
+        .project_templates_list(ProjectTemplatesListParams::default())
+        .await
+        .expect("enabled templates")
+        .templates;
+    assert_eq!(
+        templates
+            .iter()
+            .filter(|item| item.origin == origin)
+            .count(),
+        6
+    );
+
+    client
+        .extension_disable(ExtensionLifecycleParams {
+            extension_id,
+            expected_revision: enabled.revision,
+            idempotency_key: "vrchat-fixture-disable".to_owned(),
+        })
+        .await
+        .expect("disable independent package");
+    assert!(
+        client
+            .repositories_list(None, None)
+            .await
+            .expect("disabled repositories")
+            .repositories
+            .is_empty()
+    );
+    assert!(
+        !client
+            .project_templates_list(ProjectTemplatesListParams::default())
+            .await
+            .expect("disabled templates")
+            .templates
+            .iter()
+            .any(|item| item.origin == origin)
+    );
+    drop(client);
+    shutdown.store(true, Ordering::Release);
+    assert!(daemon.await.expect("join test Core").is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
     let _serial = RPC_TEST_LOCK.lock().await;
     let fixture = TestDirectory::new();
@@ -1314,6 +1459,8 @@ async fn install_consent_and_undeclared_permissions_use_real_core_and_signed_pac
         [
             "background.run",
             "projects.read",
+            "projects.manage",
+            "repositories.manage",
             "mcp.clients.read",
             "mcp.clients.manage",
             "mcp.connections.read",

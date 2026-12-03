@@ -887,17 +887,21 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     else {
         panic!("fresh local repository")
     };
-    // Startup can retain raw repository rows before resolver indexing. Use the
-    // real bootstrap write to cover that state without mutating the user Core.
-    fixture
+    // Simulate a registered source whose first resolver index is still pending.
+    let unindexed = fixture
         .store
-        .ensure_builtin_repositories(
-            PrincipalId::local_owner(),
-            vec![(alcomd_application::RepositoryId::new(), raw)],
-            1,
-        )
+        .register_repository(PrincipalId::local_owner(), raw, key("unindexed-source"), 1)
         .await
-        .expect("unindexed source");
+        .expect("register source fixture")
+        .value
+        .repository_id;
+    rusqlite::Connection::open(fixture._directory.0.join("state.db"))
+        .expect("open isolated source fixture")
+        .execute(
+            "UPDATE repositories SET resolver_indexed=0 WHERE repository_id=?1",
+            [unindexed.to_string()],
+        )
+        .expect("stage pending resolver index");
     assert!(
         !fixture
             .store

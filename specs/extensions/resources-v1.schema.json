@@ -1,0 +1,38 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "ALCOMD signed intrinsic resources v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["repositories", "templates"],
+    "properties": {
+        "repositories": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["key", "url"],
+                "properties": {
+                    "key": {"$ref": "#/$defs/key"},
+                    "url": {"type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048}
+                }
+            }
+        },
+        "templates": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["key", "archive"],
+                "properties": {
+                    "key": {"$ref": "#/$defs/key"},
+                    "archive": {"type": "string", "pattern": "^component/templates/[a-z][a-z0-9-]{0,63}\\.alcomdtemplate$"}
+                }
+            }
+        }
+    },
+    "$defs": {
+        "key": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"}
+    }
+}

@@ -10,7 +10,6 @@ use alcomd_application::{
     RegistryCursor, RepositoryArchivePinStore, RepositoryId, RepositoryObservation,
     RepositoryPackageLinks, RepositoryPackageSourcePin, RepositoryPackageVersion, RepositorySource,
     RepositoryValidators, ResolverCatalogSource, ResolverPackageMetadata, Revision, StateStore,
-    VRCHAT_CURATED_REPOSITORY_ID, VRCHAT_OFFICIAL_REPOSITORY_ID,
 };
 use alcomd_store::StateStoreHandle;
 use rusqlite::Connection;
@@ -46,8 +45,38 @@ fn key(value: &str) -> IdempotencyKey {
     IdempotencyKey::parse(value).expect("valid key")
 }
 
+async fn intrinsic_fixture(
+    store: &StateStoreHandle,
+    directory: &TestDirectory,
+    owner: &PrincipalId,
+    index: u8,
+    now_ms: u64,
+) -> RepositoryId {
+    let declaration_key = format!("intrinsic-{index}");
+    let id = store
+        .register_repository(
+            owner.clone(),
+            repository(index, now_ms),
+            key(&declaration_key),
+            now_ms,
+        )
+        .await
+        .expect("register intrinsic source fixture")
+        .value
+        .repository_id;
+    Connection::open(directory.database()).expect("open fixture database")
+        .execute(
+            "UPDATE repositories SET origin_kind='intrinsic',provider_kind='core',declaration_key=?1,
+             priority=(SELECT coalesce(max(priority),0)+1 FROM repositories WHERE origin_kind='intrinsic' AND owner_principal_id=?3)
+             WHERE repository_id=?2",
+            rusqlite::params![declaration_key, id.to_string(), owner.as_str()],
+        )
+        .expect("set intrinsic fixture origin");
+    id
+}
+
 #[tokio::test]
-async fn repository_pages_keep_builtins_first_and_users_in_registration_order() {
+async fn repository_pages_keep_intrinsic_sources_first_and_preserve_order_within_each_group() {
     let directory = TestDirectory::new();
     let store = StateStoreHandle::open(directory.database()).expect("repository list fixture");
     let owner = PrincipalId::local_owner();
@@ -57,16 +86,8 @@ async fn repository_pages_keep_builtins_first_and_users_in_registration_order() 
         .expect("register first user repository")
         .value
         .repository_id;
-    let official = RepositoryId::parse(VRCHAT_OFFICIAL_REPOSITORY_ID).expect("official ID");
-    let curated = RepositoryId::parse(VRCHAT_CURATED_REPOSITORY_ID).expect("curated ID");
-    store
-        .ensure_builtin_repositories(
-            owner.clone(),
-            vec![(curated, repository(2, 1)), (official, repository(3, 1))],
-            10,
-        )
-        .await
-        .expect("register built-ins after an existing user repository");
+    let first_intrinsic = intrinsic_fixture(&store, &directory, &owner, 2, 10).await;
+    let second_intrinsic = intrinsic_fixture(&store, &directory, &owner, 3, 10).await;
     let newer = store
         .register_repository(owner.clone(), repository(4, 1), key("newer"), 10)
         .await
@@ -88,7 +109,7 @@ async fn repository_pages_keep_builtins_first_and_users_in_registration_order() 
         );
         cursor = page.next_cursor;
     }
-    assert_eq!(ids, [official, curated, older, newer]);
+    assert_eq!(ids, [first_intrinsic, second_intrinsic, older, newer]);
     assert!(cursor.is_none());
 
     let page = store
@@ -816,11 +837,7 @@ async fn repository_display_name_survives_refresh_and_only_emits_events_for_chan
     let directory = TestDirectory::new();
     let store = StateStoreHandle::open(directory.database()).expect("open store");
     let owner = PrincipalId::local_owner();
-    let official = RepositoryId::parse(VRCHAT_OFFICIAL_REPOSITORY_ID).expect("official ID");
-    store
-        .ensure_builtin_repositories(owner.clone(), vec![(official, repository(1, 1))], 1)
-        .await
-        .expect("register built-in");
+    let official = intrinsic_fixture(&store, &directory, &owner, 1, 1).await;
 
     let name = Some("My VRChat source".to_owned());
     let renamed = store
@@ -1844,54 +1861,29 @@ async fn only_unindexed_snapshots_block_catalog_and_require_a_full_refresh() {
 }
 
 #[tokio::test]
-async fn builtin_repositories_reuse_canonical_sources_and_roll_back_on_conflict() {
+async fn user_registration_checks_duplicate_locations_within_its_own_group() {
     let directory = TestDirectory::new();
     let store = StateStoreHandle::open(directory.database()).expect("open store");
     let owner = PrincipalId::local_owner();
-    let mut existing = repository(1, 10);
-    existing.name = Some("Existing source".to_owned());
-    let existing = store
-        .register_repository(owner.clone(), existing, key("existing-repository"), 10)
-        .await
-        .expect("register source already owned by the caller")
-        .value;
-    let builtin_id = RepositoryId::new();
-    let defaults = vec![
-        (RepositoryId::new(), repository(1, 0)),
-        (builtin_id, repository(2, 0)),
-    ];
-
+    let intrinsic = intrinsic_fixture(&store, &directory, &owner, 1, 10).await;
+    let same_location = repository(1, 20);
     let added = store
-        .ensure_builtin_repositories(owner.clone(), defaults.clone(), 20)
+        .register_repository(owner.clone(), same_location.clone(), key("new-source"), 20)
         .await
-        .expect("register missing default source");
-    assert_eq!(added[0], existing);
-    assert_eq!(added[1].repository_id, builtin_id);
-    assert_eq!(added[1].observation.refreshed_at_ms, 0);
-    assert_eq!(added[1].registered_at_ms, 20);
+        .expect("register the same location in the user group")
+        .value;
+    assert_ne!(added.repository_id, intrinsic);
     let replay = store
-        .ensure_builtin_repositories(owner.clone(), defaults, 30)
+        .register_repository(owner.clone(), same_location.clone(), key("new-source"), 30)
         .await
-        .expect("idempotent startup");
-    assert_eq!(replay, added);
-
-    let rolled_back_id = RepositoryId::new();
-    store
-        .ensure_builtin_repositories(
-            owner.clone(),
-            vec![
-                (rolled_back_id, repository(3, 0)),
-                (builtin_id, repository(4, 0)),
-            ],
-            40,
-        )
+        .expect("replay registration");
+    assert!(replay.replayed);
+    assert_eq!(replay.value, added);
+    let duplicate = store
+        .register_repository(owner.clone(), same_location, key("duplicate-source"), 40)
         .await
-        .expect_err("a different canonical source cannot take the existing stable ID");
-    let missing = store
-        .get_repository(owner.clone(), rolled_back_id)
-        .await
-        .expect_err("the whole seeding transaction was rolled back");
-    assert_eq!(missing.code(), M3ErrorCode::RepositoryNotRegistered);
+        .expect_err("reject the same location within the user group");
+    assert_eq!(duplicate.code(), M3ErrorCode::RepositoryAlreadyRegistered);
     let events = store
         .list_events(owner, 0, 100)
         .await
@@ -1899,5 +1891,5 @@ async fn builtin_repositories_reuse_canonical_sources_and_roll_back_on_conflict(
         .events;
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].kind, "repository.registered");
-    assert_eq!(events[1].aggregate_id, builtin_id.to_string());
+    assert_eq!(events[1].aggregate_id, added.repository_id.to_string());
 }

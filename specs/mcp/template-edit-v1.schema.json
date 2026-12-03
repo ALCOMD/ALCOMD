@@ -15,10 +15,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "id": {
+                    "record_id": {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "cursor": {
                         "type": "string",
@@ -32,7 +32,7 @@
                     }
                 },
                 "required": [
-                    "id"
+                    "record_id"
                 ]
             },
             "outputSchema": {
@@ -72,10 +72,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "id": {
+                    "record_id": {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "expected_revision": {
                         "type": "integer",
@@ -95,7 +95,7 @@
                     }
                 },
                 "required": [
-                    "id",
+                    "record_id",
                     "expected_revision",
                     "changes",
                     "confirm",
@@ -136,7 +136,7 @@
         {
             "name": "alcomd_create_project_template",
             "title": "Save a project template",
-            "description": "Create a user template from a manual definition, registered project or template file. Supply the current revision to replace an existing user template.",
+            "description": "Create a user template from a manual definition, registered project or template file. Supply the record ID and current revision to replace an existing user template.",
             "effect": "apply",
             "requiredPermissions": [
                 "projects.manage"
@@ -285,13 +285,26 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 128
+                    },
+                    "record_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     }
                 },
                 "required": [
                     "source",
                     "confirm",
                     "idempotency_key"
-                ]
+                ],
+                "dependentRequired": {
+                    "record_id": [
+                        "expected_revision"
+                    ],
+                    "expected_revision": [
+                        "record_id"
+                    ]
+                }
             },
             "outputSchema": {
                 "type": "object",
@@ -336,10 +349,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "id": {
+                    "record_id": {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "revision": {
                         "type": "integer",
@@ -361,7 +374,7 @@
                     }
                 },
                 "required": [
-                    "id",
+                    "record_id",
                     "revision",
                     "destination_file",
                     "confirm",
@@ -411,10 +424,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "id": {
+                    "record_id": {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     },
                     "expected_revision": {
                         "type": "integer",
@@ -431,7 +444,7 @@
                     }
                 },
                 "required": [
-                    "id",
+                    "record_id",
                     "expected_revision",
                     "confirm",
                     "idempotency_key"
@@ -468,10 +481,10 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "id": {
+                "record_id": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                 },
                 "revision": {
                     "type": "integer",
@@ -480,7 +493,7 @@
                 }
             },
             "required": [
-                "id",
+                "record_id",
                 "revision"
             ]
         },
@@ -569,6 +582,74 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
+                        "record_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                        },
+                        "origin": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "userAdded"
+                                        }
+                                    }
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "kind",
+                                        "provider"
+                                    ],
+                                    "properties": {
+                                        "kind": {
+                                            "const": "intrinsic"
+                                        },
+                                        "provider": {
+                                            "oneOf": [
+                                                {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                        "kind"
+                                                    ],
+                                                    "properties": {
+                                                        "kind": {
+                                                            "const": "core"
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "type": "object",
+                                                    "additionalProperties": false,
+                                                    "required": [
+                                                        "kind",
+                                                        "extension_id"
+                                                    ],
+                                                    "properties": {
+                                                        "kind": {
+                                                            "const": "extension"
+                                                        },
+                                                        "extension_id": {
+                                                            "type": "string",
+                                                            "minLength": 3,
+                                                            "maxLength": 255
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
+                        },
                         "id": {
                             "type": "string",
                             "minLength": 1,
@@ -593,6 +674,8 @@
                         }
                     },
                     "required": [
+                        "record_id",
+                        "origin",
                         "id",
                         "name",
                         "revision",

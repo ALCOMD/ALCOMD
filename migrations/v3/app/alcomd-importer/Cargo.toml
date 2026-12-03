@@ -23,7 +23,7 @@ alcomd-domain.workspace = true
 semver.workspace = true
 alcomd-protocol.workspace = true
 alcomd-platform.workspace = true
-alcomd-vpm.workspace = true
+alcomd-vpm = { workspace = true, features = ["migration-templates"] }
 chrono.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

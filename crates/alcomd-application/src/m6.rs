@@ -1,6 +1,8 @@
 pub const EXTENSION_PERMISSIONS: &[&str] = &[
     "background.run",
     "projects.read",
+    "projects.manage",
+    "repositories.manage",
     "mcp.clients.read",
     "mcp.clients.manage",
     "mcp.connections.read",
@@ -45,6 +47,8 @@ pub struct ExtensionInstallConsent {
 
 pub const EXTENSION_GLOBAL_PERMISSIONS: &[&str] = &[
     "projects.read",
+    "projects.manage",
+    "repositories.manage",
     "mcp.clients.read",
     "mcp.clients.manage",
     "mcp.connections.read",
@@ -179,9 +183,50 @@ pub struct ExtensionPackageEvidence {
     pub remote_source: Option<crate::ExtensionRemoteSourceEvidence>,
     pub mcp_tools: Vec<ExtensionEntryPreview>,
     pub cli_commands: Vec<ExtensionEntryPreview>,
+    pub resources: ExtensionResourcePreview,
     pub required_interfaces: Vec<String>,
     pub optional_interfaces: Vec<String>,
     pub ui_protocol: Option<ExtensionUiProtocol>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionResourcePreview {
+    pub repositories: Vec<String>,
+    pub templates: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct ExtensionResources {
+    pub repositories: Vec<(String, String)>,
+    pub templates: Vec<(String, crate::ProjectTemplateDeclaration)>,
+    pub archive_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+pub struct ExtensionEnableEvidence {
+    pub package_digest: [u8; 32],
+    pub activation: Option<crate::VerifiedExtensionActivation>,
+    pub resources: ExtensionResources,
+}
+
+pub fn valid_extension_resource_key(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    value.len() <= 64
+        && bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+pub fn canonical_extension_repository_url(value: &str) -> Option<String> {
+    if !value.starts_with("https://") || value.len() > 2048 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none())
+    .then(|| url.into())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -624,6 +669,14 @@ pub trait M6PackageAdapter: Clone + Send + Sync + 'static {
         live_locator: String,
     ) -> impl Future<Output = Result<crate::ExtensionBackgroundIntegration, M6Error>> + Send;
 
+    fn verify_activation(
+        &self,
+        record: ExtensionRecord,
+        live_locator: String,
+    ) -> impl Future<
+        Output = Result<(crate::ExtensionBackgroundIntegration, ExtensionResources), M6Error>,
+    > + Send;
+
     fn install(
         &self,
         operation_id: OperationId,
@@ -793,6 +846,15 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         key: IdempotencyKey,
         now_ms: u64,
         activation: crate::VerifiedExtensionActivation,
+    ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
+    fn enable_resources(
+        &self,
+        owner: PrincipalId,
+        extension_id: String,
+        expected: Revision,
+        key: IdempotencyKey,
+        now_ms: u64,
+        evidence: ExtensionEnableEvidence,
     ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
     fn disable(
         &self,
@@ -1157,9 +1219,9 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             .live_package_locator(access.principal().clone(), extension_id.clone())
             .await?;
         let package_digest = current.package_digest;
-        let integration = self.packages.verify_installed(current, locator).await?;
+        let (integration, resources) = self.packages.verify_activation(current, locator).await?;
         let owner = access.principal().clone();
-        let record = match integration.consent_preview(package_digest) {
+        let activation = match integration.consent_preview(package_digest) {
             Some(ExtensionActivationConsent {
                 package_digest: expected,
                 ..
@@ -1174,26 +1236,28 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
                     }
                     Some(_) => {}
                 }
-                self.store
-                    .enable_consented(
-                        owner,
-                        extension_id,
-                        expected_revision,
-                        key,
-                        now_ms,
-                        integration.activation(package_digest),
-                    )
-                    .await?
+                Some(integration.activation(package_digest))
             }
             None if accepted_package_digest.is_some() => {
                 return Err(M6Error::new(M6ErrorCode::InvalidInput));
             }
-            None => {
-                self.store
-                    .enable(owner, extension_id, expected_revision, key, now_ms)
-                    .await?
-            }
+            None => None,
         };
+        let record = self
+            .store
+            .enable_resources(
+                owner,
+                extension_id,
+                expected_revision,
+                key,
+                now_ms,
+                ExtensionEnableEvidence {
+                    package_digest,
+                    activation,
+                    resources,
+                },
+            )
+            .await?;
         let current = self
             .store
             .get_extension(access.principal().clone(), record.extension_id.clone())
