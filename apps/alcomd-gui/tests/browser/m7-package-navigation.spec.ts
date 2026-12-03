@@ -76,13 +76,70 @@ test("A failed primed read remains an error without an unhandled rejection or au
     expect(await primePageRead(visit, "primary", async () => "must not retry")).toEqual({ kind: "error", error });
 });
 
-async function prepareTimedNavigation(page: Page, hold = "holdPackageCandidates") {
+async function openTimedProjects(page: Page, hold = "holdPackageCandidates") {
     await page.clock.install();
     await page.goto(`/browser-harness.html?route=%2Fprojects&state=ready&${hold}=1`);
     await expect(page.getByRole("table", { name: "Projects", exact: true })).toBeVisible();
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
-    await page.getByRole("button", { name: "Manage", exact: true }).evaluate((button: HTMLElement) => button.click());
+    return page.getByRole("button", { name: "Manage", exact: true });
+}
+
+async function prepareTimedNavigation(page: Page, hold = "holdPackageCandidates") {
+    const manage = await openTimedProjects(page, hold);
+    await manage.evaluate((button: HTMLElement) => button.click());
     await expect.poll(() => page.evaluate(() => typeof (window.resumePackageCandidates ?? window.resumePackageProject))).toBe("function");
+}
+
+async function firstCandidateReadCount(page: Page) {
+    return page.evaluate(() => window.candidateRequests.filter((request) => request.view.kind === "summary"
+        && !request.cursor && !request.view.filter && request.view.bulkPackageIds === undefined).length);
+}
+
+async function packageMetadataReads(page: Page) {
+    return page.evaluate(id => window.coreEvents.rpcRequests
+        .filter(({ method, args }) => args[0] === id && (method === "projectGet" || method === "unityLaunchOptions"))
+        .map(({ method }) => method), projectId);
+}
+
+for (const firstListFinishesWithinBudget of [true, false]) {
+    test(`Manage reuses the long-hovered read and ${firstListFinishesWithinBudget ? "shows the first list without an intervening loading frame" : "waits until the click deadline to expose the pending list"}`, async ({ page }) => {
+        const manage = await openTimedProjects(page);
+        await manage.dispatchEvent("pointerover", { pointerType: "mouse", isPrimary: true, composed: true });
+        await page.clock.runFor(50);
+        await expect.poll(() => page.evaluate(() => typeof window.resumePackageCandidates)).toBe("function");
+        await page.clock.runFor(250);
+        expect(await firstCandidateReadCount(page)).toBe(1);
+        const metadata = await packageMetadataReads(page);
+        expect(metadata).toEqual(["projectGet", "unityLaunchOptions"]);
+        await expect(page.getByRole("table", { name: "Projects", exact: true })).toBeVisible();
+        await page.evaluate(() => {
+            window.capabilityLoadingScreens = [];
+            new MutationObserver(() => {
+                if (document.querySelector(".project-workspace .loading-state")) window.capabilityLoadingScreens.push("package-list");
+            }).observe(document.querySelector(".route-content")!, { childList: true, subtree: true });
+        });
+        await manage.evaluate((button: HTMLElement) => button.click());
+        await page.clock.runFor(99);
+        await expect(page.getByRole("table", { name: "Projects", exact: true })).toBeVisible();
+        await expect(page.locator(".project-workspace-header")).toHaveCount(0);
+        const list = page.locator(".package-workspace-list-region");
+        if (!firstListFinishesWithinBudget) {
+            await page.clock.runFor(1);
+            await expect(page.locator(".project-workspace-header")).toBeVisible();
+            await expect(list).toHaveAttribute("aria-busy", "true");
+            await expect(list.getByRole("progressbar", { name: "Loading", exact: true })).toBeVisible();
+        }
+        await page.evaluate(() => window.resumePackageCandidates?.());
+        if (!firstListFinishesWithinBudget) await page.clock.resume();
+        await expect(page.getByRole("table", { name: "Packages", exact: true }).getByText("Avatar tools", { exact: true })).toBeVisible();
+        await expect(list).toHaveAttribute("aria-busy", "false");
+        expect(await firstCandidateReadCount(page)).toBe(1);
+        expect(await packageMetadataReads(page)).toEqual(metadata);
+        if (firstListFinishesWithinBudget) {
+            expect(await page.evaluate(() => window.capabilityLoadingScreens)).toEqual([]);
+            await page.clock.resume();
+        }
+    });
 }
 
 test("Manage keeps Projects for 99ms and reveals only the pending list at the 100ms deadline", async ({ page }) => {
@@ -95,10 +152,11 @@ test("Manage keeps Projects for 99ms and reveals only the pending list at the 10
     await expect(page.locator(".project-workspace-header")).toBeVisible();
     await expect(page.getByRole("searchbox", { name: "Search packages", exact: true })).toBeEnabled();
     await expect(page.locator(".package-workspace-list-region")).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator(".package-workspace-list-region").getByRole("progressbar", { name: "Loading", exact: true })).toBeVisible();
     await expect(page.locator("#main-content")).toHaveAttribute("aria-busy", "false");
     await page.evaluate(() => window.resumePackageCandidates?.());
     await expect(page.getByRole("table", { name: "Packages", exact: true })).toBeVisible();
-    expect(await page.evaluate(() => window.candidateRequests.filter((request) => request.view.kind === "summary" && !request.cursor && !request.view.filter && request.view.bulkPackageIds === undefined).length)).toBe(1);
+    expect(await firstCandidateReadCount(page)).toBe(1);
     await page.clock.resume();
 });
 

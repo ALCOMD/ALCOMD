@@ -259,7 +259,7 @@ async function loadProjectRows(client: GuiRpcClient, events: CoreEvents | undefi
 export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path: string, has: (capability: string) => boolean): { scopes: readonly string[]; key?: string; slot?: import("./PageRead").PageReadKey; load(signal?: AbortSignal): Promise<unknown> } | undefined {
     const project = /^\/projects\/([0-9a-f-]+)(?:\/packages)?$/.exec(path);
     if (project && has(capabilities.projectsRead) && has(capabilities.repositoriesRead)) return { scopes: packageWorkspaceChanges, load: async (signal) => {
-        const value = await loadPackageWorkspace(client, project[1]!, has(capabilities.packagesCandidates), {}, performance.now() + 100, signal);
+        const value = await loadPackageWorkspace(client, project[1]!, has(capabilities.packagesCandidates), {}, signal);
         return withPreloadWork(value, value.candidateRead ?? Promise.resolve());
     } };
     const detail = /^\/(resources\/repositories|operations|extensions)\/([^/]+)$/.exec(path);
@@ -1389,7 +1389,7 @@ function PackageWorkspaceMoreMenu({ canPlan, inventory, onResolve, onReinstallAl
     );
 }
 
-interface PackageWorkspaceValue {
+export interface PackageWorkspaceValue {
     sourceSelectionKey: string;
     candidateRequest?: ProjectCandidateRequest;
     candidateError?: string;
@@ -1548,12 +1548,17 @@ async function readRepositoryList(client: GuiRpcClient, signal?: AbortSignal, re
 
 const packageWorkspaceChanges = ["projects", "repositories", "user-packages", "unity"] as const;
 
-export function primePackageWorkspaceRead(client: GuiRpcClient, events: CoreEvents, scope: ReturnType<typeof createPageRead>, projectId: string, canQuery: boolean): void {
-    void primePageRead(scope, "primary", () => events.consistentRead(packageWorkspaceChanges,
-        () => loadPackageWorkspace(client, projectId, canQuery, {}, scope.deferUntil)));
+export function primePackageWorkspaceRead(client: GuiRpcClient, events: CoreEvents, scope: ReturnType<typeof createPageRead>, projectId: string, canQuery: boolean, prepared?: Promise<PackageWorkspaceValue>): void {
+    void primePageRead(scope, "primary", () => events.consistentRead(packageWorkspaceChanges, async () => {
+        // A scope change may require a fresh read after the prepared result is consumed.
+        const initial = prepared;
+        prepared = undefined;
+        const value = await (initial ?? loadPackageWorkspace(client, projectId, canQuery, {}));
+        return awaitInitialPackageCandidates(value, scope.deferUntil);
+    }));
 }
 
-async function loadPackageWorkspace(client: GuiRpcClient, projectId: string, canQuery: boolean, sourceSelections: Record<string, string>, deferUntil?: number, signal?: AbortSignal): Promise<PackageWorkspaceValue> {
+async function loadPackageWorkspace(client: GuiRpcClient, projectId: string, canQuery: boolean, sourceSelections: Record<string, string>, signal?: AbortSignal): Promise<PackageWorkspaceValue> {
     const project = (await client.projectGet(projectId)).project;
     checkPreload(signal);
     if (project.revision === undefined || project.contentRevision === undefined) throw { code: "project_not_registered" };
@@ -1565,24 +1570,25 @@ async function loadPackageWorkspace(client: GuiRpcClient, projectId: string, can
     ]);
     checkPreload(signal);
     if (!canQuery) return { project, launchOptions, settings, sourceSelectionKey: JSON.stringify(sourceSelections), candidateError: "capability_required" };
-    // The initial route may wait only for the remainder of its 100ms budget.
-    // Keep the same settled read after timeout so mounting never duplicates it.
     let initialCandidates: PageReadResult<CandidateSummaryPage> | undefined;
     const candidateRead = readCandidateSummaryPage(client, candidateRequest).then(
         (first): PageReadResult<CandidateSummaryPage> => first.snapshot.configRevision === settings.revision
             ? { kind: "ready", value: first } : { kind: "error", error: { code: "package_candidate_evidence_stale" } },
         (error: unknown): PageReadResult<CandidateSummaryPage> => ({ kind: "error", error })
     ).then((result) => { initialCandidates = result; return result; });
-    const remaining = (deferUntil ?? 0) - performance.now();
-    if (remaining > 0) {
-        let timer: number | undefined;
-        try {
-            await Promise.race([candidateRead, new Promise<undefined>((resolve) => { timer = window.setTimeout(resolve, remaining); })]);
-        } finally {
-            window.clearTimeout(timer);
-        }
-    }
     return { project, launchOptions, settings, sourceSelectionKey: JSON.stringify(sourceSelections), candidateRequest, candidateRead, get initialCandidates() { return initialCandidates; } };
+}
+
+async function awaitInitialPackageCandidates(value: PackageWorkspaceValue, deferUntil: number | undefined): Promise<PackageWorkspaceValue> {
+    const remaining = deferUntil === undefined ? 0 : deferUntil - performance.now();
+    if (remaining <= 0 || value.candidateRead === undefined || value.initialCandidates !== undefined) return value;
+    let timer: number | undefined;
+    try {
+        await Promise.race([value.candidateRead, new Promise<void>((resolve) => { timer = window.setTimeout(resolve, remaining); })]);
+    } finally {
+        window.clearTimeout(timer);
+    }
+    return value;
 }
 
 async function reloadPackageWorkspace(client: GuiRpcClient, projectId: string, canQuery: boolean, sources: Record<string, string>, previous: PackageWorkspaceValue, selectedIds: string[], filter?: CandidateFilter): Promise<PackageWorkspaceValue> {
@@ -1757,7 +1763,10 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
     const [bulkSelection, setBulkSelection] = useState<string[]>([]);
     const readView = useRef({ selectedIds: bulkSelection, filter: candidateFilter });
     useEffect(() => { readView.current = { selectedIds: bulkSelection, filter: candidateFilter }; }, [bulkSelection, candidateFilter]);
-    const load = useCallback(() => loadPackageWorkspace(client, projectId, canQueryCandidates, sourceSelections, pageRead?.deferUntil), [canQueryCandidates, client, projectId, sourceSelections, pageRead]);
+    const load = useCallback(async () => {
+        const value = await loadPackageWorkspace(client, projectId, canQueryCandidates, sourceSelections);
+        return awaitInitialPackageCandidates(value, pageRead?.deferUntil);
+    }, [canQueryCandidates, client, projectId, sourceSelections, pageRead]);
     const reload = useCallback((previous: PackageWorkspaceValue) => reloadPackageWorkspace(client, projectId, canQueryCandidates, sourceSelections, previous, readView.current.selectedIds, readView.current.filter), [canQueryCandidates, client, projectId, sourceSelections]);
     const [evidenceInvalid, setEvidenceInvalid] = useState(false);
     const [packageMutationBusy, setPackageMutationBusy] = useState(false);
@@ -1803,6 +1812,9 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
     return (
         <ResourcePage load={load} reload={reload} changes={packageWorkspaceChanges}>{(value, refresh, _refreshing, refreshError) => <PackageWorkspaceData client={client} filter={candidateFilter} selectedIds={bulkSelection} value={value}>{({ candidates, displayedItems, candidateError, candidatesPending, filteredItems, filterPending, filterError, allBulk, selectedBulk, bulkError }) => {
             const { project, launchOptions, settings, sourceSelectionKey } = value;
+            const initialRead = pageRead?.settled.get("primary");
+            const candidateDeadline = candidatesPending && displayedItems === undefined && initialRead?.kind === "ready" && initialRead.value === value
+                ? pageRead?.deferUntil : undefined;
             const workspaceRows = candidatesPending && displayedItems === undefined ? [] : packageWorkspaceRows(t, project, displayedItems);
             const packageNames = new Map(workspaceRows.map((row) => [row.packageId, row.displayName]));
             const currentEvidence = candidates !== undefined && sourceSelectionKey === JSON.stringify(sourceSelections) && !evidenceInvalid;
@@ -1881,7 +1893,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                         <div aria-busy={candidatesPending || filterPending} className="package-workspace-list-region">
                             <DesktopList
                                 className="package-workspace-list"
-                                emptyMessage={candidatesPending || filterPending ? <LoadingState title={t("Loading")} variant="bar" /> : filterError ? <p role="alert">{evidenceFailure}</p> : readError ? undefined : <section className="projects-empty" role="status"><h3>{workspaceRows.length === 0 ? t("No packages") : t("No matching packages")}</h3><p>{workspaceRows.length === 0 ? t("This project has no packages to manage.") : t("Change the search or package filter.")}</p></section>}
+                                emptyMessage={candidatesPending || filterPending ? <LoadingState title={t("Loading")} variant="bar" deadline={candidateDeadline} /> : filterError ? <p role="alert">{evidenceFailure}</p> : readError ? undefined : <section className="projects-empty" role="status"><h3>{workspaceRows.length === 0 ? t("No packages") : t("No matching packages")}</h3><p>{workspaceRows.length === 0 ? t("This project has no packages to manage.") : t("Change the search or package filter.")}</p></section>}
                                 columns={[
                                     { key: "select", header: <Checkbox checked={rows.length > 0 && rows.every((row) => bulkSelection.includes(row.packageId))} disabled={rows.length === 0} label={t("Select all visible packages")} onChange={(checked) => setBulkSelection((current) => checked ? [...new Set([...current, ...rows.map((row) => row.packageId)])] : current.filter((id) => !rows.some((row) => row.packageId === id)))} />, width: 48, className: "package-column-select" },
                                     { key: "package", header: t("Package"), width: "100%", className: "package-column-name" },

@@ -38,7 +38,7 @@ import { AppNotifications } from "./app-notifications";
 import { AppNotificationOutlet } from "./AppNotifications";
 import { CoreEventsProvider, useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 
-import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, OperationsPage, ProjectBackupsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage } from "./CorePages";
+import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, OperationsPage, ProjectBackupsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage, type PackageWorkspaceValue } from "./CorePages";
 import { PortableUiRenderer } from "./PortableUiRenderer";
 import { PageHeader } from "./PageHeader";
 import { PageLoadingState } from "./LoadingState";
@@ -144,11 +144,13 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         // Settings forms share the workspace, while read-only panels belong to each tab visit.
         const workspaceRead = route.kind === "settings" && next.kind === "settings" ? navigation.workspaceRead : read;
         const intent = describePreload(routePath(next));
-        const prepared = intent && preloads.take<unknown>(intent.key);
-        if (prepared) void primePageRead(read, intent!.slot ?? "primary", () => prepared);
-        else if ((next.kind === "project-detail" || next.kind === "project-packages") && negotiatedCapabilities?.kind === "ready"
+        if ((next.kind === "project-detail" || next.kind === "project-packages") && negotiatedCapabilities?.kind === "ready"
             && negotiatedCapabilities.values.has(capabilities.projectsRead) && negotiatedCapabilities.values.has(capabilities.repositoriesRead)) {
-            primePackageWorkspaceRead(client, events, read, next.projectId, negotiatedCapabilities.values.has(capabilities.packagesCandidates));
+            const prepared = intent && preloads.take<PackageWorkspaceValue>(intent.key);
+            primePackageWorkspaceRead(client, events, read, next.projectId, negotiatedCapabilities.values.has(capabilities.packagesCandidates), prepared);
+        } else if (intent) {
+            const prepared = preloads.take<unknown>(intent.key);
+            if (prepared) void primePageRead(read, intent.slot ?? "primary", () => prepared);
         }
         setNavigation({ route: next, client, connectionGeneration, read, workspaceRead });
     };
