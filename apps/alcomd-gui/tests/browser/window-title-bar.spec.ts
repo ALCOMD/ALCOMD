@@ -81,6 +81,30 @@ test("double-clicking the drag region uses the same maximize and restore action"
     await expect(page.getByRole("button", { name: "Maximize window" })).toBeVisible();
 });
 
+test("a shared modal leaves the title bar interactive and blocks the page behind it", async ({ page }) => {
+    await page.setViewportSize({ width: 380, height: 480 });
+    await page.goto("/browser-harness.html?route=/repositories&window-title-bar=custom");
+
+    const add = page.getByRole("button", { name: "Add repository", exact: true });
+    await add.click();
+    const dialog = page.getByRole("dialog", { name: "Add repository", exact: true });
+    await expect(dialog).toBeVisible();
+    const titleBar = page.locator(".window-title-bar");
+    await expect(page.locator("md-dialog[open] .window-title-bar")).toBeVisible();
+    expect((await titleBar.boundingBox())?.y).toBe(0);
+    expect((await dialog.boundingBox())?.y).toBeGreaterThanOrEqual(40);
+
+    // A real pointer event must hit the top-layer drag region, rather than the backdrop.
+    const dragRegion = titleBar.locator("[data-tauri-drag-region]");
+    await dragRegion.dblclick();
+    await expect(titleBar.getByRole("button", { name: "Restore window" })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(add.click({ trial: true, timeout: 500 })).rejects.toThrow();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".app-shell > .window-title-bar-space > .window-title-bar")).toBeVisible();
+});
+
 test("the browser harness has no desktop window controls", async ({ page }) => {
     await page.goto("/browser-harness.html");
     await expect(page.locator(".app-body")).toBeVisible();

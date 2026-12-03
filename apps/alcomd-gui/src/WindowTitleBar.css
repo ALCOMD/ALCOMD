@@ -1,8 +1,23 @@
+:root:has(.window-title-bar-space) { --alcomd-window-title-bar-height: 40px; }
+
+.window-title-bar-space { flex: none; min-height: var(--alcomd-window-title-bar-height); }
+
+.window-title-bar-overlay {
+    position: fixed;
+    inset: 0 0 auto;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    overflow: visible;
+    background: transparent;
+}
+
 .window-title-bar {
-    --window-title-bar-height: 40px;
     display: flex;
     align-items: stretch;
-    min-height: var(--window-title-bar-height);
+    min-height: var(--alcomd-window-title-bar-height);
     color: var(--md-sys-color-on-surface);
     background: var(--md-sys-color-surface-container-low);
     user-select: none;
@@ -36,7 +51,7 @@
 }
 
 .window-title-bar .window-title-bar-button {
-    --alcomd-icon-button-size: var(--window-title-bar-height);
+    --alcomd-icon-button-size: var(--alcomd-window-title-bar-height);
     --md-icon-button-state-layer-shape: 0px;
     --md-icon-button-icon-color: var(--md-sys-color-on-surface-variant);
     --md-focus-ring-outward-offset: -3px;

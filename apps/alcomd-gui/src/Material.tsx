@@ -987,6 +987,7 @@ export function Dialog({ actions, headlineActions, children, onClose, open, titl
             const native = element.shadowRoot?.querySelector("dialog");
             const content = contentRef.current;
             if (active && native?.open && content !== null && !closing.current && resize === undefined) {
+                native.style.insetBlockStart = "var(--alcomd-window-title-bar-height, 0px)";
                 release = registerDialogSurface(content);
                 resize = observeDialogSize(native, content);
             }
