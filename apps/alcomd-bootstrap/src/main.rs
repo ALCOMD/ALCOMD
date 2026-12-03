@@ -1,7 +1,11 @@
+#[cfg(any(windows, target_os = "linux"))]
 use std::path::PathBuf;
 
+#[cfg(any(windows, target_os = "linux"))]
 use alcomd_updater::Channel;
-use clap::{Args, Parser, Subcommand};
+#[cfg(any(windows, target_os = "linux"))]
+use clap::Args;
+use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(version, about = "ALCOMD product runtime coordinator")]
