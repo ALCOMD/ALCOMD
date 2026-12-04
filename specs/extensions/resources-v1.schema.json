@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "title": "ALCOMD signed intrinsic resources v1",
+    "title": "ALCOMD intrinsic resources v1",
     "type": "object",
     "additionalProperties": false,
     "required": ["repositories", "templates"],

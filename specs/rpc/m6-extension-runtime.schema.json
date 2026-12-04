@@ -162,7 +162,7 @@
         "extensionRecord": {
             "type": "object", "additionalProperties": true,
             "required": [
-                "extensionId", "version", "apiMajor", "packageDigest", "publisherFingerprint",
+                "extensionId", "version", "apiMajor", "packageDigest",
                 "desiredState", "quarantineState", "runtimeState", "grantRevision",
                 "lifecycleGeneration", "revision"
             ],
@@ -171,7 +171,6 @@
                 "version": {"type": "string", "minLength": 5, "maxLength": 128},
                 "apiMajor": {"const": 1},
                 "packageDigest": {"$ref": "#/$defs/sha256"},
-                "publisherFingerprint": {"type": "string", "pattern": "^ed25519-sha256:[0-9a-f]{64}$"},
                 "desiredState": {"$ref": "#/$defs/desiredState"},
                 "quarantineState": {"$ref": "#/$defs/quarantineState"},
                 "runtimeState": {"$ref": "#/$defs/runtimeState"},
@@ -270,7 +269,6 @@
                 "url",
                 "extensionId",
                 "displayName",
-                "publisherFingerprint",
                 "versions",
                 "sourceFingerprint"
             ],
@@ -285,10 +283,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
-                },
-                "publisherFingerprint": {
-                    "type": "string",
-                    "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                 },
                 "description": {
                     "type": "string",
@@ -346,7 +340,7 @@
             "type": "object", "additionalProperties": true,
             "required": [
                 "planId", "action", "state", "sourceKind", "extensionId", "packageDigest",
-                "version", "apiMajor", "profileVersion", "publisherFingerprint",
+                "version", "apiMajor", "profileVersion",
                 "dataDisposition", "planFingerprint", "requiredPermissions", "optionalPermissions", "mcpTools", "cliCommands", "resources"
             ],
             "properties": {
@@ -364,7 +358,6 @@
                 "apiMajor": {"const": 1},
                 "profileVersion": {"const": 1},
                 "packageDigest": {"$ref": "#/$defs/sha256"},
-                "publisherFingerprint": {"type": "string", "pattern": "^ed25519-sha256:[0-9a-f]{64}$"},
                 "dataDisposition": {"enum": ["not_applicable", "retain_data", "delete_data"]},
                 "planFingerprint": {"$ref": "#/$defs/sha256"},
                 "requiredPermissions": {"$ref": "#/$defs/permissionDeclarations"},

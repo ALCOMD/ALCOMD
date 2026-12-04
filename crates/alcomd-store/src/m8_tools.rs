@@ -131,7 +131,7 @@ fn verify_provider(
     origin: &alcomd_application::ToolOrigin,
     permissions: &[String],
 ) -> Result<(), E> {
-    let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM extensions WHERE extension_id=?1 AND package_digest=?2 AND publisher_fingerprint=?3 AND desired_state='enabled' AND quarantine_state='clear')",params![origin.extension_id,hex_bytes(&origin.package_digest)?,origin.publisher_fingerprint],|r|r.get(0)).map_err(unavailable)?;
+    let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM extensions WHERE extension_id=?1 AND package_digest=?2 AND desired_state='enabled' AND quarantine_state='clear')",params![origin.extension_id,hex_bytes(&origin.package_digest)?],|r|r.get(0)).map_err(unavailable)?;
     if !valid {
         return Err(E::ProviderUnavailable);
     }
@@ -258,7 +258,27 @@ pub(super) fn begin(
     let now = super::m8_oauth::wall_time().map_err(unavailable)?;
     let id = alcomd_application::OperationId::new().to_string();
     let effect_kind = serde_json::to_value(effect).map_err(unavailable)?;
-    tx.execute("INSERT INTO extension_entry_calls VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'running',NULL,?12,?12)",params![id,access.principal().as_str(),kind.as_str(),name,key,fingerprint,origin.extension_id,origin.publisher_fingerprint,origin.package_digest,serde_json::to_string(permissions).map_err(unavailable)?,effect_kind.as_str().ok_or(E::Unavailable)?,i64::try_from(now).map_err(unavailable)?]).map_err(unavailable)?;
+    tx.execute(
+        "INSERT INTO extension_entry_calls (
+            call_id, principal_id, entry_kind, entry_name, idempotency_key, request_fingerprint,
+            extension_id, package_digest, permissions_json, effect_kind, state, core_effect_json,
+            created_at_ms, updated_at_ms
+         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'running',NULL,?11,?11)",
+        params![
+            id,
+            access.principal().as_str(),
+            kind.as_str(),
+            name,
+            key,
+            fingerprint,
+            origin.extension_id,
+            origin.package_digest,
+            serde_json::to_string(permissions).map_err(unavailable)?,
+            effect_kind.as_str().ok_or(E::Unavailable)?,
+            i64::try_from(now).map_err(unavailable)?
+        ],
+    )
+    .map_err(unavailable)?;
     tx.commit().map_err(unavailable)?;
     Ok(CallAdmission {
         call_id: id,

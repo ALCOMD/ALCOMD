@@ -17,7 +17,7 @@ async fn transport_host_reads_only_current_granted_groups_and_revokes_old_ui_lea
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("fresh data");
     let package = fixture.path().join("transport.alcomdextension");
-    create_signed_package_with_interfaces(
+    create_package_with_interfaces(
         &package,
         include_bytes!("../../../../crates/alcomd-testing/fixtures/m8/mcp-transport-v1.wasm"),
         "Transport read fixture",
@@ -42,7 +42,7 @@ async fn transport_host_reads_only_current_granted_groups_and_revokes_old_ui_lea
             expected_revision: 0,
         })
         .await
-        .expect("real signed plan")
+        .expect("real installation plan")
         .plan;
     let installed = owner
         .extension_apply_install(alcomd_protocol::ExtensionInstallApplyParams {
@@ -400,7 +400,7 @@ async fn runtime_observations_use_real_authenticated_connections_and_revocable_h
     fs::create_dir(&runtime).expect("real runtime observation fixture");
     fs::create_dir(&data).expect("real runtime observation fixture");
     let package = fixture.path().join("runtime.alcomdextension");
-    create_signed_package_with_interfaces(
+    create_package_with_interfaces(
         &package,
         include_bytes!(
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"
@@ -831,7 +831,7 @@ async fn optional_management_permissions_allow_zero_grant_start_and_restrict_dat
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("optional-management.alcomdextension");
-    create_signed_package_with_interfaces(
+    create_package_with_interfaces(
         &package,
         include_bytes!(
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"
@@ -1036,7 +1036,7 @@ async fn management_component_uses_real_core_grants_and_loses_access_after_revoc
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("management.alcomdextension");
-    create_signed_package_with_interfaces(
+    create_package_with_interfaces(
         &package,
         include_bytes!(
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"

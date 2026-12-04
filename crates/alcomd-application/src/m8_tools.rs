@@ -281,7 +281,6 @@ pub fn digest(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolOrigin {
     pub extension_id: String,
-    pub publisher_fingerprint: String,
     pub package_digest: String,
     pub version: String,
 }

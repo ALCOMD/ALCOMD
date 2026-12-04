@@ -222,7 +222,6 @@ fn evidence() -> ExtensionPackageEvidence {
         package_digest: [1; 32],
         manifest_digest: [2; 32],
         component_digest: [3; 32],
-        publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
         installation_terms: None,
         remote_source: None,
         required_permissions: vec!["background.run".to_owned()],
@@ -667,6 +666,16 @@ async fn current_declarations_do_not_inherit_historical_grants_and_undeclared_gr
         "historical-background-grant",
     )
     .await;
+    let retained = b"saved settings".to_vec();
+    store
+        .initialization_extension_value(
+            old_package.extension_id.clone(),
+            old_package.package_digest,
+            "retained.settings".to_owned(),
+            Some((retained.clone(), 1_021)),
+        )
+        .await
+        .expect("seed old extension data");
     let old_record = store
         .get_extension(owner.clone(), old_package.extension_id.clone())
         .await
@@ -749,6 +758,18 @@ async fn current_declarations_do_not_inherit_historical_grants_and_undeclared_gr
         .complete_operation(accepted.operation_id, 2_009)
         .await
         .expect("complete new package");
+    assert_eq!(
+        store
+            .initialization_extension_value(
+                package.extension_id.clone(),
+                package.package_digest,
+                "retained.settings".to_owned(),
+                None,
+            )
+            .await
+            .expect("read data for the reinstalled extension"),
+        Some(retained),
+    );
     let current = store
         .get_extension(owner.clone(), package.extension_id.clone())
         .await
@@ -1092,17 +1113,44 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
     assert_eq!(plan.evidence.api_major, 1);
     assert_eq!(plan.evidence.profile_version, 1);
 
+    let mut replacement = package.clone();
+    replacement.package_digest = [6; 32];
+    let replacement_plan = store
+        .create_install_plan(
+            owner.clone(),
+            ExtensionInstallPlanDraft {
+                evidence: replacement.clone(),
+                expected_revision: None,
+                plan_fingerprint: [5; 32],
+            },
+            10,
+        )
+        .await
+        .expect("prepare a competing plan before either digest is recorded");
+    let replacement_key = IdempotencyKey::parse("replaced-release").expect("replacement key");
+    let install_key = IdempotencyKey::parse("install-fixture").expect("idempotency key");
     let accepted = store
         .accept_plan(
             owner.clone(),
             plan.plan_id,
             install_consent(&plan),
-            IdempotencyKey::parse("install-fixture").expect("idempotency key"),
+            install_key.clone(),
             11,
         )
         .await
         .expect("accept plan");
     assert!(!accepted.replayed);
+    let concurrent_error = store
+        .accept_plan(
+            owner.clone(),
+            replacement_plan.plan_id,
+            install_consent(&replacement_plan),
+            replacement_key.clone(),
+            11,
+        )
+        .await
+        .expect_err("a pending install must reserve the canonical content of this release");
+    assert_eq!(concurrent_error.code(), M6ErrorCode::IntegrityMismatch);
     let running = store
         .begin_apply(accepted.operation_id, 12)
         .await
@@ -1141,17 +1189,102 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
 
     let duplicate = store
         .create_install_plan(
-            owner,
+            owner.clone(),
             ExtensionInstallPlanDraft {
-                evidence: package,
+                evidence: replacement.clone(),
                 expected_revision: Some(installed.revision),
-                plan_fingerprint: [5; 32],
+                plan_fingerprint: [7; 32],
             },
             16,
         )
         .await
         .expect_err("M6 install cannot become an upgrade");
     assert_eq!(duplicate.code(), M6ErrorCode::AlreadyInstalled);
+
+    let uninstall = store
+        .create_uninstall_plan(
+            owner.clone(),
+            ExtensionUninstallPlanDraft {
+                extension: installed,
+                data_disposition: ExtensionDataDisposition::RetainData,
+                plan_fingerprint: [8; 32],
+            },
+            17,
+        )
+        .await
+        .expect("create uninstall plan");
+    let uninstall = store
+        .accept_plan(
+            owner.clone(),
+            uninstall.plan_id,
+            None,
+            IdempotencyKey::parse("uninstall-recorded-release").expect("uninstall key"),
+            18,
+        )
+        .await
+        .expect("accept uninstall plan");
+    store
+        .begin_apply(uninstall.operation_id, 19)
+        .await
+        .expect("begin uninstall");
+    store
+        .finish_uninstall(uninstall.operation_id, 20)
+        .await
+        .expect("uninstall package");
+    store
+        .complete_operation(uninstall.operation_id, 21)
+        .await
+        .expect("complete uninstall");
+
+    let historical_error = store
+        .create_install_plan(
+            owner.clone(),
+            ExtensionInstallPlanDraft {
+                evidence: replacement,
+                expected_revision: None,
+                plan_fingerprint: [9; 32],
+            },
+            22,
+        )
+        .await
+        .expect_err("recorded content survives removal from the installed registry");
+    assert_eq!(historical_error.code(), M6ErrorCode::IntegrityMismatch);
+    let stale_error = store
+        .accept_plan(
+            owner.clone(),
+            replacement_plan.plan_id,
+            install_consent(&replacement_plan),
+            replacement_key,
+            22,
+        )
+        .await
+        .expect_err("recheck a plan prepared before the released content was recorded");
+    assert_eq!(stale_error.code(), M6ErrorCode::IntegrityMismatch);
+    let replay = store
+        .accept_plan(
+            owner.clone(),
+            plan.plan_id,
+            install_consent(&plan),
+            install_key,
+            22,
+        )
+        .await
+        .expect("replay the original successful admission without re-applying it");
+    assert!(replay.replayed);
+    assert_eq!(replay.operation_id, accepted.operation_id);
+    assert!(!replay.schedule);
+    store
+        .create_install_plan(
+            owner,
+            ExtensionInstallPlanDraft {
+                evidence: package,
+                expected_revision: None,
+                plan_fingerprint: [10; 32],
+            },
+            22,
+        )
+        .await
+        .expect("allow a fresh plan for the recorded content of the same ID and version");
     drop(store);
     cleanup(&path);
 }

@@ -214,13 +214,11 @@ async fn entries(
         .map_err(|_| E::ProviderUnavailable)?;
         if verified.package_digest != provider.record.package_digest
             || verified.manifest.id != provider.record.extension_id
-            || verified.publisher_fingerprint != provider.record.publisher_fingerprint
         {
             return Err(E::ProviderUnavailable);
         }
         let origin = app::ToolOrigin {
             extension_id: provider.record.extension_id.clone(),
-            publisher_fingerprint: provider.record.publisher_fingerprint.clone(),
             package_digest: app::oauth_hex(&provider.record.package_digest),
             version: provider.record.version.clone(),
         };

@@ -1880,7 +1880,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {
-        return this.value({ url, extensionId: "com.example.source", displayName: "Source extension", publisherFingerprint: `ed25519-sha256:${"a".repeat(64)}`, sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1 }] });
+        return this.value({ url, extensionId: "com.example.source", displayName: "Source extension", sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1 }] });
     }
     extensionPlanInstallFromSource(): ReturnType<GuiRpcClient["extensionPlanInstallFromSource"]> { return this.value({ plan: extensionPlan("install") }); }
     extensionPlanInstall(): ReturnType<GuiRpcClient["extensionPlanInstall"]> { return this.value({ plan: extensionPlan("install") }); }
@@ -2015,8 +2015,8 @@ function catalogTemplate(index: number) {
 
 function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "extracting" } }; }
 function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, projectRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
-function extension(extensionId: string): ExtensionRecord { return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, publisherFingerprint: `ed25519-sha256:${HASH}`, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } }; }
-function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, publisherFingerprint: `ed25519-sha256:${HASH}`, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
+function extension(extensionId: string): ExtensionRecord { return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } }; }
+function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing #root element");

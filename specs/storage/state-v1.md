@@ -4,7 +4,7 @@
 
 `settings.update`、`unity.hub.open` 和 `repositories.exportListFile` 使用现有任务、幂等回执和事件。Core 在发布 Config1、启动 Hub 或写出新文件之前，按调用者、方法、业务参数和幂等键登记运行中的任务。收到结果后，任务终态与返回值在同一事务保存。较大的设置响应在任务日志内按 UTF-8 边界分块保存。重开后，未确认的外部结果标为 `external_write_outcome_unknown`，重复请求不再次执行外部动作。
 
-Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/alcomd-store/src/schema.sql) 并写入 `user_version=1`。结构包含当前项目、Unity 安装、仓库、包、模板、扩展与 MCP 状态，以及任务、幂等、事件和文件系统事务证据。普通 ZIP 任务使用任务与恢复日志，归档文件由 Core 按请求位置读写。
+Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/alcomd-store/src/schema.sql) 并写入 `user_version=1`。结构包含当前项目、Unity 安装、仓库、包、模板、扩展与 MCP 状态，以及任务、幂等、事件和文件系统事务证据。扩展安装身份与留存数据按 ExtensionId 归属，安装计划保存包摘要及来源。普通 ZIP 任务使用任务与恢复日志，归档文件由 Core 按请求位置读写。
 
 `native_client_registrations` 保存原生客户端的自动登记。`registration_id` 是 Core 首次插入时生成的 UUID，`executable_identity` 是 Core 从操作系统验证的可执行文件身份，按 1 至 128 字节的唯一 BLOB 保存。`display_name` 保存首次成功握手声明的名称，须为 1 至 64 个 UTF-8 字节。按同一文件身份并发或重复登记时，Core 在一个事务中取得同一行并保留首次名称。Core 启动时读回登记。文件路径、运行实例和连接状态不保存在此表中。此首发修订保留 `user_version=1`，缺少该表或约束的数据库无法通过下述当前结构核对。
 

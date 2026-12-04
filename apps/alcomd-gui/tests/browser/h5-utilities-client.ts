@@ -31,7 +31,7 @@ export function withH5UtilitiesClient(base: GuiRpcClient, query: URLSearchParams
         [H5_INSTALL_ID, operation(H5_INSTALL_ID, "extensions.install", "running", 2_000)],
         [H5_CHECK_ID, operation(H5_CHECK_ID, "state.check", "succeeded", 1_000)],
         [H5_UNINSTALL_ID, { ...operation(H5_UNINSTALL_ID, "extensions.uninstall", "failed", 500), errorCode: "extension_recovery_required" }],
-        [H5_FAILED_ID, { ...operation(H5_FAILED_ID, "extensions.install", "failed", 2_500), errorCode: "extension_signature_invalid", diagnosticId: H5_DIAGNOSTIC_ID }]
+        [H5_FAILED_ID, { ...operation(H5_FAILED_ID, "extensions.install", "failed", 2_500), errorCode: "extension_package_invalid", diagnosticId: H5_DIAGNOSTIC_ID }]
     ]);
     const held = new Set<string>();
     const denied = new Map<string, string>();

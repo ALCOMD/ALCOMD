@@ -1508,7 +1508,6 @@ mod tests {
             instance_id: "00000000-0000-4000-8000-000000000002".to_owned(),
             principal_id: alcomd_application::PrincipalId::parse("extension-instance:test")
                 .expect("principal"),
-            publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
             grant_revision: Revision::INITIAL,
             lifecycle_generation: Revision::INITIAL,
             daemon_epoch: "00000000-0000-4000-8000-000000000003".to_owned(),

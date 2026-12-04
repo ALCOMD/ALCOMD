@@ -72,17 +72,8 @@ fn signed_runtime(root: &Path) -> PathBuf {
         )
         .expect("fixture notice");
     }
-    let template = include_str!(
+    let manifest = include_str!(
         "../../../../extensions/first-party/alcomd-extension-discord/alcomd-extension.toml"
-    );
-    let signing = SigningKey::from_bytes(&[17; 32]);
-    let publisher = format!(
-        "ed25519-sha256:{}",
-        super::hex(&Sha256::digest(signing.verifying_key().to_bytes()))
-    );
-    let manifest = template.replace(
-        "ed25519-sha256:0000000000000000000000000000000000000000000000000000000000000000",
-        &publisher,
     );
     let component = include_bytes!(
         "../../../../crates/alcomd-testing/fixtures/m9/background-integration-v1.wasm"
@@ -91,26 +82,16 @@ fn signed_runtime(root: &Path) -> PathBuf {
         ("alcomd-extension.toml", manifest.as_bytes()),
         ("component/extension.wasm", component.as_slice()),
     ];
-    let package_digest = super::canonical_digest(&content);
-    let mut message = b"ALCOMD-EXT-SIGNATURE-V1\0".to_vec();
-    message.extend_from_slice(&package_digest);
-    let envelope = json!({"formatVersion":1,"algorithm":"ed25519",
-        "packageDigest":super::hex(&package_digest),
-        "publicKey":super::hex(&signing.verifying_key().to_bytes()),
-        "publisherFingerprint":publisher,"signature":super::hex(&signing.sign(&message).to_bytes())});
     let package = runtime.join("extensions/discord.alcomdextension");
     let mut zip = zip::ZipWriter::new(fs::File::create(package).expect("fixture archive"));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, bytes) in content {
-        zip.start_file(name, options).expect("signed archive entry");
-        zip.write_all(bytes).expect("signed archive bytes");
+        zip.start_file(name, options)
+            .expect("extension archive entry");
+        zip.write_all(bytes).expect("extension archive bytes");
     }
-    zip.start_file("META-INF/alcomd-signature-v1.json", options)
-        .expect("extension signature entry");
-    zip.write_all(&serde_json::to_vec(&envelope).expect("extension signature"))
-        .expect("signature bytes");
-    zip.finish().expect("signed extension archive");
+    zip.finish().expect("extension archive");
     let bytes =
         distribution::prepare_fixture(&runtime, &candidate()).expect("strict product layout");
     let key = SigningKey::from_bytes(&[31; 32]);
@@ -232,7 +213,7 @@ async fn subprocess_imports_discord_with_verified_product_host() {
     );
     assert_eq!(receipt["records"]["discord"], 1);
     let package = alcomd_extensions::inspect_extension_package(&package)
-        .expect("signed extension remains intact");
+        .expect("extension archive remains intact");
     assert_eq!(package.manifest.id, ID);
     let missing_host = root.join(host_name());
     let missing_host_options = alcomd_daemon::DiscordImportOptions {

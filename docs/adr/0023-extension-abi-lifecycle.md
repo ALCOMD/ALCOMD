@@ -21,15 +21,13 @@ OOM 与 authority blast radius。
    recovery，但不获得新的 capability authority。
 6. durable desired state、quarantine enforcement 与 runtime process state 三者分离；`enabled + quarantined + stopped`
    合法，quarantine 不覆盖用户 intent，数据库 enabled 不等于进程存在。
-7. extension-owned data v1 只有 bounded opaque-byte key/value `get/set/delete`；namespace 绑定 ExtensionId + publisher
-   fingerprint。uninstall 默认保留，显式 high-impact immutable Plan 才可删除；grant 永不作为 reinstall authority 保留。
-8. package content identity、publisher cryptographic identity、local trust 与 first-party policy 分层。Manifest
-   不能自报 first-party；unknown/self-signed approval 只绑定 ExtensionId + fingerprint + package digest。
+7. extension-owned data v1 只有 bounded opaque-byte key/value `get/set/delete`；namespace 绑定 ExtensionId。uninstall 默认保留，显式 high-impact immutable Plan 才可删除；重装需重新确认权限。
+8. ExtensionId 是逻辑身份，package content digest 绑定具体包内容。第一方由 Core 根据受控发行来源确定。
 
 ## 结果
 
 - Host pool、通用 DI/service discovery/workflow、native extension、raw socket/arbitrary filesystem 被排除。
 - M6 只冻结 UI Bridge security envelope/headless harness；M7 才冻结产品 placement。
 - UI origin 在 M6 是 ExtensionId + package digest logical identity；具体 custom URL scheme 留给 M7。
-- 项目所有者已在 Stop A review 批准 Wasmtime 48.0.0 与 ed25519-dalek 3.0.0 的精确最小配置；其他 production
+- 项目所有者已在 Stop A review 批准 Wasmtime 48.0.0 的精确最小配置；其他 production
   dependency 仍需单独审批。

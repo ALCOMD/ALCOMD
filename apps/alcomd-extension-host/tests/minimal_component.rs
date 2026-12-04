@@ -609,7 +609,7 @@ fn a_headless_backend_links_without_portable_ui() {
         &component,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m9/headless-background-v1.wasm"),
     )
-    .expect("headless signed backend input");
+    .expect("headless backend input");
     for ui in [false, true] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_alcomd-extension-host"))
             .args(["--extension", "dev.alcomd.fixture", "--component"])
@@ -629,14 +629,14 @@ fn a_headless_backend_links_without_portable_ui() {
                     .to_string()
                     .as_bytes(),
             )
-            .expect("write signed declarations");
+            .expect("write declarations");
         assert_eq!(child.wait().expect("preflight").success(), !ui);
     }
     std::fs::remove_dir_all(root).expect("release disposable component");
 }
 
 #[test]
-fn signed_provider_component_invokes_without_lifecycle_activation() {
+fn provider_component_invokes_without_lifecycle_activation() {
     let root = std::env::temp_dir().join(format!(
         "alcomd-mcp-provider-host-{}-{}",
         std::process::id(),

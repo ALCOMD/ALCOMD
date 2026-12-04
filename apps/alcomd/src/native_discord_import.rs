@@ -1,4 +1,4 @@
-//! Offline import of preferences for the distribution's signed Discord extension.
+//! Offline import of preferences for the distribution's Discord extension.
 
 use std::path::{Path, PathBuf};
 
@@ -107,7 +107,7 @@ async fn verified_package(
         inspect_extension_package_with_archive_digest(&path, &archive_sha256)
     })
     .await?
-    .context("Discord distribution digest or extension signature did not verify")?;
+    .context("Discord distribution digest or package contents did not verify")?;
     let manifest = &package.manifest;
     ensure!(
         manifest.id == EXTENSION_ID
@@ -122,17 +122,17 @@ async fn verified_package(
                 .optional
                 .iter()
                 .any(|value| value == permission)),
-        "signed package does not match the Discord initialization contract"
+        "package does not match the Discord initialization contract"
     );
     let integration = manifest.background_integration();
     ensure!(
         integration.enabled && integration.local_ipc_targets.len() == 1,
-        "signed Discord package has unexpected activation targets"
+        "Discord package has unexpected activation targets"
     );
     let target_scope = integration
         .local_ipc_targets
         .get(TARGET_ID)
-        .context("signed package is missing its Discord activation target")?
+        .context("package is missing its Discord activation target")?
         .scope_key(TARGET_ID);
     if enabled {
         ensure!(
@@ -166,8 +166,7 @@ pub(super) async fn stage(
         return Ok(());
     }
     let bytes = settings(preference)?;
-    let options =
-        options.context("Discord preferences require the signed distribution extension")?;
+    let options = options.context("Discord preferences require the distribution extension")?;
     let (package, target_scope) = verified_package(options, preference.enabled).await?;
     let final_root = committed_root(options.publish_data_dir)?;
     let (stage_root, _) = resolve_plain_storage_directory(stage_root)?;
@@ -187,8 +186,7 @@ pub(super) async fn stage(
         evidence.extension_id == EXTENSION_ID
             && evidence.package_digest == package.package_digest
             && evidence.manifest_digest == package.manifest_digest
-            && evidence.component_digest == package.component_digest
-            && evidence.publisher_fingerprint == package.publisher_fingerprint,
+            && evidence.component_digest == package.component_digest,
         "verified Discord distribution package changed"
     );
     let owner = PrincipalId::local_owner();
@@ -285,8 +283,7 @@ pub(super) async fn check(
         );
         return Ok(());
     }
-    let options =
-        options.context("Discord preferences require the signed distribution extension")?;
+    let options = options.context("Discord preferences require the distribution extension")?;
     let (package, target_scope) = verified_package(options, preference.enabled).await?;
     let record = installed?;
     let desired = if preference.enabled {
@@ -298,8 +295,7 @@ pub(super) async fn check(
         record.desired_state == desired
             && record.quarantine_state == ExtensionQuarantineState::Clear
             && record.runtime_state == ExtensionRuntimeState::Stopped
-            && record.package_digest == package.package_digest
-            && record.publisher_fingerprint == package.publisher_fingerprint,
+            && record.package_digest == package.package_digest,
         "staged Discord identity or activation differs from the source preferences"
     );
     let locator = store

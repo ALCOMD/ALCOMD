@@ -101,7 +101,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     window.h4Management = fixture;
 
     function record(extensionId: string): ExtensionRecord {
-        return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: hash, publisherFingerprint: `ed25519-sha256:${hash}`,
+        return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: hash,
             desiredState: "enabled", quarantineState: "clear", runtimeState: "running",
             grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } };
     }
@@ -122,7 +122,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     function plan(action: "install" | "uninstall", extensionId: string, dataDisposition: string): ExtensionPlan {
         const result: ExtensionPlan = { resources: { repositories: [], templates: [] }, cliCommands: [], mcpTools: action === "install" ? structuredClone(toolPreviews) : [], planId: `00000000-0000-4000-8000-${String(800 + ++nextPlan).padStart(12, "0")}`, action,
             state: "unapplied", sourceKind: action === "install" ? "local_owner_selected" : "not_applicable", extensionId,
-            version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: hash, publisherFingerprint: `ed25519-sha256:${hash}`,
+            version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: hash,
             dataDisposition, planFingerprint: hash, uiProtocol: "portable-v1",
             requiredPermissions: query.has("h4-no-required") ? [] : query.has("m8-tool-provider") ? ["repositories.read"] : ["projects.read"], optionalPermissions: query.has("m8-tool-provider") ? providerPermissions.filter((p) => p !== "repositories.read") : ["background.run"],
             ...(query.has("h4-terms") ? { installationTerms: { title: "Fixture usage terms", text: "Use this extension only with disposable test data.\n".repeat(query.has("h4-long-terms") ? 400 : 1) } } : {}) };
@@ -199,7 +199,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async extensionInspectSource(url) {
             log("extensions.inspectSource", { url });
-            return response("extensions.inspectSource", { url, extensionId: H4_ADDED, displayName: "Online example", publisherFingerprint: `ed25519-sha256:${hash}`, description: "SourceDescription".repeat(100), sourceFingerprint: hash, versions: [{ version: "9.0.0", apiMajor: 2 }, { version: "2.0.0-beta.1", apiMajor: 1 }, { version: "1.10.0", apiMajor: 1 }, { version: "1.2.0", apiMajor: 1 }] });
+            return response("extensions.inspectSource", { url, extensionId: H4_ADDED, displayName: "Online example", description: "SourceDescription".repeat(100), sourceFingerprint: hash, versions: [{ version: "9.0.0", apiMajor: 2 }, { version: "2.0.0-beta.1", apiMajor: 1 }, { version: "1.10.0", apiMajor: 1 }, { version: "1.2.0", apiMajor: 1 }] });
         },
         async extensionPlanInstallFromSource(url, version, expectedSourceFingerprint) {
             log("extensions.planInstallFromSource", { url, version, expectedSourceFingerprint });

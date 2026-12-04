@@ -838,7 +838,6 @@ function ExtensionIdentity({ extension }: { extension: ExtensionRecord }) {
     return (
         <dl className="extension-identity" aria-label={t("Host-verified extension identity")}>
             <div><dt>{t("Version")}</dt><dd>{extension.version}</dd></div>
-            <div><dt>{t("Publisher")}</dt><dd><code>{shortFingerprint(extension.publisherFingerprint)}</code></dd></div>
             <div><dt>{t("Desired state")}</dt><dd>{t(humanize(extension.desiredState))}</dd></div>
             <div><dt>{t("Runtime")}</dt><dd>{t(humanize(extension.runtimeState))}</dd></div>
             <div><dt>{t("Quarantine")}</dt><dd>{t(humanize(extension.quarantineState))}</dd></div>
@@ -916,10 +915,6 @@ function errorTitle(code: string): string {
         case "extension_ui_snapshot_stale": return "Extension UI session ended";
         default: return "Extension UI request failed";
     }
-}
-
-function shortFingerprint(value: string): string {
-    return value.length <= 28 ? value : `${value.slice(0, 20)}…${value.slice(-8)}`;
 }
 
 function humanize(value: string): string {

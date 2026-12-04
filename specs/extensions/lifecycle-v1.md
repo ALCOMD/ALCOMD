@@ -45,12 +45,11 @@ termination 不自动回滚它，也不授予任何新的后续 capability autho
   `desired_state`，runtime 收敛为 `stopped`。
 - crash window 从每次 Host abnormal exit 的 durable timestamp 计算；daemon restart 不清零。
 - 每个 ExtensionId 只保留最近 16 条 crash evidence；它不是第二份 Event/telemetry log。
-- quarantine 只能由显式 enable/recovery action 在 package/signature/grant 重验后解除；不无限 auto-restart。
+- quarantine 只能由显式 enable/recovery action 在 package/source/grant 重验后解除；不无限 auto-restart。
 
 ## Plan/Apply 与 recovery
 
-Install source kind 为本地 `local_owner_selected`、受控 `first_party_packaged` 或在线 `remote_extension_source`。在线准备要求已认证客户端具备 `extensions.manage`，经 [单扩展源合同](source-v1.md) 下载并冻结证据；不自动更新或替换已安装扩展。Install Plan immutable 固定 source kind/identity、ExtensionId/version/API、package/Manifest/component digest、publisher key/
-fingerprint、permissions/interfaces、archive profile v1、expected absence/revision。无额外发布者确认或信任决策；Apply 不重新 Plan。
+Install source kind 为本地 `local_owner_selected`、受控 `first_party_packaged` 或在线 `remote_extension_source`。在线准备要求已认证客户端具备 `extensions.manage`，经 [单扩展源合同](source-v1.md) 下载并冻结证据；不自动更新或替换已安装扩展。Install Plan immutable 固定 source kind/identity、ExtensionId/version/API、package/Manifest/component digest、permissions/interfaces、archive profile v1、expected absence/revision。Apply 复核原计划。
 
 Install phases：`accepted -> source_verified -> archive_verified -> staging_complete -> publish_intent ->
 package_published -> state_commit_intent -> state_committed -> cleanup_complete`。

@@ -1,13 +1,11 @@
 # Extension-owned Data v1
 
-状态：M6 Stop A review closure；production 尚未实现。
+状态：当前有效合同。
 
-每个 `(ExtensionId, publisher cryptographic fingerprint)` 只有一个 daemon-owned bounded key/value namespace。value 是 opaque bytes；没有 blob store、
+每个 ExtensionId 只有一个 daemon-owned bounded key/value namespace。value 是 opaque bytes；没有 blob store、
 streaming object、list/prefix scan、shared namespace 或 filesystem-backed virtual disk。
 
-lease 同时绑定 ExtensionId 与已验证 publisher fingerprint。重装只有相同 pair 才能 attach retained namespace；如果
-ExtensionId 相同但 publisher fingerprint 不同，旧 namespace 不可见且 fail closed 为
-`extension_data_owner_mismatch`。M6 不实现 publisher ownership transfer 或 key rotation。
+lease 绑定已安装的 ExtensionId。重装同 ID 的扩展时接入该 ID 已保留的 namespace。
 
 ## Exact API
 
@@ -15,7 +13,7 @@ ExtensionId 相同但 publisher fingerprint 不同，旧 namespace 不可见且 
 - `set(key, value, expected-key-revision)`：`none` 只允许 create；`some(n)` 必须 exact match current key revision。
 - `delete(key, expected-key-revision)`：必须 exact match；不存在返回 `data-not-found`。
 - 每次成功 mutation 在单个 SQLite transaction 内原子校验 quota，key revision 与 namespace revision 均 +1。
-- guest 不能选择 ExtensionId/publisher；namespace owner 来自 current `ExtensionInstanceLease` 和安装 registry。
+- namespace owner 来自 current `ExtensionInstanceLease` 和安装 registry。
 
 ## Exact quotas
 

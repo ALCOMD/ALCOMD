@@ -27,7 +27,6 @@
                 "additionalProperties": false,
                 "required": [
                     "displayName",
-                    "publisherFingerprint",
                     "versions"
                 ],
                 "properties": {
@@ -35,10 +34,6 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 120
-                    },
-                    "publisherFingerprint": {
-                        "type": "string",
-                        "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                     },
                     "description": {
                         "type": "string",

@@ -710,7 +710,7 @@ Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签�
 - macOS arm64 使用 `MACOSX_DEPLOYMENT_TARGET=11.0`，不再增加应用级系统版本门槛。
 - 当前 Windows Authenticode 与 Apple Developer ID/notarization 不阻塞 4.0.0；未签名、未公证
   发行必须在真实系统验证下载、安装/挂载、首次启动、警告说明和更新。应用层更新签名、
-  bridge 信任链、扩展签名和包完整性验证仍为强制要求。
+  bridge 信任链和包完整性校验仍为强制要求。
 
 扩展独立版本化，通过 Extension API 范围决定兼容性。
 

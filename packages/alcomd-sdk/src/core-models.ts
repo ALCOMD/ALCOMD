@@ -471,7 +471,6 @@ export interface ExtensionPlan {
     apiMajor: number;
     profileVersion: number;
     packageDigest: string;
-    publisherFingerprint: string;
     dataDisposition: string;
     planFingerprint: string;
     uiProtocol?: string;

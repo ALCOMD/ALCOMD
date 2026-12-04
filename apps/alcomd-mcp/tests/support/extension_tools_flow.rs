@@ -1,6 +1,6 @@
 //! Real signed Provider -> frozen SDK -> STDIO/HTTP -> real Core transactions.
 use super::*;
-#[path = "../../../../crates/alcomd-testing/fixtures/m8/signed_entry_package.rs"]
+#[path = "../../../../crates/alcomd-testing/fixtures/m8/entry_package.rs"]
 mod signed_entries;
 pub(super) use signed_entries::package_with_install_requirements;
 use signed_entries::{ID, declarations};

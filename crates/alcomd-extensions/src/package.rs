@@ -3,7 +3,6 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -11,7 +10,6 @@ use unicode_normalization::UnicodeNormalization;
 use zip::{CompressionMethod, ZipArchive};
 
 const MANIFEST_PATH: &str = "alcomd-extension.toml";
-const SIGNATURE_PATH: &str = "META-INF/alcomd-signature-v1.json";
 const COMPONENT_PATH: &str = "component/extension.wasm";
 const MAX_ARCHIVE_BYTES: u64 = 67_108_864;
 const MAX_ENTRIES: usize = 1_024;
@@ -19,7 +17,6 @@ const MAX_RESOURCE_ENTRIES: usize = 256;
 const MAX_ENTRY_BYTES: u64 = 33_554_432;
 const MAX_TOTAL_BYTES: u64 = 134_217_728;
 const MAX_MANIFEST_BYTES: u64 = 65_536;
-const MAX_SIGNATURE_BYTES: u64 = 8_192;
 const MAX_PATH_DEPTH: usize = 16;
 const MAX_PATH_BYTES: usize = 512;
 const MAX_EXPANSION_RATIO: u64 = 100;
@@ -33,7 +30,6 @@ pub enum PackageErrorCode {
     PathCollision,
     UnsupportedEntry,
     ManifestInvalid,
-    SignatureInvalid,
 }
 
 #[derive(Debug)]
@@ -82,7 +78,6 @@ pub struct ExtensionManifest {
     pub version: String,
     pub api: u32,
     pub publisher_name: String,
-    pub publisher_key_fingerprint: String,
     pub license: String,
     pub entrypoints: ManifestEntrypoints,
     pub ui: Option<ManifestUi>,
@@ -191,18 +186,6 @@ pub struct VerifiedExtensionPackage {
     pub package_digest: [u8; 32],
     pub manifest_digest: [u8; 32],
     pub component_digest: [u8; 32],
-    pub publisher_fingerprint: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SignatureEnvelope {
-    format_version: u32,
-    algorithm: String,
-    package_digest: String,
-    public_key: String,
-    publisher_fingerprint: String,
-    signature: String,
 }
 
 #[derive(Clone, Debug)]
@@ -216,7 +199,7 @@ pub fn inspect_extension_package(path: &Path) -> Result<VerifiedExtensionPackage
     inspect_archive(open_archive(path)?, path)
 }
 
-/// Verify distribution evidence and the extension signature over the same archive bytes.
+/// Verify the distribution digest over the exact archive bytes used for package inspection.
 pub fn inspect_extension_package_with_archive_digest(
     path: &Path,
     expected_archive_sha256: &str,
@@ -229,8 +212,8 @@ pub fn inspect_extension_package_with_archive_digest(
     if bytes.is_empty() || bytes.len() as u64 > MAX_ARCHIVE_BYTES {
         return Err(error(PackageErrorCode::ArchiveLimitExceeded));
     }
-    if hex(&Sha256::digest(&bytes)) != expected_archive_sha256 {
-        return Err(error(PackageErrorCode::SignatureInvalid));
+    if crate::remote::hex(&Sha256::digest(&bytes)) != expected_archive_sha256 {
+        return Err(error(PackageErrorCode::InvalidArchive));
     }
     inspect_archive(std::io::Cursor::new(bytes), path)
 }
@@ -262,7 +245,6 @@ fn inspect_archive(
     })?;
     let plans = preflight(&mut archive)?;
     let manifest_bytes = read_named(&mut archive, &plans, MANIFEST_PATH, MAX_MANIFEST_BYTES)?;
-    let signature_bytes = read_named(&mut archive, &plans, SIGNATURE_PATH, MAX_SIGNATURE_BYTES)?;
     let manifest = parse_manifest(&manifest_bytes)?;
     let manifest_digest = Sha256::digest(&manifest_bytes).into();
     let component_bytes = read_named(&mut archive, &plans, COMPONENT_PATH, MAX_ENTRY_BYTES)?;
@@ -287,22 +269,17 @@ fn inspect_archive(
             )?;
         }
     }
-    let package_digest = canonical_digest(&mut archive, &plans, &captured)?;
-    let envelope: SignatureEnvelope =
-        serde_json::from_slice(&signature_bytes).map_err(|cause| {
-            error(PackageErrorCode::SignatureInvalid)
-                .with_source(cause)
-                .with_path(path.display().to_string())
-        })?;
-    verify_signature(&manifest, package_digest, &envelope)?;
     let declarations = read_entry_declarations(&manifest, |path| {
-        read_named(
+        let bytes = read_named(
             &mut archive,
             &plans,
             path,
             alcomd_application::MCP_TOOLS_BYTES as u64,
-        )
+        )?;
+        captured.insert(path.to_owned(), bytes.clone());
+        Ok(bytes)
     })?;
+    let package_digest = canonical_digest(&mut archive, &plans, &captured)?;
     Ok(VerifiedExtensionPackage {
         manifest,
         resources,
@@ -313,7 +290,6 @@ fn inspect_archive(
         package_digest,
         manifest_digest,
         component_digest,
-        publisher_fingerprint: envelope.publisher_fingerprint,
     })
 }
 
@@ -321,17 +297,23 @@ pub fn extract_extension_package(
     source: &Path,
     destination: &Path,
 ) -> Result<VerifiedExtensionPackage, PackageError> {
-    let verified = inspect_extension_package(source)?;
+    let expected_digest = inspect_extension_package(source)?.package_digest;
     if destination.exists() {
         return Err(error(PackageErrorCode::UnsafePath));
     }
     std::fs::create_dir(destination)
         .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
-    let result = extract_into(source, destination);
+    let result = extract_into(source, destination).and_then(|()| {
+        let extracted = inspect_extension_directory(destination)?;
+        if extracted.package_digest != expected_digest {
+            return Err(error(PackageErrorCode::InvalidArchive));
+        }
+        Ok(extracted)
+    });
     if result.is_err() {
         let _ = std::fs::remove_dir_all(destination);
     }
-    result.map(|()| verified)
+    result
 }
 
 pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPackage, PackageError> {
@@ -345,12 +327,6 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
             .get(MANIFEST_PATH)
             .ok_or_else(|| error(PackageErrorCode::InvalidArchive))?,
         MAX_MANIFEST_BYTES,
-    )?;
-    let signature_bytes = read_bounded_file(
-        files
-            .get(SIGNATURE_PATH)
-            .ok_or_else(|| error(PackageErrorCode::InvalidArchive))?,
-        MAX_SIGNATURE_BYTES,
     )?;
     let component_bytes = read_bounded_file(
         files
@@ -382,22 +358,17 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
             })?;
         }
     }
-    let package_digest = directory_digest(&files, &captured)?;
-    let envelope: SignatureEnvelope =
-        serde_json::from_slice(&signature_bytes).map_err(|cause| {
-            error(PackageErrorCode::SignatureInvalid)
-                .with_source(cause)
-                .with_path(root.display().to_string())
-        })?;
-    verify_signature(&manifest, package_digest, &envelope)?;
     let declarations = read_entry_declarations(&manifest, |path| {
-        read_bounded_file(
+        let bytes = read_bounded_file(
             files
                 .get(path)
                 .ok_or_else(|| error(PackageErrorCode::ManifestInvalid))?,
             alcomd_application::MCP_TOOLS_BYTES as u64,
-        )
+        )?;
+        captured.insert(path.to_owned(), bytes.clone());
+        Ok(bytes)
     })?;
+    let package_digest = directory_digest(&files, &captured)?;
     Ok(VerifiedExtensionPackage {
         manifest,
         resources,
@@ -408,7 +379,6 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
         package_digest,
         manifest_digest,
         component_digest: Sha256::digest(&component_bytes).into(),
-        publisher_fingerprint: envelope.publisher_fingerprint,
     })
 }
 
@@ -501,9 +471,6 @@ fn directory_digest(
     let mut total = 0_u64;
     let mut buffer = [0_u8; 64 * 1024];
     for (path, source) in files {
-        if path == SIGNATURE_PATH {
-            continue;
-        }
         let retained = captured.get(path);
         let size = if let Some(bytes) = retained {
             bytes.len() as u64
@@ -670,7 +637,7 @@ fn preflight<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<EntryPla
             plans.push(EntryPlan { index, path, size });
         }
     }
-    for required in [MANIFEST_PATH, SIGNATURE_PATH, COMPONENT_PATH] {
+    for required in [MANIFEST_PATH, COMPONENT_PATH] {
         if plans.iter().filter(|entry| entry.path == required).count() != 1 {
             return Err(error(PackageErrorCode::InvalidArchive));
         }
@@ -734,11 +701,7 @@ fn is_windows_device_name(segments: &[&str]) -> bool {
 }
 
 fn validate_allowed_root(path: &str, directory: bool) -> Result<(), PackageError> {
-    if (directory && matches!(path, "META-INF" | "component"))
-        || path == MANIFEST_PATH
-        || path == SIGNATURE_PATH
-        || path.starts_with("META-INF/")
-        || path.starts_with("component/")
+    if (directory && path == "component") || path == MANIFEST_PATH || path.starts_with("component/")
     {
         Ok(())
     } else {
@@ -814,10 +777,7 @@ fn canonical_digest<R: Read + Seek>(
     plans: &[EntryPlan],
     captured: &BTreeMap<String, Vec<u8>>,
 ) -> Result<[u8; 32], PackageError> {
-    let mut sorted = plans
-        .iter()
-        .filter(|entry| entry.path != SIGNATURE_PATH)
-        .collect::<Vec<_>>();
+    let mut sorted = plans.iter().collect::<Vec<_>>();
     sorted.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
     let mut digest = Sha256::new();
     digest.update(b"ALCOMD-EXT-CONTENT-SHA256-V1\0");
@@ -919,7 +879,6 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
             .installation_terms
             .as_ref()
             .is_some_and(|terms| !terms.valid())
-        || !valid_fingerprint(&manifest.publisher_key_fingerprint)
         || !valid_requirements(&manifest.interfaces, 32, valid_interface)
         || !valid_requirements(&manifest.permissions, 64, valid_permission)
         || (integration_count != 0 && integration_count != BACKGROUND_INTEGRATION_INTERFACES.len())
@@ -1021,7 +980,7 @@ pub fn open_verified_ordinary_archive(
     }
     let mut package = inspect_extension_directory(directory)?;
     if &package.package_digest != package_digest || !package.manifest.host_resources() {
-        return Err(error(PackageErrorCode::SignatureInvalid));
+        return Err(error(PackageErrorCode::InvalidArchive));
     }
     package
         .resource_archives
@@ -1075,67 +1034,6 @@ fn valid_permission(value: &str) -> bool {
         && value.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
         })
-}
-
-fn verify_signature(
-    manifest: &ExtensionManifest,
-    package_digest: [u8; 32],
-    envelope: &SignatureEnvelope,
-) -> Result<(), PackageError> {
-    if envelope.format_version != 1
-        || envelope.algorithm != "ed25519"
-        || envelope.package_digest != hex(&package_digest)
-        || envelope.publisher_fingerprint != manifest.publisher_key_fingerprint
-        || !valid_fingerprint(&envelope.publisher_fingerprint)
-    {
-        return Err(error(PackageErrorCode::SignatureInvalid));
-    }
-    let public_key: [u8; 32] = decode_hex(&envelope.public_key)?;
-    let signature: [u8; 64] = decode_hex(&envelope.signature)?;
-    let expected_fingerprint = format!("ed25519-sha256:{}", hex(&Sha256::digest(public_key)));
-    if envelope.publisher_fingerprint != expected_fingerprint {
-        return Err(error(PackageErrorCode::SignatureInvalid));
-    }
-    let key = VerifyingKey::from_bytes(&public_key)
-        .map_err(|cause| error(PackageErrorCode::SignatureInvalid).with_source(cause))?;
-    let signature = Signature::from_bytes(&signature);
-    let mut message = Vec::with_capacity(29 + package_digest.len());
-    message.extend_from_slice(b"ALCOMD-EXT-SIGNATURE-V1\0");
-    message.extend_from_slice(&package_digest);
-    key.verify_strict(&message, &signature)
-        .map_err(|cause| error(PackageErrorCode::SignatureInvalid).with_source(cause))
-}
-
-pub(crate) fn valid_fingerprint(value: &str) -> bool {
-    value.len() == 79
-        && value.strip_prefix("ed25519-sha256:").is_some_and(|hex| {
-            hex.bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        })
-}
-
-fn decode_hex<const N: usize>(value: &str) -> Result<[u8; N], PackageError> {
-    if value.len() != N * 2 {
-        return Err(error(PackageErrorCode::SignatureInvalid));
-    }
-    let mut output = [0_u8; N];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        let pair = std::str::from_utf8(pair)
-            .map_err(|cause| error(PackageErrorCode::SignatureInvalid).with_source(cause))?;
-        output[index] = u8::from_str_radix(pair, 16)
-            .map_err(|cause| error(PackageErrorCode::SignatureInvalid).with_source(cause))?;
-    }
-    Ok(output)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(char::from(HEX[(byte >> 4) as usize]));
-        output.push(char::from(HEX[(byte & 0x0f) as usize]));
-    }
-    output
 }
 
 fn error(code: PackageErrorCode) -> PackageError {
@@ -1192,7 +1090,6 @@ fn read_entry_declarations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1230,12 +1127,12 @@ mod tests {
         digest.finalize().into()
     }
 
-    fn signed_package(extra: &[(&str, &[u8])], fingerprint_override: Option<&str>) -> PathBuf {
-        signed_package_with_manifest(extra, fingerprint_override, |value| value)
+    fn fixture_package(extra: &[(&str, &[u8])]) -> PathBuf {
+        package_with_manifest(extra, |value| value)
     }
 
     #[test]
-    fn signed_resources_require_anonymous_https_and_an_archive_in_the_content_tree() {
+    fn resources_require_anonymous_https_and_an_archive_in_the_content_tree() {
         let archive = "component/templates/sample.alcomdtemplate";
         let manifest = |value| format!("{value}\n[resources]\ncatalog = '{RESOURCES_PATH}'\n");
         let catalog = |url: &str| {
@@ -1246,12 +1143,9 @@ mod tests {
             .expect("resource catalog")
         };
         let valid = catalog("https://EXAMPLE.test:443/index.json");
-        let package = signed_package_with_manifest(
-            &[(RESOURCES_PATH, &valid), (archive, b"archive")],
-            None,
-            manifest,
-        );
-        let verified = inspect_extension_package(&package).expect("valid signed resource catalog");
+        let package =
+            package_with_manifest(&[(RESOURCES_PATH, &valid), (archive, b"archive")], manifest);
+        let verified = inspect_extension_package(&package).expect("valid resource catalog");
         assert_eq!(
             verified.resources.repositories[0].url,
             "https://example.test/index.json"
@@ -1267,9 +1161,8 @@ mod tests {
             "https://user@example.test/index.json",
         ] {
             let catalog = catalog(url);
-            let package = signed_package_with_manifest(
+            let package = package_with_manifest(
                 &[(RESOURCES_PATH, &catalog), (archive, b"archive")],
-                None,
                 manifest,
             );
             assert_eq!(
@@ -1280,42 +1173,23 @@ mod tests {
             );
             std::fs::remove_file(package).expect("clean fixture");
         }
-        let package = signed_package_with_manifest(&[(RESOURCES_PATH, &valid)], None, manifest);
+        let package = package_with_manifest(&[(RESOURCES_PATH, &valid)], manifest);
         assert!(inspect_extension_package(&package).is_err());
         std::fs::remove_file(package).expect("clean fixture");
     }
 
-    fn signed_package_with_manifest(
+    fn package_with_manifest(
         extra: &[(&str, &[u8])],
-        fingerprint_override: Option<&str>,
         change: impl FnOnce(String) -> String,
     ) -> PathBuf {
-        let signing = SigningKey::from_bytes(&[7_u8; 32]);
-        let public_key = signing.verifying_key().to_bytes();
-        let fingerprint = format!("ed25519-sha256:{}", hex(&Sha256::digest(public_key)));
-        let manifest = format!(
-            "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\npublisher_key_fingerprint = \"{}\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = [\"alcomd:extension/host-data@1.0.0\", \"alcomd:extension/host-projects@1.0.0\"]\noptional = []\n\n[permissions]\nrequired = [\"background.run\", \"projects.read\"]\noptional = []\n",
-            fingerprint_override.unwrap_or(&fingerprint)
-        );
-        let manifest = change(manifest);
+        let base = "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = [\"alcomd:extension/host-data@1.0.0\", \"alcomd:extension/host-projects@1.0.0\"]\noptional = []\n\n[permissions]\nrequired = [\"background.run\", \"projects.read\"]\noptional = []\n";
+        let manifest = change(base.to_owned());
         let component = b"\0asm\x0d\0\x01\0";
         let mut content_entries = vec![
             (MANIFEST_PATH, manifest.as_bytes()),
             (COMPONENT_PATH, component.as_slice()),
         ];
         content_entries.extend_from_slice(extra);
-        let package_digest = canonical_for(&content_entries);
-        let mut message = b"ALCOMD-EXT-SIGNATURE-V1\0".to_vec();
-        message.extend_from_slice(&package_digest);
-        let signature = signing.sign(&message).to_bytes();
-        let envelope = serde_json::json!({
-            "formatVersion": 1,
-            "algorithm": "ed25519",
-            "packageDigest": hex(&package_digest),
-            "publicKey": hex(&public_key),
-            "publisherFingerprint": fingerprint,
-            "signature": hex(&signature),
-        });
         let path = temporary_path("package.alcomdextension");
         let file = File::create(&path).expect("create package");
         let mut writer = zip::ZipWriter::new(file);
@@ -1328,53 +1202,56 @@ mod tests {
                 .expect("start content entry");
             writer.write_all(content).expect("write content entry");
         }
-        writer
-            .start_file(
-                SIGNATURE_PATH,
-                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-            )
-            .expect("start signature");
-        writer
-            .write_all(envelope.to_string().as_bytes())
-            .expect("write signature");
         writer.finish().expect("finish package");
         path
     }
 
     #[test]
-    fn signed_package_is_bounded_parsed_and_strictly_verified() {
-        let path = signed_package(&[], None);
+    fn package_content_digest_covers_every_file_and_survives_extraction() {
+        let path = fixture_package(&[("component/payload.bin", b"other content")]);
         let package = inspect_extension_package(&path).expect("verify package");
         assert_eq!(package.manifest.id, "dev.example.fixture");
         assert_eq!(package.manifest.version, "1.0.0");
         assert_eq!(package.manifest.api, 1);
-        assert_eq!(package.publisher_fingerprint.len(), 79);
         let archive_bytes = std::fs::read(&path).expect("distribution archive bytes");
-        let archive_digest = hex(&Sha256::digest(archive_bytes));
+        let archive_digest = crate::remote::hex(&Sha256::digest(&archive_bytes));
         assert_eq!(
             inspect_extension_package_with_archive_digest(&path, &archive_digest)
-                .expect("verify distribution evidence and extension signature"),
+                .expect("verify the distribution digest and extension archive"),
             package
         );
         assert_eq!(
             inspect_extension_package_with_archive_digest(&path, &"00".repeat(32))
-                .expect_err(
-                    "a valid signature is insufficient for a mismatched distribution digest"
-                )
+                .expect_err("the distribution digest must match the archive bytes")
                 .code(),
-            PackageErrorCode::SignatureInvalid
+            PackageErrorCode::InvalidArchive
         );
+        let extracted = temporary_path("extracted-package");
+        let from_directory = extract_extension_package(&path, &extracted).expect("extract package");
+        let manifest = std::fs::read(extracted.join(MANIFEST_PATH)).expect("manifest");
+        let entries = [
+            (MANIFEST_PATH, manifest.as_slice()),
+            (COMPONENT_PATH, package.component_bytes.as_slice()),
+            ("component/payload.bin", b"other content".as_slice()),
+        ];
+        assert_eq!(package.package_digest, canonical_for(&entries));
+        assert_eq!(from_directory, package);
+        std::fs::write(extracted.join("component/payload.bin"), b"changed content")
+            .expect("change payload");
+        let changed = inspect_extension_directory(&extracted).expect("verify changed package");
+        assert_ne!(changed.package_digest, package.package_digest);
+        assert_eq!(changed.manifest, package.manifest);
+        std::fs::remove_dir_all(extracted).expect("remove extracted package");
         std::fs::remove_file(path).expect("remove package");
     }
 
     #[test]
-    fn non_utf8_member_name_fails_before_signature_verification() {
+    fn non_utf8_member_name_fails_preflight() {
         let name = "component/a";
-        let path = signed_package(&[(name, b"fixture")], None);
-        let mut bytes = std::fs::read(&path).expect("signed package bytes");
+        let path = fixture_package(&[(name, b"fixture")]);
+        let mut bytes = std::fs::read(&path).expect("package bytes");
         let (local_name, central_name) = {
-            let mut archive =
-                ZipArchive::new(std::io::Cursor::new(&bytes)).expect("signed archive");
+            let mut archive = ZipArchive::new(std::io::Cursor::new(&bytes)).expect("archive");
             let entry = archive.by_name(name).expect("extra fixture entry");
             (
                 usize::try_from(entry.header_start()).expect("local offset") + 30,
@@ -1388,7 +1265,7 @@ mod tests {
         std::fs::write(&path, bytes).expect("non-UTF-8 member name");
         assert_eq!(
             inspect_extension_package(&path)
-                .expect_err("raw names must remain UTF-8 before signature verification")
+                .expect_err("raw names must remain UTF-8")
                 .code(),
             PackageErrorCode::UnsafePath
         );
@@ -1404,11 +1281,10 @@ mod tests {
             (0o010600, Some(PackageErrorCode::UnsupportedEntry)),
         ] {
             let name = "component/member";
-            let path = signed_package(&[(name, b"fixture")], None);
-            let mut bytes = std::fs::read(&path).expect("signed package bytes");
+            let path = fixture_package(&[(name, b"fixture")]);
+            let mut bytes = std::fs::read(&path).expect("package bytes");
             let central = {
-                let mut archive =
-                    ZipArchive::new(std::io::Cursor::new(&bytes)).expect("signed archive");
+                let mut archive = ZipArchive::new(std::io::Cursor::new(&bytes)).expect("archive");
                 usize::try_from(
                     archive
                         .by_name(name)
@@ -1429,7 +1305,7 @@ mod tests {
                     expected
                 );
             } else {
-                result.expect("ordinary DOS metadata remains supported and signed");
+                result.expect("ordinary DOS metadata remains supported");
             }
             std::fs::remove_file(path).expect("remove fixture package");
         }
@@ -1437,7 +1313,7 @@ mod tests {
 
     #[test]
     fn portable_ui_manifest_is_optional_and_old_web_shape_fails_closed() {
-        let base = "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\npublisher_key_fingerprint = \"ed25519-sha256:0000000000000000000000000000000000000000000000000000000000000000\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n";
+        let base = "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n";
         let suffix = "\n[interfaces]\nrequired = []\noptional = []\n\n[permissions]\nrequired = []\noptional = []\n";
         let backend = parse_manifest(format!("{base}{suffix}").as_bytes()).expect("backend");
         assert!(backend.ui.is_none());
@@ -1471,43 +1347,25 @@ mod tests {
     }
 
     #[test]
-    fn manifest_publisher_mismatch_and_hostile_paths_fail_closed() {
-        let mismatch = signed_package(
-            &[],
-            Some("ed25519-sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        );
-        assert_eq!(
-            inspect_extension_package(&mismatch)
-                .expect_err("publisher mismatch")
-                .code(),
-            PackageErrorCode::SignatureInvalid
-        );
-        std::fs::remove_file(mismatch).expect("remove mismatch");
-
-        let signing = SigningKey::from_bytes(&[7_u8; 32]);
-        let fingerprint = format!(
-            "ed25519-sha256:{}",
-            hex(&Sha256::digest(signing.verifying_key().to_bytes()))
-        );
-        let path = signed_package(&[("ui/../escape", b"bad")], Some(fingerprint.as_str()));
-        assert_eq!(
-            inspect_extension_package(&path)
-                .expect_err("hostile path")
-                .code(),
-            PackageErrorCode::UnsafePath
-        );
-        std::fs::remove_file(path).expect("remove hostile package");
+    fn hostile_paths_and_unsupported_roots_fail_closed() {
+        for name in ["component/../escape", "other-root/data"] {
+            let path = fixture_package(&[(name, b"bad")]);
+            assert_eq!(
+                inspect_extension_package(&path)
+                    .expect_err("hostile path")
+                    .code(),
+                PackageErrorCode::UnsafePath
+            );
+            std::fs::remove_file(path).expect("remove hostile package");
+        }
     }
 
     #[test]
     fn case_collision_and_link_entries_fail_closed() {
-        let collision = signed_package(
-            &[
-                ("component/Panel.bin", b"first"),
-                ("component/panel.bin", b"second"),
-            ],
-            None,
-        );
+        let collision = fixture_package(&[
+            ("component/Panel.bin", b"first"),
+            ("component/panel.bin", b"second"),
+        ]);
         assert_eq!(
             inspect_extension_package(&collision)
                 .expect_err("case collision")
@@ -1522,7 +1380,6 @@ mod tests {
         for (name, content) in [
             (MANIFEST_PATH, b"invalid".as_slice()),
             (COMPONENT_PATH, b"component".as_slice()),
-            (SIGNATURE_PATH, b"{}".as_slice()),
         ] {
             writer
                 .start_file(name, SimpleFileOptions::default())
@@ -1542,70 +1399,36 @@ mod tests {
         std::fs::remove_file(link).expect("remove link package");
     }
     #[test]
-    fn signed_installation_terms_round_trip_and_tampering_breaks_signature() {
-        let path = signed_package_with_manifest(&[], None, |manifest| {
-            format!(
-                "{manifest}\n[installation_terms]\ntitle = \"Use conditions\"\ntext = \"Disposable data only.\"\n"
-            )
-        });
-        let verified = inspect_extension_package(&path).expect("signed installation terms fixture");
+    fn changing_installation_terms_changes_manifest_and_package_digests() {
+        let package = |terms| {
+            package_with_manifest(&[], |manifest| {
+                format!(
+                    "{manifest}\n[installation_terms]\ntitle = \"Use conditions\"\ntext = \"{terms}\"\n"
+                )
+            })
+        };
+        let path = package("Disposable data only.");
+        let verified = inspect_extension_package(&path).expect("installation terms fixture");
         assert_eq!(
             verified
                 .manifest
                 .installation_terms
                 .as_ref()
-                .expect("signed installation terms fixture")
+                .expect("installation terms fixture")
                 .text,
             "Disposable data only."
         );
-        let file = File::open(&path).expect("signed installation terms fixture");
-        let mut archive = zip::ZipArchive::new(file).expect("signed installation terms fixture");
-        let mut manifest = Vec::new();
-        archive
-            .by_name(MANIFEST_PATH)
-            .expect("signed installation terms fixture")
-            .read_to_end(&mut manifest)
-            .expect("signed installation terms fixture");
-        let mut envelope = Vec::new();
-        archive
-            .by_name(SIGNATURE_PATH)
-            .expect("signed installation terms fixture")
-            .read_to_end(&mut envelope)
-            .expect("signed installation terms fixture");
-        drop(archive);
-        let changed = String::from_utf8(manifest)
-            .expect("signed installation terms fixture")
-            .replace("Disposable data only.", "Different conditions.");
-        let file = File::create(&path).expect("signed installation terms fixture");
-        let mut zip = zip::ZipWriter::new(file);
-        for (name, bytes) in [
-            (MANIFEST_PATH, changed.as_bytes()),
-            (COMPONENT_PATH, verified.component_bytes.as_slice()),
-            (SIGNATURE_PATH, envelope.as_slice()),
-        ] {
-            zip.start_file(
-                name,
-                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-            )
-            .expect("signed installation terms fixture");
-            zip.write_all(bytes)
-                .expect("signed installation terms fixture");
-        }
-        zip.finish().expect("signed installation terms fixture");
-        assert_eq!(
-            inspect_extension_package(&path)
-                .expect_err("signed installation terms fixture must reject")
-                .code(),
-            PackageErrorCode::SignatureInvalid
-        );
-        std::fs::remove_file(path).expect("signed installation terms fixture");
+        let changed_path = package("Different conditions.");
+        let changed = inspect_extension_package(&changed_path).expect("changed installation terms");
+        assert_ne!(changed.package_digest, verified.package_digest);
+        assert_ne!(changed.manifest_digest, verified.manifest_digest);
+        assert_eq!(changed.component_digest, verified.component_digest);
+        std::fs::remove_file(path).expect("remove installation terms fixture");
+        std::fs::remove_file(changed_path).expect("remove changed installation terms fixture");
     }
 
     #[test]
     fn unscoped_permissions_can_be_required_or_optional_and_terms_are_bounded() {
-        let path = signed_package(&[], None);
-        let fixture = inspect_extension_package(&path).expect("signed installation terms fixture");
-        std::fs::remove_file(path).expect("signed installation terms fixture");
         for permission in alcomd_application::EXTENSION_PERMISSIONS {
             for required in [false, true] {
                 let declarations = if required {
@@ -1614,8 +1437,7 @@ mod tests {
                     format!("required = []\noptional = [\"{permission}\"]")
                 };
                 let mut manifest = format!(
-                    "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture\"\npublisher_key_fingerprint = \"{}\"\nlicense = \"MIT\"\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n[interfaces]\nrequired = []\noptional = []\n[permissions]\n{declarations}\n",
-                    fixture.publisher_fingerprint
+                    "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture\"\nlicense = \"MIT\"\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n[interfaces]\nrequired = []\noptional = []\n[permissions]\n{declarations}\n"
                 );
                 let expected = *permission != alcomd_application::LOCAL_IPC_PERMISSION;
                 assert_eq!(
@@ -1687,24 +1509,21 @@ mod tests {
         );
     }
     #[test]
-    fn signed_tool_provider_uses_the_signed_declaration() {
+    fn tool_provider_uses_its_declared_catalogue() {
         let catalogue=br#"{"version":1,"tools":[{"name":"echo","title":"Echo","description":"Pure echo","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"outputSchema":{"type":"object","properties":{},"additionalProperties":false},"uses":[]}]}"#;
         let add_mcp =
             |manifest: String| manifest + "\n[mcp]\ntools = \"component/mcp-tools.json\"\n";
-        let path = signed_package_with_manifest(
-            &[(alcomd_application::MCP_TOOLS_PATH, catalogue)],
-            None,
-            add_mcp,
-        );
+        let path =
+            package_with_manifest(&[(alcomd_application::MCP_TOOLS_PATH, catalogue)], add_mcp);
         assert_eq!(
             inspect_extension_package(&path)
-                .expect("signed provider")
+                .expect("tool provider")
                 .mcp_tools
                 .len(),
             1
         );
         std::fs::remove_file(path).expect("remove fixture");
-        let missing = signed_package_with_manifest(&[], None, add_mcp);
+        let missing = package_with_manifest(&[], add_mcp);
         assert!(inspect_extension_package(&missing).is_err());
         std::fs::remove_file(missing).expect("remove fixture");
     }

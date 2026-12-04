@@ -81,8 +81,6 @@ export function requestErrorMessage(code: string): string {
             return "The extension package or manifest is invalid. Choose a valid extension package.";
         case "extension_package_untrusted":
             return "This installation source is not supported. Select a local extension package.";
-        case "extension_signature_invalid":
-            return "The extension signature could not be verified. Obtain a valid package from its publisher before installing.";
         case "extension_already_installed":
             return "This extension is already installed. Use its existing management page.";
         case "extension_not_installed":
@@ -117,8 +115,6 @@ export function requestErrorMessage(code: string): string {
             return "The extension is quarantined. Review its status before choosing Recover extension.";
         case "extension_data_quota_exceeded":
             return "The extension's data limit was reached. Check its status or contact its publisher.";
-        case "extension_data_owner_mismatch":
-            return "The extension data ownership check failed. Stop this action and report it to the extension publisher.";
 
         case "repository_not_found":
         case "repository_not_registered":

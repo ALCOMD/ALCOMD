@@ -45,7 +45,6 @@ pub(super) async fn dispatch(
                         url: value.url,
                         extension_id: value.extension_id,
                         display_name: value.display_name,
-                        publisher_fingerprint: value.publisher_fingerprint,
                         description: value.description,
                         versions: value
                             .versions
@@ -131,9 +130,7 @@ pub(super) async fn dispatch(
                                 std::path::Path::new(&locator),
                             )
                             .map_err(|_| app::M6Error::new(app::M6ErrorCode::PackageInvalid))?;
-                            if package.package_digest != expected.package_digest
-                                || package.publisher_fingerprint != expected.publisher_fingerprint
-                            {
+                            if package.package_digest != expected.package_digest {
                                 return Err(app::M6Error::new(app::M6ErrorCode::PackageInvalid));
                             }
                             let consent = package
@@ -149,12 +146,10 @@ pub(super) async fn dispatch(
                         .await
                         .map_err(|_| app::M6Error::new(app::M6ErrorCode::Internal))??;
                         let current = application.get(access, value.extension_id.clone()).await?;
-                        // Tool declarations bind the signed package, not mutable runtime
+                        // Tool declarations bind the verified package content, not mutable runtime
                         // or grant state. Return the latest status without making normal
                         // background/crash transitions fail an otherwise valid read.
-                        if current.package_digest != value.package_digest
-                            || current.publisher_fingerprint != value.publisher_fingerprint
-                        {
+                        if current.package_digest != value.package_digest {
                             return Err(app::M6Error::new(app::M6ErrorCode::RevisionConflict));
                         }
                         let source = store
@@ -511,7 +506,6 @@ fn record(value: app::ExtensionRecord) -> rpc::ExtensionRecord {
         version: value.version,
         api_major: value.api_major,
         package_digest: hex(&value.package_digest),
-        publisher_fingerprint: value.publisher_fingerprint,
         desired_state: match value.desired_state {
             app::ExtensionDesiredState::InstalledDisabled => {
                 rpc::ExtensionDesiredState::InstalledDisabled
@@ -590,7 +584,6 @@ pub(super) fn plan(value: app::ExtensionPlanRecord) -> rpc::ExtensionPlan {
         api_major: value.evidence.api_major,
         profile_version: value.evidence.profile_version,
         package_digest: hex(&value.evidence.package_digest),
-        publisher_fingerprint: value.evidence.publisher_fingerprint,
         data_disposition: match value.data_disposition {
             None => "not_applicable",
             Some(app::ExtensionDataDisposition::RetainData) => "retain_data",
@@ -628,7 +621,6 @@ fn error_name(code: app::M6ErrorCode) -> &'static str {
         app::M6ErrorCode::ManifestInvalid => rpc::error_code::EXTENSION_MANIFEST_INVALID,
         app::M6ErrorCode::PackageInvalid => rpc::error_code::EXTENSION_PACKAGE_INVALID,
         app::M6ErrorCode::PackageUntrusted => rpc::error_code::EXTENSION_PACKAGE_UNTRUSTED,
-        app::M6ErrorCode::SignatureInvalid => rpc::error_code::EXTENSION_SIGNATURE_INVALID,
         app::M6ErrorCode::AlreadyInstalled => rpc::error_code::EXTENSION_ALREADY_INSTALLED,
         app::M6ErrorCode::NotInstalled => rpc::error_code::EXTENSION_NOT_INSTALLED,
         app::M6ErrorCode::ProjectNotFound => rpc::error_code::PROJECT_NOT_FOUND,
@@ -644,7 +636,6 @@ fn error_name(code: app::M6ErrorCode) -> &'static str {
         app::M6ErrorCode::Quarantined => rpc::error_code::EXTENSION_QUARANTINED,
         app::M6ErrorCode::PlanStale => rpc::error_code::EXTENSION_PLAN_STALE,
         app::M6ErrorCode::DataQuotaExceeded => rpc::error_code::EXTENSION_DATA_QUOTA_EXCEEDED,
-        app::M6ErrorCode::DataOwnerMismatch => rpc::error_code::EXTENSION_DATA_OWNER_MISMATCH,
         app::M6ErrorCode::RecoveryRequired => rpc::error_code::EXTENSION_RECOVERY_REQUIRED,
         app::M6ErrorCode::InvalidInput
         | app::M6ErrorCode::PermissionDenied
@@ -773,7 +764,6 @@ mod tests {
             package_digest: [1; 32],
             manifest_digest: [2; 32],
             component_digest: [3; 32],
-            publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
             installation_terms: None,
             remote_source: None,
             required_permissions: vec!["background.run".to_owned()],

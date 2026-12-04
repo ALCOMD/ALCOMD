@@ -26,7 +26,7 @@ async fn install(client: &mut AlcomdClient, package: &Path) {
             expected_revision: 0,
         })
         .await
-        .expect("plan for signed development package")
+        .expect("plan for development package")
         .plan;
     let operation = client
         .extension_apply_install(ExtensionInstallApplyParams {
@@ -373,7 +373,7 @@ async fn wait_for_discord_status(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the independently built M9 development archive in ALCOMD_M9_DISCORD_PACKAGE"]
-async fn signed_discord_package_uses_scoped_activation_and_portable_ui() {
+async fn discord_package_uses_scoped_activation_and_portable_ui() {
     use std::time::Duration;
     let _serial = super::RPC_TEST_LOCK.lock().await;
     let package = PathBuf::from(std::env::var_os("ALCOMD_M9_DISCORD_PACKAGE").expect("archive"));

@@ -878,8 +878,8 @@ def main() -> int:
     extension_manifest = load_toml("crates/alcomd-extensions/Cargo.toml")
     host_manifest = load_toml("apps/alcomd-extension-host/Cargo.toml")
     require(
-        extension_manifest["dependencies"]["ed25519-dalek"] == {"workspace": True},
-        "alcomd-extensions must use the approved workspace ed25519-dalek",
+        "ed25519-dalek" not in extension_manifest["dependencies"],
+        "alcomd-extensions package validation uses SHA-256 content digests",
     )
     require(
         host_manifest["dependencies"]["wasmtime"] == {"workspace": True},
@@ -920,9 +920,8 @@ def main() -> int:
             f"Wasmtime escaped the Extension Host graph: {relative}",
         )
     require(
-        {("ed25519-dalek", "3.0.0"), ("wasmtime", "48.0.8")}
-        <= locked_packages,
-        "Approved M6 runtime dependencies are not locked",
+        ("wasmtime", "48.0.8") in locked_packages,
+        "Approved Extension Host Wasmtime version is not locked",
     )
     require(
         ("libsqlite3-sys", "0.38.1") in locked_packages,

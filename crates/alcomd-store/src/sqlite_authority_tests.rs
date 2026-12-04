@@ -4,8 +4,7 @@ use rusqlite::types::Value;
 const EXTENSION: &str = "dev.alcomd.authority-test";
 fn extension_fixture() -> Connection {
     let db = current_schema_fixture();
-    let fingerprint = format!("ed25519-sha256:{}", "1".repeat(64));
-    db.execute("INSERT INTO extensions(extension_id,version,api_major,package_digest,manifest_digest,component_digest,publisher_fingerprint,principal_id,live_package_locator,desired_state,quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms) VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,'builtin:local-owner','isolated-fixture','enabled','clear',3,2,5,10,20)",params![EXTENSION,fingerprint]).expect("extension");
+    db.execute("INSERT INTO extensions(extension_id,version,api_major,package_digest,manifest_digest,component_digest,principal_id,live_package_locator,desired_state,quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms) VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),'builtin:local-owner','isolated-fixture','enabled','clear',3,2,5,10,20)",[EXTENSION]).expect("extension");
     db.execute("INSERT INTO extension_instances VALUES (?1,?2,'extension:dev.alcomd.authority-test',3,2,?3,'running',500,0,10,20)",params![EXTENSION,Uuid::new_v4().to_string(),Uuid::new_v4().to_string()]).expect("instance");
     db.execute(
         "INSERT INTO extension_grants VALUES (?1,'background.run','Extension',?1,'granted',2,12)",
@@ -13,13 +12,13 @@ fn extension_fixture() -> Connection {
     )
     .expect("background");
     db.execute(
-        "INSERT INTO extension_data_namespaces VALUES (?1,?2,7,1,4,20)",
-        params![EXTENSION, fingerprint],
+        "INSERT INTO extension_data_namespaces VALUES (?1,7,1,4,20)",
+        [EXTENSION],
     )
     .expect("namespace");
     db.execute(
-        "INSERT INTO extension_data_items VALUES (?1,?2,'kept',X'01020304',6)",
-        params![EXTENSION, fingerprint],
+        "INSERT INTO extension_data_items VALUES (?1,'kept',X'01020304',6)",
+        [EXTENSION],
     )
     .expect("data");
     let id = Uuid::new_v4().to_string();
@@ -46,7 +45,7 @@ fn extension_fixture() -> Connection {
 
 fn extension_plan_fixture() -> Connection {
     let db = extension_fixture();
-    db.execute_batch("INSERT INTO extension_plans(plan_id,owner_principal_id,action,state,extension_id,version,api_major,profile_version,source_kind,source_locator,source_identity,package_digest,manifest_digest,component_digest,publisher_fingerprint,requested_permissions_json,requested_interfaces_json,data_disposition,plan_fingerprint,created_at_ms,ui_protocol) SELECT '11111111-2222-4333-8444-555555555555',principal_id,'install','unapplied','dev.example.frozen-plan',version,api_major,1,'local_owner_selected','isolated-package',X'01',package_digest,manifest_digest,component_digest,publisher_fingerprint,'{\"required\":[],\"optional\":[]}','{\"required\":[],\"optional\":[],\"mcp_tools\":[],\"cli_commands\":[]}','not_applicable',zeroblob(32),20,ui_protocol FROM extensions;").expect("nonempty frozen plan");
+    db.execute_batch("INSERT INTO extension_plans(plan_id,owner_principal_id,action,state,extension_id,version,api_major,profile_version,source_kind,source_locator,source_identity,package_digest,manifest_digest,component_digest,requested_permissions_json,requested_interfaces_json,data_disposition,plan_fingerprint,created_at_ms,ui_protocol) SELECT '11111111-2222-4333-8444-555555555555',principal_id,'install','unapplied','dev.example.frozen-plan',version,api_major,1,'local_owner_selected','isolated-package',X'01',package_digest,manifest_digest,component_digest,'{\"required\":[],\"optional\":[]}','{\"required\":[],\"optional\":[],\"mcp_tools\":[],\"cli_commands\":[]}','not_applicable',zeroblob(32),20,ui_protocol FROM extensions;").expect("nonempty frozen plan");
     db
 }
 
@@ -208,7 +207,7 @@ fn extension_plan_freezes_identity_permissions_and_installation_terms() {
     let db = extension_plan_fixture();
     let before = rows(&db);
     for mutation in [
-        "publisher_fingerprint='ed25519-sha256:'||printf('%064d',0)",
+        "extension_id='dev.example.other'",
         "source_locator='replaced-source'",
         "source_kind='remote_extension_source', remote_source_json='{}'",
         "package_digest=randomblob(32)",
@@ -247,10 +246,16 @@ fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
         db.execute("INSERT INTO extension_grants VALUES ('dev.alcomd.authority-test',?1,'Global','*','granted',4,30)",[permission]).expect("valid isolated authority fixture");
     }
     db.execute("UPDATE extension_instances SET bound_grant_revision=(SELECT grant_revision FROM extensions WHERE extension_id='dev.alcomd.authority-test'),lease_expires_at_ms=?1,lease_cancelled=0,runtime_state='running'",[i64::try_from(now+60000).expect("valid isolated authority fixture")]).expect("valid isolated authority fixture");
-    let (instance,principal,revision,generation,epoch,publisher):(String,String,u32,u32,String,String)=db.query_row("SELECT i.instance_id,i.principal_id,i.bound_grant_revision,i.lifecycle_generation,i.daemon_epoch,e.publisher_fingerprint FROM extension_instances i JOIN extensions e USING(extension_id)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).expect("valid isolated authority fixture");
+    let (instance, principal, revision, generation, epoch): (String, String, u32, u32, String) = db
+        .query_row(
+            "SELECT instance_id, principal_id, bound_grant_revision, lifecycle_generation, daemon_epoch
+             FROM extension_instances WHERE extension_id=?1",
+            [EXTENSION],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .expect("valid isolated authority fixture");
     let origin = app::ToolOrigin {
         extension_id: "dev.alcomd.authority-test".into(),
-        publisher_fingerprint: publisher.clone(),
         package_digest: "0".repeat(64),
         version: "1.0.0".into(),
     };
@@ -291,7 +296,6 @@ fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
             instance_id: instance,
             principal_id: app::PrincipalId::parse(principal)
                 .expect("valid isolated authority fixture"),
-            publisher_fingerprint: publisher,
             grant_revision: app::Revision::new(u64::from(revision))
                 .expect("valid isolated authority fixture"),
             lifecycle_generation: app::Revision::new(u64::from(generation))

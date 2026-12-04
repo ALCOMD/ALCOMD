@@ -62,7 +62,7 @@ pub(super) fn list_extensions(
     let mut statement = connection
         .prepare(
             "SELECT e.extension_id, e.version, e.api_major, e.package_digest,
-                    e.publisher_fingerprint, e.desired_state,
+                    e.desired_state,
                     e.quarantine_state, COALESCE(i.runtime_state, 'stopped'),
                     e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol
              FROM extensions e
@@ -110,7 +110,7 @@ pub(super) fn get_extension(
     connection
         .query_row(
             "SELECT e.extension_id, e.version, e.api_major, e.package_digest,
-                    e.publisher_fingerprint, e.desired_state,
+                    e.desired_state,
                     e.quarantine_state, COALESCE(i.runtime_state, 'stopped'),
                     e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol
              FROM extensions e
@@ -268,7 +268,7 @@ fn installed_permission_evidence(
           AND p.action='install' AND p.state='applied'
           AND p.package_digest=e.package_digest AND p.manifest_digest=e.manifest_digest
           AND p.component_digest=e.component_digest AND p.version=e.version
-          AND p.api_major=e.api_major AND p.publisher_fingerprint=e.publisher_fingerprint
+          AND p.api_major=e.api_major
           AND p.ui_protocol IS e.ui_protocol
          JOIN extension_filesystem_journal j ON j.operation_id=p.apply_operation_id
           AND j.phase='state_committed' AND j.state='completed'
@@ -502,6 +502,7 @@ fn create_install_plan_on(
     if current != draft.expected_revision {
         return Err(error(M6ErrorCode::RevisionConflict));
     }
+    require_release_content(transaction, &draft.evidence)?;
     let plan_id = PlanId::new();
     transaction
         .execute(
@@ -509,11 +510,11 @@ fn create_install_plan_on(
                 plan_id, owner_principal_id, action, state, extension_id, version,
                 api_major, profile_version, expected_revision,
                 source_kind, source_locator, source_identity, package_digest, manifest_digest,
-                component_digest, publisher_fingerprint,
+                component_digest,
                 requested_permissions_json, requested_interfaces_json, data_disposition,
                 plan_fingerprint, created_at_ms, ui_protocol, installation_terms_json, remote_source_json
              ) VALUES (?1, ?2, 'install', 'unapplied', ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                       ?10, ?11, ?12, ?13, ?14, ?15, ?16, 'not_applicable', ?17, ?18, ?19, ?20, ?21)",
+                       ?10, ?11, ?12, ?13, ?14, ?15, 'not_applicable', ?16, ?17, ?18, ?19, ?20)",
             params![
                 plan_id.to_string(),
                 owner.as_str(),
@@ -528,7 +529,6 @@ fn create_install_plan_on(
                 draft.evidence.package_digest.as_slice(),
                 draft.evidence.manifest_digest.as_slice(),
                 draft.evidence.component_digest.as_slice(),
-                draft.evidence.publisher_fingerprint,
                 permissions,
                 interfaces,
                 draft.plan_fingerprint.as_slice(),
@@ -571,6 +571,40 @@ fn create_install_plan_on(
     Ok(record)
 }
 
+fn require_release_content(
+    transaction: &Transaction<'_>,
+    evidence: &ExtensionPackageEvidence,
+) -> Result<(), M6Error> {
+    // The committed journal establishes durable release evidence even after uninstall.
+    // Active installs also reserve their frozen digest before they reach the filesystem.
+    let conflict: bool = transaction
+        .query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM extension_plans p
+               JOIN operations o ON o.operation_id=p.apply_operation_id
+               WHERE p.extension_id=?1 AND p.version=?2 AND p.package_digest<>?3
+                 AND p.action='install' AND p.state='applied'
+                 AND (o.state IN ('queued','running','cancelling','interrupted','recovering')
+                      OR EXISTS (
+                          SELECT 1 FROM extension_filesystem_journal j
+                          WHERE j.operation_id=o.operation_id
+                            AND j.phase='state_committed' AND j.state='completed'
+                      ))
+             )",
+            params![
+                evidence.extension_id,
+                evidence.version,
+                evidence.package_digest.as_slice()
+            ],
+            |row| row.get(0),
+        )
+        .map_err(store_error)?;
+    if conflict {
+        return Err(error(M6ErrorCode::IntegrityMismatch));
+    }
+    Ok(())
+}
+
 pub(super) fn create_uninstall_plan(
     connection: &mut Connection,
     owner: &PrincipalId,
@@ -589,13 +623,12 @@ pub(super) fn create_uninstall_plan(
                 plan_id, owner_principal_id, action, state, extension_id, version,
                 api_major, profile_version, expected_revision,
                 source_kind, package_digest, manifest_digest, component_digest,
-                publisher_fingerprint, requested_permissions_json,
-                requested_interfaces_json, data_disposition, plan_fingerprint, created_at_ms,
+                requested_permissions_json, requested_interfaces_json,
+                data_disposition, plan_fingerprint, created_at_ms,
                 ui_protocol
              ) SELECT ?1, ?2, 'uninstall', 'unapplied', e.extension_id, e.version,
                       e.api_major, 1, e.revision,
                       'not_applicable', e.package_digest, e.manifest_digest, e.component_digest,
-                      e.publisher_fingerprint,
                       installed.requested_permissions_json,
                       installed.requested_interfaces_json,
                       ?3, ?4, ?5, e.ui_protocol
@@ -942,6 +975,9 @@ fn accept_plan_on(
     if current != plan.expected_revision {
         return Err(error(M6ErrorCode::PlanStale));
     }
+    if plan.action == "install" {
+        require_release_content(transaction, &plan.evidence)?;
+    }
     let operation_id = OperationId::new();
     let operation_kind = if plan.action == "install" {
         "extensions.install"
@@ -1039,8 +1075,7 @@ pub(super) fn finish_install(
     let existing = transaction
         .query_row(
             "SELECT version, api_major, package_digest, manifest_digest, component_digest,
-                    publisher_fingerprint, principal_id, live_package_locator,
-                    ui_protocol
+                    principal_id, live_package_locator, ui_protocol
              FROM extensions WHERE extension_id=?1",
             [&p.extension_id],
             |row| {
@@ -1052,8 +1087,7 @@ pub(super) fn finish_install(
                     row.get::<_, Vec<u8>>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             },
         )
@@ -1065,10 +1099,9 @@ pub(super) fn finish_install(
             || existing.2 != p.package_digest
             || existing.3 != p.manifest_digest
             || existing.4 != p.component_digest
-            || existing.5 != p.publisher_fingerprint
-            || existing.6 != plan.owner.as_str()
-            || existing.7 != live_locator
-            || existing.8.as_deref() != p.ui_protocol.map(ExtensionUiProtocol::as_str)
+            || existing.5 != plan.owner.as_str()
+            || existing.6 != live_locator
+            || existing.7.as_deref() != p.ui_protocol.map(ExtensionUiProtocol::as_str)
         {
             return Err(error(M6ErrorCode::RecoveryRequired));
         }
@@ -1077,11 +1110,11 @@ pub(super) fn finish_install(
             .execute(
                 "INSERT INTO extensions (
                 extension_id, version, api_major, package_digest, manifest_digest,
-                component_digest, publisher_fingerprint, principal_id,
+                component_digest, principal_id,
                 live_package_locator, desired_state, quarantine_state, grant_revision,
                 lifecycle_generation, revision, ui_protocol, installed_at_ms, updated_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                       ?10, 'clear', 1, 1, 1, ?11, ?12, ?12)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                       ?9, 'clear', 1, 1, 1, ?10, ?11, ?11)",
                 params![
                     p.extension_id,
                     p.version,
@@ -1089,7 +1122,6 @@ pub(super) fn finish_install(
                     p.package_digest.as_slice(),
                     p.manifest_digest.as_slice(),
                     p.component_digest.as_slice(),
-                    p.publisher_fingerprint,
                     plan.owner.as_str(),
                     live_locator,
                     "installed_disabled",
@@ -1127,9 +1159,9 @@ pub(super) fn finish_install(
     transaction
         .execute(
             "INSERT INTO extension_data_namespaces
-             (extension_id, publisher_fingerprint, revision, key_count, total_value_bytes, updated_at_ms)
-             VALUES (?1, ?2, 1, 0, 0, ?3) ON CONFLICT DO NOTHING",
-            params![p.extension_id, p.publisher_fingerprint, now],
+             (extension_id, revision, key_count, total_value_bytes, updated_at_ms)
+             VALUES (?1, 1, 0, 0, ?2) ON CONFLICT(extension_id) DO NOTHING",
+            params![p.extension_id, now],
         )
         .map_err(store_error)?;
     append_journal(&transaction, &plan, operation_id, "state_committed", now)?;
@@ -1162,12 +1194,8 @@ pub(super) fn finish_uninstall(
     if plan.data_disposition == Some(ExtensionDataDisposition::DeleteData) {
         transaction
             .execute(
-                "DELETE FROM extension_data_namespaces
-                 WHERE extension_id=?1 AND publisher_fingerprint=?2",
-                params![
-                    plan.evidence.extension_id,
-                    plan.evidence.publisher_fingerprint
-                ],
+                "DELETE FROM extension_data_namespaces WHERE extension_id=?1",
+                [&plan.evidence.extension_id],
             )
             .map_err(store_error)?;
         append_journal(&transaction, &plan, operation_id, "data_deleted", now)?;
@@ -1540,26 +1568,21 @@ pub(super) fn data_get(
         return Err(error(M6ErrorCode::InvalidInput));
     }
     validate_lease(connection, lease, now_ms)?;
-    ensure_data_owner(connection, lease)?;
-    namespace_value(
-        connection,
-        (&lease.extension_id, &lease.publisher_fingerprint),
-        key,
-    )
+    namespace_value(connection, &lease.extension_id, key)
 }
 
 fn namespace_value(
     connection: &Connection,
-    (extension_id, publisher_fingerprint): (&str, &str),
+    extension_id: &str,
     key: &str,
 ) -> Result<Option<ExtensionDataValue>, M6Error> {
     connection
         .query_row(
             "SELECT i.value, i.key_revision, n.revision
              FROM extension_data_items i JOIN extension_data_namespaces n
-             ON n.extension_id=i.extension_id AND n.publisher_fingerprint=i.publisher_fingerprint
-             WHERE i.extension_id=?1 AND i.publisher_fingerprint=?2 AND i.key=?3",
-            params![extension_id, publisher_fingerprint, key],
+             ON n.extension_id=i.extension_id
+             WHERE i.extension_id=?1 AND i.key=?2",
+            params![extension_id, key],
             |row| {
                 Ok(ExtensionDataValue {
                     value: row.get(0)?,
@@ -1585,10 +1608,9 @@ pub(super) fn data_set(
     }
     let transaction = transaction(connection)?;
     validate_lease(&transaction, lease, now_ms)?;
-    ensure_data_owner(&transaction, lease)?;
     let result = write_namespace_value(
         &transaction,
-        (&lease.extension_id, &lease.publisher_fingerprint),
+        &lease.extension_id,
         key,
         value,
         expected,
@@ -1628,8 +1650,7 @@ pub(super) fn initialization_extension_value(
     if has_run {
         return Err(error(M6ErrorCode::PermissionDenied));
     }
-    let namespace = (extension_id, record.publisher_fingerprint.as_str());
-    let current = namespace_value(&transaction, namespace, key)?.map(|item| item.value);
+    let current = namespace_value(&transaction, extension_id, key)?.map(|item| item.value);
     let value = match seed {
         Some((value, now_ms)) => {
             if let Some(current) = current {
@@ -1637,7 +1658,7 @@ pub(super) fn initialization_extension_value(
                     return Err(error(M6ErrorCode::RevisionConflict));
                 }
             } else {
-                write_namespace_value(&transaction, namespace, key, value, None, now_ms)?;
+                write_namespace_value(&transaction, extension_id, key, value, None, now_ms)?;
             }
             Some(value.to_vec())
         }
@@ -1649,7 +1670,7 @@ pub(super) fn initialization_extension_value(
 
 fn write_namespace_value(
     transaction: &Transaction<'_>,
-    (extension_id, publisher_fingerprint): (&str, &str),
+    extension_id: &str,
     key: &str,
     value: &[u8],
     expected: Option<Revision>,
@@ -1658,8 +1679,8 @@ fn write_namespace_value(
     let existing = transaction
         .query_row(
             "SELECT key_revision, length(value) FROM extension_data_items
-             WHERE extension_id=?1 AND publisher_fingerprint=?2 AND key=?3",
-            params![extension_id, publisher_fingerprint, key],
+             WHERE extension_id=?1 AND key=?2",
+            params![extension_id, key],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
         )
         .optional()
@@ -1677,8 +1698,8 @@ fn write_namespace_value(
     let (count, total, namespace_revision) = transaction
         .query_row(
             "SELECT key_count, total_value_bytes, revision FROM extension_data_namespaces
-             WHERE extension_id=?1 AND publisher_fingerprint=?2",
-            params![extension_id, publisher_fingerprint],
+             WHERE extension_id=?1",
+            [extension_id],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -1696,26 +1717,19 @@ fn write_namespace_value(
     transaction
         .execute(
             "INSERT INTO extension_data_items
-             (extension_id, publisher_fingerprint, key, value, key_revision)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(extension_id, publisher_fingerprint, key)
+             (extension_id, key, value, key_revision)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(extension_id, key)
              DO UPDATE SET value=excluded.value, key_revision=excluded.key_revision",
-            params![extension_id, publisher_fingerprint, key, value, next_key],
+            params![extension_id, key, value, next_key],
         )
         .map_err(store_error)?;
     transaction
         .execute(
             "UPDATE extension_data_namespaces SET key_count=key_count+?1,
              total_value_bytes=total_value_bytes+?2, revision=?3, updated_at_ms=?4
-             WHERE extension_id=?5 AND publisher_fingerprint=?6",
-            params![
-                key_delta,
-                delta,
-                next_namespace,
-                now,
-                extension_id,
-                publisher_fingerprint
-            ],
+             WHERE extension_id=?5",
+            params![key_delta, delta, next_namespace, now, extension_id],
         )
         .map_err(store_error)?;
     Ok(ExtensionDataWriteResult {
@@ -1738,17 +1752,11 @@ pub(super) fn data_delete(
     }
     let transaction = transaction(connection)?;
     validate_lease(&transaction, lease, now_ms)?;
-    ensure_data_owner(&transaction, lease)?;
     let bytes: i64 = transaction
         .query_row(
             "SELECT length(value) FROM extension_data_items WHERE extension_id=?1
-             AND publisher_fingerprint=?2 AND key=?3 AND key_revision=?4",
-            params![
-                lease.extension_id,
-                lease.publisher_fingerprint,
-                key,
-                sqlite_revision(expected)
-            ],
+             AND key=?2 AND key_revision=?3",
+            params![lease.extension_id, key, sqlite_revision(expected)],
             |row| row.get(0),
         )
         .optional()
@@ -1756,9 +1764,8 @@ pub(super) fn data_delete(
         .ok_or_else(|| error(M6ErrorCode::RevisionConflict))?;
     transaction
         .execute(
-            "DELETE FROM extension_data_items WHERE extension_id=?1
-             AND publisher_fingerprint=?2 AND key=?3",
-            params![lease.extension_id, lease.publisher_fingerprint, key],
+            "DELETE FROM extension_data_items WHERE extension_id=?1 AND key=?2",
+            params![lease.extension_id, key],
         )
         .map_err(store_error)?;
     let now = sqlite_integer(now_ms)?;
@@ -1766,15 +1773,14 @@ pub(super) fn data_delete(
         .execute(
             "UPDATE extension_data_namespaces SET key_count=key_count-1,
              total_value_bytes=total_value_bytes-?1, revision=revision+1, updated_at_ms=?2
-             WHERE extension_id=?3 AND publisher_fingerprint=?4",
-            params![bytes, now, lease.extension_id, lease.publisher_fingerprint],
+             WHERE extension_id=?3",
+            params![bytes, now, lease.extension_id],
         )
         .map_err(store_error)?;
     let namespace_revision: i64 = transaction
         .query_row(
-            "SELECT revision FROM extension_data_namespaces WHERE extension_id=?1
-             AND publisher_fingerprint=?2",
-            params![lease.extension_id, lease.publisher_fingerprint],
+            "SELECT revision FROM extension_data_namespaces WHERE extension_id=?1",
+            [&lease.extension_id],
             |row| row.get(0),
         )
         .map_err(store_error)?;
@@ -1799,24 +1805,21 @@ pub(super) fn prepare_instance(
     if !visible_extension(&transaction, owner, extension_id)? {
         return Err(error(M6ErrorCode::NotInstalled));
     }
-    let (publisher, grant_revision, lifecycle_generation, locator): (String, i64, i64, String) =
-        transaction
-            .query_row(
-                "SELECT publisher_fingerprint, grant_revision, lifecycle_generation,
-                        live_package_locator
+    let (grant_revision, lifecycle_generation, locator): (i64, i64, String) = transaction
+        .query_row(
+            "SELECT grant_revision, lifecycle_generation, live_package_locator
                  FROM extensions WHERE extension_id=?1
                  AND desired_state='enabled' AND quarantine_state='clear'
                  AND EXISTS (
                     SELECT 1 FROM extension_data_namespaces n
                     WHERE n.extension_id=extensions.extension_id
-                      AND n.publisher_fingerprint=extensions.publisher_fingerprint
                  )",
-                [extension_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()
-            .map_err(store_error)?
-            .ok_or_else(|| error(M6ErrorCode::Quarantined))?;
+            [extension_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(store_error)?
+        .ok_or_else(|| error(M6ErrorCode::Quarantined))?;
     require_extension_grants(&transaction, owner, extension_id)?;
     let instance_id = OperationId::new().to_string();
     let lease_id = OperationId::new().to_string();
@@ -1862,7 +1865,6 @@ pub(super) fn prepare_instance(
             extension_id: extension_id.to_owned(),
             instance_id,
             principal_id,
-            publisher_fingerprint: publisher,
             grant_revision: Revision::new(nonnegative(grant_revision).map_err(|_| internal())?)
                 .ok_or_else(internal)?,
             lifecycle_generation: Revision::new(
@@ -2217,7 +2219,7 @@ fn get_plan_on(connection: &Connection, plan_id: PlanId) -> Result<ExtensionPlan
                     api_major, profile_version, expected_revision, source_kind,
                     COALESCE(source_locator, ''),
                     COALESCE(source_identity, X''), package_digest, manifest_digest,
-                    component_digest, publisher_fingerprint,
+                    component_digest,
                     requested_permissions_json, requested_interfaces_json, data_disposition,
                     plan_fingerprint, apply_operation_id, created_at_ms, ui_protocol, installation_terms_json, remote_source_json
              FROM extension_plans WHERE plan_id=?1",
@@ -2230,8 +2232,8 @@ fn get_plan_on(connection: &Connection, plan_id: PlanId) -> Result<ExtensionPlan
 }
 
 fn load_plan_row(row: &Row<'_>) -> rusqlite::Result<ExtensionPlanRecord> {
-    let permissions: PermissionEvidence = json_row(row, 16)?;
-    let interfaces: InterfaceEvidence = json_row(row, 17)?;
+    let permissions: PermissionEvidence = json_row(row, 15)?;
+    let interfaces: InterfaceEvidence = json_row(row, 16)?;
     Ok(ExtensionPlanRecord {
         plan_id: PlanId::parse(&row.get::<_, String>(0)?).map_err(|_| invalid_query())?,
         owner: PrincipalId::parse(row.get::<_, String>(1)?).map_err(|_| invalid_query())?,
@@ -2248,7 +2250,6 @@ fn load_plan_row(row: &Row<'_>) -> rusqlite::Result<ExtensionPlanRecord> {
             package_digest: digest(row.get(12)?)?,
             manifest_digest: digest(row.get(13)?)?,
             component_digest: digest(row.get(14)?)?,
-            publisher_fingerprint: row.get(15)?,
             required_permissions: permissions.required,
             optional_permissions: permissions.optional,
             mcp_tools: interfaces.mcp_tools,
@@ -2256,24 +2257,24 @@ fn load_plan_row(row: &Row<'_>) -> rusqlite::Result<ExtensionPlanRecord> {
             resources: interfaces.resources,
             required_interfaces: interfaces.required,
             optional_interfaces: interfaces.optional,
-            ui_protocol: parse_ui_protocol(row.get(22)?)?,
+            ui_protocol: parse_ui_protocol(row.get(21)?)?,
             remote_source: row
-                .get::<_, Option<String>>(24)?
+                .get::<_, Option<String>>(23)?
                 .map(|v| serde_json::from_str(&v).map_err(|_| invalid_query()))
                 .transpose()?,
             installation_terms: row
-                .get::<_, Option<String>>(23)?
+                .get::<_, Option<String>>(22)?
                 .map(|value| serde_json::from_str(&value).map_err(|_| invalid_query()))
                 .transpose()?,
         },
         expected_revision: optional_revision(row.get(8)?)?,
-        data_disposition: parse_disposition(&row.get::<_, String>(18)?)?,
-        plan_fingerprint: digest(row.get(19)?)?,
+        data_disposition: parse_disposition(&row.get::<_, String>(17)?)?,
+        plan_fingerprint: digest(row.get(18)?)?,
         apply_operation_id: row
-            .get::<_, Option<String>>(20)?
+            .get::<_, Option<String>>(19)?
             .map(|value| OperationId::parse(&value).map_err(|_| invalid_query()))
             .transpose()?,
-        created_at_ms: nonnegative(row.get(21)?)?,
+        created_at_ms: nonnegative(row.get(20)?)?,
     })
 }
 
@@ -2283,14 +2284,13 @@ fn load_extension_row(row: &Row<'_>) -> rusqlite::Result<ExtensionRecord> {
         version: row.get(1)?,
         api_major: u32::try_from(row.get::<_, i64>(2)?).map_err(|_| invalid_query())?,
         package_digest: digest(row.get(3)?)?,
-        publisher_fingerprint: row.get(4)?,
-        desired_state: parse_desired(&row.get::<_, String>(5)?)?,
-        quarantine_state: parse_quarantine(&row.get::<_, String>(6)?)?,
-        runtime_state: parse_runtime(&row.get::<_, String>(7)?)?,
-        grant_revision: row_revision(row, 8)?,
-        lifecycle_generation: row_revision(row, 9)?,
-        revision: row_revision(row, 10)?,
-        ui_protocol: parse_ui_protocol(row.get(11)?)?,
+        desired_state: parse_desired(&row.get::<_, String>(4)?)?,
+        quarantine_state: parse_quarantine(&row.get::<_, String>(5)?)?,
+        runtime_state: parse_runtime(&row.get::<_, String>(6)?)?,
+        grant_revision: row_revision(row, 7)?,
+        lifecycle_generation: row_revision(row, 8)?,
+        revision: row_revision(row, 9)?,
+        ui_protocol: parse_ui_protocol(row.get(10)?)?,
     })
 }
 
@@ -2462,17 +2462,15 @@ pub(super) fn validate_lease(
 ) -> Result<(), M6Error> {
     let valid: i64 = connection
         .query_row(
-            "SELECT count(*) FROM extension_instances i JOIN extensions e USING(extension_id)
+            "SELECT count(*) FROM extension_instances i
              WHERE i.extension_id=?1 AND i.instance_id=?2 AND i.principal_id=?3
-             AND e.publisher_fingerprint=?4 AND i.bound_grant_revision=?5
-             AND i.lifecycle_generation=?6 AND i.daemon_epoch=?7
-             AND i.lease_expires_at_ms=?8 AND i.lease_expires_at_ms>?9
+             AND i.bound_grant_revision=?4 AND i.lifecycle_generation=?5
+             AND i.daemon_epoch=?6 AND i.lease_expires_at_ms=?7 AND i.lease_expires_at_ms>?8
              AND i.lease_cancelled=0 AND i.runtime_state='running'",
             params![
                 lease.extension_id,
                 lease.instance_id,
                 lease.principal_id.as_str(),
-                lease.publisher_fingerprint,
                 sqlite_revision(lease.grant_revision),
                 sqlite_revision(lease.lifecycle_generation),
                 lease.daemon_epoch,
@@ -2486,25 +2484,6 @@ pub(super) fn validate_lease(
         Ok(())
     } else {
         Err(error(M6ErrorCode::InstanceStale))
-    }
-}
-
-fn ensure_data_owner(
-    connection: &Connection,
-    lease: &ExtensionInstanceLease,
-) -> Result<(), M6Error> {
-    let fingerprints = connection
-        .query_row(
-            "SELECT count(*), SUM(CASE WHEN publisher_fingerprint=?2 THEN 1 ELSE 0 END)
-             FROM extension_data_namespaces WHERE extension_id=?1",
-            params![lease.extension_id, lease.publisher_fingerprint],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-        )
-        .map_err(store_error)?;
-    if fingerprints.0 > 0 && fingerprints.1 == 0 {
-        Err(error(M6ErrorCode::DataOwnerMismatch))
-    } else {
-        Ok(())
     }
 }
 
@@ -2750,7 +2729,6 @@ fn error_code(code: M6ErrorCode) -> &'static str {
         M6ErrorCode::ManifestInvalid => "extension_manifest_invalid",
         M6ErrorCode::PackageInvalid => "extension_package_invalid",
         M6ErrorCode::PackageUntrusted => "extension_package_untrusted",
-        M6ErrorCode::SignatureInvalid => "extension_signature_invalid",
         M6ErrorCode::AlreadyInstalled => "extension_already_installed",
         M6ErrorCode::NotInstalled => "extension_not_installed",
         M6ErrorCode::ProjectNotFound => "project_not_found",
@@ -2766,7 +2744,6 @@ fn error_code(code: M6ErrorCode) -> &'static str {
         M6ErrorCode::Quarantined => "extension_quarantined",
         M6ErrorCode::PlanStale => "extension_plan_stale",
         M6ErrorCode::DataQuotaExceeded => "extension_data_quota_exceeded",
-        M6ErrorCode::DataOwnerMismatch => "extension_data_owner_mismatch",
         M6ErrorCode::RecoveryRequired => "extension_recovery_required",
         M6ErrorCode::RevisionConflict => "revision_conflict",
         M6ErrorCode::IdempotencyConflict => "idempotency_conflict",
@@ -2804,10 +2781,7 @@ pub(super) fn installation_source(
 ) -> Result<Option<alcomd_application::ExtensionInstallationSource>, M6Error> {
     let tx = transaction(connection)?;
     let current = get_extension(&tx, owner, &expected.extension_id)?;
-    if current.package_digest != expected.package_digest
-        || current.publisher_fingerprint != expected.publisher_fingerprint
-        || current.version != expected.version
-    {
+    if current.package_digest != expected.package_digest || current.version != expected.version {
         return Err(error(M6ErrorCode::RevisionConflict));
     }
     let (id, _) = installed_permission_evidence(&tx, owner, &expected.extension_id)?;

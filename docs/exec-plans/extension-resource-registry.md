@@ -27,7 +27,7 @@ ALCOMD 实施限定在 `.local/worktrees/extension-resource-registry` 的 `exten
 
 - Manifest v1 增加可选 `[resources].catalog`，值固定为 `component/resources.json`。关闭 JSON 声明包含 `repositories` 和 `templates` 两个数组，分别声明 `{key,url}` 和 `{key,archive}`。键在各数组内唯一，比对大小写，使用现行扩展局部 ID 规则。仓库仅接受无凭据的 HTTPS URL。模板归档来自签名内容树内的 `component/templates/`，复用 `.alcomdtemplate` 校验、模板存储与包大小上限。普通安装校验声明和附属内容，安装预览投影有界的资源概要；启用前可以预览会被添加的资源。
 - 安装只登记包和现行初始授权。Core 在启用提交时发布整批贡献，禁用、隔离和进入卸载时从业务目录撤下该提供者的贡献。状态和业务可见性在同一存储事务确定。资源可以离线发布，索引由现有后台刷新补齐。撤下、快照失效和过期任务清理可重试，就绪查询和写入均复核提供者资格。扩展只需声明，guest 进程无需轮询或具备后台权限。
-- 扩展 Host 增加独立协商的 `alcomd:extension/host-resources@1.0.0` 接口，提供 `register-repository(url: string)` 和 `save-template(archive: string)`，并通过选择性 WIT world 和宿主入口协商启用。后者只可引用当前签名扩展包内的验证过的模板归档。方法返回有界业务结果，调用者、幂等键和权限由宿主与 Core 绑定。分别复用 `repositories.manage` 与 `projects.manage`，将这两个现有名称加入扩展的显式 `Global/*` grant 目录及 State1 约束。只在实际交互调用者与扩展共同获权时受理这两个方法，不扩大其他宿主接口作用域。普通添加只能生成用户附加仓库和可由用户管理的模板。不接收凭据、任意宿主路径或由 guest 指定的资源归属。无新权限名。
+- 扩展 Host 增加独立协商的 `alcomd:extension/host-resources@1.0.0` 接口，提供 `register-repository(url: string)` 和 `save-template(archive: string)`，并通过选择性 WIT world 和宿主入口协商启用。后者只可引用当前已验证扩展包内的验证过的模板归档。方法返回有界业务结果，调用者、幂等键和权限由宿主与 Core 绑定。分别复用 `repositories.manage` 与 `projects.manage`，将这两个现有名称加入扩展的显式 `Global/*` grant 目录及 State1 约束。只在实际交互调用者与扩展共同获权时受理这两个方法，不扩大其他宿主接口作用域。普通添加只能生成用户附加仓库和可由用户管理的模板。不接收凭据、任意宿主路径或由 guest 指定的资源归属。无新权限名。
 
 ### 导出与迁移
 

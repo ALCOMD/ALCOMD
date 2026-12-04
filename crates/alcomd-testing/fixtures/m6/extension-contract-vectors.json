@@ -6,7 +6,6 @@
         "version": "1.0.0",
         "api": 1,
         "publisher_name": "Example Publisher",
-        "publisher_key_fingerprint": "ed25519-sha256:0000000000000000000000000000000000000000000000000000000000000000",
         "license": "MIT",
         "entrypoints": {"component": "component/extension.wasm"},
         "interfaces": {
@@ -35,14 +34,6 @@
         ],
         "expectedSha256": "231e8f281520c4701cf1a6534ecb3c8c1eb39587fad2a0b25e23a54a8979824f"
     },
-    "signatureGolden": {
-        "formatVersion": 1,
-        "algorithm": "ed25519",
-        "packageDigest": "231e8f281520c4701cf1a6534ecb3c8c1eb39587fad2a0b25e23a54a8979824f",
-        "publicKey": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
-        "publisherFingerprint": "ed25519-sha256:56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
-        "signature": "7cb86b2f2704f1d892f764d5fbcdef6a484129ae3b5ebf772a14d505ce1010b263e5e4c93d35ca247613d37fa1947c7f03e6065d406c1ee029094ef73e4d900a"
-    },
     "permissions": {
         "projectRead": {
             "permission": "projects.read",
@@ -69,8 +60,7 @@
         "crashEvidencePerExtension": 16
     },
     "retainedData": {
-        "owner": ["ExtensionId", "publisherFingerprint"],
-        "publisherMismatchError": "extension_data_owner_mismatch",
+        "owner": ["ExtensionId"],
         "grantsRestoredOnReinstall": false
     },
     "installSources": {

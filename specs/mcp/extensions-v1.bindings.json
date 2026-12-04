@@ -15,7 +15,7 @@
             "method": "extensions.get",
             "name": "alcomd_get_extension",
             "title": "Get extension details",
-            "description": "Read the signed package identity, status, and declared entries.",
+            "description": "Read the extension identity, status, and declared entries.",
             "effect": "read",
             "permissions": []
         },
@@ -39,7 +39,7 @@
             "method": "extensions.planInstall",
             "name": "alcomd_plan_extension_install",
             "title": "Plan extension installation",
-            "description": "Inspect a local signed package and prepare its original installation plan.",
+            "description": "Inspect a local extension package and prepare its original installation plan.",
             "effect": "plan",
             "permissions": []
         },

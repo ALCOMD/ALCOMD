@@ -28,11 +28,11 @@ test("H5 task detail follows one ID through a read failure and the actual failed
     await expect(page.locator(".operation-follow")).not.toContainText("Progress is temporarily unavailable");
     await expect(page.locator(".operation-follow")).toContainText("running");
     await page.evaluate((operationId) => {
-        window.h5Utilities.complete(operationId, "failed", "extension_signature_invalid");
+        window.h5Utilities.complete(operationId, "failed", "extension_package_invalid");
         window.h5Utilities.deny("operations.get");
     }, H5_INSTALL_ID);
     await expect(page.locator(".operation-follow")).toContainText("failed");
-    await expect(page.getByRole("alert")).toContainText(requestErrorMessage("extension_signature_invalid"));
+    await expect(page.getByRole("alert")).toContainText(requestErrorMessage("extension_package_invalid"));
     expect((await requests(page, "operations.get")).every((request) => request.params.operationId === H5_INSTALL_ID)).toBe(true);
     await expect(page.locator("body")).not.toContainText(H5_SECRET);
 });

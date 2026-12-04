@@ -15,8 +15,6 @@ use alcomd_protocol::{
     ExtensionRuntimeState, ExtensionSourceKind, ExtensionUiCloseParams, ExtensionUiDispatchParams,
     ExtensionUiOpenParams, ExtensionUiRefreshParams, OperationState, UiAction,
 };
-use ed25519_dalek::{Signer, SigningKey};
-use sha2::{Digest, Sha256};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
@@ -33,7 +31,7 @@ mod m9_discord_flow;
 mod state_initialization;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires the separately built, synthetic-signed ALCOMD_VRCHAT_TEST_PACKAGE"]
+#[ignore = "requires the separately built, ALCOMD_VRCHAT_TEST_PACKAGE"]
 async fn independent_vrchat_package_publishes_resources_only_while_enabled() {
     use alcomd_protocol::{ProjectTemplatesListParams, ResourceOrigin, ResourceProvider};
 
@@ -42,7 +40,7 @@ async fn independent_vrchat_package_publishes_resources_only_while_enabled() {
     let verified =
         alcomd_extensions::inspect_extension_package(&package).expect("production package parser");
     let extension_id = verified.manifest.id.clone();
-    assert_eq!(extension_id, "com.vrclearn.alcomd.vrchat");
+    assert_eq!(extension_id, "com.vrclearn.alcomd-vrchat-resources");
     assert_eq!(verified.resources.repositories.len(), 2);
     assert_eq!(verified.resources.templates.len(), 6);
     let origin = ResourceOrigin::Intrinsic {
@@ -178,7 +176,7 @@ async fn independent_vrchat_package_publishes_resources_only_while_enabled() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
+async fn extension_lifecycle_runs_through_real_daemon_and_host() {
     let _serial = RPC_TEST_LOCK.lock().await;
     let fixture = TestDirectory::new();
     let runtime = fixture.path().join("runtime");
@@ -186,7 +184,7 @@ async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("fixture.alcomdextension");
-    create_signed_background_ui_package(&package);
+    create_background_ui_package(&package);
 
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -201,15 +199,15 @@ async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
     .expect("start owned test daemon");
     let mut client = connect_with_retry(config).await;
 
-    let invalid = fixture.path().join("invalid-signature.alcomdextension");
-    invalid_signature_copy(&package, &invalid);
+    let invalid = fixture.path().join("missing-component.alcomdextension");
+    copy_manifest_without_component(&package, &invalid);
     assert!(matches!(
         client.extension_plan_install(ExtensionPlanInstallParams {
             source_kind: ExtensionSourceKind::LocalOwnerSelected,
             package_path: invalid.to_string_lossy().into_owned(),
             expected_revision: 0,
         }).await,
-        Err(ClientError::Remote(error)) if error.code == "extension_signature_invalid"
+        Err(ClientError::Remote(error)) if error.code == "extension_package_invalid"
     ));
     assert!(
         client
@@ -218,7 +216,7 @@ async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
                 limit: Some(10)
             })
             .await
-            .expect("no side effect from invalid signature")
+            .expect("no side effect from invalid archive")
             .extensions
             .is_empty()
     );
@@ -269,10 +267,6 @@ async fn signed_extension_lifecycle_runs_through_real_daemon_and_host() {
     assert_eq!(installed.version, verified.manifest.version);
     assert_eq!(installed.api_major, verified.manifest.api);
     assert_eq!(installed.package_digest, hex(&verified.package_digest));
-    assert_eq!(
-        installed.publisher_fingerprint,
-        verified.publisher_fingerprint
-    );
     let grant = client
         .extension_set_grant(ExtensionGrantParams {
             extension_id: installed.extension_id.clone(),
@@ -398,7 +392,7 @@ async fn portable_ui_runs_through_real_rpc_daemon_and_host() {
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("portable-ui.alcomdextension");
-    create_signed_ui_package(&package);
+    create_ui_package(&package);
 
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -619,7 +613,7 @@ async fn malformed_portable_ui_document_terminates_and_quarantines_the_guest() {
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("malformed-portable-ui.alcomdextension");
-    create_signed_malformed_ui_package(&package);
+    create_malformed_ui_package(&package);
 
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -730,7 +724,7 @@ async fn repeated_real_host_crashes_quarantine_only_that_enabled_extension() {
     fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&data).expect("data");
     let package = fixture.path().join("crashing.alcomdextension");
-    create_signed_package_with_component(
+    create_package_with_component(
         &package,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m6/trap-extension-v1.wasm"),
     );
@@ -846,7 +840,7 @@ async fn subprocess_extension_apply_until_killed() {
     let runtime = root.join("runtime");
     let data = root.join("data");
     let package = root.join("fixture.alcomdextension");
-    create_signed_package(&package);
+    create_package(&package);
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
@@ -1086,42 +1080,32 @@ impl Drop for ChildGuard {
     }
 }
 
-fn create_signed_package(path: &Path) {
-    create_signed_package_with_component(
+fn create_package(path: &Path) {
+    create_package_with_component(
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m6/minimal-extension-v1.wasm"),
     );
 }
 
-fn invalid_signature_copy(source: &Path, target: &Path) {
+fn copy_manifest_without_component(source: &Path, target: &Path) {
     let mut archive =
-        zip::ZipArchive::new(File::open(source).expect("signed source")).expect("valid package");
+        zip::ZipArchive::new(File::open(source).expect("source")).expect("valid package");
+    let mut manifest = Vec::new();
+    archive
+        .by_name("alcomd-extension.toml")
+        .expect("manifest entry")
+        .read_to_end(&mut manifest)
+        .expect("manifest bytes");
     let mut writer = zip::ZipWriter::new(File::create(target).expect("owned invalid fixture"));
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).expect("package member");
-        let name = entry.name().expect("valid UTF-8 member name").into_owned();
-        let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes).expect("member bytes");
-        if name == "META-INF/alcomd-signature-v1.json" {
-            let mut envelope: serde_json::Value = serde_json::from_slice(&bytes).expect("envelope");
-            envelope["signature"] = serde_json::json!("00".repeat(64));
-            bytes = serde_json::to_vec(&envelope).expect("invalid detached signature");
-        }
-        writer
-            .start_file(
-                name,
-                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-            )
-            .expect("fixture member");
-        writer
-            .write_all(&bytes)
-            .expect("unchanged content and valid ZIP checksum");
-    }
-    writer.finish().expect("owned invalid package");
+    writer
+        .start_file("alcomd-extension.toml", SimpleFileOptions::default())
+        .expect("manifest entry");
+    writer.write_all(&manifest).expect("manifest bytes");
+    writer.finish().expect("archive without component");
 }
 
-fn create_signed_background_ui_package(path: &Path) {
-    create_signed_package_with_profile(
+fn create_background_ui_package(path: &Path) {
+    create_package_with_profile(
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "M7 Background Portable UI Fixture",
@@ -1129,8 +1113,8 @@ fn create_signed_background_ui_package(path: &Path) {
     );
 }
 
-fn create_signed_ui_package(path: &Path) {
-    create_signed_package_with_profile(
+fn create_ui_package(path: &Path) {
+    create_package_with_profile(
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "M7 Portable UI Fixture",
@@ -1138,8 +1122,8 @@ fn create_signed_ui_package(path: &Path) {
     );
 }
 
-fn create_signed_malformed_ui_package(path: &Path) {
-    create_signed_package_with_profile(
+fn create_malformed_ui_package(path: &Path) {
+    create_package_with_profile(
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m6/minimal-extension-v1.wasm"),
         "M7 Malformed Portable UI Fixture",
@@ -1147,8 +1131,8 @@ fn create_signed_malformed_ui_package(path: &Path) {
     );
 }
 
-fn create_signed_package_with_component(path: &Path, component: &[u8]) {
-    create_signed_package_with_profile(
+fn create_package_with_component(path: &Path, component: &[u8]) {
+    create_package_with_profile(
         path,
         component,
         "M6 Fixture",
@@ -1156,11 +1140,11 @@ fn create_signed_package_with_component(path: &Path, component: &[u8]) {
     );
 }
 
-fn create_signed_package_with_profile(path: &Path, component: &[u8], name: &str, profile: &str) {
-    create_signed_package_with_interfaces(path, component, name, profile, &[], "MIT");
+fn create_package_with_profile(path: &Path, component: &[u8], name: &str, profile: &str) {
+    create_package_with_interfaces(path, component, name, profile, &[], "MIT");
 }
 
-fn create_signed_package_with_interfaces(
+fn create_package_with_interfaces(
     path: &Path,
     component: &[u8],
     name: &str,
@@ -1168,7 +1152,7 @@ fn create_signed_package_with_interfaces(
     interfaces: &[&str],
     license: &str,
 ) {
-    create_signed_package_for_id(
+    create_package_for_id(
         path,
         component,
         name,
@@ -1179,7 +1163,7 @@ fn create_signed_package_with_interfaces(
     );
 }
 
-fn create_signed_package_for_id(
+fn create_package_for_id(
     path: &Path,
     component: &[u8],
     name: &str,
@@ -1190,30 +1174,14 @@ fn create_signed_package_for_id(
 ) {
     const MANIFEST_PATH: &str = "alcomd-extension.toml";
     const COMPONENT_PATH: &str = "component/extension.wasm";
-    const SIGNATURE_PATH: &str = "META-INF/alcomd-signature-v1.json";
-    let signing = SigningKey::from_bytes(&[17_u8; 32]);
-    let public_key = signing.verifying_key().to_bytes();
-    let fingerprint = format!("ed25519-sha256:{}", hex(&Sha256::digest(public_key)));
     let interfaces = serde_json::to_string(interfaces).expect("interface names");
     let manifest = format!(
-        "schema = 1\nid = \"{extension_id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"ALCOMD Test\"\npublisher_key_fingerprint = \"{fingerprint}\"\nlicense = \"{license}\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = {interfaces}\noptional = []\n\n{profile}"
+        "schema = 1\nid = \"{extension_id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"ALCOMD Test\"\nlicense = \"{license}\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = {interfaces}\noptional = []\n\n{profile}"
     );
     let content = [
         (MANIFEST_PATH, manifest.as_bytes()),
         (COMPONENT_PATH, component),
     ];
-    let package_digest = canonical_digest(&content);
-    let mut message = b"ALCOMD-EXT-SIGNATURE-V1\0".to_vec();
-    message.extend_from_slice(&package_digest);
-    let signature = signing.sign(&message).to_bytes();
-    let envelope = serde_json::json!({
-        "formatVersion": 1,
-        "algorithm": "ed25519",
-        "packageDigest": hex(&package_digest),
-        "publicKey": hex(&public_key),
-        "publisherFingerprint": fingerprint,
-        "signature": hex(&signature),
-    });
     let file = File::create(path).expect("package file");
     let mut writer = zip::ZipWriter::new(file);
     for (name, bytes) in content {
@@ -1225,30 +1193,7 @@ fn create_signed_package_for_id(
             .expect("content entry");
         writer.write_all(bytes).expect("content");
     }
-    writer
-        .start_file(
-            SIGNATURE_PATH,
-            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-        )
-        .expect("signature entry");
-    writer
-        .write_all(envelope.to_string().as_bytes())
-        .expect("signature");
     writer.finish().expect("finish package");
-}
-
-fn canonical_digest(entries: &[(&str, &[u8])]) -> [u8; 32] {
-    let mut entries = entries.to_vec();
-    entries.sort_by_key(|(path, _)| *path);
-    let mut digest = Sha256::new();
-    digest.update(b"ALCOMD-EXT-CONTENT-SHA256-V1\0");
-    for (path, content) in entries {
-        digest.update(u32::try_from(path.len()).expect("path").to_le_bytes());
-        digest.update(path.as_bytes());
-        digest.update(u64::try_from(content.len()).expect("content").to_le_bytes());
-        digest.update(content);
-    }
-    digest.finalize().into()
 }
 
 async fn wait_for_terminal(client: &mut AlcomdClient, operation_id: &str) -> OperationState {
@@ -1377,7 +1322,7 @@ impl Drop for TestDirectory {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn install_consent_and_undeclared_permissions_use_real_core_and_signed_package() {
+async fn install_consent_and_undeclared_permissions_use_real_core_and_package() {
     let _serial = RPC_TEST_LOCK.lock().await;
     let fixture = TestDirectory::new();
     let runtime = fixture.path().join("runtime");
@@ -1385,7 +1330,7 @@ async fn install_consent_and_undeclared_permissions_use_real_core_and_signed_pac
     fs::create_dir(&runtime).expect("real Core installation consent flow");
     fs::create_dir(&data).expect("real Core installation consent flow");
     let package = fixture.path().join("consent.alcomdextension");
-    create_signed_package_with_profile(
+    create_package_with_profile(
         &package,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "Install consent fixture",

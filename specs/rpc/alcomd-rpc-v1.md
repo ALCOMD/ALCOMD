@@ -804,7 +804,7 @@ M6 在 RPC major 1 上实现生命周期与授权变更；M7 H4 兼容增加只�
 | `extensions.permissions.read.v1` | `extensions.permissions.list` | `extensions.read`，且当前 Principal 拥有目标 ExtensionId |
 
 完整 DTO 与 bounds 由 `m6-extension-runtime.schema.json` 冻结。install/uninstall 先创建永久 immutable Plan；Apply
-复验 package/source/signature/publisher/trust/revision/digest 并返回 OperationId，不重新 Plan。uninstall 默认
+复验扩展 ID、包摘要、来源与修订 并返回 OperationId，不重新 Plan。uninstall 默认
 `retain_data`；`delete_data` 必须在 immutable Plan 中显式选择。
 Plan 的 `requiredPermissions` / `optionalPermissions` 直接投影冻结 evidence，每组最多 64 项、每项最多 128 字符；
 不从当前源文件、GUI 输入或已授权 scope 推断声明，不自动授权。
@@ -821,19 +821,18 @@ package/manifest/component 摘要、安装时间与对应 install Plan。授权�
 enable/disable 是 revisioned、永久幂等的窄 lifecycle command，不创建 Operation kind。enable 在
 package/API/grant 重验后创建 daemon-owned `ExtensionInstanceLease`；disable/revoke 的 durable grant revision commit
 是 authority linearization point。扩展安装与卸载使用 `extensions.install` 与 `extensions.uninstall` 两个 Operation kind。
-Host/guest 不能自报 PrincipalId、ExtensionId、publisher、first-party status 或 scope。desired state 与 runtime
+Host/guest 不能自报 PrincipalId、ExtensionId、first-party status 或 scope。desired state 与 runtime
 state 分离，公开 record 不返回 PID、Host pipe、lease nonce、安装路径、trap/backtrace 或 extension data。
 
 `extensions.setGrant/revokeGrant` 遵从[可授予扩展的权限目录](../extensions/permissions-v1.md)。
 `background.run` 的范围是当前扩展 ID，其余可授予权限的范围是 `Global/*`。更新检查预期授权修订和幂等键。
 
-扩展安装支持 `local_owner_selected`、`first_party_packaged` 和 `remote_extension_source`。在线安装使用[单扩展来源合同](../extensions/source-v1.md)读取清单和验证包。retained data namespace 绑定 ExtensionId + publisher fingerprint；publisher 不同返回
-`extension_data_owner_mismatch`。uninstall 总是撤销全部 grants/lease/session/handle，reinstall 不恢复旧 grant。
+扩展安装支持 `local_owner_selected`、`first_party_packaged` 和 `remote_extension_source`。在线安装使用[单扩展来源合同](../extensions/source-v1.md)读取清单和验证包。留存数据按 ExtensionId 归属。卸载撤销全部 grants/lease/session/handle。重装同 ID 扩展可接入留存数据，权限按新安装计划确认。
 
 握手必填的 `extensionApi` 报告运行实例的 ABI 主版本和基础 WIT world。扩展宿主加载组件时按照 [ABI 首发规范](../extensions/abi-compatibility-v1.json) 校验 WIT world。
 
 M6 stable errors 由 `rpc-error.schema.json` 冻结。普通 error 只返回安全 code、opaque ID/revision 与必要 subreason，
-不返回 package/source/data 完整路径、public key material 以外的 credential、Host protocol、trap、WIT parser debug、
+不返回 package/source/data 完整路径、credential、Host protocol、trap、WIT parser debug、
 SQLite 或 OS debug。未知错误仍为 `internal_error + diagnosticId`。
 
 ## 23. M7 兼容增加：Portable Extension UI

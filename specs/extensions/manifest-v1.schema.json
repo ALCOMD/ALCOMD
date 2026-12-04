@@ -6,7 +6,7 @@
     "additionalProperties": false,
     "required": [
         "schema", "id", "name", "version", "api", "publisher_name",
-        "publisher_key_fingerprint", "license", "entrypoints", "interfaces", "permissions"
+        "license", "entrypoints", "interfaces", "permissions"
     ],
     "properties": {
         "resources": {"type": "object", "additionalProperties": false, "required": ["catalog"], "properties": {"catalog": {"const": "component/resources.json"}}},
@@ -86,10 +86,6 @@
         },
         "api": {"const": 1},
         "publisher_name": {"type": "string", "minLength": 1, "maxLength": 120},
-        "publisher_key_fingerprint": {
-            "type": "string",
-            "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
-        },
         "license": {"type": "string", "minLength": 1, "maxLength": 128},
         "entrypoints": {
             "type": "object",

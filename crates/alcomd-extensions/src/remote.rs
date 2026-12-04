@@ -43,7 +43,6 @@ struct Document {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Package {
     display_name: String,
-    publisher_fingerprint: String,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -99,7 +98,6 @@ fn parse(
         || package.display_name.trim().is_empty()
         || package.display_name.chars().count() > 120
         || package.display_name.chars().any(char::is_control)
-        || !crate::package::valid_fingerprint(&package.publisher_fingerprint)
         || package
             .description
             .as_ref()
@@ -138,7 +136,6 @@ fn parse(
             url: url.into(),
             extension_id: id,
             display_name: package.display_name.clone(),
-            publisher_fingerprint: package.publisher_fingerprint.clone(),
             description: package.description.clone(),
             versions: versions.into_iter().map(|(_, v)| v).collect(),
             source_fingerprint: fingerprint,
@@ -203,7 +200,7 @@ mod tests {
     }
     fn doc() -> serde_json::Value {
         serde_json::json!({"format":"alcomd-extension-source-v1", "packages":{"dev.example.extension":{
-            "displayName":"Example", "publisherFingerprint":format!("ed25519-sha256:{}", "a".repeat(64)),
+            "displayName":"Example",
             "versions":{"1.2.0":{"apiMajor":1,"url":"https://example.invalid/file?b=2&a=1&a=3", "zipSHA256":"a".repeat(64)}}
         }}})
     }
@@ -270,9 +267,6 @@ mod tests {
         let mut value = doc();
         value["packages"]["dev.example.extension"]["unexpected"] = true.into();
         assert!(read_doc(&value).is_err());
-        let mut value = doc();
-        value["packages"]["dev.example.extension"]["publisherFingerprint"] = "invalid".into();
-        assert!(read_doc(&value).is_err());
     }
     #[test]
     fn source_enforces_bytes_semver_hash_and_version_count() {
@@ -293,6 +287,11 @@ mod tests {
         let mut v = doc();
         v["packages"]["dev.example.extension"]["versions"]["1.2.0"]["zipSHA256"] =
             "A".repeat(64).into();
+        assert!(read_doc(&v).is_err());
+        v["packages"]["dev.example.extension"]["versions"]["1.2.0"]
+            .as_object_mut()
+            .expect("version entry")
+            .remove("zipSHA256");
         assert!(read_doc(&v).is_err());
         let mut v = doc();
         let entry = v["packages"]["dev.example.extension"]["versions"]["1.2.0"].clone();

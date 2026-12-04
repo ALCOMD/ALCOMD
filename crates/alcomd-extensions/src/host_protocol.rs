@@ -42,7 +42,7 @@ pub fn decode_local_ipc_bytes(encoded: &str) -> Option<Vec<u8>> {
         .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
         .collect()
 }
-/// Signed entry descriptions submitted to the isolated Host for static type checking.
+/// Package entry descriptions submitted to the isolated Host for static type checking.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EntryPreflight {

@@ -14,7 +14,6 @@ name = "Project Summary"
 version = "1.0.0"
 api = 1
 publisher_name = "Example Publisher"
-publisher_key_fingerprint = "ed25519-sha256:0000000000000000000000000000000000000000000000000000000000000000"
 license = "MIT"
 
 [entrypoints]
@@ -35,8 +34,7 @@ required = ["projects.read"]
 optional = ["background.run"]
 ```
 
-`publisher_name` 仅用于显示，不是身份。`publisher_key_fingerprint` 必须与签名 envelope 中的公钥相符；
-Manifest 不允许 `first_party`、trust 或 grant 字段；不要求额外发布者信任确认，签名与身份校验保持。
+`publisher_name` 仅用于显示。ExtensionId 是唯一扩展身份。第一方来源与授权由 Core 根据实际来源和用户授权确定。
 
 ## Identity 与版本
 
@@ -45,13 +43,13 @@ Manifest 不允许 `first_party`、trust 或 grant 字段；不要求额外发�
 - `api = 1` 表示 Extension ABI major 1。Manifest 不能用范围隐式接受另一 major。
 - required/optional interface 使用完整 versioned WIT interface ID，最多各 32 项。required 不可满足时不能 enable；
   unknown optional interface 可忽略。
-- package identity 是 `package-signing-v1.md` 定义的 content-tree SHA-256，不由文件名、安装路径或 ZIP bytes 决定。
+- 包内容按 [内容摘要合同](package-content-v1.md) 计算 SHA-256。
 
 ## Background integration targets
 
 The background integration world is requested by declaring `alcomd:extension/guest-background@1.0.0`, `alcomd:extension/host-local-ipc@1.0.0`, and `alcomd:extension/host-unity-sessions@1.0.0` in `[interfaces].required`. Partial declarations and optional declarations of these three interfaces are rejected.
 
-`local_ipc_targets` is a signed table of up to eight named targets. A manifest with targets declares `local-ipc.connect` as optional and lists `background.run`, `projects.read`, and `unity.sessions.read` as required or optional. Every target supplies a `label` and at least one platform section. Names are sorted, unique literal basenames.
+`local_ipc_targets` is a table of up to eight named targets. A manifest with targets declares `local-ipc.connect` as optional and lists `background.run`, `projects.read`, and `unity.sessions.read` as required or optional. Every target supplies a `label` and at least one platform section. Names are sorted, unique literal basenames.
 
 | Platform section | Fields |
 | --- | --- |
@@ -59,7 +57,7 @@ The background integration world is requested by declaring `alcomd:extension/gue
 | `macos` | `socket_names`, `bundle_identifier`, and `team_identifier` from the Apple signing identity |
 | `linux` | `socket_names` and the canonical absolute `system_executable` installed in a root-owned non-user-writable directory tree |
 
-The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID and label, followed by the present platform sections in Windows, macOS, Linux order. Each section contributes its lowercase name, the identity values in table order, the endpoint names in sorted order, and one empty terminator. Every field is encoded as UTF-8 with a trailing NUL. Signed values contain no NUL. Target declarations are informational until an explicit grant is committed.
+The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID and label, followed by the present platform sections in Windows, macOS, Linux order. Each section contributes its lowercase name, the identity values in table order, the endpoint names in sorted order, and one empty terminator. Every field is encoded as UTF-8 with a trailing NUL. Declared values contain no NUL. Target declarations are informational until an explicit grant is committed.
 
 ## Entrypoint 与 UI
 
@@ -86,23 +84,23 @@ The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID 
 - Manifest raw bytes 最大 65,536；string 禁止 NUL/control character，数组顺序不产生授权优先级。
 - required/optional permission 各最多 64 项、去重且 lexicographic canonical order。
 - required/optional interface 各最多 32 项、去重且 lexicographic canonical order。
-- 同一 ExtensionId + version + publisher fingerprint 但 package digest 不同是供应链冲突，不得静默覆盖。
+- 同一 ExtensionId 和 version 的已记录包内容发生冲突时不得静默覆盖。
 
 ## 安装条款与明确同意
 
-可选`[installation_terms]`只有`title`与`text`：title非空、最多128 Unicode字符、禁止控制字符；text非空、UTF-8最多16384字节，仅允许换行/回车/制表控制字符。它属于原签名Manifest，不读取远端文本，不执行HTML/Markdown/脚本。不存在时跳过条款步骤。
+可选`[installation_terms]`只有`title`与`text`：title非空、最多128 Unicode字符、禁止控制字符；text非空、UTF-8最多16384字节，仅允许换行/回车/制表控制字符。它属于包内 Manifest，不读取远端文本，不执行HTML/Markdown/脚本。不存在时跳过条款步骤。
 
-Plan冻结条款与权限声明。GUI先确认作者条款，再集中确认required权限；最后一次确认才调用带consent的applyInstall。拒绝不提交，不产生安装/授权Operation。Core以相同Plan fingerprint验证同意；安装登记与初始required grants同事务提交；optional/未声明默认关闭。条款同意不构成包安全认证，不替代签名、沙箱及双Principal检查。用户发起的安装完成后仍为 `installed_disabled`。随包入口仅接受没有安装条款和必需权限的已验证包。 CLI 命令和 MCP 工具在启用后按各自声明发现。
+Plan冻结条款与权限声明。GUI先确认作者条款，再集中确认required权限；最后一次确认才调用带consent的applyInstall。拒绝不提交，不产生安装/授权Operation。Core以相同Plan fingerprint验证同意；安装登记与初始required grants同事务提交；optional/未声明默认关闭。条款同意不构成包安全认证，不替代包内容校验、沙箱及双 Principal 检查。用户发起的安装完成后仍为 `installed_disabled`。随包入口仅接受没有安装条款和必需权限的已验证包。 CLI 命令和 MCP 工具在启用后按各自声明发现。
 
 
 ## 声明固有资源
 
-可选 `[resources].catalog = "component/resources.json"` 指向签名包内的封闭 JSON 对象。[资源声明 Schema](resources-v1.schema.json)
+可选 `[resources].catalog = "component/resources.json"` 指向扩展包内的封闭 JSON 对象。[资源声明 Schema](resources-v1.schema.json)
 `repositories` 数组元素有 `key`、`url`，`templates` 数组元素有 `key`、`archive`。
 同一数组的键唯一，可使用以小写 ASCII 字母开头、至多 64 个小写 ASCII 字母、数字或连字符的键。仓库使用匿名 HTTPS。模板归档位于 `component/templates/`，文件名由资源键样式与 `.alcomdtemplate` 后缀组成。
 
-安装校验签名与内容。启用时 Core 发布资源，禁用、隔离或进入卸载时撤下该扩展的贡献。
+安装校验包结构与内容。启用时 Core 发布资源，禁用、隔离或进入卸载时撤下该扩展的贡献。
 
 ## 声明命令和工具
 
-必填 `[entrypoints].component` 指向签名后端。可选 `[ui].protocol = "portable-v1"`、`[cli].commands = "component/cli-commands.json"` 和 `[mcp].tools = "component/mcp-tools.json"` 分别声明三个入口。启用后即可发现已声明的入口。Core 在调用时核实签名声明中的业务操作、调用者与扩展权限。CLI 的局部命令名由完整扩展 ID 隔离。[命令声明](cli-commands-v1.schema.json) · [工具声明](mcp-tools-provider-v1.schema.json)
+必填 `[entrypoints].component` 指向包内后端。可选 `[ui].protocol = "portable-v1"`、`[cli].commands = "component/cli-commands.json"` 和 `[mcp].tools = "component/mcp-tools.json"` 分别声明三个入口。启用后即可发现已声明的入口。Core 在调用时核实声明中的业务操作、调用者与扩展权限。CLI 的局部命令名由完整扩展 ID 隔离。[命令声明](cli-commands-v1.schema.json) · [工具声明](mcp-tools-provider-v1.schema.json)

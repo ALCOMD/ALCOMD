@@ -22,7 +22,7 @@ test("Extensions open only their declared Portable UI through the card", async (
     await expect(page.getByRole("heading", { name: "Extension UI", exact: true })).toBeVisible();
 });
 
-test("A scoped extension asks once for consent before enabling its signed target", async ({ page }) => {
+test("A scoped extension asks once for consent before enabling its declared target", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fextensions&state=ready&h4-management=1&m9-activation=1");
     const enabled = page.getByRole("article", { name: H4_ALPHA, exact: true }).getByRole("switch", { name: "Enabled", exact: true });
     const dialog = page.locator("md-dialog[open]").filter({ has: page.getByRole("heading", { name: "Enable extension", exact: true }) });

@@ -2,6 +2,18 @@
 
 状态：M6 已完成，并通过本地完整验收、三平台 Hosted CI 和项目所有者最终人工验收；尚未开始 M7
 
+## 2026-12-05 扩展身份与无签名包合同修订
+
+项目所有者批准原位修订首发前的 v1 包格式、公开 DTO 和 State1。ExtensionId 是唯一身份。已安装的同 ID 扩展沿用安装冲突。同 ID、同版本的已记录包内容冲突时仍拒绝覆盖。卸载保留的数据由同 ID 重装接入，权限按新的安装计划确认。
+
+- 包格式删除签名及发布者指纹，按 [内容校验合同](../../specs/extensions/package-content-v1.md) 冻结 ZIP 解包边界、内容树、Manifest、组件及 Plan/Apply 证据。在线格式继续强制 HTTPS、索引快照和每个版本的 ZIP SHA-256。
+- State1 按扩展 ID 归属留存数据。RPC、MCP、SDK、CLI 和 GUI 同步删除发布者指纹与相关错误。当前合同在 v1 原位修订，开发样本按当前格式重新创建。
+- 独立发布模板、VRChat Resources、Discord Presence 和示例扩展同步改为普通扩展归档。验收覆盖包与索引解析、通过 Core 安装、同 ID 冲突与重装、重新授权、浏览器交互及生产构建。
+
+本地验收通过扩展包单元测试 25 项、原生生命周期 11 项、来源合同 1 项、State1 合同 6 项和 16 项桌面 Chromium 回归。独立构建的 VRChat Resources 和 Discord Presence 分别通过同一 Windows Host 测试二进制的安装与运行验收。真实 HTTPS 测试通过 ZIP 摘要、索引变更拒绝及后续安装，前端检查、前端构建和 `cargo xtask check` 通过。独立模板 9 项测试和本地 Chromium 演示通过。
+
+最终 State1 通过 18 项生命周期与 6 项结构测试。其中覆盖同 ID 不同版本重装接回数据并重新确认授权，以及并行准备同 ID、同版本的不同内容时在运行中和卸载后拒绝冲突，原内容重装和原请求回读仍可使用。改动及新归档留在本地，待后续发行。
+
 ## 目标
 
 在 M1-M5 已完成的 RPC、Principal、Operation、Event、Revision、资源锁和本地工作流基础上，交付
@@ -37,7 +49,7 @@ M6 优先证明一个无隐藏权限的测试扩展可以安装、启用、通�
 ## 最小交付物与完成定义
 
 1. Extension Manifest/package v1：稳定 identity/version/API range、entrypoint、贡献项、权限、资源限制、
-   publisher/signature metadata 与无歧义的 canonical package identity。
+   无歧义的 canonical package content digest。
 2. Extension API/ABI v1：WASI 0.2 Component Model、版本化 WIT world、兼容协商和稳定 machine error。
 3. daemon-owned 生命周期：Plan install、Apply install、enable、disable、uninstall、crash/quarantine/restart；
    状态、revision、Event、幂等与恢复均由 `alcomd` 权威持有。
@@ -62,7 +74,7 @@ M6 优先证明一个无隐藏权限的测试扩展可以安装、启用、通�
 3. 冻结 Extension API v1/WIT world、ABI negotiation 与 compatibility matrix。
 4. 冻结 permission/resource-scope/revocation、Host Capability、UI Bridge 和 extension-owned data contract。
 5. 冻结 lifecycle 和 State1 持久化、RPC v1 方法、错误、Operation/Plan/Apply 和 crash recovery。
-6. 冻结 exact runtime limits、Host process topology、package/signature、State migration draft、RPC/Plan/Apply/recovery
+6. 冻结 exact runtime limits、Host process topology、package content、State migration draft、RPC/Plan/Apply/recovery
    与 Wasmtime/WASI 依赖候选评估。
 7. 运行 Schema/WIT/Manifest/permission/migration snapshot tests；全部工件在统一 Stop A 报告并取得人工审批后
    才开始生产实现。
@@ -71,10 +83,7 @@ M6 优先证明一个无隐藏权限的测试扩展可以安装、启用、通�
 
 - Extension ID 使用稳定 reverse-DNS；品牌代际、显示名称和安装路径不参与 identity。
 - `version` 使用标准 SemVer；`api` 只表达 Extension API/ABI compatibility，不等于产品版本或 RPC major。
-- package content identity、publisher cryptographic identity、publisher trust policy 与 first-party policy 是四个
-  独立层次。package identity 使用 canonical manifest/package SHA-256；publisher identity 使用稳定 public-key
-  fingerprint；trust 是 daemon/local policy 的判断；first-party 只来自固定官方 publisher trust 和已批准发行来源。
-  Manifest 的 `first_party = true` 一类字段永远不产生 first-party 身份或权限。
+- ExtensionId 是扩展身份。canonical package、Manifest 和组件各有内容 SHA-256。Core 根据实际受控发行来源判定第一方身份。
 - entrypoint 只能是包内规范化相对路径；拒绝绝对路径、`..`、symlink/reparse、Unicode/case collision、
   duplicate entry、unsupported file type 和超额 archive。
 - 安装计划固定 package digest、publisher identity、Manifest digest、entrypoint digest、requested permissions
@@ -171,7 +180,7 @@ instance；解除 quarantine 与重启后的自动启动只由 bounded restart p
 M6 backend runtime acceptance remains valid; its unshipped Web UI contribution contract is superseded
 by the M7 Portable Extension UI architecture reset.
 
-因此 M6 已验收的 package/signature validation、Wasmtime/WASI Component Host、one ExtensionId per Host process、
+因此 M6 已验收的 package/content validation、Wasmtime/WASI Component Host、one ExtensionId per Host process、
 Principal、grant/scope、`ExtensionInstanceLease`、revocation、lifecycle、quarantine、extension-owned data、crash
 isolation 与 first-party/third-party parity 继续有效。以下未发布的 UI-specific 合同不再作为当前产品方向：packaged
 static `ui/` assets、`ui_entry`、HTML/JavaScript contribution、Web UI Bridge physical/container assumptions、logical
@@ -307,19 +316,18 @@ migration contract draft；不得修改 production Rust/TS implementation、adve
 
 Stop A review 已批准以下精确 production dependency，除此之外均需重新人工审批：
 
-- `wasmtime = 48.0.0`，defaults off，仅 `async/component-model/cranelift/runtime/std`，只进入 Extension Host graph；
-- `ed25519-dalek = 3.0.0`，defaults off，只用于 daemon package/signature verification。
+- `wasmtime = 48.0.0`，defaults off，仅 `async/component-model/cranelift/runtime/std`，只进入 Extension Host graph。
 
 明确不批准 `wasmtime-wasi`、`component-model-async`、direct `wit-component`、新 platform sandbox crate 或新
 `windows-sys`/`rustix` feature。首次写入 manifest 后立即检查 active graph 与 lock diff。任何其他 Component
-tooling、archive/signature dependency 或平台 primitive 都必须重新提交 exact version/features/license/MSRV/
+tooling、archive dependency 或平台 primitive 都必须重新提交 exact version/features/license/MSRV/
 unsafe/native/build-script/lock diff 评估；不得用通用 RPC/HTTP/framework crate 替代窄 Host protocol。
 
 ## Release blockers 与风险
 
 - 第一方隐藏能力、权限撤销后仍可调用、跨扩展数据读取或直接项目/数据库访问是 blocker。
 - daemon 内加载不受信任 native code、无限 guest 执行、无硬内存/并发限制或 crash loop 是 blocker。
-- install/uninstall 半提交、digest/signature 复验缺失、symlink/path collision 或 stale Plan 静默重规划是 blocker。
+- install/uninstall 半提交、digest 复验缺失、symlink/path collision 或 stale Plan 静默重规划是 blocker。
 - UI origin/session 验证不足或 Bridge 暴露 Tauri/private RPC 是 blocker。
 - Wasmtime 主版本/LTS 选择不明确、无法及时接收兼容安全修复或三平台行为未经实测是 blocker。
 - 将 synthetic parity 描述为真实 v3/Discord/MCP 产品验证是 blocker。

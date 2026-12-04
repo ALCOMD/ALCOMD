@@ -13,7 +13,7 @@
             "result": "callResult"
         }
     },
-    "x-authority": "Authenticated MCP caller; current business capabilities intersect signed provider uses and current extension grants/lease. No owner fallback.",
+    "x-authority": "Authenticated MCP caller; current business capabilities intersect validated provider uses and current extension grants/lease. No owner fallback.",
     "x-max-call-json-bytes": 65536,
     "$defs": {
         "catalogParams": {
@@ -109,7 +109,6 @@
                                         "additionalProperties": false,
                                         "required": [
                                             "extensionId",
-                                            "publisherFingerprint",
                                             "packageDigest",
                                             "version"
                                         ],
@@ -118,11 +117,6 @@
                                                 "type": "string",
                                                 "minLength": 1,
                                                 "maxLength": 255
-                                            },
-                                            "publisherFingerprint": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 128
                                             },
                                             "packageDigest": {
                                                 "type": "string",

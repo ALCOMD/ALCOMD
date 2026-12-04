@@ -59,7 +59,7 @@ pub(crate) enum DataDisposition {
 pub(crate) enum Command {
     /// List installed extensions. Continue with the cursor from the previous page.
     List(Page),
-    /// Read the installed identity, lifecycle status and signed declarations.
+    /// Read the installed identity, lifecycle status and declared entries.
     Get { extension_id: String },
     /// Read available permissions and current grants.
     Permissions {
@@ -69,7 +69,7 @@ pub(crate) enum Command {
     },
     /// Inspect an extension source and obtain its version list and fingerprint.
     InspectSource { url: String },
-    /// Review a signed package and its installation plan.
+    /// Review an extension package and its installation plan.
     PlanInstall {
         package_path: String,
         #[arg(long, default_value_t = 0)]

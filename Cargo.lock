@@ -110,7 +110,6 @@ dependencies = [
  "alcomd-protocol",
  "anyhow",
  "clap",
- "ed25519-dalek",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -170,7 +169,6 @@ version = "4.0.0-alpha.0"
 dependencies = [
  "alcomd-application",
  "alcomd-platform",
- "ed25519-dalek",
  "semver",
  "serde",
  "serde_json",
@@ -257,7 +255,6 @@ dependencies = [
  "alcomd-vpm",
  "anyhow",
  "clap",
- "ed25519-dalek",
  "http-body-util",
  "hyper",
  "hyper-util",

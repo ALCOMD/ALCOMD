@@ -8,7 +8,6 @@ use std::path::Path;
 
 const MANIFEST_SCHEMA: &str = include_str!("../../../specs/extensions/manifest-v1.schema.json");
 const PACKAGE_PROFILE: &str = include_str!("../../../specs/extensions/package-profile-v1.json");
-const SIGNATURE_SCHEMA: &str = include_str!("../../../specs/extensions/signature-v1.schema.json");
 const ABI_MATRIX: &str = include_str!("../../../specs/extensions/abi-compatibility-v1.json");
 const RUNTIME_LIMITS: &str = include_str!("../../../specs/extensions/runtime-limits-v1.json");
 const RPC_SCHEMA: &str = include_str!("../../../specs/rpc/m6-extension-runtime.schema.json");
@@ -30,10 +29,9 @@ const VECTORS: &str = include_str!("../fixtures/m6/extension-contract-vectors.js
 const HOSTILE: &str = include_str!("../fixtures/m6/hostile-package-vectors.json");
 
 #[test]
-fn manifest_package_signature_and_digest_are_frozen() {
+fn manifest_package_layout_and_digest_are_frozen() {
     let manifest: Value = serde_json::from_str(MANIFEST_SCHEMA).expect("Manifest Schema");
     let profile: Value = serde_json::from_str(PACKAGE_PROFILE).expect("package profile");
-    let signature: Value = serde_json::from_str(SIGNATURE_SCHEMA).expect("signature Schema");
     let vectors: Value = serde_json::from_str(VECTORS).expect("contract vectors");
 
     assert_eq!(manifest["additionalProperties"], false);
@@ -60,16 +58,20 @@ fn manifest_package_signature_and_digest_are_frozen() {
     assert_eq!(profile["container"], "zip");
     assert_eq!(profile["zip64"], false);
     assert_eq!(profile["compressionMethods"], json!(["stored", "deflate"]));
+    assert_eq!(
+        profile["requiredRootEntries"],
+        json!(["alcomd-extension.toml", "component/extension.wasm"])
+    );
+    assert_eq!(
+        profile["allowedRoots"],
+        json!(["alcomd-extension.toml", "component/"])
+    );
     assert_eq!(profile["limits"]["archiveBytes"], 67_108_864_u64);
     assert_eq!(profile["limits"]["entries"], 1_024);
     assert_eq!(profile["limits"]["totalUncompressedBytes"], 134_217_728_u64);
     assert_eq!(profile["limits"]["pathDepth"], 16);
     assert_eq!(profile["limits"]["expansionRatio"], 100);
-    assert_eq!(signature["properties"]["algorithm"]["const"], "ed25519");
-    assert_eq!(
-        signature["properties"]["publisherFingerprint"]["pattern"],
-        "^ed25519-sha256:[0-9a-f]{64}$"
-    );
+    assert_eq!(manifest["properties"]["publisher_name"]["type"], "string");
     assert!(manifest["properties"].get("first_party").is_none());
 
     let digest = &vectors["canonicalDigest"];
@@ -109,25 +111,6 @@ fn manifest_package_signature_and_digest_are_frozen() {
     assert_eq!(
         hex(&hasher.finalize()),
         digest["expectedSha256"].as_str().expect("expected digest")
-    );
-    assert_eq!(vectors["signatureGolden"]["algorithm"], "ed25519");
-    assert_eq!(
-        vectors["signatureGolden"]["packageDigest"],
-        digest["expectedSha256"]
-    );
-    assert_eq!(
-        vectors["signatureGolden"]["publicKey"]
-            .as_str()
-            .expect("public key")
-            .len(),
-        64
-    );
-    assert_eq!(
-        vectors["signatureGolden"]["signature"]
-            .as_str()
-            .expect("signature")
-            .len(),
-        128
     );
 }
 
@@ -250,10 +233,7 @@ fn lease_revocation_data_and_runtime_limits_are_exact() {
         json!({"desired": "enabled", "quarantine": "quarantined", "runtime": "stopped"})
     );
     assert_eq!(vectors["lifecycle"]["crashEvidencePerExtension"], 16);
-    assert_eq!(
-        vectors["retainedData"]["owner"],
-        json!(["ExtensionId", "publisherFingerprint"])
-    );
+    assert_eq!(vectors["retainedData"]["owner"], json!(["ExtensionId"]));
     assert_eq!(vectors["retainedData"]["grantsRestoredOnReinstall"], false);
     assert!(LIFECYCLE.contains("grant revision durable update 是 revoke linearization point"));
     assert!(LIFECYCLE.contains("一个独立 `alcomd-extension-host` OS process"));
@@ -293,11 +273,10 @@ fn state_rpc_errors_and_publication_boundary_are_frozen() {
     let journal = state::definition(&db, "table", "extension_filesystem_journal");
     assert!(journal.contains("REFERENCES extension_plans(plan_id)"));
     let namespaces = state::definition(&db, "table", "extension_data_namespaces");
-    assert!(namespaces.contains("PRIMARY KEY (extension_id, publisher_fingerprint)"));
+    assert!(namespaces.contains("extension_id TEXT PRIMARY KEY"));
     let data = state::definition(&db, "table", "extension_data_items");
-    assert!(
-        data.contains("REFERENCES extension_data_namespaces(extension_id, publisher_fingerprint)")
-    );
+    assert!(data.contains("REFERENCES extension_data_namespaces(extension_id)"));
+    assert!(data.contains("PRIMARY KEY (extension_id, key)"));
     let plans = state::definition(&db, "table", "extension_plans");
     assert!(plans.contains("api_major = 1"));
     assert!(plans.contains("profile_version = 1"));
@@ -313,7 +292,6 @@ fn state_rpc_errors_and_publication_boundary_are_frozen() {
         "package_digest",
         "manifest_digest",
         "component_digest",
-        "publisher_fingerprint",
         "requested_permissions_json",
         "requested_interfaces_json",
         "source_kind",
@@ -421,7 +399,6 @@ fn state_rpc_errors_and_publication_boundary_are_frozen() {
     for code in [
         "extension_manifest_invalid",
         "extension_package_untrusted",
-        "extension_signature_invalid",
         "extension_permission_denied",
         "extension_scope_denied",
         "extension_api_unsupported",
@@ -430,7 +407,6 @@ fn state_rpc_errors_and_publication_boundary_are_frozen() {
         "extension_quarantined",
         "extension_plan_stale",
         "extension_data_quota_exceeded",
-        "extension_data_owner_mismatch",
         "extension_recovery_required",
     ] {
         assert!(

@@ -52,7 +52,7 @@ Core module、RPC namespace、State table 或独立 subsystem 均不是证据。
 | Unity | Project header + Settings Hub/Editor | `ENHANCED_EXISTING` | verified installation registry、selected editor、writer evidence、安全 launch | project selector/open/status 留在 Project；global installations 留在 Settings |
 | Backups | Project/Projects action + Settings | `ENHANCED_EXISTING` | durable create/restore、Plan、progress、recovery、metadata | create/restore 仍从 Project/Projects 发起；history/detail 是 Project-context secondary surface |
 | Operations | progress host/task/toast | `ENHANCED_EXISTING`；durable cross-restart history 是有限 `GENUINELY_NEW` 子能力 | unified progress、cancel、restart recovery、history | 发起页面内 progress + sidebar/footer task status；需要时打开 secondary Task Center/history，不是 primary domain |
-| Extensions | Extensions management + extension entries | `ENHANCED_EXISTING` | signed package、permission/scope、enable/disable/uninstall、crash/quarantine | 保留 Extensions 既有 utility identity/大致归属；增强进入 list/detail 内部 |
+| Extensions | Extensions management + extension entries | `ENHANCED_EXISTING` | package validation、permission/scope、enable/disable/uninstall、crash/quarantine | 保留 Extensions 既有 utility identity/大致归属；增强进入 list/detail 内部 |
 | Portable UI | extension-specific UI | `INTERNAL_ONLY` presentation contract | 同一 extension page 可被 official/third-party GUI安全渲染 | Extension detail 内的功能内容，不显示“Portable UI”产品入口 |
 | Settings | Settings + UI Theme | `SAME` + `ENHANCED_EXISTING` | authoritative Config、revision、typed validation、统一 MD3 theme | grouped Settings utility；可保留轻量 appearance快捷动作 |
 | Activity | Log > Activity | `ENHANCED_EXISTING` | bounded durable safe projection、pagination、stable filters | Log/Activity utility 的 Activity secondary view |

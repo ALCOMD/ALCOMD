@@ -6,17 +6,15 @@
     "compressionMethods": ["stored", "deflate"],
     "requiredRootEntries": [
         "alcomd-extension.toml",
-        "META-INF/alcomd-signature-v1.json",
         "component/extension.wasm"
     ],
-    "allowedRoots": ["alcomd-extension.toml", "META-INF/", "component/"],
+    "allowedRoots": ["alcomd-extension.toml", "component/"],
     "limits": {
         "archiveBytes": 67108864,
         "entries": 1024,
         "singleRegularFileBytes": 33554432,
         "totalUncompressedBytes": 134217728,
         "manifestBytes": 65536,
-        "signatureEnvelopeBytes": 8192,
         "componentBytes": 33554432,
         "pathDepth": 16,
         "normalizedPathUtf8Bytes": 512,

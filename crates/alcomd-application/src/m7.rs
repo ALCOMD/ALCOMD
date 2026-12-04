@@ -1003,7 +1003,6 @@ impl UiSessionCoordinator {
             extension_id: record.extension_id.clone(),
             instance_id: String::new(),
             principal_id: access.principal().clone(),
-            publisher_fingerprint: record.publisher_fingerprint.clone(),
             grant_revision: record.grant_revision,
             lifecycle_generation: record.lifecycle_generation,
             daemon_epoch: String::new(),
@@ -1624,7 +1623,6 @@ fn map_m6(error: M6Error) -> M7Error {
         M6ErrorCode::ManifestInvalid
         | M6ErrorCode::PackageInvalid
         | M6ErrorCode::PackageUntrusted
-        | M6ErrorCode::SignatureInvalid
         | M6ErrorCode::AlreadyInstalled
         | M6ErrorCode::ProjectNotFound
         | M6ErrorCode::ApiUnsupported
@@ -1633,7 +1631,6 @@ fn map_m6(error: M6Error) -> M7Error {
         | M6ErrorCode::IntegrityMismatch
         | M6ErrorCode::DownloadTooLarge
         | M6ErrorCode::PlanStale
-        | M6ErrorCode::DataOwnerMismatch
         | M6ErrorCode::RecoveryRequired
         | M6ErrorCode::RevisionConflict
         | M6ErrorCode::IdempotencyConflict
@@ -1771,7 +1768,6 @@ mod tests {
             version: "1.0.0".to_owned(),
             api_major: 1,
             package_digest: [7; 32],
-            publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
             desired_state: ExtensionDesiredState::Enabled,
             quarantine_state: ExtensionQuarantineState::Clear,
             runtime_state: crate::ExtensionRuntimeState::Running,
@@ -1788,7 +1784,6 @@ mod tests {
             extension_id: "dev.example.fixture".to_owned(),
             instance_id: "00000000-0000-4000-8000-000000000002".to_owned(),
             principal_id: crate::PrincipalId::parse("extension-instance:test").expect("principal"),
-            publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
             grant_revision: crate::Revision::INITIAL,
             lifecycle_generation: crate::Revision::INITIAL,
             daemon_epoch: "00000000-0000-4000-8000-000000000003".to_owned(),

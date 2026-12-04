@@ -66,7 +66,6 @@ pub(super) async fn installed_extension_for(
                 package_digest: [1; 32],
                 manifest_digest: [2; 32],
                 component_digest: [3; 32],
-                publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
                 installation_terms: None,
                 remote_source: None,
                 required_permissions: vec!["background.run".to_owned()],

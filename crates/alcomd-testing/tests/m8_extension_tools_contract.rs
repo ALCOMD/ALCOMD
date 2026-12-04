@@ -42,7 +42,7 @@ fn cli_and_mcp_use_shared_host_operations_and_core_controls_write_targets() {
     let declarations: Value = serde_json::from_str(include_str!(
         "../../../specs/extensions/mcp-tools-provider-v1.schema.json"
     ))
-    .expect("signed declaration schema");
+    .expect("provider declaration schema");
     assert_eq!(declarations["x-max-serialized-bytes"], 65536);
     assert_eq!(declarations["properties"]["tools"]["maxItems"], 32);
     let rpc: Value = serde_json::from_str(include_str!(

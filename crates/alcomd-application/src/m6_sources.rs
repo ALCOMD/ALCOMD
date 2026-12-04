@@ -48,7 +48,6 @@ pub struct ExtensionSourcePreview {
     pub url: String,
     pub extension_id: String,
     pub display_name: String,
-    pub publisher_fingerprint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub versions: Vec<ExtensionSourceVersion>,

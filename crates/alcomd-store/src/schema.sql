@@ -202,7 +202,6 @@ CREATE TABLE extensions (
     package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
     manifest_digest BLOB NOT NULL CHECK (length(manifest_digest) = 32),
     component_digest BLOB NOT NULL CHECK (length(component_digest) = 32),
-    publisher_fingerprint TEXT NOT NULL CHECK (length(publisher_fingerprint) = 79),
     principal_id TEXT NOT NULL CHECK (length(principal_id) BETWEEN 1 AND 128),
     live_package_locator TEXT NOT NULL CHECK (length(live_package_locator) BETWEEN 1 AND 32768),
     desired_state TEXT NOT NULL CHECK (desired_state IN ('installed_disabled', 'enabled', 'uninstalling')),
@@ -267,18 +266,15 @@ CREATE TABLE extension_filesystem_journal (
 ) STRICT;
 
 CREATE TABLE extension_data_namespaces (
-    extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
-    publisher_fingerprint TEXT NOT NULL CHECK (length(publisher_fingerprint) = 79),
+    extension_id TEXT PRIMARY KEY CHECK (length(extension_id) BETWEEN 3 AND 255),
     revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 9223372036854775807),
     key_count INTEGER NOT NULL CHECK (key_count BETWEEN 0 AND 1024),
     total_value_bytes INTEGER NOT NULL CHECK (total_value_bytes BETWEEN 0 AND 4194304),
-    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807),
-    PRIMARY KEY (extension_id, publisher_fingerprint)
+    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807)
 ) STRICT;
 
 CREATE TABLE extension_data_items (
-    extension_id TEXT NOT NULL,
-    publisher_fingerprint TEXT NOT NULL,
+    extension_id TEXT NOT NULL REFERENCES extension_data_namespaces(extension_id) ON DELETE CASCADE,
     key TEXT NOT NULL CHECK (
         length(CAST(key AS BLOB)) BETWEEN 1 AND 128
         AND key = lower(key) AND instr(key, char(0)) = 0
@@ -286,9 +282,7 @@ CREATE TABLE extension_data_items (
     ),
     value BLOB NOT NULL CHECK (length(value) <= 65536),
     key_revision INTEGER NOT NULL CHECK (key_revision BETWEEN 1 AND 9223372036854775807),
-    PRIMARY KEY (extension_id, publisher_fingerprint, key),
-    FOREIGN KEY (extension_id, publisher_fingerprint)
-        REFERENCES extension_data_namespaces(extension_id, publisher_fingerprint) ON DELETE CASCADE
+    PRIMARY KEY (extension_id, key)
 ) STRICT;
 
 CREATE TABLE user_package_sources (
@@ -870,7 +864,6 @@ CREATE TABLE extension_entry_calls (
     idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) BETWEEN 1 AND 128),
     request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
     extension_id TEXT NOT NULL CHECK(length(extension_id) BETWEEN 3 AND 255),
-    publisher_fingerprint TEXT NOT NULL CHECK(length(publisher_fingerprint) BETWEEN 1 AND 128),
     package_digest TEXT NOT NULL CHECK(length(package_digest)=64),
     permissions_json TEXT NOT NULL CHECK(json_valid(permissions_json) AND length(permissions_json)<=4096),
     effect_kind TEXT NOT NULL CHECK(effect_kind IN ('plan','apply','cancel')),
@@ -897,7 +890,6 @@ CREATE TABLE "extension_plans" (
     package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
     manifest_digest BLOB NOT NULL CHECK (length(manifest_digest) = 32),
     component_digest BLOB NOT NULL CHECK (length(component_digest) = 32),
-    publisher_fingerprint TEXT NOT NULL CHECK (length(publisher_fingerprint) = 79),
     requested_permissions_json TEXT NOT NULL CHECK (json_valid(requested_permissions_json)),
     requested_interfaces_json TEXT NOT NULL CHECK (json_valid(requested_interfaces_json)),
     data_disposition TEXT NOT NULL CHECK (data_disposition IN ('not_applicable', 'retain_data', 'delete_data')),
@@ -1012,6 +1004,10 @@ CREATE INDEX mcp_oauth_registration_tokens ON mcp_oauth_tokens(oauth_client_id,e
 
 CREATE INDEX extension_plans_owner_created
     ON extension_plans(owner_principal_id, created_at_ms DESC, plan_id DESC);
+
+CREATE INDEX extension_installed_release_plans
+    ON extension_plans(extension_id, version)
+    WHERE action='install' AND state='applied';
 
 CREATE TRIGGER extension_filesystem_journal_validate_insert
 BEFORE INSERT ON extension_filesystem_journal
@@ -1251,7 +1247,6 @@ WHEN NOT (
     AND OLD.source_locator IS NEW.source_locator AND OLD.source_identity IS NEW.source_identity
     AND OLD.package_digest = NEW.package_digest AND OLD.manifest_digest = NEW.manifest_digest
     AND OLD.component_digest = NEW.component_digest
-    AND OLD.publisher_fingerprint = NEW.publisher_fingerprint
     AND OLD.remote_source_json IS NEW.remote_source_json
     AND OLD.installation_terms_json IS NEW.installation_terms_json
     AND OLD.requested_permissions_json = NEW.requested_permissions_json

@@ -166,7 +166,7 @@ export type ExtensionGrantParams = {
 };
 export type ExtensionCliCommandsListParams = { extensionId?: string; cursor?: string; limit?: number };
 export type ExtensionCliCommandsInvokeParams = { extensionId: string; name: string; arguments: Record<string, unknown> };
-export type ExtensionCliCommandsListResult = { commands: { name: string; title: string; description: string; inputSchema: unknown; outputSchema: unknown; effect: string; requiredPermissions: string[]; origin: { extensionId: string; publisherFingerprint: string; packageDigest: string; version: string } }[]; nextCursor: string | null; catalogFingerprint: string };
+export type ExtensionCliCommandsListResult = { commands: { name: string; title: string; description: string; inputSchema: unknown; outputSchema: unknown; effect: string; requiredPermissions: string[]; origin: { extensionId: string; packageDigest: string; version: string } }[]; nextCursor: string | null; catalogFingerprint: string };
 export type ExtensionMcpToolsCallResult = { data: unknown; coreEffect: unknown; replayed: boolean; error: string | null };
 export type ExtensionIdParams = { extensionId: string };
 export type ExtensionInspectSourceParams = { url: string };

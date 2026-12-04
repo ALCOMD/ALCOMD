@@ -18,12 +18,12 @@ STDIO、回环 HTTP Bearer、HTTPS OAuth 连接均由 Core 认证。连接属于
 
 - [工具目录](../../specs/mcp/toolset-v1.md)及[扩展提供方](../../specs/mcp/extension-tools-v1.md)
 - [管理扩展](../../specs/extensions/mcp-management-v1.md)及[权限目录](../../specs/extensions/permissions-v1.md)
-- [扩展签名来源](../../specs/extensions/source-v1.md)
+- [在线扩展来源](../../specs/extensions/source-v1.md)
 
 ### 桌面添加深链（2026-11-19，所有者批准独立工作树实施）
 
 - `alcomd://repositories/add?url=…` 预填 VPM 仓库索引地址，用户发起预览后再确认登记。
-- `alcomd://extensions/add?url=…` 预填 [单扩展源](../../specs/extensions/source-v1.md)索引地址，用户按「继续」后读取索引，沿用版本选择、包签名校验、条款与必需权限确认。
+- `alcomd://extensions/add?url=…` 预填 [单扩展源](../../specs/extensions/source-v1.md)索引地址，用户按「继续」后读取索引，沿用版本选择、包完整性校验、条款与必需权限确认。
 - 两条路由均接受单个百分号编码的匿名 HTTPS 索引地址，保留源地址的查询参数及顺序。打开链接仅预填表单。运行时接收复用冷启动参数、单实例转发和 macOS Open URL 事件。链接在内存排队，等已有弹窗或未保存编辑结束再打开。
 - `vcc://vpm/addRepo` 沿用现有注册偏好及 `headers[]` 兼容行为，与新仓库深链共用添加面板。原始链接不进入日志或页面路由。Core RPC、Schema 和权限合同沿用现状。正式系统协议注册与安装生命周期验收归 [M12](M12-full-product-distribution.md)。
 ## 2026-11-20 M8 收尾

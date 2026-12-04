@@ -1,4 +1,4 @@
-//! Actual HTTPS source -> typed RPC -> Core -> signed package -> durable install.
+//! Actual HTTPS source -> typed RPC -> Core -> verified package -> durable install.
 use super::*;
 use alcomd_application::ExtensionSourceFetcher;
 use sha2::{Digest, Sha256};
@@ -133,13 +133,11 @@ impl HttpsSource {
                                     _ => {let _=stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;return;}
                                 }
                             } else if path=="/extension.alcomdextension" {archive.to_vec()} else {
-                                let key=ed25519_dalek::SigningKey::from_bytes(&[23;32]).verifying_key().to_bytes();
                                 let id=if path=="/wrong-id" {"dev.example.other"}else{ID};
                                 let version=if path=="/wrong-version" {"1.0.1"}else{"1.0.0"};
-                                let publisher=if path=="/wrong-publisher" {format!("ed25519-sha256:{}","0".repeat(64))}else{format!("ed25519-sha256:{}",hex(&Sha256::digest(key)))};
                                 let sha=if path=="/wrong-hash" {"0".repeat(64)}else{hex(&Sha256::digest(archive.as_slice()))};
                                 let artifact=if path=="/archive-limit" {format!("{origin}/huge-archive")}else{format!("{origin}/extension.alcomdextension")};
-                                serde_json::to_vec(&json!({"format":"alcomd-extension-source-v1","packages":{id:{"displayName":if updated.load(Ordering::SeqCst){"Changed"}else{"Example"},"publisherFingerprint":publisher,"versions":{version:{"apiMajor":1,"url":artifact,"zipSHA256":sha}}}}})).expect("index")
+                                serde_json::to_vec(&json!({"format":"alcomd-extension-source-v1","packages":{id:{"displayName":if updated.load(Ordering::SeqCst){"Changed"}else{"Example"},"versions":{version:{"apiMajor":1,"url":artifact,"zipSHA256":sha}}}}})).expect("index")
                             };
                             let header=format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());let _=stream.write_all(header.as_bytes()).await;let _=stream.write_all(&bytes).await;let _=stream.shutdown().await;
                         });
@@ -183,7 +181,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
     let root = root.canonicalize().expect("absolute test directory");
     let package = root.join("fixture.alcomdextension");
     extension_tools_flow::package_with_install_requirements(&package, true);
-    let archive = std::fs::read(&package).expect("signed fixture");
+    let archive = std::fs::read(&package).expect("extension fixture");
     let source = HttpsSource::start(archive).await;
     let cache = root.join("cache");
     let fetcher = Arc::new(
@@ -347,7 +345,6 @@ async fn remote_extension_source_real_https_install_and_refusals() {
         ("/archive-limit", "1.0.0", "package_download_too_large"),
         ("/wrong-id", "1.0.0", "extension_source_invalid"),
         ("/wrong-version", "1.0.1", "extension_source_invalid"),
-        ("/wrong-publisher", "1.0.0", "extension_source_invalid"),
     ] {
         let url = format!("{}{path}", source.base);
         let preview = owner
@@ -388,7 +385,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             expected_source_fingerprint: preview.source_fingerprint,
         })
         .await
-        .expect("real signed Plan")
+        .expect("real extension install plan")
         .plan;
     assert_eq!(plan.source_kind, "remote_extension_source");
     assert_eq!(plan.installation_source.as_ref().expect("origin").url, url);

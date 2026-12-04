@@ -68,7 +68,7 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
 
 ## M9 后台观察与本机通信
 
-`unity.sessions.read` 使用 `Global/*`。`local-ipc.connect` 使用 `LocalIpcTarget/<signed-target-sha256>`。两项还要求当前实例的 `background.run` 和有效租约，只服务于已协商的后台集成调用。`local-ipc.connect` 作为可选声明，安装同意不会替目标授予权限。Core 在授权时验证已安装签名包确实包含该目标，在连接、读写和关闭时重新验证 exact scope。旧实例的 scope 不会转移到更新后的不同目标声明。见 [State1](../storage/state-v1.md)。
+`unity.sessions.read` 使用 `Global/*`。`local-ipc.connect` 使用 `LocalIpcTarget/<target-sha256>`。两项还要求当前实例的 `background.run` 和有效租约，只服务于已协商的后台集成调用。`local-ipc.connect` 作为可选声明，安装同意不会替目标授予权限。Core 在授权时验证已验证的安装包确实包含该目标，在连接、读写和关闭时重新验证 exact scope。旧实例的 scope 不会转移到更新后的不同目标声明。见 [State1](../storage/state-v1.md)。
 
 ## M3 项目与 Repository 权限
 
@@ -155,7 +155,7 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
 
 规则：
 
-- extension Principal 默认零权限。Manifest request、ExtensionId、publisher、first-party status、package digest、
+- extension Principal 默认零权限。Manifest request、ExtensionId、first-party status、package digest、
   WIT capability 或 `ExtensionInstanceLease` ID 都不是 grant。
 - 扩展的`projects.read`只接受`Global/*`，覆盖当前及未来登记项目。
   Host 只返回安全摘要，文件路径和写入能力不在此权限范围。
@@ -198,7 +198,7 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
 
 ### MCP tool providers
 
-Enabled extensions publish their signed CLI and MCP declarations. Additional extension grants `repositories.read`, `packages.read`, `packages.manage`, `operations.read`, `operations.cancel` all use Global/*. Tool execution checks its declared operations, current extension grants and lease, and the actual MCP client identity. `projects.read` retains safe project projections. See `../mcp/extension-tools-v1.md`, [State1](../storage/state-v1.md) and the [MCP client contract](../rpc/m8-mcp-clients-v1.md).
+Enabled extensions publish their validated CLI and MCP declarations. Additional extension grants `repositories.read`, `packages.read`, `packages.manage`, `operations.read`, `operations.cancel` all use Global/*. Tool execution checks its declared operations, current extension grants and lease, and the actual MCP client identity. `projects.read` retains safe project projections. See `../mcp/extension-tools-v1.md`, [State1](../storage/state-v1.md) and the [MCP client contract](../rpc/m8-mcp-clients-v1.md).
 
 
 ## M8 Core observation reads

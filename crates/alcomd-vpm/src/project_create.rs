@@ -37,7 +37,7 @@ pub struct ProjectCreateEngine<S> {
 }
 
 impl<S> ProjectCreateEngine<S> {
-    /// Imports the ordinary archive bytes selected from a verified signed extension.
+    /// Imports the ordinary archive bytes selected from a verified extension package.
     pub fn prepare_extension_template(
         &self,
         bytes: &[u8],

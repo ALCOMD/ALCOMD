@@ -46,7 +46,6 @@ fn extension_source_rpc_and_index_contracts_match_typed_dtos_and_limits() {
                 url: url.clone(),
                 extension_id: "dev.example.extension".into(),
                 display_name: "Example".into(),
-                publisher_fingerprint: format!("ed25519-sha256:{}", "a".repeat(64)),
                 description: None,
                 versions: vec![ExtensionSourceVersion {
                     version: "1.2.0".into(),
@@ -74,7 +73,7 @@ fn extension_source_rpc_and_index_contracts_match_typed_dtos_and_limits() {
     let package = &index["properties"]["packages"]["additionalProperties"];
     assert_eq!(package["properties"]["versions"]["maxProperties"], 256);
     let validator = jsonschema::validator_for(&index).expect("valid index Schema");
-    let mut value = json!({"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"displayName":"Example","publisherFingerprint":format!("ed25519-sha256:{}","a".repeat(64)),"versions":{"1.2.0":{"apiMajor":1,"url":url,"zipSHA256":"b".repeat(64)}}}}});
+    let mut value = json!({"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"displayName":"Example","versions":{"1.2.0":{"apiMajor":1,"url":url,"zipSHA256":"b".repeat(64)}}}}});
     assert!(validator.is_valid(&value));
     value["packages"]["dev.example.extension"]["versions"]["1.2.0"]["zipSHA256"] =
         "B".repeat(64).into();

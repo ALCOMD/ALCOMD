@@ -141,7 +141,7 @@
         "extensionRecord": {
             "type": "object", "additionalProperties": false,
             "required": [
-                "extensionId", "version", "apiMajor", "packageDigest", "publisherFingerprint",
+                "extensionId", "version", "apiMajor", "packageDigest",
                 "desiredState", "quarantineState", "runtimeState", "grantRevision",
                 "lifecycleGeneration", "revision"
             ],
@@ -150,7 +150,6 @@
                 "version": {"type": "string", "minLength": 5, "maxLength": 128},
                 "apiMajor": {"const": 1},
                 "packageDigest": {"$ref": "#/$defs/sha256"},
-                "publisherFingerprint": {"type": "string", "pattern": "^ed25519-sha256:[0-9a-f]{64}$"},
                 "desiredState": {"enum": ["installed_disabled", "enabled", "uninstalling"]},
                 "quarantineState": {"enum": ["clear", "quarantined"]},
                 "runtimeState": {"enum": ["stopped", "starting", "running", "stopping", "crashed"]},

@@ -141,7 +141,6 @@ impl<S: M6Store> ExtensionEngine<S> {
             || record.version != verified.manifest.version
             || record.api_major != verified.manifest.api
             || record.package_digest != verified.package_digest
-            || record.publisher_fingerprint != verified.publisher_fingerprint
             || record.ui_protocol != manifest_ui_protocol(&verified)
             || !required_interfaces_supported(&verified.manifest.interfaces.required)
         {
@@ -358,10 +357,7 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                     .to_owned(),
             )
             .await?;
-        if evidence.extension_id != source.preview.extension_id
-            || evidence.version != version
-            || evidence.publisher_fingerprint != source.preview.publisher_fingerprint
-        {
+        if evidence.extension_id != source.preview.extension_id || evidence.version != version {
             return Err(error(M6ErrorCode::SourceInvalid));
         }
         let remote = alcomd_application::ExtensionRemoteSourceEvidence {
@@ -739,7 +735,6 @@ fn package_evidence(
         package_digest: package.package_digest,
         manifest_digest: package.manifest_digest,
         component_digest: package.component_digest,
-        publisher_fingerprint: package.publisher_fingerprint,
         installation_terms: package.manifest.installation_terms,
         remote_source: None,
         required_permissions: package.manifest.permissions.required,
@@ -794,7 +789,6 @@ fn verify_plan(
         || evidence.package_digest != package.package_digest
         || evidence.manifest_digest != package.manifest_digest
         || evidence.component_digest != package.component_digest
-        || evidence.publisher_fingerprint != package.publisher_fingerprint
         || evidence.installation_terms != package.manifest.installation_terms
         || evidence.required_permissions != package.manifest.permissions.required
         || evidence.optional_permissions != package.manifest.permissions.optional
@@ -818,7 +812,6 @@ fn manifest_ui_protocol(package: &VerifiedExtensionPackage) -> Option<ExtensionU
 fn map_package_error(error: PackageError) -> M6Error {
     (match error.code() {
         PackageErrorCode::ManifestInvalid => M6Error::new(M6ErrorCode::ManifestInvalid),
-        PackageErrorCode::SignatureInvalid => M6Error::new(M6ErrorCode::SignatureInvalid),
         PackageErrorCode::Io => M6Error::new(M6ErrorCode::RecoveryRequired),
         _ => M6Error::new(M6ErrorCode::PackageInvalid),
     })

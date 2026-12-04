@@ -66,7 +66,6 @@ pub struct McpToolDescriptor {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpToolOrigin {
     pub extension_id: String,
-    pub publisher_fingerprint: String,
     pub package_digest: String,
     pub version: String,
 }

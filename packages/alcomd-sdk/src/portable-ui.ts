@@ -19,7 +19,6 @@ export interface ExtensionRecord {
     version: string;
     apiMajor: number;
     packageDigest: string;
-    publisherFingerprint: string;
     desiredState: "installed_disabled" | "enabled" | "uninstalling";
     quarantineState: "clear" | "quarantined";
     runtimeState: "stopped" | "starting" | "running" | "stopping" | "crashed";

@@ -5,7 +5,6 @@ name = "ALCOMD Discord Presence"
 version = "0.1.0"
 api = 1
 publisher_name = "VRCLearn"
-publisher_key_fingerprint = "ed25519-sha256:0000000000000000000000000000000000000000000000000000000000000000"
 license = "AGPL-3.0-only"
 
 [entrypoints]

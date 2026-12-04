@@ -350,7 +350,6 @@ pub mod error_code {
     pub const EXTENSION_MANIFEST_INVALID: &str = "extension_manifest_invalid";
     pub const EXTENSION_PACKAGE_INVALID: &str = "extension_package_invalid";
     pub const EXTENSION_PACKAGE_UNTRUSTED: &str = "extension_package_untrusted";
-    pub const EXTENSION_SIGNATURE_INVALID: &str = "extension_signature_invalid";
     pub const EXTENSION_ALREADY_INSTALLED: &str = "extension_already_installed";
     pub const EXTENSION_NOT_INSTALLED: &str = "extension_not_installed";
     pub const EXTENSION_NOT_ENABLED: &str = "extension_not_enabled";
@@ -363,7 +362,6 @@ pub mod error_code {
     pub const EXTENSION_QUARANTINED: &str = "extension_quarantined";
     pub const EXTENSION_PLAN_STALE: &str = "extension_plan_stale";
     pub const EXTENSION_DATA_QUOTA_EXCEEDED: &str = "extension_data_quota_exceeded";
-    pub const EXTENSION_DATA_OWNER_MISMATCH: &str = "extension_data_owner_mismatch";
     pub const EXTENSION_RECOVERY_REQUIRED: &str = "extension_recovery_required";
     pub const EXTENSION_UI_NOT_AVAILABLE: &str = "extension_ui_not_available";
     pub const EXTENSION_UI_PROTOCOL_UNSUPPORTED: &str = "extension_ui_protocol_unsupported";
@@ -3493,7 +3491,6 @@ pub struct ExtensionSourcePreview {
     pub url: String,
     pub extension_id: String,
     pub display_name: String,
-    pub publisher_fingerprint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub versions: Vec<ExtensionSourceVersion>,
@@ -3614,7 +3611,6 @@ pub struct ExtensionRecord {
     pub version: String,
     pub api_major: u32,
     pub package_digest: String,
-    pub publisher_fingerprint: String,
     pub desired_state: ExtensionDesiredState,
     pub quarantine_state: ExtensionQuarantineState,
     pub runtime_state: ExtensionRuntimeState,
@@ -3651,7 +3647,6 @@ pub struct ExtensionPlan {
     pub api_major: u32,
     pub profile_version: u32,
     pub package_digest: String,
-    pub publisher_fingerprint: String,
     pub data_disposition: String,
     pub plan_fingerprint: String,
     pub required_permissions: Vec<String>,

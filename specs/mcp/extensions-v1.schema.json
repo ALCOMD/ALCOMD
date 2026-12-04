@@ -77,7 +77,6 @@
                             "version",
                             "api_major",
                             "package_digest",
-                            "publisher_fingerprint",
                             "desired_state",
                             "quarantine_state",
                             "runtime_state",
@@ -99,10 +98,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "desired_state": {
                                 "$ref": "#/$defs/m6-extension-runtime.desiredState"
@@ -223,7 +218,7 @@
         {
             "name": "alcomd_get_extension",
             "title": "Get extension details",
-            "description": "Read the signed package identity, status, and declared entries.",
+            "description": "Read the extension identity, status, and declared entries.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -329,7 +324,6 @@
                             "version",
                             "api_major",
                             "package_digest",
-                            "publisher_fingerprint",
                             "desired_state",
                             "quarantine_state",
                             "runtime_state",
@@ -351,10 +345,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "desired_state": {
                                 "$ref": "#/$defs/m6-extension-runtime.desiredState"
@@ -867,7 +857,6 @@
                             "url",
                             "extension_id",
                             "display_name",
-                            "publisher_fingerprint",
                             "versions",
                             "source_fingerprint"
                         ],
@@ -882,10 +871,6 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 120
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "description": {
                                 "type": "string",
@@ -985,7 +970,7 @@
         {
             "name": "alcomd_plan_extension_install",
             "title": "Plan extension installation",
-            "description": "Inspect a local signed package and prepare its original installation plan.",
+            "description": "Inspect a local extension package and prepare its original installation plan.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1070,7 +1055,6 @@
                             "version",
                             "api_major",
                             "profile_version",
-                            "publisher_fingerprint",
                             "data_disposition",
                             "plan_fingerprint",
                             "required_permissions",
@@ -1138,10 +1122,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "data_disposition": {
                                 "enum": [
@@ -1412,7 +1392,6 @@
                             "version",
                             "api_major",
                             "profile_version",
-                            "publisher_fingerprint",
                             "data_disposition",
                             "plan_fingerprint",
                             "required_permissions",
@@ -1480,10 +1459,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "data_disposition": {
                                 "enum": [
@@ -1954,7 +1929,6 @@
                             "version",
                             "api_major",
                             "package_digest",
-                            "publisher_fingerprint",
                             "desired_state",
                             "quarantine_state",
                             "runtime_state",
@@ -1976,10 +1950,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "desired_state": {
                                 "$ref": "#/$defs/m6-extension-runtime.desiredState"
@@ -2300,7 +2270,6 @@
                             "version",
                             "api_major",
                             "package_digest",
-                            "publisher_fingerprint",
                             "desired_state",
                             "quarantine_state",
                             "runtime_state",
@@ -2322,10 +2291,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "desired_state": {
                                 "$ref": "#/$defs/m6-extension-runtime.desiredState"
@@ -2603,7 +2568,6 @@
                             "version",
                             "api_major",
                             "profile_version",
-                            "publisher_fingerprint",
                             "data_disposition",
                             "plan_fingerprint",
                             "required_permissions",
@@ -2671,10 +2635,6 @@
                             },
                             "package_digest": {
                                 "$ref": "#/$defs/m6-extension-runtime.sha256"
-                            },
-                            "publisher_fingerprint": {
-                                "type": "string",
-                                "pattern": "^ed25519-sha256:[0-9a-f]{64}$"
                             },
                             "data_disposition": {
                                 "enum": [
