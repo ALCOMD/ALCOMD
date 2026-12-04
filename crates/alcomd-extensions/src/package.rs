@@ -3,13 +3,18 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
+use alcomd_application::{
+    LinuxLocalIpcTarget, LocalIpcTarget, MacLocalIpcTarget, WindowsLocalIpcTarget,
+};
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 use zip::{CompressionMethod, ZipArchive};
 
-const MANIFEST_PATH: &str = "alcomd-extension.toml";
+use crate::json::{Object, UniqueMap, object, optional_object};
+
+const MANIFEST_PATH: &str = "package.json";
 const COMPONENT_PATH: &str = "component/extension.wasm";
 const MAX_ARCHIVE_BYTES: u64 = 67_108_864;
 const MAX_ENTRIES: usize = 1_024;
@@ -71,6 +76,7 @@ impl PackageError {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ExtensionManifest {
+    #[serde(default, deserialize_with = "optional_object")]
     pub installation_terms: Option<alcomd_application::ExtensionInstallationTerms>,
     pub schema: u32,
     pub id: String,
@@ -79,15 +85,62 @@ pub struct ExtensionManifest {
     pub api: u32,
     pub publisher_name: String,
     pub license: String,
+    #[serde(deserialize_with = "object")]
     pub entrypoints: ManifestEntrypoints,
+    #[serde(default, deserialize_with = "optional_object")]
     pub ui: Option<ManifestUi>,
+    #[serde(default, deserialize_with = "optional_object")]
     pub mcp: Option<ManifestMcp>,
+    #[serde(default, deserialize_with = "optional_object")]
     pub cli: Option<ManifestCli>,
+    #[serde(default, deserialize_with = "optional_object")]
     pub resources: Option<ManifestResources>,
+    #[serde(deserialize_with = "object")]
     pub interfaces: ManifestRequirements,
+    #[serde(deserialize_with = "object")]
     pub permissions: ManifestRequirements,
-    #[serde(default)]
-    pub local_ipc_targets: BTreeMap<String, alcomd_application::LocalIpcTarget>,
+    #[serde(default, deserialize_with = "manifest_local_ipc_targets")]
+    pub local_ipc_targets: BTreeMap<String, LocalIpcTarget>,
+}
+
+fn manifest_local_ipc_targets<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, LocalIpcTarget>, D::Error> {
+    // Decode optional platform declarations as JSON objects while preserving the
+    // application type's separate serialization contract.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Target {
+        label: String,
+        #[serde(default, deserialize_with = "optional_object")]
+        windows: Option<WindowsLocalIpcTarget>,
+        #[serde(default, deserialize_with = "optional_object")]
+        macos: Option<MacLocalIpcTarget>,
+        #[serde(default, deserialize_with = "optional_object")]
+        linux: Option<LinuxLocalIpcTarget>,
+    }
+
+    let UniqueMap(targets) = UniqueMap::<Object<Target>>::deserialize(deserializer)?;
+    Ok(targets
+        .into_iter()
+        .map(|(id, Object(target))| {
+            let Target {
+                label,
+                windows,
+                macos,
+                linux,
+            } = target;
+            (
+                id,
+                LocalIpcTarget {
+                    label,
+                    windows,
+                    macos,
+                    linux,
+                },
+            )
+        })
+        .collect())
 }
 
 impl ExtensionManifest {
@@ -829,7 +882,7 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
     if text.starts_with('\u{feff}') || text.bytes().any(|byte| byte == 0) {
         return Err(error(PackageErrorCode::ManifestInvalid));
     }
-    let manifest: ExtensionManifest = toml::from_str(text)
+    let Object(manifest) = serde_json::from_str::<Object<ExtensionManifest>>(text)
         .map_err(|cause| error(PackageErrorCode::ManifestInvalid).with_source(cause))?;
     use alcomd_application::{
         BACKGROUND_INTEGRATION_INTERFACES, LOCAL_IPC_PERMISSION, UNITY_SESSION_PERMISSION,
@@ -1090,6 +1143,7 @@ fn read_entry_declarations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1128,13 +1182,13 @@ mod tests {
     }
 
     fn fixture_package(extra: &[(&str, &[u8])]) -> PathBuf {
-        package_with_manifest(extra, |value| value)
+        package_with_manifest(extra, |_| {})
     }
 
     #[test]
     fn resources_require_anonymous_https_and_an_archive_in_the_content_tree() {
         let archive = "component/templates/sample.alcomdtemplate";
-        let manifest = |value| format!("{value}\n[resources]\ncatalog = '{RESOURCES_PATH}'\n");
+        let manifest = |value: &mut Value| value["resources"] = json!({"catalog": RESOURCES_PATH});
         let catalog = |url: &str| {
             serde_json::to_vec(&serde_json::json!({
                 "repositories": [{"key": "fixtures", "url": url}],
@@ -1178,22 +1232,41 @@ mod tests {
         std::fs::remove_file(package).expect("clean fixture");
     }
 
-    fn package_with_manifest(
-        extra: &[(&str, &[u8])],
-        change: impl FnOnce(String) -> String,
-    ) -> PathBuf {
-        let base = "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = [\"alcomd:extension/host-data@1.0.0\", \"alcomd:extension/host-projects@1.0.0\"]\noptional = []\n\n[permissions]\nrequired = [\"background.run\", \"projects.read\"]\noptional = []\n";
-        let manifest = change(base.to_owned());
-        let component = b"\0asm\x0d\0\x01\0";
-        let mut content_entries = vec![
-            (MANIFEST_PATH, manifest.as_bytes()),
-            (COMPONENT_PATH, component.as_slice()),
+    fn fixture_manifest() -> Value {
+        json!({
+            "schema": 1,
+            "id": "dev.example.fixture",
+            "name": "Fixture",
+            "version": "1.0.0",
+            "api": 1,
+            "publisher_name": "Fixture Publisher",
+            "license": "MIT",
+            "entrypoints": {"component": COMPONENT_PATH},
+            "interfaces": {
+                "required": ["alcomd:extension/host-data@1.0.0", "alcomd:extension/host-projects@1.0.0"],
+                "optional": []
+            },
+            "permissions": {"required": ["background.run", "projects.read"], "optional": []}
+        })
+    }
+
+    fn package_with_manifest(extra: &[(&str, &[u8])], change: impl FnOnce(&mut Value)) -> PathBuf {
+        let mut manifest = fixture_manifest();
+        change(&mut manifest);
+        let manifest = serde_json::to_vec(&manifest).expect("fixture manifest");
+        let mut entries = vec![
+            (MANIFEST_PATH, manifest.as_slice()),
+            (COMPONENT_PATH, b"\0asm\x0d\0\x01\0".as_slice()),
         ];
-        content_entries.extend_from_slice(extra);
+        entries.extend_from_slice(extra);
+        package_with_entries(&entries)
+    }
+
+    fn package_with_entries(entries: &[(&str, &[u8])]) -> PathBuf {
         let path = temporary_path("package.alcomdextension");
         let file = File::create(&path).expect("create package");
         let mut writer = zip::ZipWriter::new(file);
-        for (name, content) in content_entries {
+        for &(name, content) in entries {
             writer
                 .start_file(
                     name,
@@ -1313,27 +1386,24 @@ mod tests {
 
     #[test]
     fn portable_ui_manifest_is_optional_and_old_web_shape_fails_closed() {
-        let base = "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture Publisher\"\nlicense = \"MIT\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n";
-        let suffix = "\n[interfaces]\nrequired = []\noptional = []\n\n[permissions]\nrequired = []\noptional = []\n";
-        let backend = parse_manifest(format!("{base}{suffix}").as_bytes()).expect("backend");
+        let mut manifest = fixture_manifest();
+        let backend = parse_manifest(manifest.to_string().as_bytes()).expect("backend");
         assert!(backend.ui.is_none());
 
-        let portable = parse_manifest(
-            format!("{base}\n[ui]\nprotocol = \"portable-v1\"\n{suffix}").as_bytes(),
-        )
-        .expect("portable UI");
+        manifest["ui"] = json!({"protocol": "portable-v1"});
+        let portable = parse_manifest(manifest.to_string().as_bytes()).expect("portable UI");
         assert_eq!(portable.ui.expect("UI declaration").protocol, "portable-v1");
 
-        let old_background = base.replace("component =", "background_component =");
+        manifest["entrypoints"] = json!({"background_component": COMPONENT_PATH});
         assert_eq!(
-            parse_manifest(format!("{old_background}{suffix}").as_bytes())
+            parse_manifest(manifest.to_string().as_bytes())
                 .expect_err("old background field")
                 .code(),
             PackageErrorCode::ManifestInvalid
         );
-        let old_ui = format!("{base}ui_entry = \"ui/index.html\"\n{suffix}");
+        manifest["entrypoints"] = json!({"component": COMPONENT_PATH, "ui_entry": "ui/index.html"});
         assert_eq!(
-            parse_manifest(old_ui.as_bytes())
+            parse_manifest(manifest.to_string().as_bytes())
                 .expect_err("old UI field")
                 .code(),
             PackageErrorCode::ManifestInvalid
@@ -1344,6 +1414,59 @@ mod tests {
                 .code(),
             PackageErrorCode::UnsafePath
         );
+    }
+
+    #[test]
+    fn manifest_rejects_invalid_json_encoding_and_object_shape() {
+        let base = fixture_manifest();
+        let base_text = base.to_string();
+        let mut unknown = base.clone();
+        unknown["interfaces"]["unexpected"] = json!([]);
+        let mut null = base.clone();
+        null["ui"] = Value::Null;
+        let mut array = base.clone();
+        array["entrypoints"] = json!([COMPONENT_PATH]);
+        for invalid in [
+            b"\xff".to_vec(),
+            format!("\u{feff}{base_text}").into_bytes(),
+            format!("{base_text}\n{{}}").into_bytes(),
+            format!(r#"{{"schema":1,{}"#, &base_text[1..]).into_bytes(),
+            base_text
+                .replace(
+                    "\"component\":",
+                    r#""component":"component/extension.wasm","comp\u006fnent":"#,
+                )
+                .into_bytes(),
+            unknown.to_string().into_bytes(),
+            null.to_string().into_bytes(),
+            array.to_string().into_bytes(),
+        ] {
+            assert_eq!(
+                parse_manifest(&invalid)
+                    .expect_err("invalid manifest")
+                    .code(),
+                PackageErrorCode::ManifestInvalid
+            );
+        }
+    }
+
+    #[test]
+    fn zip_package_requires_a_root_package_json_with_json_content() {
+        let component = (COMPONENT_PATH, b"\0asm\x0d\0\x01\0".as_slice());
+        let toml = b"schema = 1\nid = \"dev.example.fixture\"\n";
+        for (name, expected_error) in [
+            ("alcomd-extension.toml", PackageErrorCode::UnsafePath),
+            (MANIFEST_PATH, PackageErrorCode::ManifestInvalid),
+        ] {
+            let package = package_with_entries(&[(name, toml), component]);
+            assert_eq!(
+                inspect_extension_package(&package)
+                    .expect_err("reject invalid manifest entry")
+                    .code(),
+                expected_error
+            );
+            std::fs::remove_file(package).expect("remove fixture");
+        }
     }
 
     #[test]
@@ -1402,9 +1525,7 @@ mod tests {
     fn changing_installation_terms_changes_manifest_and_package_digests() {
         let package = |terms| {
             package_with_manifest(&[], |manifest| {
-                format!(
-                    "{manifest}\n[installation_terms]\ntitle = \"Use conditions\"\ntext = \"{terms}\"\n"
-                )
+                manifest["installation_terms"] = json!({"title": "Use conditions", "text": terms});
             })
         };
         let path = package("Disposable data only.");
@@ -1431,23 +1552,22 @@ mod tests {
     fn unscoped_permissions_can_be_required_or_optional_and_terms_are_bounded() {
         for permission in alcomd_application::EXTENSION_PERMISSIONS {
             for required in [false, true] {
-                let declarations = if required {
-                    format!("required = [\"{permission}\"]\noptional = []")
+                let mut manifest = fixture_manifest();
+                manifest["permissions"] = if required {
+                    json!({"required": [permission], "optional": []})
                 } else {
-                    format!("required = []\noptional = [\"{permission}\"]")
+                    json!({"required": [], "optional": [permission]})
                 };
-                let mut manifest = format!(
-                    "schema = 1\nid = \"dev.example.fixture\"\nname = \"Fixture\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"Fixture\"\nlicense = \"MIT\"\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n[interfaces]\nrequired = []\noptional = []\n[permissions]\n{declarations}\n"
-                );
                 let expected = *permission != alcomd_application::LOCAL_IPC_PERMISSION;
                 assert_eq!(
-                    parse_manifest(manifest.as_bytes()).is_ok(),
+                    parse_manifest(manifest.to_string().as_bytes()).is_ok(),
                     expected,
                     "{permission}"
                 );
-                manifest.push_str("\n[installation_terms]\ntitle = \"Terms\"\ntext = \"Acknowledge before installing.\"\n");
+                manifest["installation_terms"] =
+                    json!({"title": "Terms", "text": "Acknowledge before installing."});
                 assert_eq!(
-                    parse_manifest(manifest.as_bytes()).is_ok(),
+                    parse_manifest(manifest.to_string().as_bytes()).is_ok(),
                     expected,
                     "{permission}"
                 );
@@ -1483,36 +1603,66 @@ mod tests {
 
     #[test]
     fn local_ipc_requires_a_target_and_all_activation_permissions() {
-        let manifest = include_str!(
-            "../../../extensions/first-party/alcomd-extension-discord/alcomd-extension.toml"
-        );
-        assert!(parse_manifest(manifest.as_bytes()).is_ok());
+        let text =
+            include_str!("../../../extensions/first-party/alcomd-extension-discord/package.json");
+        assert!(parse_manifest(text.as_bytes()).is_ok());
+        let mut manifest: Value = serde_json::from_str(text).expect("Discord fixture");
         for permission in ["background.run", "projects.read", "unity.sessions.read"] {
-            let missing = manifest
-                .replace(&format!("\"{permission}\", "), "")
-                .replace(&format!(", \"{permission}\""), "");
+            let mut missing = manifest.clone();
+            for mode in ["required", "optional"] {
+                missing["permissions"][mode]
+                    .as_array_mut()
+                    .expect("permissions")
+                    .retain(|value| value != permission);
+            }
             assert_eq!(
-                parse_manifest(missing.as_bytes())
+                parse_manifest(missing.to_string().as_bytes())
                     .expect_err(permission)
                     .code(),
                 PackageErrorCode::ManifestInvalid
             );
         }
-        let (no_target, _) = manifest
-            .split_once("[local_ipc_targets.discord]")
-            .expect("target declaration");
+        manifest
+            .as_object_mut()
+            .expect("manifest")
+            .remove("local_ipc_targets");
         assert_eq!(
-            parse_manifest(no_target.as_bytes())
+            parse_manifest(manifest.to_string().as_bytes())
                 .expect_err("missing target")
                 .code(),
             PackageErrorCode::ManifestInvalid
         );
     }
+
+    #[test]
+    fn local_ipc_manifest_rejects_duplicate_keys_and_null_platforms() {
+        let text =
+            include_str!("../../../extensions/first-party/alcomd-extension-discord/package.json");
+        let mut manifest: Value = serde_json::from_str(text).expect("Discord fixture");
+        let target = manifest["local_ipc_targets"]["discord"].to_string();
+        let original = manifest.to_string();
+        let duplicate_key = original.replace(
+            &format!("\"discord\":{target}"),
+            &format!("\"discord\":{target},\"discord\":{target}"),
+        );
+        assert_ne!(original, duplicate_key);
+        manifest["local_ipc_targets"]["discord"]["linux"] = Value::Null;
+        for invalid in [duplicate_key, manifest.to_string()] {
+            assert_eq!(
+                parse_manifest(invalid.as_bytes())
+                    .expect_err("invalid local IPC declaration")
+                    .code(),
+                PackageErrorCode::ManifestInvalid
+            );
+        }
+    }
+
     #[test]
     fn tool_provider_uses_its_declared_catalogue() {
         let catalogue=br#"{"version":1,"tools":[{"name":"echo","title":"Echo","description":"Pure echo","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"outputSchema":{"type":"object","properties":{},"additionalProperties":false},"uses":[]}]}"#;
-        let add_mcp =
-            |manifest: String| manifest + "\n[mcp]\ntools = \"component/mcp-tools.json\"\n";
+        let add_mcp = |manifest: &mut Value| {
+            manifest["mcp"] = json!({"tools": alcomd_application::MCP_TOOLS_PATH});
+        };
         let path =
             package_with_manifest(&[(alcomd_application::MCP_TOOLS_PATH, catalogue)], add_mcp);
         assert_eq!(

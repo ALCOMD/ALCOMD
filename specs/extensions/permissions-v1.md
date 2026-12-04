@@ -177,8 +177,8 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
   ProjectId 均有 `projects.read`。任一侧不能扩大另一侧 authority。
 - interactive UI 中的 host-data 要求 client scoped `extensions.ui.use`，同时 Extension Principal 只能访问自身
   ExtensionId namespace；client 不因 UI session 获得 raw extension data authority。
-- 不存在 `ui.contribute`。Manifest `[ui]` 只是 package declaration，不是 permission 或 OS/Core capability。
-- `background.run` 只允许没有 active client UI session 时持有 background lifecycle lease，不由 `[ui]` 隐式加入。
+- Manifest 的 `ui` 对象声明包提供的界面。Core 按闭合权限目录授予实际权限，该目录排除 `ui.contribute`。
+- `background.run` 由用户在安装或管理流程中授权，只允许没有 active client UI session 时持有 background lifecycle lease。
   UI-only extension 可不请求它；Portable UI session 也不产生隐式 background lease。
 - client capability/metadata、GUI identity、session ID、guest-session-id 与 InvocationContextId 都不是授权凭据。
 

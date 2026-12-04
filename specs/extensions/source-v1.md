@@ -11,7 +11,7 @@
 | RPC / capability | 行为 |
 | --- | --- |
 | `extensions.inspectSource({url})` | 认证客户端和 `extensions.manage`；仅读取清单，返回URL、身份、名称/描述、版本/API及sourceFingerprint。无下载包、安装或授权。 |
-| `extensions.planInstallFromSource({url,version,expectedSourceFingerprint})` | 同上；重新读取完整索引，先比较指纹，变化即既有revision_conflict，尚未下载。下载所选版本，复验 ZIP 摘要、包格式、内容树及 API、ID 和版本，生成不可变安装计划。 |
+| `extensions.planInstallFromSource({url,version,expectedSourceFingerprint})` | 同上；重新读取完整索引，先比较指纹，变化即既有revision_conflict，尚未下载。下载所选版本，复验 ZIP 摘要、包格式和内容树，再核对根目录 `package.json` 声明的 API、ID 和版本，生成不可变安装计划。 |
 | `extensions.remote-install.v1` | 两个新RPC的协商能力；不改现有WIT、权限名或扩展联网能力。 |
 
 URL仅HTTPS，无userinfo/fragment；合法查询参数及顺序保持。最多10次HTTPS重定向，拒绝降级及带userinfo/fragment目标。请求匿名，不读取凭据存储，不发送认证头或Referer，沿用现有代理和全局下载并发/原子缓存。索引排队/请求各30秒；文件请求600秒、连接10秒，文件实际读取最多64MiB。失败和日志不带原始响应、认证信息或敏感URL查询。`extension_source_invalid` 表示格式/身份不匹配，`extension_source_unavailable` 表示连接/状态/TLS等失败，摘要及大小复用package_integrity_mismatch/package_download_too_large。包结构或 Manifest 错误使用扩展安装的现行错误。

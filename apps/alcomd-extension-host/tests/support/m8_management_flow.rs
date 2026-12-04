@@ -6,7 +6,18 @@ use alcomd_protocol::{
     McpTransportStreamInput, UiFieldValue, UiSnapshot, UiSubmittedField,
 };
 
-const MANAGEMENT_FIXTURE_PROFILE: &str = "[permissions]\nrequired=[]\noptional=[\"mcp.clients.manage\",\"mcp.clients.read\",\"mcp.connections.read\",\"mcp.requests.read\",\"mcp.subscription-streams.read\"]\n[ui]\nprotocol=\"portable-v1\"\n";
+fn management_fixture_profile() -> Value {
+    portable_ui_profile(
+        &[],
+        &[
+            "mcp.clients.manage",
+            "mcp.clients.read",
+            "mcp.connections.read",
+            "mcp.requests.read",
+            "mcp.subscription-streams.read",
+        ],
+    )
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn transport_host_reads_only_current_granted_groups_and_revokes_old_ui_lease() {
@@ -21,7 +32,14 @@ async fn transport_host_reads_only_current_granted_groups_and_revokes_old_ui_lea
         &package,
         include_bytes!("../../../../crates/alcomd-testing/fixtures/m8/mcp-transport-v1.wasm"),
         "Transport read fixture",
-        "[permissions]\nrequired = []\noptional = [\"mcp.connections.read\",\"mcp.requests.read\",\"mcp.subscription-streams.read\"]\n[ui]\nprotocol = \"portable-v1\"\n",
+        portable_ui_profile(
+            &[],
+            &[
+                "mcp.connections.read",
+                "mcp.requests.read",
+                "mcp.subscription-streams.read",
+            ],
+        ),
         &["alcomd:mcp-transport/observations@1.0.0"],
         "AGPL-3.0-only",
     );
@@ -406,7 +424,7 @@ async fn runtime_observations_use_real_authenticated_connections_and_revocable_h
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"
         ),
         "Core activity fixture",
-        MANAGEMENT_FIXTURE_PROFILE,
+        management_fixture_profile(),
         &[
             "alcomd:mcp-management/clients@1.0.0",
             "alcomd:mcp-runtime/observations@1.0.0",
@@ -837,7 +855,7 @@ async fn optional_management_permissions_allow_zero_grant_start_and_restrict_dat
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"
         ),
         "MCP management fixture",
-        MANAGEMENT_FIXTURE_PROFILE,
+        management_fixture_profile(),
         &[
             "alcomd:mcp-management/clients@1.0.0",
             "alcomd:mcp-runtime/observations@1.0.0",
@@ -1042,7 +1060,10 @@ async fn management_component_uses_real_core_grants_and_loses_access_after_revoc
             "../../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"
         ),
         "MCP management fixture",
-        "[permissions]\nrequired = [\"mcp.clients.read\"]\noptional = [\"mcp.clients.manage\",\"projects.read\"]\n\n[ui]\nprotocol = \"portable-v1\"\n",
+        portable_ui_profile(
+            &["mcp.clients.read"],
+            &["mcp.clients.manage", "projects.read"],
+        ),
         &[
             "alcomd:mcp-management/clients@1.0.0",
             "alcomd:mcp-runtime/observations@1.0.0",

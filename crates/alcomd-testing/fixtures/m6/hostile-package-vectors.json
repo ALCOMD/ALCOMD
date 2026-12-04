@@ -1,8 +1,8 @@
 {
     "profile": "alcomd-extension-package-v1",
     "accepted": [
-        {"name": "minimal-stored", "paths": ["alcomd-extension.toml", "component/extension.wasm"]},
-        {"name": "minimal-deflate", "paths": ["alcomd-extension.toml", "component/extension.wasm"]}
+        {"name": "minimal-stored", "paths": ["package.json", "component/extension.wasm"]},
+        {"name": "minimal-deflate", "paths": ["package.json", "component/extension.wasm"]}
     ],
     "rejected": [
         {"name": "traversal", "path": "../escape"},

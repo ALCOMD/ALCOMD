@@ -60,11 +60,11 @@ fn manifest_package_layout_and_digest_are_frozen() {
     assert_eq!(profile["compressionMethods"], json!(["stored", "deflate"]));
     assert_eq!(
         profile["requiredRootEntries"],
-        json!(["alcomd-extension.toml", "component/extension.wasm"])
+        json!(["package.json", "component/extension.wasm"])
     );
     assert_eq!(
         profile["allowedRoots"],
-        json!(["alcomd-extension.toml", "component/"])
+        json!(["package.json", "component/"])
     );
     assert_eq!(profile["limits"]["archiveBytes"], 67_108_864_u64);
     assert_eq!(profile["limits"]["entries"], 1_024);
@@ -91,7 +91,12 @@ fn manifest_package_layout_and_digest_are_frozen() {
     for entry in entries {
         let path = entry["path"].as_str().expect("entry path").as_bytes();
         let content = if let Some(value) = entry.get("contentUtf8") {
-            value.as_str().expect("UTF-8 content").as_bytes().to_vec()
+            let text = value.as_str().expect("UTF-8 content");
+            assert_eq!(
+                serde_json::from_str::<Value>(text).expect("JSON manifest digest entry"),
+                vectors["manifest"]
+            );
+            text.as_bytes().to_vec()
         } else {
             decode_hex(entry["contentHex"].as_str().expect("hex content"))
         };

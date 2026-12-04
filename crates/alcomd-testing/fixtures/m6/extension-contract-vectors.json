@@ -24,15 +24,15 @@
         "domain": "ALCOMD-EXT-CONTENT-SHA256-V1\\u0000",
         "entries": [
             {
-                "path": "alcomd-extension.toml",
-                "contentUtf8": "schema = 1\nid = \"dev.example.project-summary\"\n"
+                "path": "package.json",
+                "contentUtf8": "{\"schema\":1,\"id\":\"dev.example.project-summary\",\"name\":\"Project Summary\",\"version\":\"1.0.0\",\"api\":1,\"publisher_name\":\"Example Publisher\",\"license\":\"MIT\",\"entrypoints\":{\"component\":\"component/extension.wasm\"},\"interfaces\":{\"required\":[\"alcomd:extension/host-data@1.0.0\",\"alcomd:extension/host-projects@1.0.0\"],\"optional\":[]},\"permissions\":{\"required\":[\"background.run\",\"projects.read\"],\"optional\":[]}}\n"
             },
             {
                 "path": "component/extension.wasm",
                 "contentHex": "0061736d0d000100"
             }
         ],
-        "expectedSha256": "231e8f281520c4701cf1a6534ecb3c8c1eb39587fad2a0b25e23a54a8979824f"
+        "expectedSha256": "dec6a14d6a5f3b8a29eb6305357fda77cadf86af79f6b3c9326e8c083cae1b71"
     },
     "permissions": {
         "projectRead": {

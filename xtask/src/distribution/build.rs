@@ -10,7 +10,8 @@ use alcomd_updater::distribution::{
 use anyhow::{Context, ensure};
 use clap::ValueEnum;
 
-use super::{ProductConfig, publish_manifest, read_toml, runtime_binaries};
+use super::{ProductConfig, publish_manifest, runtime_binaries};
+use crate::read_json;
 
 pub(super) struct WindowsInputs<'a> {
     pub primary: &'a Path,
@@ -274,10 +275,9 @@ pub(super) fn run(
 }
 
 pub(super) fn verify_discord_package(root: &Path, path: &Path, digest: &str) -> anyhow::Result<()> {
-    let expected: alcomd_extensions::ExtensionManifest = read_toml(
-        &root.join("extensions/first-party/alcomd-extension-discord/alcomd-extension.toml"),
-    )
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let expected: alcomd_extensions::ExtensionManifest =
+        read_json(&root.join("extensions/first-party/alcomd-extension-discord/package.json"))
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
     let package = alcomd_extensions::inspect_extension_package_with_archive_digest(path, digest)?;
     let actual = package.manifest;
     ensure!(

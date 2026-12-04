@@ -3,36 +3,11 @@ use alcomd_application::{
     ExtensionRemoteSourceEvidence, ExtensionSourceFetcher, ExtensionSourcePreview,
     ExtensionSourceVersion, M6Error, M6ErrorCode,
 };
-use serde::{
-    Deserialize, Serialize,
-    de::{Error, MapAccess, Visitor},
-};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
-#[derive(Clone, Debug, Serialize)]
-#[serde(transparent)]
-struct UniqueMap<T>(BTreeMap<String, T>);
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for UniqueMap<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct MapVisitor<T>(std::marker::PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for MapVisitor<T> {
-            type Value = UniqueMap<T>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a map with unique keys")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut values = BTreeMap::new();
-                while let Some((key, value)) = map.next_entry::<String, T>()? {
-                    if values.insert(key, value).is_some() {
-                        return Err(A::Error::custom("duplicate source key"));
-                    }
-                }
-                Ok(UniqueMap(values))
-            }
-        }
-        deserializer.deserialize_map(MapVisitor(std::marker::PhantomData))
-    }
-}
+
+use crate::json::UniqueMap;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Document {

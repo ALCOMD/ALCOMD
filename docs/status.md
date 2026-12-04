@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**2026-12-05：扩展包根清单已切换为 JSON `package.json`。** Core、构建工具、VRChat Resources、Discord Presence 和发布模板采用同一合同。Windows 上新版 Core 在隔离资料中安装通过两个独立扩展与两个 `1.0.0` 示例的实际归档，并拒绝旧布局。两个示例已发布，公开索引、安装链接、Release 附件校验和在线安装均通过。 [合同修订与验收](exec-plans/M6-extension-runtime.md#2026-12-05-根目录-json-清单合同修订)
+
 **2026-12-05：扩展包和在线索引按无签名 v1 合同实施。** 扩展 ID 是唯一身份，卸载保留的数据由同 ID 重装接入，权限重新确认。同 ID、同版本的包内容冲突仍被拒绝。在线安装强制 ZIP SHA-256，Core 冻结并复核规范化包内容。VRChat Resources 与 Discord Presence 已重新构建并通过本地 Windows 原生安装验证，发布模板的无签名演示在本地通过浏览器验证。[实施与验收](exec-plans/M6-extension-runtime.md#2026-12-05-扩展身份与无签名包合同修订)
 
 **2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)

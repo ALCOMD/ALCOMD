@@ -19,7 +19,7 @@ for each regular file:
     exact uncompressed content bytes
 ```
 
-路径使用 NFC Unicode 和 `/`，大小写及等价 Unicode 冲突在摘要前拒绝。空文件计入摘要。目录、条目顺序、时间戳、压缩方式和其他 ZIP 容器元数据不改变内容摘要。Core 分别计算 Manifest 和组件原始字节的 SHA-256。
+路径使用 NFC Unicode 和 `/`，大小写及等价 Unicode 冲突在摘要前拒绝。空文件计入摘要。目录、条目顺序、时间戳、压缩方式和其他 ZIP 容器元数据不改变内容摘要。根目录的 `package.json` 按原始字节计入内容摘要，其键顺序或空白变化会改变摘要。Core 分别计算清单和组件原始字节的 SHA-256。
 
 ## 安装计划与数据归属
 

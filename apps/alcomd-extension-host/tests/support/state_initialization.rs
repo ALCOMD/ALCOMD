@@ -72,14 +72,13 @@ fn signed_runtime(root: &Path) -> PathBuf {
         )
         .expect("fixture notice");
     }
-    let manifest = include_str!(
-        "../../../../extensions/first-party/alcomd-extension-discord/alcomd-extension.toml"
-    );
+    let manifest =
+        include_str!("../../../../extensions/first-party/alcomd-extension-discord/package.json");
     let component = include_bytes!(
         "../../../../crates/alcomd-testing/fixtures/m9/background-integration-v1.wasm"
     );
     let content = [
-        ("alcomd-extension.toml", manifest.as_bytes()),
+        ("package.json", manifest.as_bytes()),
         ("component/extension.wasm", component.as_slice()),
     ];
     let package = runtime.join("extensions/discord.alcomdextension");

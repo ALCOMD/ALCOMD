@@ -56,7 +56,7 @@ fn active_manifest_and_package_are_direct_rewrites_without_web_assets() {
     );
     assert_eq!(
         package["allowedRoots"],
-        json!(["alcomd-extension.toml", "META-INF/", "component/"])
+        json!(["package.json", "component/"])
     );
     assert!(package["limits"].get("uiTotalBytes").is_none());
     assert!(
@@ -134,12 +134,10 @@ fn active_wit_keeps_abi_major_one_with_optional_portable_ui() {
 
 #[test]
 fn review_closure_freezes_manifest_lifecycle_draft_and_security_responsibility() {
-    assert!(
-        ACTIVE_MANIFEST_TEXT
-            .contains("只有声明 `[ui]` 才要求 `alcomd:extension/guest-ui@1.0.0` 导出")
-    );
+    assert!(ACTIVE_MANIFEST_TEXT.contains("`ui` 可选，纯后端扩展可以省略"));
+    assert!(ACTIVE_MANIFEST_TEXT.contains("且要求导出 `alcomd:extension/guest-ui@1.0.0`"));
     assert!(ACTIVE_MANIFEST_TEXT.contains("每个组件都要求生命周期导出"));
-    assert!(ACTIVE_MANIFEST_TEXT.contains("`background.run` 不由 `[ui]` 隐式添加"));
+    assert!(ACTIVE_MANIFEST_TEXT.contains("`background.run` 按权限流程授予"));
     assert!(PORTABLE_CONTRACT.contains("`/extensions/:extensionId/ui`"));
     assert!(PORTABLE_CONTRACT.contains("仍等于 session 当前 revision"));
     assert!(PORTABLE_CONTRACT.contains("不返回历史 Snapshot"));
@@ -336,7 +334,7 @@ fn rpc_state_permissions_and_limits_are_exact_and_closed() {
     let authority = state::definition(&db, "trigger", "extension_plans_immutable");
     assert!(authority.contains("OLD.ui_protocol IS NEW.ui_protocol"));
     assert!(ACTIVE_PERMISSIONS.contains("`extensions.ui.use`"));
-    assert!(ACTIVE_PERMISSIONS.contains("不存在 `ui.contribute`"));
+    assert!(ACTIVE_PERMISSIONS.contains("该目录排除 `ui.contribute`"));
     assert!(ACTIVE_PERMISSIONS.contains("Client Principal 与 Extension Principal"));
     assert!(ACTIVE_PERMISSIONS.contains("任一侧不能扩大另一侧 authority"));
     assert!(HOST_PROTOCOL_CONTEXT.contains("InvocationContextId"));

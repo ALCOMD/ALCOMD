@@ -5,10 +5,10 @@
     "zip64": false,
     "compressionMethods": ["stored", "deflate"],
     "requiredRootEntries": [
-        "alcomd-extension.toml",
+        "package.json",
         "component/extension.wasm"
     ],
-    "allowedRoots": ["alcomd-extension.toml", "component/"],
+    "allowedRoots": ["package.json", "component/"],
     "limits": {
         "archiveBytes": 67108864,
         "entries": 1024,

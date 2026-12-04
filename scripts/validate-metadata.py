@@ -685,9 +685,9 @@ def main() -> int:
     for extension_name, extension_id in extension_ids.items():
         relative = (
             "extensions/first-party/"
-            f"alcomd-extension-{extension_name}/alcomd-extension.toml"
+            f"alcomd-extension-{extension_name}/package.json"
         )
-        manifest = load_toml(relative)
+        manifest = load_json(relative)
         require(manifest["schema"] == 1, f"Unsupported extension schema: {relative}")
         require(
             manifest["id"] == extension_id,

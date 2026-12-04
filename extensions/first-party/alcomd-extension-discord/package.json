@@ -1,0 +1,84 @@
+{
+    "schema": 1,
+    "id": "com.vrclearn.alcomd-discord-presence",
+    "name": "ALCOMD Discord Presence",
+    "version": "0.1.0",
+    "api": 1,
+    "publisher_name": "VRCLearn",
+    "license": "AGPL-3.0-only",
+    "entrypoints": {
+        "component": "component/extension.wasm"
+    },
+    "ui": {
+        "protocol": "portable-v1"
+    },
+    "interfaces": {
+        "required": [
+            "alcomd:extension/guest-background@1.0.0",
+            "alcomd:extension/host-local-ipc@1.0.0",
+            "alcomd:extension/host-unity-sessions@1.0.0"
+        ],
+        "optional": []
+    },
+    "permissions": {
+        "required": [],
+        "optional": [
+            "background.run",
+            "local-ipc.connect",
+            "projects.read",
+            "unity.sessions.read"
+        ]
+    },
+    "local_ipc_targets": {
+        "discord": {
+            "label": "Discord desktop",
+            "windows": {
+                "pipe_names": [
+                    "discord-ipc-0",
+                    "discord-ipc-1",
+                    "discord-ipc-2",
+                    "discord-ipc-3",
+                    "discord-ipc-4",
+                    "discord-ipc-5",
+                    "discord-ipc-6",
+                    "discord-ipc-7",
+                    "discord-ipc-8",
+                    "discord-ipc-9"
+                ],
+                "executable_name": "discord.exe",
+                "publisher": "Discord Inc."
+            },
+            "macos": {
+                "socket_names": [
+                    "discord-ipc-0",
+                    "discord-ipc-1",
+                    "discord-ipc-2",
+                    "discord-ipc-3",
+                    "discord-ipc-4",
+                    "discord-ipc-5",
+                    "discord-ipc-6",
+                    "discord-ipc-7",
+                    "discord-ipc-8",
+                    "discord-ipc-9"
+                ],
+                "bundle_identifier": "com.hnc.Discord",
+                "team_identifier": "53Q6R32WPB"
+            },
+            "linux": {
+                "socket_names": [
+                    "discord-ipc-0",
+                    "discord-ipc-1",
+                    "discord-ipc-2",
+                    "discord-ipc-3",
+                    "discord-ipc-4",
+                    "discord-ipc-5",
+                    "discord-ipc-6",
+                    "discord-ipc-7",
+                    "discord-ipc-8",
+                    "discord-ipc-9"
+                ],
+                "system_executable": "/usr/share/discord/Discord"
+            }
+        }
+    }
+}

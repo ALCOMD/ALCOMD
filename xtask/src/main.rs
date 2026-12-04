@@ -741,8 +741,8 @@ fn check_derived_identity(
         }
     }
 
-    let relative = "extensions/first-party/alcomd-extension-discord/alcomd-extension.toml";
-    let manifest: toml::Value = read_toml(&root.join(relative))?;
+    let relative = "extensions/first-party/alcomd-extension-discord/package.json";
+    let manifest: serde_json::Value = read_json(&root.join(relative))?;
     let expected_id = format!("{}-discord-presence", product.identity.bundle_identifier);
     if manifest["id"].as_str() != Some(&expected_id) {
         errors.push(format!("{relative} ID does not match alcomd.product.toml"));

@@ -15,10 +15,12 @@ use alcomd_protocol::{
     ExtensionRuntimeState, ExtensionSourceKind, ExtensionUiCloseParams, ExtensionUiDispatchParams,
     ExtensionUiOpenParams, ExtensionUiRefreshParams, OperationState, UiAction,
 };
+use serde_json::{Value, json};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 static RPC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const MANIFEST_PATH: &str = "package.json";
 const CRASH_ROOT_ENV: &str = "ALCOMD_M6_CRASH_ROOT";
 const CRASH_METADATA_ENV: &str = "ALCOMD_M6_CRASH_METADATA";
 const KILL_GATE_ENV: &str = "ALCOMD_TEST_M6_KILL_GATE";
@@ -1092,13 +1094,13 @@ fn copy_manifest_without_component(source: &Path, target: &Path) {
         zip::ZipArchive::new(File::open(source).expect("source")).expect("valid package");
     let mut manifest = Vec::new();
     archive
-        .by_name("alcomd-extension.toml")
+        .by_name(MANIFEST_PATH)
         .expect("manifest entry")
         .read_to_end(&mut manifest)
         .expect("manifest bytes");
     let mut writer = zip::ZipWriter::new(File::create(target).expect("owned invalid fixture"));
     writer
-        .start_file("alcomd-extension.toml", SimpleFileOptions::default())
+        .start_file(MANIFEST_PATH, SimpleFileOptions::default())
         .expect("manifest entry");
     writer.write_all(&manifest).expect("manifest bytes");
     writer.finish().expect("archive without component");
@@ -1109,7 +1111,7 @@ fn create_background_ui_package(path: &Path) {
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "M7 Background Portable UI Fixture",
-        "[permissions]\nrequired = [\"background.run\"]\noptional = []\n\n[ui]\nprotocol = \"portable-v1\"\n",
+        portable_ui_profile(&["background.run"], &[]),
     );
 }
 
@@ -1118,7 +1120,7 @@ fn create_ui_package(path: &Path) {
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "M7 Portable UI Fixture",
-        "[permissions]\nrequired = []\noptional = []\n\n[ui]\nprotocol = \"portable-v1\"\n",
+        portable_ui_profile(&[], &[]),
     );
 }
 
@@ -1127,7 +1129,7 @@ fn create_malformed_ui_package(path: &Path) {
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m6/minimal-extension-v1.wasm"),
         "M7 Malformed Portable UI Fixture",
-        "[permissions]\nrequired = []\noptional = []\n\n[ui]\nprotocol = \"portable-v1\"\n",
+        portable_ui_profile(&[], &[]),
     );
 }
 
@@ -1136,11 +1138,18 @@ fn create_package_with_component(path: &Path, component: &[u8]) {
         path,
         component,
         "M6 Fixture",
-        "[permissions]\nrequired = [\"background.run\"]\noptional = []\n",
+        json!({"permissions": {"required": ["background.run"], "optional": []}}),
     );
 }
 
-fn create_package_with_profile(path: &Path, component: &[u8], name: &str, profile: &str) {
+fn portable_ui_profile(required: &[&str], optional: &[&str]) -> Value {
+    json!({
+        "permissions": {"required": required, "optional": optional},
+        "ui": {"protocol": "portable-v1"}
+    })
+}
+
+fn create_package_with_profile(path: &Path, component: &[u8], name: &str, profile: Value) {
     create_package_with_interfaces(path, component, name, profile, &[], "MIT");
 }
 
@@ -1148,7 +1157,7 @@ fn create_package_with_interfaces(
     path: &Path,
     component: &[u8],
     name: &str,
-    profile: &str,
+    profile: Value,
     interfaces: &[&str],
     license: &str,
 ) {
@@ -1167,19 +1176,30 @@ fn create_package_for_id(
     path: &Path,
     component: &[u8],
     name: &str,
-    profile: &str,
+    profile: Value,
     interfaces: &[&str],
     license: &str,
     extension_id: &str,
 ) {
-    const MANIFEST_PATH: &str = "alcomd-extension.toml";
     const COMPONENT_PATH: &str = "component/extension.wasm";
-    let interfaces = serde_json::to_string(interfaces).expect("interface names");
-    let manifest = format!(
-        "schema = 1\nid = \"{extension_id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\napi = 1\npublisher_name = \"ALCOMD Test\"\nlicense = \"{license}\"\n\n[entrypoints]\ncomponent = \"component/extension.wasm\"\n\n[interfaces]\nrequired = {interfaces}\noptional = []\n\n{profile}"
-    );
+    let mut manifest = json!({
+        "schema": 1,
+        "id": extension_id,
+        "name": name,
+        "version": "1.0.0",
+        "api": 1,
+        "publisher_name": "ALCOMD Test",
+        "license": license,
+        "entrypoints": {"component": COMPONENT_PATH},
+        "interfaces": {"required": interfaces, "optional": []}
+    });
+    let Value::Object(profile) = profile else {
+        panic!("expected an object for the manifest profile");
+    };
+    manifest.as_object_mut().expect("manifest").extend(profile);
+    let manifest = serde_json::to_vec(&manifest).expect("package.json");
     let content = [
-        (MANIFEST_PATH, manifest.as_bytes()),
+        (MANIFEST_PATH, manifest.as_slice()),
         (COMPONENT_PATH, component),
     ];
     let file = File::create(path).expect("package file");
@@ -1330,11 +1350,14 @@ async fn install_consent_and_undeclared_permissions_use_real_core_and_package() 
     fs::create_dir(&runtime).expect("real Core installation consent flow");
     fs::create_dir(&data).expect("real Core installation consent flow");
     let package = fixture.path().join("consent.alcomdextension");
+    let mut profile = portable_ui_profile(&["projects.read"], &["mcp.clients.read"]);
+    profile["installation_terms"] =
+        json!({"title": "Fixture conditions", "text": "Use disposable data only."});
     create_package_with_profile(
         &package,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "Install consent fixture",
-        "[permissions]\nrequired = [\"projects.read\"]\noptional = [\"mcp.clients.read\"]\n[ui]\nprotocol = \"portable-v1\"\n[installation_terms]\ntitle = \"Fixture conditions\"\ntext = \"Use disposable data only.\"\n",
+        profile,
     );
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));

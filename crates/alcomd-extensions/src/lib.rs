@@ -4,6 +4,7 @@
 
 mod engine;
 mod host_protocol;
+mod json;
 mod package;
 mod remote;
 

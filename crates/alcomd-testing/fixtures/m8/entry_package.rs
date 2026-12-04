@@ -50,24 +50,44 @@ pub(crate) fn declarations() -> Value {
     json!({"version":1,"tools":items})
 }
 pub(crate) fn package_with_install_requirements(path: &Path, consent: bool) {
-    let mut manifest = format!(
-        "schema=1\nid=\"{ID}\"\nname=\"Disposable tool provider\"\nversion=\"1.0.0\"\napi=1\npublisher_name=\"ALCOMD test\"\nlicense=\"AGPL-3.0-only\"\n[entrypoints]\ncomponent=\"component/extension.wasm\"\n[cli]\ncommands=\"component/cli-commands.json\"\n[mcp]\ntools=\"component/mcp-tools.json\"\n[interfaces]\nrequired=[\"alcomd:extension/host-operations@1.0.0\"]\noptional=[]\n[permissions]\nrequired=[]\noptional=[\"operations.cancel\",\"operations.read\",\"packages.manage\",\"packages.read\",\"projects.read\",\"repositories.read\"]\n"
-    );
+    let mut required = Vec::new();
+    let mut optional = vec![
+        "operations.cancel",
+        "operations.read",
+        "packages.manage",
+        "packages.read",
+    ];
     if consent {
-        manifest = manifest
-            .replace(
-                "[permissions]\nrequired=[]",
-                "[permissions]\nrequired=[\"projects.read\"]",
-            )
-            .replace(",\"projects.read\"", "");
-        manifest.push_str("[installation_terms]\ntitle=\"Fixture terms\"\ntext=\"Use only disposable test data.\"\n");
+        required.push("projects.read");
+    } else {
+        optional.push("projects.read");
     }
+    optional.push("repositories.read");
+    let mut manifest = json!({
+        "schema": 1,
+        "id": ID,
+        "name": "Disposable tool provider",
+        "version": "1.0.0",
+        "api": 1,
+        "publisher_name": "ALCOMD test",
+        "license": "AGPL-3.0-only",
+        "entrypoints": {"component": "component/extension.wasm"},
+        "cli": {"commands": "component/cli-commands.json"},
+        "mcp": {"tools": "component/mcp-tools.json"},
+        "interfaces": {"required": ["alcomd:extension/host-operations@1.0.0"], "optional": []},
+        "permissions": {"required": required, "optional": optional}
+    });
+    if consent {
+        manifest["installation_terms"] =
+            json!({"title": "Fixture terms", "text": "Use only disposable test data."});
+    }
+    let manifest = serde_json::to_vec(&manifest).expect("package.json");
     let catalogue = serde_json::to_vec(&declarations()).expect("valid isolated Provider fixture");
     let component = include_bytes!("mcp-tools-provider-v1.wasm");
     let commands = serde_json::to_vec(&json!({"version":1,"commands":declarations()["tools"]}))
         .expect("CLI commands");
     let entries = [
-        ("alcomd-extension.toml", manifest.as_bytes()),
+        ("package.json", manifest.as_slice()),
         ("component/extension.wasm", component.as_slice()),
         ("component/mcp-tools.json", catalogue.as_slice()),
         ("component/cli-commands.json", commands.as_slice()),

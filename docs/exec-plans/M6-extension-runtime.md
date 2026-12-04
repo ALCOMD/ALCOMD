@@ -2,6 +2,14 @@
 
 状态：M6 已完成，并通过本地完整验收、三平台 Hosted CI 和项目所有者最终人工验收；尚未开始 M7
 
+## 2026-12-05 根目录 JSON 清单合同修订
+
+项目所有者批准参照 VPM 的包清单命名及 JSON 格式。扩展的唯一 v1 包清单是归档根目录下的 `package.json`。解析规则要求 UTF-8、无 BOM 和唯一对象键，字段按 [Manifest v1](../../specs/extensions/manifest-v1.md) 校验。扩展 ID、权限、入口和安装条款沿用现行字段语义，目录继续按 [在线安装 v1](../../specs/extensions/source-v1.md) 提供索引。摘要以清单文件的原始字节计算。
+
+这是 v1 的破坏性原位修订。Core 的包检查、安装准备、安装目录复核以及构建工具均读取根目录 `package.json`。VRChat Resources、Discord Presence 和发布模板也使用该格式。Windows 上新版 Core 在隔离资料中安装通过两个独立扩展与两个 `1.0.0` 示例的实际归档，并核对 VRChat Resources 声明的两个仓库和六个模板。旧归档因不符合现行包布局而被拒绝。Core 单元测试 28 项和 M6、M7 合同测试 12 项通过。Host 完整生命周期套件因本机磁盘空间不足暂未执行。
+
+两个 `1.0.0` 示例通过 GitHub Release 发布。附件包含两个扩展 ZIP、两份与 ZIP 内原始字节一致的 JSON 清单，以及覆盖四份文件的 `SHA256SUMS.txt`。Pages 只发布示例页和索引，索引直接链接到 Release 附件。已通过匿名 HTTPS 核对两条安装链接和下载摘要，并由新版 Core 在隔离资料中完成两次在线安装。 [示例发布](https://github.com/ALCOMD/Template-Extension-Listing/releases/tag/v1.0.0) · [在线示例](https://alcomd.github.io/Template-Extension-Listing/)
+
 ## 2026-12-05 扩展身份与无签名包合同修订
 
 项目所有者批准原位修订首发前的 v1 包格式、公开 DTO 和 State1。ExtensionId 是唯一身份。已安装的同 ID 扩展沿用安装冲突。同 ID、同版本的已记录包内容冲突时仍拒绝覆盖。卸载保留的数据由同 ID 重装接入，权限按新的安装计划确认。

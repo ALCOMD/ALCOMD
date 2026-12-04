@@ -8,7 +8,7 @@ Portable UI 是 Core/RPC contract，不是 Tauri API。客户端在 `system.hell
 `extensions.ui.portable.v1`；daemon 只有完整实现 v1 后才回显。声明该 capability 的 consumer 必须完整支持 v1，
 unknown node/action fail closed。v1 不协商 hostId、framework、renderer、平台、官方 GUI 身份或 feature 子集。
 
-每个声明 `[ui]` 的 extension 最多公开一个 Portable UI，逻辑身份隐式为 `main`，但 `main` 不进入 Manifest、WIT、RPC、
+每个声明 `ui` 对象的 extension 最多公开一个 Portable UI，逻辑身份隐式为 `main`，但 `main` 不进入 Manifest、WIT、RPC、
 State 或 Snapshot。固定入口 route 是 `/extensions/:extensionId/ui`。v1 没有页面列表、identity 参数、guest discovery 或为第二个
 页面预留的兼容槽位；若未来出现真实的第二页面需求，必须通过新的 Portable UI protocol capability/version 设计。
 
