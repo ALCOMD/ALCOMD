@@ -3,7 +3,7 @@ import type { BackupCreateParams } from "@alcomd/sdk";
 import { requestErrorMessage } from "./request-errors";
 import { useCoreEvents } from "./core-events-ui";
 import { Translated, useTranslation } from "./i18n";
-import type { ExtensionActivationConsent, ExtensionRecord, RepositoryCredentials, RpcError } from "@alcomd/sdk";
+import type { ExtensionActivationConsent, ExtensionLocalization, ExtensionRecord, ExtensionSourceVersion, RepositoryCredentials, RpcError } from "@alcomd/sdk";
 import { queryCandidates } from "./package-candidates";
 import { useUtilityDialogComplete, useUtilityDialogBusy, useUtilityDialogClose, UtilityActionDialog, UtilityDialogCancel } from "./UtilityActionDialog";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -938,12 +938,30 @@ export function OperationActions({ client, operation, onChanged }: ActionProps &
     </ActionSection>;
 }
 
+const extensionLocaleRegion = /^([a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})(-[a-z]{4})?-(?:[a-z]{2}|[0-9]{3})(?=-|$)/;
+
+function extensionDisplayText(record: ExtensionSourceVersion, field: keyof ExtensionLocalization, locale: string) {
+    const requested = locale.toLowerCase();
+    const regionGroup = requested.replace(extensionLocaleRegion, "$1$2-*");
+    let fallback: { tag: string; text: string } | undefined;
+    for (const [audience, values] of Object.entries(record.localizations ?? {})) {
+        const text = values[field];
+        if (text === undefined) continue;
+        const tag = audience.toLowerCase();
+        if (tag === requested) return text;
+        if (tag.replace(extensionLocaleRegion, "$1$2-*") === regionGroup && (fallback === undefined || tag < fallback.tag)) {
+            fallback = { tag, text };
+        }
+    }
+    return fallback?.text ?? record[field];
+}
+
 export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "" }: ActionProps & {
     sourceKind?: "online" | "local";
     initialUrl?: string;
     onAccepted?(operationId: string): void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const completeDialog = useUtilityDialogComplete();
     const available = useCapability(capabilities.extensionsLifecycle);
     const remoteAvailable = useCapability(capabilities.extensionsRemoteInstall);
@@ -953,6 +971,9 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const [url, setUrl] = useState(initialUrl);
     const [source, setSource] = useState<import("@alcomd/sdk").ExtensionSourcePreview>();
     const [version, setVersion] = useState("");
+    const selectedSourceVersion = source?.versions.find((item) => item.version === version);
+    const displayName = selectedSourceVersion && extensionDisplayText(selectedSourceVersion, "displayName", locale);
+    const description = selectedSourceVersion && extensionDisplayText(selectedSourceVersion, "description", locale);
     const [applying, setApplying] = useState(false);
     const [plan, setPlan] = useState<ExtensionPlan>();
     const [termsAccepted, setTermsAccepted] = useState(false);
@@ -1055,14 +1076,17 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
             </div> : <>
                 <TextField disabled={feedback.busy} id="extension-source-url" label={t("Extension source URL")} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void (source === undefined ? inspectSource() : run()); } }} maxLength={8192} value={url} onInput={(value) => { setUrl(value); setSource(undefined); setVersion(""); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required type="url" />
                 {source === undefined ? null : <section className="extension-source-preview" aria-label={t("Extension source preview")}>
-                    <h3>{source.displayName}</h3><p>{source.extensionId}</p>{source.description === undefined ? null : <p>{source.description}</p>}
+                    {displayName === undefined ? null : <h3 lang="">{displayName}</h3>}
+                    <p>{source.extensionId}</p>
+                    {description === undefined ? null : <p lang="">{description}</p>}
                     <Select disabled={feedback.busy} id="extension-source-version" label={t("Version")} options={[{ value: "", label: t("Choose a version") }, ...source.versions.map((item) => ({ value: item.version, label: item.version + (item.apiMajor === 1 ? "" : " · " + t("Unsupported API")), disabled: item.apiMajor !== 1 }))]} value={version} onChange={setVersion} />
                 </section>}
             </>}
             <div className="dialog-actions"><UtilityDialogCancel disabled={applying} /><LoadingButton disabled={feedback.busy || !available || submitted || (mode === "local" ? !path.trim() : !remoteAvailable || (source === undefined ? !url.trim() : !version))} loading={feedback.busy} title={capabilityUnavailableTitle(available, capabilities.extensionsLifecycle, t)} type="submit">{t(mode === "online" && source === undefined ? "Continue" : "Install extension")}</LoadingButton></div>
         </form> : <>
             <h2>{t(reviewingTerms ? "Extension terms" : reviewingPermissions ? "Required permissions" : "Install extension")}</h2>
-            <dl className="dialog-summary"><div><dt>{t("Extension")}</dt><dd>{plan.extensionId}</dd></div><div><dt>{t("Version")}</dt><dd>{plan.version}</dd></div></dl>
+            <dl className="dialog-summary"><div><dt>{t("Extension")}</dt><dd>{displayName === undefined ? plan.extensionId : <><span lang="">{displayName}</span> <code>{plan.extensionId}</code></>}</dd></div><div><dt>{t("Version")}</dt><dd>{plan.version}</dd></div></dl>
+            {description === undefined ? null : <p lang="">{description}</p>}
             {hasInstallResources(plan) ? <section aria-label={t("Resources provided when enabled")}>
                 <h3>{t("Resources provided when enabled")}</h3>
                 {plan.resources.repositories.length === 0 ? null : <><h4>{t("Repositories")}</h4><ul>{plan.resources.repositories.map((value, index) => <li key={index}>{value}</li>)}</ul></>}

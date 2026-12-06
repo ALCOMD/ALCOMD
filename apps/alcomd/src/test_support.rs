@@ -782,7 +782,7 @@ mod tests {
             .await
             .expect("production package engine");
         let extension_id = evidence.extension_id.clone();
-        assert_eq!(extension_id, "com.vrclearn.alcomd.vrchat");
+        assert_eq!(extension_id, "com.vrclearn.alcomd-vrchat-resources");
         let package_digest = evidence.package_digest;
         let plan = apps
             .m6

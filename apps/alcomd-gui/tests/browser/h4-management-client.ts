@@ -199,7 +199,23 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async extensionInspectSource(url) {
             log("extensions.inspectSource", { url });
-            return response("extensions.inspectSource", { url, extensionId: H4_ADDED, displayName: "Online example", description: "SourceDescription".repeat(100), sourceFingerprint: hash, versions: [{ version: "9.0.0", apiMajor: 2 }, { version: "2.0.0-beta.1", apiMajor: 1 }, { version: "1.10.0", apiMajor: 1 }, { version: "1.2.0", apiMajor: 1 }] });
+            return response("extensions.inspectSource", {
+                url, extensionId: H4_ADDED, sourceFingerprint: hash,
+                versions: [
+                    { version: "9.0.0", apiMajor: 2, displayName: "Unsupported example" },
+                    { version: "2.0.0-beta.1", apiMajor: 1, displayName: "Preview example" },
+                    {
+                        version: "1.10.0", apiMajor: 1, displayName: "Online example", description: "SourceDescription".repeat(100),
+                        localizations: {
+                            "zh-Hant-HK": { description: "不同文字系統的文案" },
+                            "zh-TW": { description: "另一個地區的文案" },
+                            "ZH-cn": { displayName: "Localized example brand" },
+                            "zh-SG": { description: "新加坡简介" },
+                        },
+                    },
+                    { version: "1.2.0", apiMajor: 1, displayName: "Earlier example", description: "Original description" },
+                ],
+            });
         },
         async extensionPlanInstallFromSource(url, version, expectedSourceFingerprint) {
             log("extensions.planInstallFromSource", { url, version, expectedSourceFingerprint });

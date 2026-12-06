@@ -26,19 +26,9 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                    "displayName",
                     "versions"
                 ],
                 "properties": {
-                    "displayName": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 120
-                    },
-                    "description": {
-                        "type": "string",
-                        "maxLength": 2048
-                    },
                     "versions": {
                         "type": "object",
                         "minProperties": 1,
@@ -52,11 +42,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
+                                "displayName",
                                 "apiMajor",
                                 "url",
                                 "zipSHA256"
                             ],
                             "properties": {
+                                "displayName": {"$ref": "#/$defs/displayName"},
+                                "description": {"$ref": "#/$defs/description"},
+                                "localizations": {"$ref": "#/$defs/localizations"},
                                 "apiMajor": {
                                     "type": "integer",
                                     "minimum": 1,
@@ -77,6 +71,37 @@
                     }
                 }
             }
+        }
+    },
+    "$defs": {
+        "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$"
+        },
+        "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "pattern": "^[^\\u0000]*[^\\s\\u0000][^\\u0000]*$",
+            "$comment": "Core applies the 2048 limit to UTF-8 bytes."
+        },
+        "localizations": {
+            "type": "object",
+            "propertyNames": {
+                "pattern": "^(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8})(?:-[A-Za-z]{4})?-(?:[A-Za-z]{2}|[0-9]{3})(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-[Xx](?:-[A-Za-z0-9]{1,8})+)?$"
+            },
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                    "displayName": {"$ref": "#/$defs/displayName"},
+                    "description": {"$ref": "#/$defs/description"}
+                }
+            },
+            "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
         }
     },
     "$comment": "Core additionally rejects duplicate JSON keys and validates strict SemVer, identity, anonymous HTTPS URLs and UTF-8 byte limits. Index <=1 MiB; optional description <=2048 UTF-8 bytes."

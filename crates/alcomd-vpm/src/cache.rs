@@ -195,7 +195,7 @@ impl PackageCache {
         Ok(Self {
             root,
             http,
-            max_archive_bytes: 67_108_864,
+            max_archive_bytes: MAX_ARCHIVE_BYTES,
         })
     }
     #[must_use]

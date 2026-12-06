@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 #[test]
 fn extension_source_rpc_and_index_contracts_match_typed_dtos_and_limits() {
     use alcomd_protocol::{
-        ExtensionInspectSourceParams, ExtensionPlanInstallFromSourceParams, ExtensionSourcePreview,
-        ExtensionSourceVersion,
+        ExtensionInspectSourceParams, ExtensionLocalization, ExtensionPlanInstallFromSourceParams,
+        ExtensionSourcePreview, ExtensionSourceVersion,
     };
     let contract: Value = serde_json::from_str(include_str!(
         "../../../specs/rpc/m6-extension-runtime.schema.json"
@@ -45,11 +45,19 @@ fn extension_source_rpc_and_index_contracts_match_typed_dtos_and_limits() {
             serde_json::to_value(ExtensionSourcePreview {
                 url: url.clone(),
                 extension_id: "dev.example.extension".into(),
-                display_name: "Example".into(),
-                description: None,
                 versions: vec![ExtensionSourceVersion {
                     version: "1.2.0".into(),
                     api_major: 1,
+                    display_name: "Example".into(),
+                    description: None,
+                    localizations: [(
+                        "ja-JP".into(),
+                        ExtensionLocalization {
+                            display_name: None,
+                            description: Some("拡張機能の例です。".into()),
+                        },
+                    )]
+                    .into(),
                 }],
                 source_fingerprint: "b".repeat(64),
             })
@@ -73,7 +81,7 @@ fn extension_source_rpc_and_index_contracts_match_typed_dtos_and_limits() {
     let package = &index["properties"]["packages"]["additionalProperties"];
     assert_eq!(package["properties"]["versions"]["maxProperties"], 256);
     let validator = jsonschema::validator_for(&index).expect("valid index Schema");
-    let mut value = json!({"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"displayName":"Example","versions":{"1.2.0":{"apiMajor":1,"url":url,"zipSHA256":"b".repeat(64)}}}}});
+    let mut value = json!({"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"versions":{"1.2.0":{"apiMajor":1,"displayName":"Example","localizations":{"ja-JP":{"description":"拡張機能の例です。"}},"url":url,"zipSHA256":"b".repeat(64)}}}}});
     assert!(validator.is_valid(&value));
     value["packages"]["dev.example.extension"]["versions"]["1.2.0"]["zipSHA256"] =
         "B".repeat(64).into();

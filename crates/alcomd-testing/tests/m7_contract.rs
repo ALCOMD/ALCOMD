@@ -56,7 +56,7 @@ fn active_manifest_and_package_are_direct_rewrites_without_web_assets() {
     );
     assert_eq!(
         package["allowedRoots"],
-        json!(["package.json", "component/"])
+        json!(["package.json", "LICENSE.md", "component/"])
     );
     assert!(package["limits"].get("uiTotalBytes").is_none());
     assert!(

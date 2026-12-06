@@ -284,7 +284,7 @@ pub(super) fn verify_discord_package(root: &Path, path: &Path, digest: &str) -> 
         actual.id == expected.id
             && actual.version == expected.version
             && actual.api == expected.api
-            && actual.publisher_name == expected.publisher_name
+            && actual.author == expected.author
             && actual.license == expected.license
             && actual.entrypoints == expected.entrypoints
             && actual.ui == expected.ui

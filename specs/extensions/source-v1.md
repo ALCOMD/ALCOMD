@@ -2,15 +2,23 @@
 
 状态：M8 已批准合同，本地实现与定向验证中。与 VPM 相似的单扩展版本索引，不解析 VPM 清单，不提供升级或扩展市场。
 
-同一匿名 HTTPS URL 返回 UTF-8 JSON，`format` 为 `alcomd-extension-source-v1`，`packages` 恰好一个合法 ExtensionId。扩展字段为 `displayName`（1–120 字符）、可选 `description`（最多2048 UTF-8字节）和 `versions`；版本键为严格 SemVer，最多256项，每项为 `apiMajor`、绝对 HTTPS `url`、小写64位 `zipSHA256`。Schema 见 [source-v1.schema.json](source-v1.schema.json)。重复JSON键、未知字段、无效身份/版本/URL均拒绝，实际索引读取上限1MiB。不同 API 的版本可见，当前只能准备 API1。Core按SemVer降序返回，GUI默认最高受支持正式版，只有预发布时由用户选择。
+同一匿名 HTTPS URL 返回 UTF-8 JSON，`format` 为 `alcomd-extension-source-v1`，`packages` 恰好一个合法 ExtensionId。该扩展项包含 `versions`，版本键为严格 SemVer，最多 256 项。版本记录包含 `displayName`、可选 `description` 和 `localizations`、`apiMajor`、绝对 HTTPS `url` 与小写 64 位 `zipSHA256`。Schema 见 [source-v1.schema.json](source-v1.schema.json)。重复 JSON 键、未知字段和无效身份、版本或 URL 均拒绝，实际索引读取上限 1 MiB。不同 API 的版本可见，当前只能准备 API 1。Core 按 SemVer 降序返回，GUI 默认最高受支持正式版，只有预发布时由用户选择。
 
 ```json
-{"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"displayName":"Example","versions":{"1.0.0":{"apiMajor":1,"url":"https://example.invalid/extension-1.0.0.alcomdextension","zipSHA256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}}
+{"format":"alcomd-extension-source-v1","packages":{"dev.example.extension":{"versions":{"1.0.0":{"displayName":"Example","description":"Example extension.","localizations":{"zh-CN":{"description":"示例扩展。"}},"apiMajor":1,"url":"https://example.invalid/extension-1.0.0.alcomdextension","zipSHA256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}}
 ```
+
+## 展示文案
+
+发布模板从每个经过验证的包内 Manifest 读取该版本的展示文案。字段与 [包清单展示规则](manifest-v1.md#展示文案) 共用名称和校验规则。客户端按当前选中版本逐个字段显示，切换版本时使用新选择的版本记录。按以下顺序选取单个字段：
+
+1. 不区分大小写精确匹配完整语言标签。
+2. 查找语言标签仅地区不同且提供了该字段的候选。其余子标签（包括文字系统）必须一致。将完整标签转为小写后按 ASCII 顺序排序，取第一个候选。
+3. 使用该版本的字段原文。未写原文简介时省略显示。
 
 | RPC / capability | 行为 |
 | --- | --- |
-| `extensions.inspectSource({url})` | 认证客户端和 `extensions.manage`；仅读取清单，返回URL、身份、名称/描述、版本/API及sourceFingerprint。无下载包、安装或授权。 |
+| `extensions.inspectSource({url})` | 认证客户端和 `extensions.manage`；仅读取清单，返回 URL、扩展 ID、各版本的 API 和展示文案，以及 `sourceFingerprint`。无下载包、安装或授权。 |
 | `extensions.planInstallFromSource({url,version,expectedSourceFingerprint})` | 同上；重新读取完整索引，先比较指纹，变化即既有revision_conflict，尚未下载。下载所选版本，复验 ZIP 摘要、包格式和内容树，再核对根目录 `package.json` 声明的 API、ID 和版本，生成不可变安装计划。 |
 | `extensions.remote-install.v1` | 两个新RPC的协商能力；不改现有WIT、权限名或扩展联网能力。 |
 

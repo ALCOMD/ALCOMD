@@ -55,6 +55,7 @@ mod m8_transport;
 mod m8_transport_types;
 mod m8_workflows;
 mod operation_logs;
+pub mod package_archive_limits;
 mod project_authority;
 mod project_create;
 mod project_discovery;

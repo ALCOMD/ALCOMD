@@ -1185,10 +1185,10 @@ fn create_package_for_id(
     let mut manifest = json!({
         "schema": 1,
         "id": extension_id,
-        "name": name,
+        "displayName": name,
         "version": "1.0.0",
         "api": 1,
-        "publisher_name": "ALCOMD Test",
+        "author": {"name": "ALCOMD Test", "email": "author@example.test"},
         "license": license,
         "entrypoints": {"component": COMPONENT_PATH},
         "interfaces": {"required": interfaces, "optional": []}

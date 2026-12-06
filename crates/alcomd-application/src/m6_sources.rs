@@ -1,7 +1,7 @@
 //! Internal source adapter contracts. These are not guest Host capabilities.
 use crate::{ExtensionPackageEvidence, M6Error};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, path::PathBuf, pin::Pin};
+use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin};
 pub type ExtensionSourceFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, M6Error>> + Send + 'a>>;
 pub struct ExtensionSourceBytes {
@@ -38,18 +38,47 @@ impl ExtensionRemoteSourceEvidence {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionLocalization {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_extension_text"
+    )]
+    pub display_name: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_extension_text"
+    )]
+    pub description: Option<String>,
+}
+
+fn optional_extension_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtensionSourceVersion {
     pub version: String,
     pub api_major: u32,
+    pub display_name: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_extension_text"
+    )]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, ExtensionLocalization>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtensionSourcePreview {
     pub url: String,
     pub extension_id: String,
-    pub display_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
     pub versions: Vec<ExtensionSourceVersion>,
     pub source_fingerprint: String,
 }

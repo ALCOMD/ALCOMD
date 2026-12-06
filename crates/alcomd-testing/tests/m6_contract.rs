@@ -1,6 +1,9 @@
 #[path = "support/state.rs"]
 mod state;
 
+use alcomd_application::package_archive_limits::{
+    MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES, MAX_EXPANSION_RATIO, MAX_TOTAL_UNCOMPRESSED_BYTES,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -37,6 +40,17 @@ fn manifest_package_layout_and_digest_are_frozen() {
     assert_eq!(manifest["additionalProperties"], false);
     assert_eq!(manifest["properties"]["schema"]["const"], 1);
     assert_eq!(manifest["properties"]["api"]["const"], 1);
+    assert!(
+        manifest["required"]
+            .as_array()
+            .expect("required fields")
+            .contains(&json!("displayName"))
+    );
+    assert!(manifest["properties"].get("name").is_none());
+    assert_eq!(
+        manifest["properties"]["localizations"]["$ref"],
+        "#/$defs/localizations"
+    );
     assert_eq!(
         manifest["properties"]["entrypoints"]["properties"]["component"]["const"],
         "component/extension.wasm"
@@ -64,15 +78,40 @@ fn manifest_package_layout_and_digest_are_frozen() {
     );
     assert_eq!(
         profile["allowedRoots"],
-        json!(["package.json", "component/"])
+        json!(["package.json", "LICENSE.md", "component/"])
     );
-    assert_eq!(profile["limits"]["archiveBytes"], 67_108_864_u64);
+    assert_eq!(profile["limits"]["archiveBytes"], MAX_ARCHIVE_BYTES);
     assert_eq!(profile["limits"]["entries"], 1_024);
-    assert_eq!(profile["limits"]["totalUncompressedBytes"], 134_217_728_u64);
+    assert_eq!(profile["limits"]["singleRegularFileBytes"], MAX_ENTRY_BYTES);
+    assert_eq!(
+        profile["limits"]["totalUncompressedBytes"],
+        MAX_TOTAL_UNCOMPRESSED_BYTES
+    );
     assert_eq!(profile["limits"]["pathDepth"], 16);
-    assert_eq!(profile["limits"]["expansionRatio"], 100);
-    assert_eq!(manifest["properties"]["publisher_name"]["type"], "string");
+    assert_eq!(profile["limits"]["expansionRatio"], MAX_EXPANSION_RATIO);
+    assert_eq!(manifest["properties"]["author"]["type"], "object");
+    assert_eq!(
+        manifest["properties"]["author"]["required"],
+        json!(["name", "email"])
+    );
     assert!(manifest["properties"].get("first_party").is_none());
+    assert!(
+        !manifest["required"]
+            .as_array()
+            .expect("required fields")
+            .contains(&json!("license"))
+    );
+    assert!(
+        manifest["properties"]["license"]["description"]
+            .as_str()
+            .expect("package condition")
+            .contains("LICENSE.md")
+    );
+    let license = &manifest["properties"]["license"];
+    assert_eq!(license["type"], "string");
+    assert!(license.get("maxLength").is_none());
+    assert!(profile["limits"].get("componentBytes").is_none());
+    assert!(profile["limits"].get("manifestBytes").is_none());
 
     let digest = &vectors["canonicalDigest"];
     let mut entries = digest["entries"]

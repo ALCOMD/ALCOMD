@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createTranslator } from "../../src/i18n";
 
 const sourceUrl = "https://example.invalid/extensions.json?b=2&a=1&a=3";
 const modal = (page: Page) => page.locator("md-dialog[open]");
@@ -28,6 +29,28 @@ test("Online source chooses highest supported stable version and preserves the e
     const request = await page.evaluate(() => window.h4Management.requests.find((r) => r.method === "extensions.planInstallFromSource"));
     expect(request?.params).toEqual({ url: sourceUrl, version: "1.10.0", expectedSourceFingerprint: "a".repeat(64) });
     expect(await count(page, "extensions.planInstall")).toBe(0);
+});
+test("Version selection uses its own localized text and falls back field by field", async ({ page }) => {
+    const t = createTranslator("zh-CN");
+    await page.goto("/browser-harness.html?route=%2Fextensions&state=ready&h4-management=1&h4-terms=1&locale=zh-CN");
+    await page.getByRole("button", { name: t("Install extension"), exact: true }).click();
+    const dialog = modal(page);
+    await dialog.getByLabel(t("Extension source URL"), { exact: true }).fill(sourceUrl);
+    await dialog.getByRole("button", { name: t("Continue"), exact: true }).click();
+    const localizedName = dialog.getByRole("heading", { name: "Localized example brand" });
+    await expect(localizedName).toBeVisible();
+    await expect(localizedName).toHaveAttribute("lang", "");
+    await expect(dialog.getByText("新加坡简介", { exact: true })).toBeVisible();
+    await dialog.locator("md-filled-select").getByRole("combobox").click();
+    await dialog.getByRole("option", { name: "1.2.0", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: "Earlier example" })).toBeVisible();
+    await expect(dialog.getByText("Original description", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: t("Install extension"), exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: t("Extension terms"), exact: true })).toBeVisible();
+    await expect(dialog.getByText("Earlier example", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Original description", { exact: true })).toBeVisible();
+    const request = await page.evaluate(() => window.h4Management.requests.find((entry) => entry.method === "extensions.planInstallFromSource"));
+    expect(request?.params).toMatchObject({ version: "1.2.0" });
 });
 test("Cancel metadata loading discards its late preview and a reopened dialog starts clean", async ({ page }) => {
     await open(page); await page.evaluate(() => window.h4Management.hold("extensions.inspectSource", true));

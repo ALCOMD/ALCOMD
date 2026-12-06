@@ -1,10 +1,26 @@
 {
     "schema": 1,
     "id": "com.vrclearn.alcomd-discord-presence",
-    "name": "ALCOMD Discord Presence",
-    "version": "0.1.0",
+    "displayName": "ALCOMD Discord Presence",
+    "description": "Display your Unity editing activity with optional project details and custom text.",
+    "localizations": {
+        "en-US": { "displayName": "ALCOMD Discord Presence" },
+        "zh-CN": {
+            "displayName": "ALCOMD Discord Presence",
+            "description": "展示 Unity 编辑活动，可选择显示项目详情和自定义文字。"
+        },
+        "ja-JP": {
+            "displayName": "ALCOMD Discord Presence",
+            "description": "Unity の編集アクティビティを表示します。プロジェクトの詳細やカスタムテキストも選択できます。"
+        }
+    },
+    "version": "0.2.0",
     "api": 1,
-    "publisher_name": "VRCLearn",
+    "author": {
+        "name": "VRCLearn",
+        "email": "noreply@vrclearn.com",
+        "url": "https://github.com/VRCLearn"
+    },
     "license": "AGPL-3.0-only",
     "entrypoints": {
         "component": "component/extension.wasm"

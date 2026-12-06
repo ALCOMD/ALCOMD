@@ -1,22 +1,45 @@
 //! A single extension's version index. No Unity/VPM manifest parser is used.
+use std::collections::BTreeMap;
+
 use alcomd_application::{
-    ExtensionRemoteSourceEvidence, ExtensionSourceFetcher, ExtensionSourcePreview,
-    ExtensionSourceVersion, M6Error, M6ErrorCode,
+    ExtensionLocalization, ExtensionRemoteSourceEvidence, ExtensionSourceFetcher,
+    ExtensionSourcePreview, ExtensionSourceVersion, M6Error, M6ErrorCode,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::json::UniqueMap;
+use crate::json::{Object, UniqueMap};
+use crate::localization::{localizations, optional_text, valid_description, valid_display_name};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Document {
     format: String,
+    #[serde(deserialize_with = "object_map")]
     packages: UniqueMap<Package>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Package {
+    #[serde(deserialize_with = "object_map")]
+    versions: UniqueMap<Version>,
+}
+
+fn object_map<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<UniqueMap<T>, D::Error> {
+    let UniqueMap(entries) = UniqueMap::<Object<T>>::deserialize(deserializer)?;
+    Ok(UniqueMap(
+        entries
+            .into_iter()
+            .map(|(key, Object(value))| (key, value))
+            .collect(),
+    ))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Version {
     display_name: String,
     #[serde(
         default,
@@ -24,16 +47,12 @@ struct Package {
         deserialize_with = "optional_text"
     )]
     description: Option<String>,
-    versions: UniqueMap<Version>,
-}
-fn optional_text<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Version {
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "localizations"
+    )]
+    localizations: BTreeMap<String, ExtensionLocalization>,
     pub api_major: u32,
     pub url: String,
     #[serde(rename = "zipSHA256")]
@@ -64,19 +83,13 @@ fn parse(
         return Err(invalid());
     }
     // Do not retain parser errors containing attacker-controlled body/URL text.
-    let mut document: Document = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let Object(mut document) =
+        serde_json::from_slice::<Object<Document>>(bytes).map_err(|_| invalid())?;
     if document.format != "alcomd-extension-source-v1" || document.packages.0.len() != 1 {
         return Err(invalid());
     }
     let (id, package) = document.packages.0.iter_mut().next().ok_or_else(invalid)?;
     if !crate::package::valid_extension_id(id)
-        || package.display_name.trim().is_empty()
-        || package.display_name.chars().count() > 120
-        || package.display_name.chars().any(char::is_control)
-        || package
-            .description
-            .as_ref()
-            .is_some_and(|v| v.len() > 2048 || v.contains('\0'))
         || package.versions.0.is_empty()
         || package.versions.0.len() > 256
     {
@@ -85,7 +98,14 @@ fn parse(
     let mut versions = Vec::new();
     for (version, item) in &mut package.versions.0 {
         let parsed = semver::Version::parse(version).map_err(|_| invalid())?;
-        if version.len() > 128 || item.api_major == 0 {
+        if version.len() > 128
+            || item.api_major == 0
+            || !valid_display_name(&item.display_name)
+            || item
+                .description
+                .as_deref()
+                .is_some_and(|value| !valid_description(value))
+        {
             return Err(invalid());
         }
         decode_digest(&item.zip_sha256)?;
@@ -95,6 +115,9 @@ fn parse(
             ExtensionSourceVersion {
                 version: version.clone(),
                 api_major: item.api_major,
+                display_name: item.display_name.clone(),
+                description: item.description.clone(),
+                localizations: item.localizations.clone(),
             },
         ));
     }
@@ -110,8 +133,6 @@ fn parse(
         preview: ExtensionSourcePreview {
             url: url.into(),
             extension_id: id,
-            display_name: package.display_name.clone(),
-            description: package.description.clone(),
             versions: versions.into_iter().map(|(_, v)| v).collect(),
             source_fingerprint: fingerprint,
         },
@@ -175,8 +196,7 @@ mod tests {
     }
     fn doc() -> serde_json::Value {
         serde_json::json!({"format":"alcomd-extension-source-v1", "packages":{"dev.example.extension":{
-            "displayName":"Example",
-            "versions":{"1.2.0":{"apiMajor":1,"url":"https://example.invalid/file?b=2&a=1&a=3", "zipSHA256":"a".repeat(64)}}
+            "versions":{"1.2.0":{"displayName":"Example","apiMajor":1,"url":"https://example.invalid/file?b=2&a=1&a=3", "zipSHA256":"a".repeat(64)}}
         }}})
     }
     fn read_doc(value: &serde_json::Value) -> Result<Snapshot, M6Error> {
@@ -214,7 +234,8 @@ mod tests {
                 .source_fingerprint
         );
         let mut changed = value;
-        changed["packages"]["dev.example.extension"]["displayName"] = "Changed".into();
+        changed["packages"]["dev.example.extension"]["versions"]["1.2.0"]["localizations"] =
+            serde_json::json!({"en-US":{"description":"Changed"}});
         assert_ne!(
             snapshot.preview.source_fingerprint,
             read_doc(&changed)
@@ -226,7 +247,7 @@ mod tests {
     #[test]
     fn source_rejects_duplicate_keys_multiple_packages_unknown_fields_and_bad_identity() {
         let raw = serde_json::to_string(&doc()).expect("JSON");
-        for duplicate in [raw.replacen("\"format\":", "\"format\":\"alcomd-extension-source-v1\",\"format\":",1),raw.replace("\"apiMajor\":1", "\"apiMajor\":1,\"apiMajor\":1"),raw.replace("\"versions\":{", "\"versions\":{\"1.2.0\":{\"apiMajor\":1,\"url\":\"https://example.invalid/f\",\"zipSHA256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},")] {
+        for duplicate in [raw.replacen("\"format\":", "\"format\":\"alcomd-extension-source-v1\",\"format\":",1),raw.replace("\"apiMajor\":1", "\"apiMajor\":1,\"apiMajor\":1"),raw.replace("\"versions\":{", "\"versions\":{\"1.2.0\":{\"displayName\":\"Example\",\"apiMajor\":1,\"url\":\"https://example.invalid/f\",\"zipSHA256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},")] {
             assert!(parse(&Fetcher,"https://example.invalid/index",duplicate.as_bytes()).is_err());
         }
         for key in ["BAD ID", "dev.example.other"] {
@@ -236,11 +257,22 @@ mod tests {
             assert!(read_doc(&value).is_err());
         }
         let mut null_description = doc();
-        null_description["packages"]["dev.example.extension"]["description"] =
+        null_description["packages"]["dev.example.extension"]["versions"]["1.2.0"]["description"] =
             serde_json::Value::Null;
         assert!(read_doc(&null_description).is_err());
         let mut value = doc();
         value["packages"]["dev.example.extension"]["unexpected"] = true.into();
+        assert!(read_doc(&value).is_err());
+
+        let mut value = doc();
+        value["packages"]["dev.example.extension"]["versions"]["1.2.0"] = serde_json::json!([
+            "Example",
+            "Description",
+            {},
+            1,
+            "https://example.invalid/f",
+            "a".repeat(64)
+        ]);
         assert!(read_doc(&value).is_err());
     }
     #[test]
@@ -279,7 +311,8 @@ mod tests {
         }
         assert!(read_doc(&v).is_err());
         let mut v = doc();
-        v["packages"]["dev.example.extension"]["description"] = "界".repeat(683).into();
+        v["packages"]["dev.example.extension"]["versions"]["1.2.0"]["description"] =
+            "界".repeat(683).into();
         assert!(read_doc(&v).is_err());
     }
     #[test]
@@ -302,6 +335,27 @@ mod tests {
             ["3.0.0", "2.0.0", "2.0.0-beta.1", "1.10.0", "1.2.0"]
         );
         assert_eq!(snapshot.preview.versions[0].api_major, 2);
+    }
+    #[test]
+    fn source_returns_display_metadata_for_each_selected_version() {
+        let mut value = doc();
+        let versions = &mut value["packages"]["dev.example.extension"]["versions"];
+        versions["2.0.0"] = versions["1.2.0"].clone();
+        versions["2.0.0"]["displayName"] = "Example v2".into();
+        versions["2.0.0"]["description"] = "Second release".into();
+        versions["2.0.0"]["localizations"] = serde_json::json!({
+            "zh-Hant-TW": {"displayName":"Example v2", "description":"第二版"}
+        });
+        let snapshot = read_doc(&value).expect("localized version source");
+        let first = &snapshot.preview.versions[0];
+        assert_eq!(first.version, "2.0.0");
+        assert_eq!(first.display_name, "Example v2");
+        assert_eq!(first.description.as_deref(), Some("Second release"));
+        assert_eq!(
+            first.localizations["zh-Hant-TW"].description.as_deref(),
+            Some("第二版")
+        );
+        assert!(snapshot.preview.versions[1].localizations.is_empty());
     }
     #[test]
     fn plan_fingerprint_binds_archive_and_exact_source_evidence() {

@@ -2,10 +2,10 @@
     "manifest": {
         "schema": 1,
         "id": "dev.example.project-summary",
-        "name": "Project Summary",
+        "displayName": "Project Summary",
         "version": "1.0.0",
         "api": 1,
-        "publisher_name": "Example Publisher",
+        "author": {"name": "Example Publisher", "email": "author@example.test"},
         "license": "MIT",
         "entrypoints": {"component": "component/extension.wasm"},
         "interfaces": {
@@ -25,14 +25,14 @@
         "entries": [
             {
                 "path": "package.json",
-                "contentUtf8": "{\"schema\":1,\"id\":\"dev.example.project-summary\",\"name\":\"Project Summary\",\"version\":\"1.0.0\",\"api\":1,\"publisher_name\":\"Example Publisher\",\"license\":\"MIT\",\"entrypoints\":{\"component\":\"component/extension.wasm\"},\"interfaces\":{\"required\":[\"alcomd:extension/host-data@1.0.0\",\"alcomd:extension/host-projects@1.0.0\"],\"optional\":[]},\"permissions\":{\"required\":[\"background.run\",\"projects.read\"],\"optional\":[]}}\n"
+                "contentUtf8": "{\"schema\":1,\"id\":\"dev.example.project-summary\",\"displayName\":\"Project Summary\",\"version\":\"1.0.0\",\"api\":1,\"author\":{\"name\":\"Example Publisher\",\"email\":\"author@example.test\"},\"license\":\"MIT\",\"entrypoints\":{\"component\":\"component/extension.wasm\"},\"interfaces\":{\"required\":[\"alcomd:extension/host-data@1.0.0\",\"alcomd:extension/host-projects@1.0.0\"],\"optional\":[]},\"permissions\":{\"required\":[\"background.run\",\"projects.read\"],\"optional\":[]}}\n"
             },
             {
                 "path": "component/extension.wasm",
                 "contentHex": "0061736d0d000100"
             }
         ],
-        "expectedSha256": "dec6a14d6a5f3b8a29eb6305357fda77cadf86af79f6b3c9326e8c083cae1b71"
+        "expectedSha256": "826e0eecf7204a42ddab740c89f3d042013477724765377b2ec910d29e6f08d2"
     },
     "permissions": {
         "projectRead": {

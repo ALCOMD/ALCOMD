@@ -44,14 +44,27 @@ pub(super) async fn dispatch(
                     rpc::ExtensionSourcePreview {
                         url: value.url,
                         extension_id: value.extension_id,
-                        display_name: value.display_name,
-                        description: value.description,
                         versions: value
                             .versions
                             .into_iter()
                             .map(|v| rpc::ExtensionSourceVersion {
                                 version: v.version,
                                 api_major: v.api_major,
+                                display_name: v.display_name,
+                                description: v.description,
+                                localizations: v
+                                    .localizations
+                                    .into_iter()
+                                    .map(|(locale, fields)| {
+                                        (
+                                            locale,
+                                            rpc::ExtensionLocalization {
+                                                display_name: fields.display_name,
+                                                description: fields.description,
+                                            },
+                                        )
+                                    })
+                                    .collect(),
                             })
                             .collect(),
                         source_fingerprint: value.source_fingerprint,

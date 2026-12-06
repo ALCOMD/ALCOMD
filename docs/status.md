@@ -1,12 +1,18 @@
 # 项目状态
 
-最后更新：2026-12-05
+最后更新：2026-12-06
 
 ## 当前阶段
+
+**2026-12-06：两套模板的网页数据生成、默认版本与包详情对齐。** 两个模板在构建时生成 `app.js`，并发布根 `index.json` 和单项安装索引。两个网页以最新正式版为默认展示版本，仅在无正式版时展示最新预发布版。扩展清单按 VPM 的作者对象、许可证链接和关键词字段修订。扩展包根含普通文件 `LICENSE.md` 时可省略 `license`。扩展包的 ZIP、单文件、解压总量和条目解压倍率采用与 ALCOMD VPM 安装相同的兜底限额。Core 及合同 53 项、VPM 模板 24 项和 ALCOMD 发布模板 36 项测试通过。独立 VRChat 资源扩展通过隔离环境启停回归。Chromium 测得两套模板的作者、关键词和许可证区块在桌面和窄屏等宽、等高且间距一致。本次验证使用本地构建。 [合同与验收](exec-plans/M6-extension-runtime.md#2026-12-06-扩展包作者许可证和关键词)
+
+**2026-12-06：扩展逐版本显示文案及模板与 VPM 对齐。** 扩展包和单扩展源按现行 v1 使用 `displayName`、`description`、`localizations`，桌面在线安装按所选版本显示。扩展发布模板同步目录、菜单与语言规则，保留单扩展安装。扩展库和清单合同共 37 项、桌面 Chromium 13 项、发布模板 25 项通过。VRChat Resources 和 Discord Presence 两个 `0.2.0` 本地候选通过原生安装与各自功能定向测试。本次改动及候选保留在本地。 [合同与验收](exec-plans/M6-extension-runtime.md#2026-12-06-扩展展示文案与-vpm-列表对齐)
 
 **2026-12-05：扩展包根清单已切换为 JSON `package.json`。** Core、构建工具、VRChat Resources、Discord Presence 和发布模板采用同一合同。Windows 上新版 Core 在隔离资料中安装通过两个独立扩展与两个 `1.0.0` 示例的实际归档，并拒绝旧布局。两个示例已发布，公开索引、安装链接、Release 附件校验和在线安装均通过。 [合同修订与验收](exec-plans/M6-extension-runtime.md#2026-12-05-根目录-json-清单合同修订)
 
 **2026-12-05：扩展包和在线索引按无签名 v1 合同实施。** 扩展 ID 是唯一身份，卸载保留的数据由同 ID 重装接入，权限重新确认。同 ID、同版本的包内容冲突仍被拒绝。在线安装强制 ZIP SHA-256，Core 冻结并复核规范化包内容。VRChat Resources 与 Discord Presence 已重新构建并通过本地 Windows 原生安装验证，发布模板的无签名演示在本地通过浏览器验证。[实施与验收](exec-plans/M6-extension-runtime.md#2026-12-05-扩展身份与无签名包合同修订)
+
+**2026-12-04：扩展发布模板及在线演示已发布。** 公开模板仓库 `ALCOMD/Template-Extension-Listing` 的 `main` 指向已验签的 `c731da04`。干净克隆使用 Discord Presence 和 VRChat Resources 的开发签名包生成了各自的 `index.json` 和安装页。5 组回归、工作流静态检查、Chromium 安装链接、复制地址和窄屏排版均通过。Core 经隔离 HTTPS 成功读取两份索引、下载验包并准备安装，同时核对 VRChat Resources 的两个仓库和六个模板。GitHub Pages 从独立 `demo` 分支部署演示，About 链接已设置。线上网页、索引和两个示例归档均与本地验收文件一致。[模板仓库](https://github.com/ALCOMD/Template-Extension-Listing) · [在线演示](https://alcomd.github.io/Template-Extension-Listing/) · [在线安装合同](../specs/extensions/source-v1.md)
 
 **2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)
 

@@ -1880,7 +1880,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {
-        return this.value({ url, extensionId: "com.example.source", displayName: "Source extension", sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1 }] });
+        return this.value({ url, extensionId: "com.example.source", sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1, displayName: "Source extension" }] });
     }
     extensionPlanInstallFromSource(): ReturnType<GuiRpcClient["extensionPlanInstallFromSource"]> { return this.value({ plan: extensionPlan("install") }); }
     extensionPlanInstall(): ReturnType<GuiRpcClient["extensionPlanInstall"]> { return this.value({ plan: extensionPlan("install") }); }

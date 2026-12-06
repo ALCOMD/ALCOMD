@@ -8,17 +8,15 @@
         "package.json",
         "component/extension.wasm"
     ],
-    "allowedRoots": ["package.json", "component/"],
+    "allowedRoots": ["package.json", "LICENSE.md", "component/"],
     "limits": {
-        "archiveBytes": 67108864,
+        "archiveBytes": 1073741824,
         "entries": 1024,
-        "singleRegularFileBytes": 33554432,
-        "totalUncompressedBytes": 134217728,
-        "manifestBytes": 65536,
-        "componentBytes": 33554432,
+        "singleRegularFileBytes": 1073741824,
+        "totalUncompressedBytes": 4294967296,
         "pathDepth": 16,
         "normalizedPathUtf8Bytes": 512,
-        "expansionRatio": 100
+        "expansionRatio": 1000
     },
     "rejected": [
         "encrypted", "data-after-eocd", "traversal", "absolute", "device", "unc",

@@ -12,10 +12,16 @@
 {
     "schema": 1,
     "id": "dev.example.project-summary",
-    "name": "Project Summary",
+    "displayName": "Project Summary",
+    "description": "Summarize the active Unity project.",
+    "localizations": {
+        "zh-CN": {
+            "description": "汇总当前 Unity 项目。"
+        }
+    },
     "version": "1.0.0",
     "api": 1,
-    "publisher_name": "Example Publisher",
+    "author": {"name": "Example Publisher", "email": "author@example.test"},
     "license": "MIT",
     "entrypoints": {
         "component": "component/extension.wasm"
@@ -37,7 +43,13 @@
 }
 ```
 
-`publisher_name` 仅用于显示。ExtensionId 是唯一扩展身份。第一方来源与授权由 Core 根据实际来源和用户授权确定。
+`author` 提供作者信息。`name` 必填，采用与 `displayName` 相同的文本规则。`url` 可选。`email` 按 VPM 规则必填。`license` 提供非空白许可证文本，禁止控制字符。包根包含普通文件 `LICENSE.md` 时可以省略 `license`。Core 在归档检查和安装目录复核时验证这个条件。`LICENSE.md` 按普通文件规则计入包内容摘要。`licensesUrl` 可选。两个网址均为无凭据的绝对 HTTP(S) URL。`keywords` 为可选字符串数组，省略等同空数组。邮箱和每个关键词均须为非空白且无控制字符的文本。ExtensionId 是唯一扩展身份。第一方来源与授权由 Core 根据实际来源和用户授权确定。
+
+## 展示文案
+
+`displayName` 是扩展的必填显示名称。名称必须非空，最多 120 个 Unicode 字符，禁止控制字符。可选 `description` 必须非空，最多 2,048 个 UTF-8 字节，禁止 NUL。可选对象 `localizations` 按包含语言和地区的 BCP 47 标签记录展示文案。键不区分大小写且必须唯一。每个语言项包含 `displayName`、`description` 中的至少一个字段，各字段与原文应用相同的校验。语言标签指目标界面的语言，文案本身可保留原文。
+
+客户端逐字段应用 [在线源展示文案规则](source-v1.md#展示文案)。扩展身份由 `id` 确定。
 
 ## Identity 与版本
 
@@ -83,7 +95,7 @@ The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID 
 
 ## 长度与确定性
 
-- Manifest raw bytes 最大 65,536；string 禁止 NUL/control character，数组顺序不产生授权优先级。
+- `package.json` 按 [ZIP 包规范](package-profile-v1.json) 的普通文件规则校验。归档、单文件、解压总量和条目解压倍率采用 ALCOMD 的 VPM 兜底限额。展示文案遵循各字段规则，其他字符串禁止 NUL 和控制字符。数组顺序不影响授权优先级。
 - required/optional permission 各最多 64 项、去重且 lexicographic canonical order。
 - required/optional interface 各最多 32 项、去重且 lexicographic canonical order。
 - 同一 ExtensionId 和 version 的已记录包内容发生冲突时不得静默覆盖。

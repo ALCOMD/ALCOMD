@@ -5,6 +5,7 @@
 mod engine;
 mod host_protocol;
 mod json;
+mod localization;
 mod package;
 mod remote;
 

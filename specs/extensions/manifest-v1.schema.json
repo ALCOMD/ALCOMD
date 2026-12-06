@@ -5,8 +5,8 @@
     "type": "object",
     "additionalProperties": false,
     "required": [
-        "schema", "id", "name", "version", "api", "publisher_name",
-        "license", "entrypoints", "interfaces", "permissions"
+        "schema", "id", "displayName", "version", "api", "author",
+        "entrypoints", "interfaces", "permissions"
     ],
     "properties": {
         "resources": {"type": "object", "additionalProperties": false, "required": ["catalog"], "properties": {"catalog": {"const": "component/resources.json"}}},
@@ -77,7 +77,9 @@
             "maxLength": 255,
             "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
         },
-        "name": {"type": "string", "minLength": 1, "maxLength": 120},
+        "displayName": {"$ref": "#/$defs/displayName"},
+        "description": {"$ref": "#/$defs/description"},
+        "localizations": {"$ref": "#/$defs/localizations"},
         "version": {
             "type": "string",
             "minLength": 5,
@@ -85,8 +87,24 @@
             "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
         },
         "api": {"const": 1},
-        "publisher_name": {"type": "string", "minLength": 1, "maxLength": 120},
-        "license": {"type": "string", "minLength": 1, "maxLength": 128},
+        "author": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "email"],
+            "properties": {
+                "name": {"$ref": "#/$defs/displayName"},
+                "url": {"$ref": "#/$defs/metadataUrl"},
+                "email": {"$ref": "#/$defs/metadataText"}
+            }
+        },
+        "licensesUrl": {"$ref": "#/$defs/metadataUrl"},
+        "keywords": {"type": "array", "items": {"$ref": "#/$defs/metadataText"}},
+        "license": {
+            "type": "string",
+            "description": "Nonblank Unicode text without control characters. Required at package validation when the archive does not contain a regular root LICENSE.md file.",
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+            "not": {"pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"}
+        },
         "entrypoints": {
             "type": "object",
             "additionalProperties": false,
@@ -151,6 +169,37 @@
         {"properties": {"permissions": {"properties": {"required": {"not": {"contains": {"const": "local-ipc.connect"}}}}}}}
     ],
     "$defs": {
+        "metadataUrl": {"type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\s\\\\]+(?=[/?#]|$)[^\\s\\\\]*$"},
+        "metadataText": {"type": "string", "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F]+$"},
+        "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$"
+        },
+        "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "pattern": "^[^\\u0000]*[^\\s\\u0000][^\\u0000]*$",
+            "$comment": "Core applies the 2048 limit to UTF-8 bytes."
+        },
+        "localizations": {
+            "type": "object",
+            "propertyNames": {
+                "pattern": "^(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8})(?:-[A-Za-z]{4})?-(?:[A-Za-z]{2}|[0-9]{3})(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-[Xx](?:-[A-Za-z0-9]{1,8})+)?$"
+            },
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                    "displayName": {"$ref": "#/$defs/displayName"},
+                    "description": {"$ref": "#/$defs/description"}
+                }
+            },
+            "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
+        },
         "interfaces": {
             "type": "array",
             "maxItems": 32,

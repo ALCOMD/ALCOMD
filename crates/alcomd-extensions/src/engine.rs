@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use alcomd_application::package_archive_limits::MAX_ARCHIVE_BYTES;
 use alcomd_application::{
     ExtensionFilesystemJournalEntry, ExtensionJournalPhase, ExtensionJournalState,
     ExtensionPackageEvidence, ExtensionPlanRecord, ExtensionSourceKind, ExtensionUiProtocol,
     M6Error, M6ErrorCode, M6PackageAdapter, M6Store, OperationId,
 };
 
+use crate::package::ResourceArchiveReader;
 use crate::{
     PackageError, PackageErrorCode, VerifiedExtensionPackage, extract_extension_package,
     inspect_extension_directory, inspect_extension_package,
@@ -77,6 +79,7 @@ impl<S: M6Store> ExtensionEngine<S> {
     async fn prepare_resources(
         &self,
         verified: &VerifiedExtensionPackage,
+        open_resources: impl FnOnce() -> Result<ResourceArchiveReader, PackageError> + Send + 'static,
     ) -> Result<alcomd_application::ExtensionResources, M6Error> {
         let repositories = verified
             .resources
@@ -100,17 +103,21 @@ impl<S: M6Store> ExtensionEngine<S> {
             .templates
             .iter()
             .map(|item| {
-                let archive = verified
-                    .resource_archives
+                let digest = *verified
+                    .resource_archive_digests
                     .get(&item.archive)
                     .ok_or_else(|| error(M6ErrorCode::PackageInvalid))?;
-                Ok((item.key.clone(), archive.clone()))
+                Ok((item.key.clone(), item.archive.clone(), digest))
             })
             .collect::<Result<Vec<_>, M6Error>>()?;
         let templates = tokio::task::spawn_blocking(move || {
+            let mut archives = open_resources().map_err(map_package_error)?;
             inputs
                 .into_iter()
-                .map(|(key, bytes)| {
+                .map(|(key, archive, digest)| {
+                    let bytes = archives
+                        .read_verified(&archive, &digest)
+                        .map_err(map_package_error)?;
                     (importer.prepare)(&bytes)
                         .map(|template| (key, template))
                         .map_err(|cause| error(M6ErrorCode::PackageInvalid).with_source(cause))
@@ -405,7 +412,12 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                 .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
                 .map_err(map_package_error)?;
         self.validate_tools(&verified).await?;
-        let _resources = self.prepare_resources(&verified).await?;
+        let resources_source = canonical.clone();
+        let _resources = self
+            .prepare_resources(&verified, move || {
+                ResourceArchiveReader::from_archive(&resources_source)
+            })
+            .await?;
         package_evidence(source_kind, canonical, identity, verified)
     }
 
@@ -429,8 +441,13 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         ),
         M6Error,
     > {
+        let resources_source = PathBuf::from(&live_locator);
         let verified = self.inspect_installed(record, live_locator).await?;
-        let resources = self.prepare_resources(&verified).await?;
+        let resources = self
+            .prepare_resources(&verified, move || {
+                Ok(ResourceArchiveReader::from_directory(resources_source))
+            })
+            .await?;
         Ok((verified.manifest.background_integration(), resources))
     }
 
@@ -504,7 +521,7 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                         break;
                     }
                     total += n as u64;
-                    if total > 67_108_864 {
+                    if total > MAX_ARCHIVE_BYTES {
                         return Err(error(M6ErrorCode::DownloadTooLarge));
                     }
                     hash.update(&buffer[..n]);
@@ -525,6 +542,7 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                 .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
                 .map_err(map_package_error)?;
         verify_plan(&plan, &verified)?;
+        drop(verified);
         self.journal(
             operation_id,
             &plan,

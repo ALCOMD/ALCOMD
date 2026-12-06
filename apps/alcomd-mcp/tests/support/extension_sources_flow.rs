@@ -78,6 +78,19 @@ impl HttpsSource {
         let headers_clean = Arc::new(AtomicBool::new(true));
         let header_check = headers_clean.clone();
         let origin = base.clone();
+        let mut display = serde_json::Map::new();
+        if matches!(fixture, SourceFixture::Extension) {
+            let mut package =
+                zip::ZipArchive::new(std::io::Cursor::new(&archive)).expect("fixture ZIP");
+            let manifest: Value =
+                serde_json::from_reader(package.by_name("package.json").expect("fixture manifest"))
+                    .expect("fixture manifest JSON");
+            for field in ["displayName", "description", "localizations"] {
+                if let Some(value) = manifest.get(field) {
+                    display.insert(field.into(), value.clone());
+                }
+            }
+        }
         let archive = Arc::new(archive);
         let task = tokio::spawn(async move {
             let mut connections = tokio::task::JoinSet::new();
@@ -85,7 +98,7 @@ impl HttpsSource {
                 tokio::select! {
                     accepted=listener.accept()=>{
                         let Ok((stream,_))=accepted else {break};
-                        let acceptor=acceptor.clone();let archive=archive.clone();let origin=origin.clone();let updated=updated.clone();let observed=observed.clone();let header_check=header_check.clone();
+                        let acceptor=acceptor.clone();let archive=archive.clone();let origin=origin.clone();let updated=updated.clone();let observed=observed.clone();let header_check=header_check.clone();let display=display.clone();
                         connections.spawn(async move {
                             let Ok(mut stream)=acceptor.accept(stream).await else {return};
                             let mut request=Vec::new();let mut buffer=[0;1024];
@@ -137,7 +150,12 @@ impl HttpsSource {
                                 let version=if path=="/wrong-version" {"1.0.1"}else{"1.0.0"};
                                 let sha=if path=="/wrong-hash" {"0".repeat(64)}else{hex(&Sha256::digest(archive.as_slice()))};
                                 let artifact=if path=="/archive-limit" {format!("{origin}/huge-archive")}else{format!("{origin}/extension.alcomdextension")};
-                                serde_json::to_vec(&json!({"format":"alcomd-extension-source-v1","packages":{id:{"displayName":if updated.load(Ordering::SeqCst){"Changed"}else{"Example"},"versions":{version:{"apiMajor":1,"url":artifact,"zipSHA256":sha}}}}})).expect("index")
+                                let mut record=Value::Object(display);
+                                if updated.load(Ordering::SeqCst) {record["displayName"]=json!("Changed");}
+                                record["apiMajor"]=json!(1);
+                                record["url"]=json!(artifact);
+                                record["zipSHA256"]=json!(sha);
+                                serde_json::to_vec(&json!({"format":"alcomd-extension-source-v1","packages":{id:{"versions":{version:record}}}})).expect("index")
                             };
                             let header=format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());let _=stream.write_all(header.as_bytes()).await;let _=stream.write_all(&bytes).await;let _=stream.shutdown().await;
                         });
@@ -278,6 +296,16 @@ async fn remote_extension_source_real_https_install_and_refusals() {
         .await
         .expect("authenticated client may inspect the same extension source");
     assert_eq!(observed.extension_id, ID);
+    assert_eq!(
+        observed.versions[0].display_name,
+        "Disposable tool provider"
+    );
+    assert_eq!(
+        observed.versions[0].localizations["zh-Hant-TW"]
+            .description
+            .as_deref(),
+        Some("測試用工具。")
+    );
     owner
         .mcp_client_revoke(McpClientMutationParams {
             client_id: issued.client_id,

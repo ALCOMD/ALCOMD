@@ -694,7 +694,7 @@ def main() -> int:
             f"Unexpected first-party extension ID: {relative}",
         )
         require(
-            manifest["publisher_name"] == product["product"]["publisher_name"],
+            manifest["author"]["name"] == product["product"]["publisher_name"],
             f"Unexpected first-party extension publisher: {relative}",
         )
         require(

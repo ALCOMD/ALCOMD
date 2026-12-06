@@ -8,13 +8,12 @@ use unicode_normalization::UnicodeNormalization;
 use zip::CompressionMethod;
 use zip::ZipArchive;
 
-pub const MAX_ARCHIVE_BYTES: u64 = 1_073_741_824;
+pub use alcomd_application::package_archive_limits::{
+    MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES, MAX_EXPANSION_RATIO, MAX_TOTAL_UNCOMPRESSED_BYTES,
+};
 pub const MAX_ARCHIVE_ENTRIES: usize = 65_536;
-pub const MAX_ENTRY_BYTES: u64 = 1_073_741_824;
-pub const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 4_294_967_296;
 pub const MAX_PATH_DEPTH: usize = 64;
 pub const MAX_NORMALIZED_PATH_BYTES: usize = 1_024;
-pub const MAX_EXPANSION_RATIO: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ArchiveLimits {
