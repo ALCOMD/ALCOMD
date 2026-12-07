@@ -127,14 +127,14 @@ def main() -> int:
             "Workspace authors do not match the publisher")
     require(workspace["homepage"] == product["product"]["homepage_url"],
             "Workspace homepage does not match the product")
-    management_guest = load_toml("crates/alcomd-testing/fixtures/m8/management-guest-source/Cargo.toml")
-    require(management_guest["package"]["authors"] == workspace["authors"]
-            and management_guest["package"]["homepage"] == workspace["homepage"]
-            and management_guest["package"]["repository"] == PROJECT_REPOSITORY
-            and management_guest["package"]["license"] == PROJECT_LICENSE
-            and management_guest["package"]["rust-version"] == RUST_VERSION,
+    runtime_guest = load_toml("crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml")
+    require(runtime_guest["package"]["authors"] == workspace["authors"]
+            and runtime_guest["package"]["homepage"] == workspace["homepage"]
+            and runtime_guest["package"]["repository"] == PROJECT_REPOSITORY
+            and runtime_guest["package"]["license"] == PROJECT_LICENSE
+            and runtime_guest["package"]["rust-version"] == RUST_VERSION,
             "Test guest metadata does not match the product/toolchain")
-    require(management_guest["dependencies"]["wit-bindgen"] == {
+    require(runtime_guest["dependencies"]["wit-bindgen"] == {
         "version": "=0.57.1", "default-features": False,
         "features": ["macros", "realloc", "std"],
     }, "Unexpected MCP guest binding features")

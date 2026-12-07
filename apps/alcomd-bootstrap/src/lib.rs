@@ -48,7 +48,6 @@ pub fn start_installed_core() -> anyhow::Result<()> {
         Command::new(runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME))
             .args(["register-installation", "--serve"])
             .current_dir(runtime)
-            .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
             .exec(),
     )
     .context("installed Core could not start")

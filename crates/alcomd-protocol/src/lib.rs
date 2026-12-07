@@ -13,11 +13,9 @@ mod client_registry;
 mod events;
 mod m7;
 mod m7_candidates;
-mod m8_mcp;
 pub use client_registry::*;
 mod desktop;
 pub use desktop::*;
-mod m8_oauth;
 mod m8_packages;
 mod m8_project_assets;
 mod m8_runtime;
@@ -30,9 +28,7 @@ mod repository_list;
 pub use events::*;
 pub use m7::*;
 pub use m7_candidates::*;
-pub use m8_mcp::*;
 mod m8_workflows;
-pub use m8_oauth::*;
 pub use m8_packages::*;
 pub use m8_project_assets::*;
 pub use m8_runtime::*;
@@ -773,16 +769,24 @@ impl RpcError {
     }
 }
 
+/// Restricted roles of the local MCP adapter over protected IPC.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConnectionRole {
+    Mcp,
+    McpTransportObserver,
+}
+
 /// Parameters sent as the first valid request on every connection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HelloParams {
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "m8_mcp::deserialize_authentication"
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
     )]
-    pub authentication: Option<McpAuthentication>,
+    pub connection_role: Option<ConnectionRole>,
     /// RPC major version requested by the client.
     pub rpc_version: u32,
     /// Diagnostic client metadata. This is not a security identity.
@@ -795,34 +799,6 @@ impl HelloParams {
     /// Validates metadata and capability limits.
     pub fn validate(&self) -> Result<(), ContractViolation> {
         self.client.validate()?;
-        if let Some(auth) = &self.authentication {
-            let valid = match auth.kind.as_str() {
-                "mcp-client" => {
-                    auth.resource.is_none()
-                        && (43..=256).contains(&auth.credential.len())
-                        && auth.credential.bytes().all(|b| b.is_ascii_graphic())
-                }
-                "mcp-oauth-endpoint" => auth.credential.is_empty() && auth.resource.is_none(),
-                "mcp-transport-observer" => auth.credential.is_empty() && auth.resource.is_none(),
-                "mcp-oauth-access" => {
-                    auth.credential.starts_with("oa1_")
-                        && auth.credential.len() == 68
-                        && auth.credential[4..]
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                        && auth.resource.as_ref().is_some_and(|r| {
-                            !r.is_empty()
-                                && r.len() <= 2048
-                                && r.is_ascii()
-                                && !r.bytes().any(|b| b.is_ascii_control())
-                        })
-                }
-                _ => false,
-            };
-            if !valid {
-                return Err(ContractViolation::InvalidAuthentication);
-            }
-        }
         validate_capabilities(&self.capabilities)
     }
 }
@@ -831,7 +807,8 @@ impl HelloParams {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientInfo {
-    /// Declared program name such as `alcomd-cli`, also used for first-time native discovery.
+    /// Declared program name used for connection display.
+    #[serde(default)]
     pub name: String,
     /// Client semantic version.
     pub version: String,
@@ -842,7 +819,6 @@ pub struct ClientInfo {
 impl ClientInfo {
     /// Validates diagnostic metadata limits.
     pub fn validate(&self) -> Result<(), ContractViolation> {
-        validate_non_empty_utf8("client.name", &self.name, 64)?;
         validate_non_empty_utf8("client.version", &self.version, 64)?;
         validate_non_empty_utf8("client.instanceId", &self.instance_id, 128)
     }
@@ -1384,12 +1360,6 @@ pub struct RegistryCursor {
 pub struct ProjectRegistryCursor {
     pub registered_at_ms: u64,
     pub id: String,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_optional_non_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub authorization_binding: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3349,7 +3319,6 @@ pub enum ContractViolation {
     InvalidMethod,
     /// Params must be a JSON object.
     ParamsMustBeObject,
-    InvalidAuthentication,
     /// Too many capabilities were declared.
     TooManyCapabilities,
     /// A capability is empty, too long, malformed, or duplicated.
@@ -3361,7 +3330,6 @@ impl fmt::Display for ContractViolation {
         match self {
             Self::Empty(field) => write!(formatter, "{field} must not be empty"),
             Self::TooLong(field) => write!(formatter, "{field} exceeds its byte limit"),
-            Self::InvalidAuthentication => formatter.write_str("invalid authentication"),
             Self::InvalidMethod => formatter.write_str("method has an invalid format"),
             Self::ParamsMustBeObject => formatter.write_str("params must be an object"),
             Self::TooManyCapabilities => formatter.write_str("too many capabilities"),
@@ -3832,7 +3800,7 @@ mod tests {
     #[test]
     fn hello_rejects_duplicate_and_unknown_format_capabilities() {
         let mut hello = HelloParams {
-            authentication: None,
+            connection_role: None,
             rpc_version: RPC_VERSION,
             client: ClientInfo {
                 name: "alcomd-cli".to_owned(),

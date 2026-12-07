@@ -10,28 +10,28 @@ mod bindings {
         imports: { default: async }, exports: { default: async },
     });
 }
-use bindings::alcomd::{mcp_management::clients as errors, mcp_runtime::observations as wit};
+use bindings::alcomd::mcp_runtime::observations as wit;
 pub(super) fn add_to_linker(
     linker: &mut wasmtime::component::Linker<HostState>,
 ) -> anyhow::Result<()> {
     wit::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |state| state)
         .map_err(|_| anyhow::anyhow!("Core observation interface link failed"))
 }
-fn failure(error: ManagementError) -> errors::ManagementError {
-    errors::ManagementError {
+fn failure(error: ManagementError) -> wit::ManagementError {
+    wit::ManagementError {
         code: match error.code {
-            E::InvalidArgument => errors::ErrorCode::InvalidArgument,
-            E::PermissionDenied => errors::ErrorCode::PermissionDenied,
-            E::ScopeDenied => errors::ErrorCode::ScopeDenied,
-            E::LeaseExpired => errors::ErrorCode::LeaseExpired,
-            E::LeaseRevoked => errors::ErrorCode::LeaseRevoked,
-            E::RevisionConflict => errors::ErrorCode::RevisionConflict,
-            E::IdempotencyConflict => errors::ErrorCode::IdempotencyConflict,
-            E::ResourceLimit => errors::ErrorCode::ResourceLimit,
-            E::Cancelled => errors::ErrorCode::Cancelled,
-            E::Unavailable => errors::ErrorCode::Unavailable,
-            E::WriteOutcomeUnknown => errors::ErrorCode::WriteOutcomeUnknown,
-            E::InternalError => errors::ErrorCode::InternalError,
+            E::InvalidArgument => wit::ErrorCode::InvalidArgument,
+            E::PermissionDenied => wit::ErrorCode::PermissionDenied,
+            E::ScopeDenied => wit::ErrorCode::ScopeDenied,
+            E::LeaseExpired => wit::ErrorCode::LeaseExpired,
+            E::LeaseRevoked => wit::ErrorCode::LeaseRevoked,
+            E::RevisionConflict => wit::ErrorCode::RevisionConflict,
+            E::IdempotencyConflict => wit::ErrorCode::IdempotencyConflict,
+            E::ResourceLimit => wit::ErrorCode::ResourceLimit,
+            E::Cancelled => wit::ErrorCode::Cancelled,
+            E::Unavailable => wit::ErrorCode::Unavailable,
+            E::WriteOutcomeUnknown => wit::ErrorCode::WriteOutcomeUnknown,
+            E::InternalError => wit::ErrorCode::InternalError,
         },
         diagnostic_id: error.diagnostic_id,
     }
@@ -39,15 +39,11 @@ fn failure(error: ManagementError) -> errors::ManagementError {
 impl wit::Host for HostState {
     async fn snapshot(
         &mut self,
-        client_id: Option<String>,
         limit: Option<u32>,
-    ) -> Result<wit::RuntimeSnapshot, errors::ManagementError> {
+    ) -> Result<wit::RuntimeSnapshot, wit::ManagementError> {
         let response = self
             .protocol
-            .capability(
-                "host-mcp-runtime.snapshot",
-                json!({"clientId":client_id,"limit":limit}),
-            )
+            .capability("host-mcp-runtime.snapshot", json!({"limit":limit}))
             .map_err(|error| {
                 use super::types::ErrorCode;
                 failure(
@@ -88,7 +84,6 @@ impl wit::Host for HostState {
                     .into_iter()
                     .map(|row| wit::ConnectionRow {
                         connection_id: row.connection_id,
-                        client_id: row.client_id.to_string(),
                         connected_at_ms: row.connected_at_ms,
                         active_call_count: row.active_call_count,
                     })
@@ -103,7 +98,6 @@ impl wit::Host for HostState {
                     .map(|row| wit::RequestRow {
                         call_id: row.call_id,
                         connection_id: row.connection_id,
-                        client_id: row.client_id.to_string(),
                         method: row.method.as_str().into(),
                         started_at_ms: row.started_at_ms,
                     })
@@ -121,11 +115,11 @@ mod tests {
     #[test]
     fn real_projection_matches_public_schemas_and_rejects_secret_fields() {
         use alcomd_application::{
-            McpClientId, McpRuntimeObservations, ObservedCoreMethod, OperationId, RuntimeReadAccess,
+            McpRuntimeObservations, ObservedCoreMethod, OperationId, RuntimeReadAccess,
         };
         let runtime = McpRuntimeObservations::new();
         let id = OperationId::new().to_string();
-        let _connection = runtime.connect(id.clone(), McpClientId::new(), 1);
+        let _connection = runtime.connect(id.clone(), 1);
         let _call = runtime.begin_call(&id, ObservedCoreMethod::PackageApply, 2);
         let value = serde_json::to_value(
             runtime

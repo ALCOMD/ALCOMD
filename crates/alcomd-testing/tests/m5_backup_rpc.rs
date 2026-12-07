@@ -8,8 +8,7 @@ use std::time::Duration;
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_platform::{DataConfig, IpcConfig};
 use alcomd_protocol::{
-    BackupCompression, BackupCreateParams, BackupRestoreParams, McpClientMutationParams,
-    McpClientsCreateParams, OperationAccepted, OperationState,
+    BackupCompression, BackupCreateParams, BackupRestoreParams, OperationAccepted, OperationState,
 };
 
 const CRASH_ROOT_ENV: &str = "ALCOMD_M5_BACKUP_CRASH_ROOT";
@@ -85,28 +84,12 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
         destination_path: Some(path_string(&archive)),
         idempotency_key: "shared-key".to_owned(),
     };
-    let mut actors = Vec::new();
-    for name in ["First MCP", "Second MCP"] {
-        let record = owner
-            .mcp_client_create(McpClientsCreateParams {
-                idempotency_key: format!("create-{name}"),
-                display_name: name.to_owned(),
-            })
-            .await
-            .expect("independent client");
-        let issued = owner
-            .mcp_client_issue_credential(McpClientMutationParams {
-                client_id: record.client_id,
-                expected_revision: record.revision,
-                idempotency_key: format!("issue-{name}"),
-            })
-            .await
-            .expect("credential");
-        let client = AlcomdClient::connect(config.clone().with_mcp_credential(issued.credential))
-            .await
-            .expect("authenticate");
-        actors.push((issued.client_id, issued.revision, client));
-    }
+    let mut first = AlcomdClient::connect(config.clone().with_mcp_local())
+        .await
+        .expect("shared MCP caller");
+    let mut second = AlcomdClient::connect(config.with_mcp_local())
+        .await
+        .expect("independent connection for the shared caller");
     let created = owner
         .backup_create(request.clone())
         .await
@@ -144,10 +127,6 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
         Err(ClientError::Remote(e)) if e.code == "backup_target_exists"
     ));
 
-    let ((client_id, revision, first), (_, _, second)) = match actors.as_mut_slice() {
-        [first, second] => (first, second),
-        _ => panic!("two clients required"),
-    };
     let target = external.join("Restored project");
     let input = BackupRestoreParams {
         archive_path: path_string(&archive),
@@ -160,7 +139,7 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
         .backup_restore(input.clone())
         .await
         .expect("absolute file restore");
-    let completed = wait_for_operation(first, &accepted.operation_id).await;
+    let completed = wait_for_operation(&mut first, &accepted.operation_id).await;
     assert_eq!(completed.state, OperationState::Succeeded, "{completed:?}");
     let receipt = completed.result.expect("task receipt");
     assert_eq!(receipt["targetName"], "Restored project");
@@ -178,22 +157,12 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
         .expect("restore replay");
     assert!(same.replayed);
     assert_eq!(accepted.operation_id, same.operation_id);
-    assert!(matches!(
-        second.backup_restore(input.clone()).await,
-        Err(ClientError::Remote(e)) if e.code == "backup_target_exists"
-    ));
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: client_id.clone(),
-            expected_revision: *revision,
-            idempotency_key: "revoke-backup-manage".to_owned(),
-        })
+    let cross_connection = second
+        .backup_restore(input)
         .await
-        .expect("revoke existing connection");
-    assert!(matches!(
-        first.backup_restore(input).await,
-        Err(ClientError::Remote(e)) if e.code == "permission_denied"
-    ));
+        .expect("shared MCP replay");
+    assert!(cross_connection.replayed);
+    assert_eq!(cross_connection.operation_id, accepted.operation_id);
     shutdown.store(true, Ordering::Release);
     daemon.await.expect("join").expect("daemon");
 }

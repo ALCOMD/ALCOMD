@@ -545,7 +545,6 @@ fn project_cursor(
     Ok(app::RegistryCursor {
         registered_at_ms: value.registered_at_ms,
         id: app::ProjectId::parse(&value.id).map_err(|_| ())?,
-        authorization_binding: value.authorization_binding,
     })
 }
 
@@ -571,7 +570,6 @@ fn project_registry_cursor(
     rpc::ProjectRegistryCursor {
         registered_at_ms: value.registered_at_ms,
         id: value.id.to_string(),
-        authorization_binding: value.authorization_binding,
     }
 }
 

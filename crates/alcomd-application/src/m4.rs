@@ -876,30 +876,6 @@ pub trait M4Store: RepositoryArchivePinStore {
         created_at_ms: u64,
     ) -> impl Future<Output = Result<ApplyPlanOutcome, M4Error>> + Send;
 
-    fn accept_package_plan_with_oauth(
-        &self,
-        owner: PrincipalId,
-        plan_id: PlanId,
-        expected_revision: Revision,
-        idempotency_key: IdempotencyKey,
-        created_at_ms: u64,
-        guard: Option<crate::OAuthAccessGuard>,
-    ) -> impl Future<Output = Result<ApplyPlanOutcome, M4Error>> + Send {
-        async move {
-            if guard.is_some() {
-                return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-            }
-            self.accept_package_plan(
-                owner,
-                plan_id,
-                expected_revision,
-                idempotency_key,
-                created_at_ms,
-            )
-            .await
-        }
-    }
-
     fn accept_delegated_package_plan(
         &self,
         _owner: PrincipalId,
@@ -1269,13 +1245,12 @@ where
                     .await
             } else {
                 self.store
-                    .accept_package_plan_with_oauth(
+                    .accept_package_plan(
                         access.principal().clone(),
                         plan_id,
                         expected_revision,
                         idempotency_key,
                         m4_time_ms()?,
-                        access.oauth_guard().cloned(),
                     )
                     .await
             }

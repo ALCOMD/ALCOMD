@@ -6,7 +6,7 @@
 
 Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/alcomd-store/src/schema.sql) 并写入 `user_version=1`。结构包含当前项目、Unity 安装、仓库、包、模板、扩展与 MCP 状态，以及任务、幂等、事件和文件系统事务证据。扩展安装身份与留存数据按 ExtensionId 归属，安装计划保存包摘要及来源。普通 ZIP 任务使用任务与恢复日志，归档文件由 Core 按请求位置读写。
 
-`native_client_registrations` 保存原生客户端的自动登记。`registration_id` 是 Core 首次插入时生成的 UUID，`executable_identity` 是 Core 从操作系统验证的可执行文件身份，按 1 至 128 字节的唯一 BLOB 保存。`display_name` 保存首次成功握手声明的名称，须为 1 至 64 个 UTF-8 字节。按同一文件身份并发或重复登记时，Core 在一个事务中取得同一行并保留首次名称。Core 启动时读回登记。文件路径、运行实例和连接状态不保存在此表中。此首发修订保留 `user_version=1`，缺少该表或约束的数据库无法通过下述当前结构核对。
+连接存在性由 Core 运行时维护。首发 State1 无客户端登记、凭据、OAuth 或管理申请结构。软件安装定位仍使用产品的安装登记。
 
 `extension_plans.presentation_json` 固定已验证扩展清单的展示名称、可选简介和按语言登记的文案。
 安装事务将同一快照写入 `extensions.presentation_json`，使列表和详情在 Core 重启后仍可直接读取。

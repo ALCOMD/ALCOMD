@@ -4,12 +4,6 @@
 
 ## Assets 与 trust boundaries
 
-M8 client management uses bounded Core operations
-(`../extensions/mcp-management-v1.md`). Test forged or stale leases and UI contexts, missing
-permissions on either side, revocation during paging or writes, idempotent replay, lost responses
-and credential disclosure. Permission checks, acceptance and replay share one Store transaction.
-The first-party guest uses the same interface and sandbox as other extensions.
-
 - authority：ExtensionId/Principal/grant/scope/revision、受控安装来源、Operation/Plan authority；
 - confidentiality：project/private path、extension-owned data、credential、argv/environment、Host internal channel；
 - integrity：`.alcomdextension` content、Manifest/WIT/component、state.db、Project files、registry、journal；
@@ -68,7 +62,7 @@ production replacement；M6 backend runtime 已验收的 sandbox、lease、data 
 
 - A provider catalogue is untrusted data. Host-only JSON Schema validation rejects external/dynamic/circular references and header mappings; a deny retriever prevents network/file resolution. Preflight type-checks the provider ABI without guest execution. Native schema work, compilation and guest calls run in the supervised Host process with existing quotas and deadlines.
 - Core alone canonicalizes public names and derives business permissions/effect from the closed typed Host operations. Validated CLI and MCP declarations are discoverable after enablement. Core revalidates the declared business operations, current extension grants, caller and lease at execution.
-- Every Host call reauthenticates current MCP credentials/OAuth and extension grants, package and lease. Writes check again inside acceptance transactions. Guest receives neither client credential nor an owner context. It cannot invent an RPC method, alter the captured Apply/cancel target or confirm for the caller.
+- Every Host call checks the shared MCP invocation context, extension grants, package and lease. Writes recheck in their acceptance transaction. A guest cannot choose a Core RPC, change captured Apply or cancel targets, or confirm for the caller.
 - Core-owned effect evidence cannot be forged by guest data. One persistent action is recorded atomically with business acceptance; lost replies, traps and protocol cancellation do not cancel or repeat accepted Operations. Explicit same-key recovery checks current caller/business authority and restores original evidence only; it never invokes a removed or revoked provider.
 - Catalogue continuations bind current authentication, client revision, provider packages/grant revisions and position. HTTP resolves Core effect metadata before calling; reserved write controls conservatively preserve unknown-write semantics across source changes. No new listener/session or credential forwarding to Wasm is introduced.
 - Native schema dependencies include third-party SIMD/unsafe code. Disabling default resolver features is not a claim of zero unsafe; dependency and feature evidence is recorded in M8.
@@ -84,8 +78,7 @@ allowlist. Parameters, responses, credentials/hashes, headers, request IDs, path
 and URLs are excluded by construction, including diagnostic/Portable UI output.
 
 The two optional Global/* read permissions reveal cross-client activity metadata
-and must be explicitly granted. Native MCP business credentials and OAuth scopes
-do not include these administration permissions. Each Host read validates both
+and must be explicitly granted. Each Host read validates both
 interactive Client and Extension authority plus declaration, scope, current lease,
 grant/lifecycle state, UI state and deadline; canRead flags are presentation only.
 Grant revocation must invalidate the previous UI result, never preserve it as live.
@@ -136,3 +129,5 @@ An in-flight IPC operation holds its verified access until it finishes or times 
 - The package must negotiate the resource import. Install preflight and runtime linking use the same opt-in. Core independently checks the active host and dispatches these methods only for `guest-ui.dispatch`. Render, polling, lifecycle and MCP/CLI business entries have no resource write authority.
 - Core checks the actual UI client, current session, scope, deadline, lease and the extension's explicit Global grant for the requested permission. Repository registration and template-job acceptance validate the same authority in the write transaction. SQLite acceptance and durable grant revocation are ordered by the same Store. Accepted template work uses frozen archive content and the regular task recovery path.
 - The repository method accepts an anonymous HTTPS URL. The template method selects the exact resource path from the active package after content digest verification. These calls lack parameters for credentials, arbitrary host paths, user identity, idempotency key or intrinsic origin. Returned data is bounded to the ordinary repository or task ID and replay status.
+
+The loopback MCP listener accepts compatible clients on this host, including other local system accounts. It is started explicitly and checks Host, Origin and transport resource limits. Native IPC remains scoped by the operating system to the account running Core. Connection observations never grant authority.

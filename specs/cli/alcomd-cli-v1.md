@@ -21,9 +21,13 @@ capability 已真实实现时才可进入 help；合同中存在名称不等于�
 - `command-catalog-v1.json`：已发布的命令和 alias。只列出已有真实 daemon capability 的入口。
 - [ZIP 备份与恢复命令](backup-commands-v1.json)定义 `backup create` 和 `backup restore` 的参数、确认及任务回执。
 
-## 输出模式
+## 客户端连接
 
-`client list [--cursor CURSOR] [--limit N]` 查询原生程序，结果通过 `registrationSource` 区分安装登记、首次连接登记和临时活动程序。`client instances PROGRAM_KEY` 查询实例及连接，可接受相同分页参数。`client disconnect connection|instance ID --core-instance-id CORE_ID --idempotency-key KEY` 经确认后断开选定连接或实例。可重连，凭据仍有效。与 AI 身份登记相关的命令位于 `mcp client` 和 `mcp oauth`。
+`client list [--cursor CURSOR] [--limit N]` 查询当前原生 IPC 连接。每行返回临时连接 ID、连接时间和可用的客户端名称。续页沿用 Core 返回的 `nextCursor`。退出连接后，重新查询可看到更新的列表。
+
+`mcp transport [--limit N]` 查看 STDIO、HTTP 和 HTTPS 连接。通过观测者 ID 对应传输类型，连接行含连接 ID、当前阶段及可用的客户端名称。`mcp runtime [--limit N]` 查看 Core 侧仍活动的 MCP 调用和连接。两个命令均为只读查询。
+
+## 输出模式
 
 `human` 是默认模式；`--json` 与 `--ndjson` 互斥。
 

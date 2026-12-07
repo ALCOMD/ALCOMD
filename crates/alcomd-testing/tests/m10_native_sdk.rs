@@ -438,8 +438,7 @@ async fn run_node_consumer(root: &Path, consumer: &Path, identities: &[(String, 
             .to_string(),
         )
         .stdin(Stdio::null())
-        .env_remove("NODE_OPTIONS")
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL");
+        .env_remove("NODE_OPTIONS");
     #[cfg(target_os = "linux")]
     command
         .env("XDG_RUNTIME_DIR", root)

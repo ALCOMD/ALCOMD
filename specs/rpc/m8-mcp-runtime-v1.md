@@ -4,7 +4,7 @@ Owner-approved on 2026-11-17. Exact fields and limits are in the adjacent Schema
 implementation and evidence belong to the M8 ExecPlan. Capability
 `mcp.runtime.read.v1` is advertised only after real wiring has been verified.
 
-`mcp.runtime.snapshot({clientId?,limit?})` reads only verified Core IPC connections
+`mcp.runtime.snapshot({limit?})` reads only verified Core IPC connections
 and in-flight Core RPCs for MCP Principals. It does not observe idle HTTP sockets,
 SDK queues, protocol sessions or subscription streams. A connection proves that a
 previously authenticated IPC still exists, not that current business authorization

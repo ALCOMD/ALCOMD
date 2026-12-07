@@ -42,25 +42,6 @@ async fn wait(owner: &mut AlcomdClient, id: &str) {
     }
     panic!("operation deadline")
 }
-async fn client(owner: &mut AlcomdClient, name: &str) -> (McpClientRecord, String) {
-    let mut record = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: name.into(),
-            idempotency_key: format!("create-{name}"),
-        })
-        .await
-        .expect("valid isolated Provider fixture");
-    let token = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: record.client_id.clone(),
-            expected_revision: record.revision,
-            idempotency_key: format!("issue-{name}"),
-        })
-        .await
-        .expect("valid isolated Provider fixture");
-    record.revision = token.revision;
-    (record, token.credential)
-}
 async fn permission(owner: &mut AlcomdClient, name: &str, revoke: bool, key: &str) {
     let revision = owner
         .extension_get(ID.into())
@@ -145,10 +126,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .await
         .expect("valid isolated Provider fixture")
         .extension;
-    let (a, secret_a) = client(&mut owner, "Provider A").await;
-    let (b, secret_b) = client(&mut owner, "Provider B").await;
-    let sa = sdk(&secret_a, None, &core).await;
-    let sb = sdk(&secret_b, None, &core).await;
+    let sa = sdk(None, &core).await;
+    let sb = sdk(None, &core).await;
     let mut management_trace = Vec::new();
     let shared = call(
         &sa,
@@ -162,7 +141,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
     .expect("complete reply");
     assert_eq!(shared["data"]["extension"]["extension_id"], ID);
     assert_eq!(shared["data"]["extension"]["revision"], record.revision);
-    let account_b = core.client.clone().with_mcp_credential(secret_b.clone());
+    let account_b = core.client.clone().with_mcp_local();
     let mut operator_b = AlcomdClient::connect(account_b)
         .await
         .expect("authenticated second operator");
@@ -344,8 +323,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             rmcp::model::PaginatedRequestParams::default().with_cursor(Some(next.clone()))
         ))
         .await
-        .is_err(),
-        "credential-bound cursor"
+        .is_ok(),
+        "another MCP connection uses the same caller"
     );
     permission(&mut owner, "packages.manage", true, "revoke-mid-page").await;
     assert!(
@@ -365,13 +344,13 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
     .await;
     assert_eq!(denied.is_error, Some(true));
     let http = HttpFixture::start(&core).await;
-    let http_sdk = sdk(&secret_a, Some(&http.url), &core).await;
+    let http_sdk = sdk(Some(&http.url), &core).await;
     let http_echo = ext(&http_sdk, "echo", json!({"text":"HTTP provider"})).await;
     assert_ne!(http_echo.is_error, Some(true));
     let mut operations = Vec::new();
     let mut recovery_args = None;
     operations
-        .push(super::oauth_flow::extension_provider_oauth(&mut owner, &root, &a, &core).await);
+        .push(super::direct_https_tools::extension_provider_https(&mut owner, &root, &core).await);
     for fault in [false, true] {
         use rmcp::model::{ClientRequest, Request, ServerResult};
         use rmcp::service::PeerRequestOptions;
@@ -412,7 +391,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         let planned=ext(&sa,"plan_remove",json!({"project_id":project_id,"expected_revision":details["contentRevision"],"package_id":"com.example.fixture","idempotency_key":format!("fault-plan-{fault}")})).await.structured_content.expect("valid isolated Provider fixture");
         let plan = &planned["coreEffect"];
         let args = json!({"plan_id":plan["planId"],"expected_revision":plan["projectRevision"],"idempotency_key":format!("fault-apply-{fault}"),"confirm":true});
-        let risk_sdk = sdk(&secret_a, None, &core).await;
+        let risk_sdk = sdk(None, &core).await;
         let gate = daemon.hold_next_mcp_apply_response(fault).await;
         let mut pending = risk_sdk
             .send_cancellable_request(
@@ -454,7 +433,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             };
             error(result, "core_write_outcome_unknown");
         }
-        let recovery = sdk(&secret_a, None, &core).await;
+        let recovery = sdk(None, &core).await;
         let restored = ext(&recovery, "apply", args).await;
         assert_ne!(restored.is_error, Some(true));
         let restored = restored
@@ -525,10 +504,9 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         assert_eq!(effect["source"]["extensionId"], ID);
         assert_eq!(effect["plan"]["action"], "remove");
         if index == 0 {
-            let mut same_caller =
-                AlcomdClient::connect(core.client.clone().with_mcp_credential(secret_a.clone()))
-                    .await
-                    .expect("same authenticated caller through native command RPC");
+            let mut same_caller = AlcomdClient::connect(core.client.clone().with_mcp_local())
+                .await
+                .expect("same authenticated caller through native command RPC");
             let input = call_cli("plan_remove", args.clone());
             let original = same_caller
                 .extension_cli_commands_invoke(input.clone())
@@ -558,17 +536,12 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         assert_eq!(plan_replay["coreEffect"]["planId"], effect["planId"]);
         assert_eq!(plan_replay["replayed"], true);
         let args = json!({"plan_id":effect["planId"],"expected_revision":effect["projectRevision"],"idempotency_key":format!("apply-{index}"),"confirm":true});
-        let wrong = ext(&sb, apply, args.clone()).await;
-        assert_eq!(wrong.is_error, Some(true));
-        assert!(
-            wrong
-                .structured_content
-                .expect("valid isolated Provider fixture")["coreEffect"]
-                .is_null(),
-            "B cannot apply A's plan"
-        );
         recovery_args = Some(args.clone());
-        let transport = if index == 0 { &http_sdk } else { &sa };
+        let transport = match index {
+            0 => &http_sdk,
+            1 => &sb,
+            _ => &sa,
+        };
         let applied = ext(transport, apply, args.clone()).await;
         assert_eq!(applied.is_error == Some(true), index >= 2);
         let applied = applied
@@ -579,7 +552,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             .expect("authoritative accepted operation")
             .to_owned();
         if index != 4 {
-            let replay = ext(transport, apply, args.clone())
+            let replay = ext(&sb, apply, args.clone())
                 .await
                 .structured_content
                 .expect("valid isolated Provider fixture");
@@ -615,8 +588,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
                 "quarantined provider accepts no new call"
             );
         } else {
-            let foreign = ext(&sb, "operation", json!({"operation_id":operation})).await;
-            assert_eq!(foreign.is_error, Some(true));
+            let shared = ext(&sb, "operation", json!({"operation_id":operation})).await;
+            assert_ne!(shared.is_error, Some(true));
         }
         operations.push(operation);
     }
@@ -634,7 +607,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
     let count: i64 = db
         .query_row(
             "SELECT count(*) FROM operations WHERE owner_principal_id=?1 AND kind='packages.apply'",
-            [format!("mcp:{}", a.client_id)],
+            ["mcp:local"],
             |r| r.get(0),
         )
         .expect("valid isolated Provider fixture");
@@ -662,10 +635,9 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .await
         .expect("valid isolated Provider fixture");
     let stale_args = recovery_args.expect("previously accepted call");
-    let mut authenticated =
-        AlcomdClient::connect(core.client.clone().with_mcp_credential(secret_a.clone()))
-            .await
-            .expect("connect as the original caller");
+    let mut authenticated = AlcomdClient::connect(core.client.clone().with_mcp_local())
+        .await
+        .expect("connect as the original caller");
     let replay = authenticated
         .extension_mcp_tools_call(alcomd_protocol::ExtensionMcpToolsCallParams {
             name: public("loop_after_apply"),
@@ -686,7 +658,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .is_err(),
         "disabled extension cannot replay a previous write"
     );
-    std::fs::write(root.join("summary.json"),serde_json::to_vec_pretty(&json!({"operations":operations,"signedProvider":ID,"clientA":a.client_id,"clientB":b.client_id,"stdio":true,"http":true})).expect("valid isolated Provider fixture")).expect("valid isolated Provider fixture");
+    std::fs::write(root.join("summary.json"),serde_json::to_vec_pretty(&json!({"operations":operations,"signedProvider":ID,"caller":"mcp:local","stdio":true,"http":true})).expect("valid isolated Provider fixture")).expect("valid isolated Provider fixture");
     stop(http_sdk).await;
     http.finish().await;
     stop(sa).await;

@@ -1704,64 +1704,6 @@ mod tests {
         assert!(access.require_extension_ui_scope("dev.example.b").is_err());
     }
 
-    #[test]
-    fn management_cursor_binding_tracks_capabilities_and_extension_authority() {
-        let principal = crate::PrincipalId::parse("client:management").expect("principal");
-        let access = AccessContext::new(
-            principal.clone(),
-            [Permission::ProjectsRead, Permission::ExtensionsUiUse],
-        )
-        .with_extension_ui_scopes(["dev.example.a".into()]);
-        let original = ExtensionUiInvocationAuthority {
-            kind: ExtensionInvocationKind::InteractiveUiRender,
-            client_access: access,
-            client_connection_id: "connection".into(),
-            client_instance_id: "instance".into(),
-            session_id: "session".into(),
-            snapshot_revision: 1,
-            deadline_ms: 2000,
-            current: Arc::new(AtomicBool::new(true)),
-        };
-        let fingerprint = crate::management_client_fingerprint(&original);
-        let mut reordered = original.clone();
-        reordered.client_access = AccessContext::new(
-            principal.clone(),
-            [Permission::ExtensionsUiUse, Permission::ProjectsRead],
-        )
-        .with_extension_ui_scopes(["dev.example.a".into()]);
-        assert_eq!(
-            crate::management_client_fingerprint(&reordered),
-            fingerprint
-        );
-        for changed_access in [
-            AccessContext::new(principal.clone(), [Permission::ExtensionsUiUse])
-                .with_extension_ui_scopes(["dev.example.a".into()]),
-            AccessContext::new(
-                principal,
-                [Permission::ProjectsRead, Permission::ExtensionsUiUse],
-            )
-            .with_extension_ui_scopes(["dev.example.b".into()]),
-            AccessContext::new(
-                crate::PrincipalId::parse("client:other").expect("other"),
-                [Permission::ProjectsRead, Permission::ExtensionsUiUse],
-            )
-            .with_extension_ui_scopes(["dev.example.a".into()]),
-        ] {
-            let mut changed = original.clone();
-            changed.client_access = changed_access;
-            assert_ne!(crate::management_client_fingerprint(&changed), fingerprint);
-        }
-        for field in ["connection", "instance", "session"] {
-            let mut changed = original.clone();
-            match field {
-                "connection" => changed.client_connection_id = "other".into(),
-                "instance" => changed.client_instance_id = "other".into(),
-                _ => changed.session_id = "other".into(),
-            }
-            assert_ne!(crate::management_client_fingerprint(&changed), fingerprint);
-        }
-    }
-
     fn extension_record() -> ExtensionRecord {
         ExtensionRecord {
             extension_id: "dev.example.fixture".to_owned(),

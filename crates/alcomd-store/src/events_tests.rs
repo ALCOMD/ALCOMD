@@ -131,55 +131,13 @@ pub(super) async fn installed_extension_for(
 }
 
 #[tokio::test]
-async fn delegated_installations_remain_visible_to_owner_after_revocation() {
-    use alcomd_application::{McpIdentityApplication, McpIdentityWrite};
+async fn shared_mcp_installations_are_visible_to_the_native_owner() {
     let directory = Directory::new();
     let store = StateStoreHandle::open(directory.database()).expect("isolated store");
-    let management = McpIdentityApplication::new(store.clone());
-    let local = AccessContext::local_owner();
-    let installer = management
-        .write(
-            &local,
-            "create-installer".into(),
-            McpIdentityWrite::Create {
-                name: "Installer".into(),
-            },
-            1,
-        )
-        .await
-        .expect("installer")
-        .client;
-    let reader = management
-        .write(
-            &local,
-            "create-reader".into(),
-            McpIdentityWrite::Create {
-                name: "Reader".into(),
-            },
-            1,
-        )
-        .await
-        .expect("reader")
-        .client;
-    let extension = installed_extension_for(&store, installer.principal_id.clone()).await;
+    let extension = installed_extension_for(&store, PrincipalId::local_mcp()).await;
     let inspect =
         |principal| M6Store::get_extension(&store, principal, extension.extension_id.clone());
-    assert!(inspect(reader.principal_id.clone()).await.is_ok());
-    for client in [&reader, &installer] {
-        management
-            .write(
-                &local,
-                format!("revoke-{}", client.client_id),
-                McpIdentityWrite::Revoke {
-                    id: client.client_id,
-                    expected: client.revision,
-                },
-                10,
-            )
-            .await
-            .expect("revoke");
-    }
-    assert!(inspect(reader.principal_id).await.is_err());
+    assert!(inspect(PrincipalId::local_mcp()).await.is_ok());
     assert!(inspect(PrincipalId::local_owner()).await.is_ok());
 }
 
@@ -486,54 +444,19 @@ async fn dropped_reply_receiver_does_not_drop_a_committed_notification() {
 }
 
 #[tokio::test]
-async fn authenticated_subscription_filters_by_owner_and_rechecks_revocation() {
-    use alcomd_application::{
-        ApplicationError, McpIdentityApplication, McpIdentityWrite, ToolAuthentication,
-        with_workflow_authentication,
-    };
+async fn shared_mcp_subscription_filters_by_owner() {
+    use alcomd_application::{ToolAuthentication, with_workflow_authentication};
 
     let directory = Directory::new();
     let store = StateStoreHandle::open(directory.database()).expect("isolated event store");
     let app = Application::new(store.clone());
-    let identities = McpIdentityApplication::new(store.clone());
     let owner = AccessContext::local_owner();
-    let client = identities
-        .write(
-            &owner,
-            "create-reader".into(),
-            McpIdentityWrite::Create {
-                name: "Reader".into(),
-            },
-            1,
-        )
-        .await
-        .expect("create reader")
-        .client;
-    let hash = [7; 32];
-    let issued = identities
-        .write(
-            &owner,
-            "issue-reader".into(),
-            McpIdentityWrite::Issue {
-                id: client.client_id,
-                expected: client.revision,
-                hash,
-            },
-            2,
-        )
-        .await
-        .expect("issue reader credential")
-        .client;
-    let actor = identities
-        .authenticate(hash)
-        .await
-        .expect("authenticate reader");
-    let mut subscription =
-        with_workflow_authentication(ToolAuthentication::Credential(hash), async {
-            app.subscribe_events(&actor, None, 100, true)
-        })
-        .await
-        .expect("authenticated subscription with logs");
+    let actor = AccessContext::local_mcp();
+    let mut subscription = with_workflow_authentication(ToolAuthentication::LocalMcp, async {
+        app.subscribe_events(&actor, None, 100, true)
+    })
+    .await
+    .expect("authenticated subscription with logs");
     store
         .create_state_check(owner.principal().clone(), key("private"), 3)
         .await
@@ -548,22 +471,6 @@ async fn authenticated_subscription_filters_by_owner_and_rechecks_revocation() {
         page.events[0].aggregate_id,
         visible.operation_id.to_string()
     );
-    identities
-        .write(
-            &owner,
-            "revoke-reader".into(),
-            McpIdentityWrite::Revoke {
-                id: issued.client_id,
-                expected: issued.revision,
-            },
-            5,
-        )
-        .await
-        .expect("revoke subscription owner");
-    assert!(matches!(
-        subscription.next_page().await,
-        Err(ApplicationError::PermissionDenied)
-    ));
 }
 
 #[tokio::test]

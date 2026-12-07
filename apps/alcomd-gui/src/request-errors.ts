@@ -60,9 +60,8 @@ export function requestErrorMessage(code: string): string {
             return "This app, Core, or data version is not compatible with this action. Use matching versions.";
         case "operation_not_found":
             return "This task is unavailable or no longer visible. Refresh the task list.";
-        case "client_registry_not_found":
-        case "client_registry_stale":
-            return "The client list changed. Refresh it and select the current target.";
+        case "client_connections_stale":
+            return "The connection list changed. Refresh it to see the current connections.";
         case "operation_not_cancellable":
             return "This task can no longer be cancelled. Refresh to see its current result.";
         case "path_encoding_unsupported":

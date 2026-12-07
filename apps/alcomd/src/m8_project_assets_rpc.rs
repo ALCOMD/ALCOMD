@@ -23,10 +23,7 @@ pub(super) async fn templates(
         let Ok(limit) = validate_page(params.limit, params.cursor.as_deref()) else {
             return super::invalid(id);
         };
-        let connection = match binding(state, access) {
-            Ok(connection) => connection,
-            Err(error) => return super::m7_candidates_rpc::failure(id, error),
-        };
+        let connection = access.principal().as_str();
         let (record, mut attachments) = match apps
             .project_create
             .template_detail(access, params.record_id)
@@ -119,7 +116,7 @@ pub(super) async fn templates(
         .project_create
         .edit_template(access, reference, changes, key);
     let result = if access.is_mcp_client() {
-        let Ok(authentication) = super::m8_tools_rpc::auth(state, access) else {
+        let Ok(authentication) = super::m8_tools_rpc::auth(access) else {
             return super::error_action(Some(id), rpc::RpcError::permission_denied(), false);
         };
         app::with_workflow_authentication(authentication, edit).await
@@ -144,7 +141,7 @@ pub(super) async fn inventory(
     let Ok(params) = serde_json::from_value::<rpc::ProjectInventoryParams>(request.params) else {
         return super::invalid(id);
     };
-    match inventory_page(&apps.m3, &apps.tools_cursor_key, state, access, params).await {
+    match inventory_page(&apps.m3, &apps.tools_cursor_key, access, params).await {
         Ok(page) => super::success_action(id, page, None),
         Err(error) => super::m7_candidates_rpc::failure(id, error),
     }
@@ -153,7 +150,6 @@ pub(super) async fn inventory(
 async fn inventory_page(
     registry: &super::M3ReadApplication,
     key: &[u8; 32],
-    state: &ConnectionState,
     access: &app::AccessContext,
     params: rpc::ProjectInventoryParams,
 ) -> Result<rpc::ProjectInventoryResult, app::CandidateQueryError> {
@@ -163,7 +159,7 @@ async fn inventory_page(
     if !(1..=9_007_199_254_740_991).contains(&params.expected_revision) {
         return Err(Error::InvalidInput);
     }
-    let connection = binding(state, access)?;
+    let connection = access.principal().as_str();
     let evidence = registry
         .project_inventory(access, project, params.expected_revision)
         .await?;
@@ -221,19 +217,6 @@ async fn inventory_page(
 }
 
 type PageError = app::CandidateQueryError;
-
-pub(super) fn binding(
-    state: &ConnectionState,
-    access: &app::AccessContext,
-) -> Result<String, PageError> {
-    if access.is_mcp_client() {
-        super::m8_tools_rpc::auth(state, access)
-            .map(|auth| auth.binding())
-            .map_err(|_| PageError::PermissionDenied)
-    } else {
-        Ok(access.principal().as_str().into())
-    }
-}
 
 pub(super) fn validate_page(
     limit: Option<usize>,

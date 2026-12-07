@@ -35,15 +35,12 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                        "name",
                         "version",
                         "instanceId"
                     ],
                     "properties": {
                         "name": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
+                            "type": "string"
                         },
                         "version": {
                             "type": "string",
@@ -68,27 +65,10 @@
                     "maxItems": 64,
                     "uniqueItems": true
                 },
-                "authentication": {
-                    "oneOf": [
-                        {
-                            "$ref": "m8-mcp-oauth-v1.schema.json#/$defs/authentication"
-                        },
-                        {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": [
-                                "kind",
-                                "credential"
-                            ],
-                            "properties": {
-                                "kind": {
-                                    "const": "mcp-transport-observer"
-                                },
-                                "credential": {
-                                    "const": ""
-                                }
-                            }
-                        }
+                "connectionRole": {
+                    "enum": [
+                        "mcp",
+                        "mcp-transport-observer"
                     ]
                 }
             }

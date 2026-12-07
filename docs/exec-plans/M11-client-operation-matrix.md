@@ -1,32 +1,17 @@
 # 首发业务入口对照
 
-本表按 Core 的生产方法逐行核对。入口名称指用户能在 GUI 发起的操作、可执行的 CLI 子命令或 MCP 公布的工具。GUI 的自动读取和协议握手标明了触发条件。使用 MCP 凭据直接调用原生 SDK 能验证 Core 的业务权限，不能据此认定 MCP 用户已有对应工具。[首发清单](../../specs/first-release-contracts.json) · [原生方法目录](../../specs/rpc/native-sdk-v1.methods.json) · [分域验收计划](M11-client-parity.md)
+本表按 Core 的生产方法逐行核对。入口名称指用户能在 GUI 发起的操作、可执行的 CLI 子命令或 MCP 公布的工具。GUI 的自动读取和协议握手标明了触发条件。使用 MCP 适配器角色直接调用原生 SDK 能验证 Core 的业务权限，不能据此认定 MCP 用户已有对应工具。[首发清单](../../specs/first-release-contracts.json) · [原生方法目录](../../specs/rpc/native-sdk-v1.methods.json) · [分域验收计划](M11-client-parity.md)
 
 “已提供”表示已从用户入口追到实际调用。“部分可达”标出原生方法与入口在目标、参数、结果或独立调用方式上的具体差异。“已验证”只用于已运行且能对应该入口的用例，证据在单元格内。“缺少入口”是后续交付项。“仅本机交互”和“协议专用”分别记录具体的桌面交互和传输责任。同一方法通过专用适配器调用时保留其名字，以便核对实际请求。
 
 | Core 业务操作 | GUI | CLI | MCP |
 |---|---|---|---|
-| `clients.disconnect` | 缺少入口 · 设置页仅查看连接 | 已提供 · client disconnect | 已提供 · alcomd_disconnect_client |
-| `clients.instances.list` | 已提供 · 查看所选程序的实例、进程和连接 | 已提供 · client instances | 已提供 · alcomd_list_client_instances |
-| `clients.list` | 已提供 · 设置 → 客户端显示安装登记、首次连接登记、临时程序和当前连接数 | 已提供 · client list 可读取含登记来源的原生响应 | 已提供 · alcomd_list_clients 返回相同的登记来源，安装项仅包含范围和版本 |
+| `clients.connections.list` | 已提供 · 设置 → 客户端显示当前原生连接 | 已提供 · client list | 仅本机交互 · 原生连接列表由软件接入端查看 |
 | `desktop.focusProjectUnity` | 已提供 · 项目操作聚焦 Core 所在机器上的 Unity 窗口 | 已提供 · desktop focus-project-unity | 已提供 · alcomd_focus_project_unity |
 | `desktop.openProjectDirectory` | 已提供 · 项目操作在 Core 的文件管理器中打开目录 | 已提供 · desktop open-project-directory | 已提供 · alcomd_open_project_directory |
 | `desktop.openUnityHubDownload` | 已提供 · Unity 设置打开固定的 Hub 下载页 | 已提供 · desktop open-unity-hub-download | 已提供 · alcomd_open_unity_hub_download |
-| `mcp.clients.create` | 已提供 · 登记 AI 客户端 | 已提供 · mcp client create | 仅本机交互 · AI 通过 alcomd_request_client_change 提交同一动作，由独立所有者批准 |
-| `mcp.clients.issueCredential` | 已提供 · 确认替换凭据，签发后展示一次 | 已提供 · mcp client issue-credential | 仅本机交互 · AI 通过 alcomd_request_client_change 提交同一动作，由独立所有者批准 |
-| `mcp.clients.list` | 已提供 · AI 客户端分页清单 | 已提供 · mcp client list | 已提供 · alcomd_list_ai_clients |
-| `mcp.clients.requests.create` | 已提供 · 提交已审阅的管理动作 | 已提供 · mcp client request create | 已提供 · alcomd_request_client_change |
-| `mcp.clients.requests.decide` | 已提供 · 所有者批准或拒绝原申请 | 已提供 · mcp client request approve 或 mcp client request deny | 仅本机交互 · 独立所有者决定，AI 调用方可查询原申请 |
-| `mcp.clients.requests.get` | 已提供 · 查看申请人、原操作与期限 | 已提供 · mcp client request get | 已提供 · alcomd_get_client_change_request |
-| `mcp.clients.requests.list` | 已提供 · 管理申请分页列表 | 已提供 · mcp client request list | 已提供 · alcomd_list_client_change_requests |
-| `mcp.clients.revoke` | 已提供 · 选中并确认撤销客户端 | 已提供 · mcp client revoke | 仅本机交互 · AI 通过 alcomd_request_client_change 提交同一动作，由独立所有者批准 |
-| `mcp.oauth.registrations.list` | 已提供 · OAuth 登记分页清单 | 已提供 · mcp oauth registration list | 已提供 · alcomd_list_oauth_registrations |
-| `mcp.oauth.registrations.revoke` | 已提供 · 确认撤销选中的 OAuth 登记 | 已提供 · mcp oauth registration revoke | 仅本机交互 · AI 通过 alcomd_request_client_change 提交同一动作，由独立所有者批准 |
-| `mcp.oauth.registrations.set` | 已提供 · 确认 OAuth 登记配置 | 已提供 · mcp oauth registration set | 仅本机交互 · AI 通过 alcomd_request_client_change 提交同一动作，由独立所有者批准 |
-| `mcp.oauth.requests.decide` | 已提供 · 所有者审阅跳转目标后决定 | 已提供 · mcp oauth request approve 或 mcp oauth request deny | 仅本机交互 · 独立所有者决定，AI 调用方可查询原申请 |
-| `mcp.oauth.requests.get` | 已提供 · 按 ID 读取 OAuth 授权申请 | 已提供 · mcp oauth request show | 已提供 · alcomd_get_oauth_request |
-| `mcp.runtime.snapshot` | 已提供 · 客户端活动中的 Core 连接与调用 | 已提供 · mcp runtime | 已提供 · alcomd_get_mcp_runtime_snapshot |
-| `mcp.transport.snapshot` | 已提供 · 客户端活动中的传输、观察者与订阅 | 已提供 · mcp transport | 已提供 · alcomd_get_mcp_transport_snapshot |
+| `mcp.runtime.snapshot` | 已提供 · 客户端设置显示 AI 客户端与 Core 的当前连接 | 已提供 · mcp runtime | 已提供 · alcomd_get_mcp_runtime_snapshot |
+| `mcp.transport.snapshot` | 已提供 · 客户端设置显示 STDIO、HTTP 和 HTTPS 活动 | 已提供 · mcp transport | 已提供 · alcomd_get_mcp_transport_snapshot |
 | `backups.create` | 已提供 · 项目备份对话框选择目的地及覆盖项，确认创建 | 已提供 · backup create | 已提供 · alcomd_create_backup；项目修订、可选目的地和备份选项 |
 | `backups.restore` | 已提供 · 项目列表「恢复备份」选择 ZIP、名称或目的地 | 已提供 · backup restore | 已提供 · alcomd_restore_backup；确认源 ZIP 及恢复目标 |
 | `events.list` | 已提供 · 任务页查看历史事件，按上一页的末序号续读 | 已提供 · events list | 已提供 · alcomd_list_events |
@@ -137,14 +122,9 @@
 | 服务方法 | GUI | CLI | MCP |
 |---|---|---|---|
 | `extensions.mcpTools.call` | 协议专用 · GUI 的可移植扩展界面走 UI 分派，MCP 工具调用属于工具传输 | 协议专用 · CLI 没有 MCP 工具传输会话 | 协议专用 · tools/call 分派已公布的扩展工具，宿主复核扩展权限和沙箱 |
-| `mcp.oauth.begin` | 协议专用 · 发起授权属于 OAuth 客户端与 HTTP 授权端交互 | 协议专用 · CLI 管理授权请求，不发起这个协议交换 | 协议专用 · HTTP 授权端接收 OAuth 请求，调用 oauth_begin |
-| `mcp.oauth.finish` | 协议专用 · 系统浏览器参与跳转，GUI 不作为授权协议端点 | 协议专用 · CLI 决定请求，授权端负责完成重定向 | 协议专用 · HTTP 授权端调用 oauth_finish，完成浏览器授权流程 |
-| `mcp.oauth.revoke` | 协议专用 · OAuth 撤销端点由外部客户端访问 | 协议专用 · CLI 的登记撤销不是此令牌撤销端点 | 协议专用 · HTTP 令牌撤销请求调用 oauth_revoke |
-| `mcp.oauth.token` | 协议专用 · GUI 不承担 OAuth 客户端的令牌交换 | 协议专用 · CLI 授权管理不交换外部客户端令牌 | 协议专用 · HTTP token 端点调用 oauth_token，按协议交付令牌 |
 | `mcp.packages.plan` | 协议专用 · 项目包表走原生 packages.plan*，无需 MCP 工具投影 | 协议专用 · package 命令走原生计划方法 | 协议专用 · 安装、重装及通用计划工具将工具意图转成 mcp.packages.plan |
 | `mcp.packages.query` | 协议专用 · 项目包表走 queryProjectCandidates，不使用工具分页投影 | 协议专用 · 此适配器服务 MCP 工具；CLI 的项目候选入口见主表 | 协议专用 · alcomd_search_packages、alcomd_get_package 和 alcomd_list_package_sources 调用同一目录查询 |
 | `mcp.tools.catalog` | 协议专用 · GUI 查看管理运行快照，工具发现属于 MCP 传输 | 协议专用 · CLI 没有工具目录协商流程 | 协议专用 · MCP tools/list、扩展工具发现和目录变更订阅读取 Core 目录 |
-| `mcp.transport.bindRequest` | 协议专用 · 只有收到该连接请求的传输能提供绑定证据 | 协议专用 · CLI 无传输连接证据 | 协议专用 · MCP 传输绑定实际接收的请求与身份 |
 | `mcp.transport.report` | 协议专用 · GUI 观察快照，本身不持有 MCP 传输观测证据 | 协议专用 · CLI 不产生该传输观测 | 协议专用 · MCP 传输报告实际连接和请求状态 |
 | `system.hello` | 协议专用 · Tauri 客户端连接 Core 时自动协商 | 协议专用 · 命令建立 Core 连接时自动协商 | 协议专用 · MCP 服务建立 Core 连接时自动协商；与 MCP 客户端的 initialize 不同 |
 
@@ -161,4 +141,4 @@
 | 仓库、设置与同步 | 仓库清单保持自身分页、排序与完整收录范围。更新设置时对照部分字段、显式 false、预期修订和关闭预发布可见性后的偏好复位。仓库登记重试绑定调用者、原来源和原键。[GUI 仓库文件导入导出](../../apps/alcomd-gui/src/RepositoryListDialog.tsx) · [MCP 仓库适配](../../apps/alcomd-mcp/src/tools/operations.rs) · [跨客户端仓库 RPC](../../crates/alcomd-testing/tests/m7_repository_list_rpc.rs) · [GUI 设置回归](../../apps/alcomd-gui/tests/browser/m7-settings-autosave.spec.ts) · [CLI 真实 IPC](../../apps/alcomd-cli/tests/m1_cli.rs) |
 | 模板、备份与 Unity | 对照模板 ID、ZIP 目标、明确覆盖的选项、启动参数及原修订。GUI 文件选择和 CLI/MCP 路径输入最终指向同一个 Core 目标。[GUI 创建与恢复](../../apps/alcomd-gui/src/ProjectCreationDialogs.tsx) · [GUI 模板工作区](../../apps/alcomd-gui/src/ProjectTemplatesWorkspace.tsx) · [备份用例](../../apps/alcomd-gui/tests/browser/m7-project-backup-defaults.spec.ts) · [MCP 模板测试](../../apps/alcomd-mcp/tests/support/project_assets_flow.rs) · [真实 Unity RPC](../../crates/alcomd-testing/tests/m5_unity_rpc.rs) |
 | 日志、事件与 GUI 扩展 | 日志、资源变化和调用者任务分别观察。计划详情来自预演提交时的日志，检查展开同一行并读取当时保存的细节。另核对订阅续接、会话 ID、快照修订、事件序号和显式授权。适配器未接入的按钮不能通过调用测试桩代替。[GUI 事件消费](../../apps/alcomd-gui/src/core-events.ts) · [日志页面](../../apps/alcomd-gui/src/OperationLogsRoute.tsx) · [GUI 便携界面分派](../../apps/alcomd-gui/src/App.tsx) · [会话交互测试](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts) |
-| 连接与管理服务 | 第三方扩展的 WIT 调用和原生 RPC 可以到达同一管理用例。检查真实客户端、凭据代次、授权请求归属、一次性展示、撤销和扩展沙箱。OAuth 授权端的输入和状态与原生管理请求分开验证。[第三方管理接口测试](../../crates/alcomd-testing/fixtures/m8/management-guest-source/src/lib.rs) · [CLI 授权管理](../../apps/alcomd-cli/src/m8_oauth.rs) · [HTTP 端点](../../apps/alcomd-mcp/src/http/oauth.rs) · [传输观测](../../apps/alcomd-mcp/src/observations.rs) · [OAuth 真实工具测试](../../apps/alcomd-mcp/tests/support/oauth_flow.rs) · [扩展工具集成测试](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs) |
+| 连接与观察服务 | Core 原生 IPC、MCP 三种传输、连接生命周期及扩展只读观察见[直连验收计划](direct-connections.md)。 |

@@ -1,6 +1,3 @@
-#[path = "support/mcp_actor.rs"]
-mod mcp_actor;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,8 +111,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
         .expect("read launch options without candidates");
     assert!(no_candidate.exact_matching_installations.is_empty());
     assert_eq!(no_candidate.migration_version_options, Some(Vec::new()));
-    let issued = mcp_actor::issue_actor(&mut client, "migration-reader").await;
-    let mut actor = connect_with_retry(config.with_mcp_credential(issued.credential)).await;
+    let mut actor = connect_with_retry(config.with_mcp_local()).await;
     let registration = UnityInstallationRegisterParams {
         executable_path: editor.to_string_lossy().into_owned(),
         idempotency_key: "m5-editor-register".to_owned(),

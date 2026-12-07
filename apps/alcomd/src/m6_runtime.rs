@@ -937,50 +937,6 @@ fn route_capability(
                 Err(failure) => json!({"error":failure}),
             })
         }
-        capability if capability.starts_with("host-mcp-clients.") => {
-            let invalid = || json!({"error": alcomd_application::ManagementError::from(alcomd_application::ManagementErrorCode::InvalidArgument)});
-            let ui = invocation
-                .ui_authority
-                .as_ref()
-                .ok_or_else(|| error(M6ErrorCode::ScopeDenied))?;
-            if invocation_cancelled(invocation) {
-                return Ok(
-                    json!({"error": alcomd_application::ManagementError::from(alcomd_application::ManagementErrorCode::Cancelled)}),
-                );
-            }
-            let Some(mut input) = input.as_object().cloned() else {
-                return Ok(invalid());
-            };
-            if input.contains_key("method") {
-                return Ok(invalid());
-            }
-            if let Some(id) = input.get("clientId")
-                && !id.as_str().is_some_and(|id| {
-                    alcomd_application::McpClientId::parse(id)
-                        .is_ok_and(|value| value.to_string() == id)
-                })
-            {
-                return Ok(invalid());
-            }
-            input.insert(
-                "method".into(),
-                Value::String(
-                    capability
-                        .trim_start_matches("host-mcp-clients.")
-                        .to_owned(),
-                ),
-            );
-            let Ok(request) = serde_json::from_value(Value::Object(input)) else {
-                return Ok(invalid());
-            };
-            let result =
-                runtime.block_on(authority.mcp_management(lease, ui.clone(), request, now_ms()?));
-            // Typed business result is distinct from the private channel's transport result.
-            Ok(match result {
-                Ok(value) => json!({"ok": value}),
-                Err(failure) => json!({"error": failure}),
-            })
-        }
         "host-projects.get-summary" => {
             let project_id = input
                 .get("projectId")
@@ -1070,7 +1026,6 @@ fn capability_allowed(kind: ExtensionInvocationKind, capability: &str) -> bool {
                     | "host-data.get"
                     | "host-mcp-runtime.snapshot"
                     | "host-mcp-transport.snapshot"
-                    | "host-mcp-clients.list"
             )
         }
         ExtensionInvocationKind::InteractiveUiAction => matches!(
@@ -1081,9 +1036,6 @@ fn capability_allowed(kind: ExtensionInvocationKind, capability: &str) -> bool {
                 | "host-data.delete"
                 | "host-mcp-runtime.snapshot"
                 | "host-mcp-transport.snapshot"
-                | "host-mcp-clients.list"
-                | "host-mcp-clients.create"
-                | "host-mcp-clients.revoke"
                 | "host-resources.register-repository"
                 | "host-resources.save-template"
         ),
@@ -1582,28 +1534,6 @@ mod tests {
             ExtensionInvocationKind::InteractiveUiAction,
         ] {
             assert!(capability_allowed(kind, "host-mcp-runtime.snapshot"));
-        }
-        for capability in [
-            "host-mcp-clients.list",
-            "host-mcp-clients.create",
-            "host-mcp-clients.revoke",
-        ] {
-            assert!(!capability_allowed(
-                ExtensionInvocationKind::Background,
-                capability
-            ));
-            assert!(!capability_allowed(
-                ExtensionInvocationKind::InteractiveUiClose,
-                capability
-            ));
-            assert!(capability_allowed(
-                ExtensionInvocationKind::InteractiveUiAction,
-                capability
-            ));
-            assert_eq!(
-                capability_allowed(ExtensionInvocationKind::InteractiveUiRender, capability),
-                matches!(capability, "host-mcp-clients.list")
-            );
         }
         for capability in [
             "host-projects.get-summary",

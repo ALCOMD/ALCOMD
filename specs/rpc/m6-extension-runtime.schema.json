@@ -37,9 +37,7 @@
         "background.run": "Extension/<ExtensionId>",
         "projects.manage": "Global/*; interactive ordinary template registration",
         "repositories.manage": "Global/*; interactive ordinary anonymous HTTPS repository registration",
-        "projects.read": "Global/*; all current and future registered projects, safe summaries only",
-        "mcp.clients.read": "Global/*",
-        "mcp.clients.manage": "Global/*"
+        "projects.read": "Global/*; all current and future registered projects, safe summaries only"
     },
     "x-alcomd-list-pagination": {
         "kind": "deterministic-keyset",
@@ -460,13 +458,66 @@
         },
         "permissionScope": {
             "oneOf": [
-                {"properties": {"permission": {"const": "background.run"}, "resourceKind": {"const": "Extension"}, "resourceId": {"$ref": "#/$defs/extensionId"}}},
-                {"properties": {"permission": {"enum": ["projects.read", "projects.manage", "repositories.manage", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read"]}, "resourceKind": {"const": "Global"}, "resourceId": {"const": "*"}}},
-                {"properties": {"permission": {"const": "local-ipc.connect"}, "resourceKind": {"const": "LocalIpcTarget"}, "resourceId": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]+$"}}}
+                {
+                    "properties": {
+                        "permission": {
+                            "const": "background.run"
+                        },
+                        "resourceKind": {
+                            "const": "Extension"
+                        },
+                        "resourceId": {
+                            "$ref": "#/$defs/extensionId"
+                        }
+                    }
+                },
+                {
+                    "properties": {
+                        "permission": {
+                            "enum": [
+                                "projects.read",
+                                "projects.manage",
+                                "repositories.manage",
+                                "mcp.connections.read",
+                                "mcp.requests.read",
+                                "mcp.subscription-streams.read",
+                                "repositories.read",
+                                "packages.read",
+                                "packages.manage",
+                                "operations.read",
+                                "operations.cancel",
+                                "unity.sessions.read"
+                            ]
+                        },
+                        "resourceKind": {
+                            "const": "Global"
+                        },
+                        "resourceId": {
+                            "const": "*"
+                        }
+                    }
+                },
+                {
+                    "properties": {
+                        "permission": {
+                            "const": "local-ipc.connect"
+                        },
+                        "resourceKind": {
+                            "const": "LocalIpcTarget"
+                        },
+                        "resourceId": {
+                            "type": "string",
+                            "minLength": 64,
+                            "maxLength": 64,
+                            "pattern": "^[0-9a-f]+$"
+                        }
+                    }
+                }
             ]
         },
         "grantParams": {
-            "type": "object", "additionalProperties": false,
+            "type": "object",
+            "additionalProperties": false,
             "allOf": [{"$ref": "#/$defs/permissionScope"}],
             "required": [
                 "extensionId", "permission", "resourceKind", "resourceId",
@@ -474,7 +525,7 @@
             ],
             "properties": {
                 "extensionId": {"$ref": "#/$defs/extensionId"},
-                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
+                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
                 "resourceKind": {"enum": ["Extension", "Global", "LocalIpcTarget"]},
                 "resourceId": {"type": "string", "minLength": 1, "maxLength": 255},
                 "expectedGrantRevision": {"$ref": "#/$defs/revision"},
@@ -492,11 +543,12 @@
             }
         },
         "permissionGrant": {
-            "type": "object", "additionalProperties": false,
+            "type": "object",
+            "additionalProperties": false,
             "allOf": [{"$ref": "#/$defs/permissionScope"}],
             "required": ["permission", "resourceKind", "resourceId"],
             "properties": {
-                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
+                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
                 "resourceKind": {"enum": ["Extension", "Global", "LocalIpcTarget"]},
                 "resourceId": {"type": "string", "minLength": 1, "maxLength": 255}
             }

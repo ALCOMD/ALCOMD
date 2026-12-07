@@ -33,7 +33,6 @@ const runtime = join(stage, "runtime");
 const external = join(stage, "consumer");
 const profileBase = windows ? stageParent : macos ? join(stage, "home") : stage;
 const environment = { ...process.env };
-delete environment.ALCOMD_MCP_CLIENT_CREDENTIAL;
 delete environment.NODE_OPTIONS;
 if (macos) {
     environment.TMPDIR = stage;

@@ -10,47 +10,17 @@ use alcomd_store::StateStoreHandle;
 use uuid::Uuid;
 
 #[tokio::test]
-async fn shared_unity_resources_keep_caller_receipts_and_recheck_credentials_in_sqlite() {
+async fn shared_unity_resources_keep_mcp_receipts_and_require_the_workflow_context() {
     use alcomd_application::{
-        AccessContext, McpIdentityApplication, McpIdentityWrite, ToolAuthentication,
-        with_log_caller, with_workflow_authentication,
+        AccessContext, ToolAuthentication, with_log_caller, with_workflow_authentication,
     };
 
     let directory = TestDirectory::new();
     let path = directory.0.join("state.db");
     let store = StateStoreHandle::open(path.clone()).expect("open store");
     let owner = AccessContext::local_owner();
-    let identities = McpIdentityApplication::new(store.clone());
-    let client = identities
-        .write(
-            &owner,
-            "create".into(),
-            McpIdentityWrite::Create {
-                name: "Editor manager".into(),
-            },
-            1,
-        )
-        .await
-        .expect("create client")
-        .client;
-    let hash = [13; 32];
-    let issued = identities
-        .write(
-            &owner,
-            "issue".into(),
-            McpIdentityWrite::Issue {
-                id: client.client_id,
-                expected: client.revision,
-                hash,
-            },
-            2,
-        )
-        .await
-        .expect("issue credential")
-        .client;
-    let access = identities.authenticate(hash).await.expect("authenticate");
+    let access = AccessContext::local_mcp();
     let caller = access.principal().clone();
-    let auth = ToolAuthentication::Credential(hash);
     let project = store
         .register_project(owner.principal().clone(), project(), key("project"), 3)
         .await
@@ -58,7 +28,7 @@ async fn shared_unity_resources_keep_caller_receipts_and_recheck_credentials_in_
         .value;
     let observations = vec![installation_observation()];
     let (page, replayed) = with_workflow_authentication(
-        auth.clone(),
+        ToolAuthentication::LocalMcp,
         with_log_caller(
             store.clone(),
             &access,
@@ -86,7 +56,7 @@ async fn shared_unity_resources_keep_caller_receipts_and_recheck_credentials_in_
         .await
         .expect("default configuration");
     let launch = with_workflow_authentication(
-        auth.clone(),
+        ToolAuthentication::LocalMcp,
         with_log_caller(
             store.clone(),
             &access,
@@ -146,82 +116,67 @@ async fn shared_unity_resources_keep_caller_receipts_and_recheck_credentials_in_
         assert_eq!(version, 1);
     }
 
-    identities
-        .write(
-            &owner,
-            "revoke".into(),
-            McpIdentityWrite::Revoke {
-                id: issued.client_id,
-                expected: issued.revision,
-            },
-            6,
-        )
-        .await
-        .expect("revoke");
-    with_workflow_authentication(auth, async {
-        let denied = M5UnityErrorCode::PermissionDenied;
-        assert_eq!(
-            store
-                .list_installations(caller.clone(), None, 10)
-                .await
-                .expect_err("list")
-                .code(),
-            denied
-        );
-        assert_eq!(
-            store
-                .synchronize_installations(caller.clone(), observations, key("discover"), 7)
-                .await
-                .expect_err("discovery replay")
-                .code(),
-            denied
-        );
-        assert_eq!(
-            store
-                .remove_installation(
-                    caller.clone(),
-                    editor.installation_id,
-                    editor.revision,
-                    key("remove"),
-                    7
-                )
-                .await
-                .expect_err("remove")
-                .code(),
-            denied
-        );
-        assert_eq!(
-            store
-                .set_project_launch_config(
-                    caller.clone(),
-                    project.project_id,
-                    vec![],
-                    None,
-                    key("config"),
-                    7
-                )
-                .await
-                .expect_err("set config")
-                .code(),
-            denied
-        );
-        assert_eq!(
-            store
-                .replay_launch(
-                    caller.clone(),
-                    project.clone(),
-                    config,
-                    editor.installation_id,
-                    key("launch")
-                )
-                .await
-                .expect_err("launch replay")
-                .code(),
-            denied
-        );
-    })
-    .await;
-    // A launch already accepted before revocation still finishes under its actual caller.
+    let denied = M5UnityErrorCode::PermissionDenied;
+    assert_eq!(
+        store
+            .list_installations(caller.clone(), None, 10)
+            .await
+            .expect_err("list")
+            .code(),
+        denied
+    );
+    assert_eq!(
+        store
+            .synchronize_installations(caller.clone(), observations, key("discover"), 7)
+            .await
+            .expect_err("discovery replay")
+            .code(),
+        denied
+    );
+    assert_eq!(
+        store
+            .remove_installation(
+                caller.clone(),
+                editor.installation_id,
+                editor.revision,
+                key("remove"),
+                7
+            )
+            .await
+            .expect_err("remove")
+            .code(),
+        denied
+    );
+    assert_eq!(
+        store
+            .set_project_launch_config(
+                caller.clone(),
+                project.project_id,
+                vec![],
+                None,
+                key("config"),
+                7
+            )
+            .await
+            .expect_err("set config")
+            .code(),
+        denied
+    );
+    assert_eq!(
+        store
+            .replay_launch(
+                caller.clone(),
+                project.clone(),
+                config,
+                editor.installation_id,
+                key("launch")
+            )
+            .await
+            .expect_err("launch replay")
+            .code(),
+        denied
+    );
+    // Accepted launches finish under their actual caller without an open connection.
     assert!(
         store
             .set_launch_state(caller, launch.launch_id, UnityLaunchState::Opening, true)
@@ -233,7 +188,7 @@ async fn shared_unity_resources_keep_caller_receipts_and_recheck_credentials_in_
         store
             .get_installation(owner.principal().clone(), editor.installation_id)
             .await
-            .expect("revoked caller did not remove Editor"),
+            .expect("unauthorized write did not remove Editor"),
         *editor
     );
 }

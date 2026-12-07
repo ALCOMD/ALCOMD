@@ -194,7 +194,6 @@ pub(super) fn preflight(engine: &Engine, component: &Component, bytes: &[u8]) ->
     let mut linker = Linker::<HostState>::new(engine);
     super::ExtensionV1::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
         .map_err(abi)?;
-    super::mcp_management::add_to_linker(&mut linker)?;
     super::mcp_runtime::add_to_linker(&mut linker)?;
     super::mcp_transport::add_to_linker(&mut linker)?;
     if entries.background {

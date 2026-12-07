@@ -1,12 +1,12 @@
 # ALCOMD RPC v1
 
-状态：M1-M7 已完成人工验收。M8 实施状态见 `docs/status.md` 与 [客户端合同](m8-mcp-clients-v1.md)。
+状态：M1-M7 已完成人工验收。M8 实施状态见 `docs/status.md` 与 [直连合同](../../docs/exec-plans/direct-connections.md)。
 
 [首发合同清单](../first-release-contracts.json)登记全部原生、服务专用方法和协商能力。
 
 ## 首发合同修正
 
-ALCOMD 自有合同首次发布前只有一份有效定义，版本号始终为 1，破坏性变更也原位修订。输入只按现行结构校验；相同结构具有相同语义。禁止旧合同专属识别、别名、迁移、回退或拒绝分支。GUI、CLI、MCP 具备相同业务权限；认证、撤销、实际调用者和资源归属由 Core 检查，扩展遵守自己的沙箱和授权。验收以现行定义为准，覆盖合规输入成功、违反定义的输入正常报错，并检查实现中没有旧合同专属路径。
+ALCOMD 自有合同首次发布前只有一份有效定义，版本号始终为 1，破坏性变更也原位修订。输入只按现行结构校验；相同结构具有相同语义。禁止旧合同专属识别、别名、迁移、回退或拒绝分支。GUI、CLI、MCP 具备相同业务权限，Core 检查业务调用身份和资源归属。扩展遵守自己的沙箱、授权与撤销合同。验收以现行定义为准，覆盖合规输入成功、违反定义的输入正常报错，并检查实现中没有旧合同专属路径。
 
 ## 1. M1 合同范围
 
@@ -261,7 +261,7 @@ Core 完成持久化初始化后接受握手。`dataSchema` 和 `configSchema` �
 
 ## 10. M2 Principal 与 permission
 
-GUI 和 CLI 使用平台认证的同账号端点，对应 `builtin:local-owner`。MCP 使用已认证的连接身份。三端使用同一组业务权限，每个用例仍按实际调用者检查资源归属、可见性与权限。扩展沿用各自授权及宿主沙箱。客户端元数据和操作 ID 不能指定调用者身份。
+GUI 和 CLI 使用受平台保护的同账号端点，对应 `builtin:local-owner`。MCP 公开工具共用 `mcp:local`。三端使用同一组业务权限，每个用例检查资源归属、可见性与权限。扩展沿用各自授权及宿主沙箱。客户端元数据和操作 ID 不能指定调用者身份。
 
 ## 11. M2 method
 
@@ -1143,17 +1143,9 @@ VCC TXT 导入继续使用追加语义。
 
 owner仅为内部归属，不在条目中暴露；operationId仅关联已接受任务时存在。数据库不可用无法保证写历史，不能由前端补造。普通业务RPC错误不因此增加任意技术正文。
 
-## M8 OAuth（2026-11-15，所有者已批准）
+## 只读连接与 MCP 适配器
 
-现行 `mcp.oauth.v1` 保留九个 typed RPC 和两个互斥 hello 身份分支，详见
-[OAuth RPC](m8-mcp-oauth-v1.md)及其 Schema。`system-hello.request.schema.json`
-引用完整的 authentication 联合。`mcp-oauth-endpoint` 仅能执行 begin/finish/token/revoke，
-永不取得 owner；`mcp-oauth-access` 逐请求验证 Core 签发 token、audience 和当前授权。
-其余五个控制 RPC 检查调用者的管理权限。
-
-HTTPS/发现/授权码/刷新/撤销与错误边界见 [HTTP OAuth](../mcp/http-oauth-v1.md)，
-持久化见 [State1](../storage/state-v1.md)。秘密不进入普通响应、事件和
-通用幂等结果；一次性写响应丢失不自动重签。
+软件连接使用同账号 IPC。可选的 `connectionRole` 在受保护的端点内选择受限本机 MCP 调用者或只读传输报告角色。`clients.connections.list` 在 `clients.connections.v1` 返回当前原生连接。MCP 运行时和传输快照单独展示实际活动。显示名称不参与授权。见[直连合同](../../docs/exec-plans/direct-connections.md)。
 
 ## M8 单扩展源在线安装补充
 
@@ -1210,8 +1202,6 @@ state or explicitly recovering with the original idempotency key and payload.
 TypeScript rejects numeric values outside its safe integer range while the native
 wire retains its existing integer types.
 
-## M11 原生客户端登记
+## 原生只读连接
 
-`clients.list` 的每个程序项返回 `registrationSource`。`installation` 来自已验证的安装记录，`discovered` 来自 Core 持久保存的首次成功原生握手，`temporary` 表示只有当前连接可见。Core 用操作系统核实的可执行文件身份合并自动登记，初次握手中的 `client.name` 用于显示。自动登记在离线及 Core 重启后保留 `programKey`，重新连接使用同一条记录和名称。只有 `installation` 带有 `programId` 和安装项。自动登记离线时仍可用 `clients.instances.list` 查询，结果为空。
-
-`clients.list` 的每个安装项返回 `scope` 和 `productVersion`。Core 仅向经过平台认证的本机原生所有者返回可选的 `executablePath`。该字段来自 Core 已验证的安装记录，值为当前主机上的可执行文件绝对路径，须可无损转换为 UTF-8、无控制字符且最多 4096 UTF-8 字节。路径无法满足条件时，该安装项仍列出并省略 `executablePath`。使用 MCP 身份调用 Core 时也省略该字段，MCP 工具的安装项只含范围和版本。[原生响应 Schema](client-registry-v1.schema.json) · [MCP 工具 Schema](../mcp/client-registry-v1.schema.json)
+`clients.connections.list` 返回当前原生连接。连接 ID 只用于观察，客户端名称可缺省。关闭连接后从列表移除。[连接 Schema](client-registry-v1.schema.json)

@@ -244,7 +244,6 @@ pub(super) fn resume_from_image(
 pub(super) fn relaunch_image(path: &Path, arguments: &[OsString]) -> anyhow::Result<()> {
     Err(Command::new(path)
         .args(arguments)
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
         .env_remove("APPDIR")
         .env_remove("APPIMAGE")
         .env_remove("ARGV0")

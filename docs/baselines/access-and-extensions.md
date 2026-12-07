@@ -11,7 +11,7 @@ ALCOMD 的入口共享同一个 `alcomd-application` 用例层，但不共享万
 | 主体 | 身份与授权 | 禁止路径 |
 |---|---|---|
 | 官方与外部原生 GUI/CLI | 系统账号限定的本地 IPC，共享本机所有者权限 | 直写数据库或业务文件，绕过 Core 校验 |
-| MCP 客户端 | 独立 Principal，协议请求映射到 ALCOMD 权限与审计 | 把 MCP 传输连接当作永久授权 session |
+| MCP 客户端 | 本机 STDIO 或回环 HTTP／HTTPS，共享受限的 `mcp:local`，协议请求映射到已发布工具 | 以客户端名称、连接 ID 或观测信息授予权限 |
 | 第一方/第三方扩展 | 每扩展 Principal、Manifest 权限、数据命名空间 | 第一方私有 IPC、Tauri command、直接项目写入 |
 
 原生 RPC 由 OS 端点限定账号，Core 继续校验权限、revision、确认和业务目标。MCP 和扩展
@@ -40,12 +40,12 @@ ALCOMD 的入口共享同一个 `alcomd-application` 用例层，但不共享万
 - 宿主只暴露窄 Host Capability；扩展不能获得裸文件系统、命名管道、数据库或凭据句柄。
 - 禁用扩展或撤销权限时必须关闭 UI 实例、后台租约和已授予句柄。
 
-## 客户端管理与扩展验收
+## 客户端观测与扩展验收
 
-### 客户端管理
+### 客户端观测
 
-- GUI 设置页「客户端」通过 Core 管理连接。关闭 GUI 不影响 `alcomd-mcp` 的 STDIO/HTTP 协议服务。
-- 请求、连接、订阅流、客户端、权限、审批与配置管理全部通过公开 API。
+- GUI 设置页「客户端」和 CLI 通过 Core 查看实际连接。关闭 GUI 不影响 `alcomd-mcp` 的 STDIO／HTTP／HTTPS 协议服务。
+- 公开 API 可只读查询当前连接、业务请求和订阅流。
 - 不读取 MCP 适配器私有内存或创建 GUI 私有控制通道。
 - 使用 `mcp.requests.read`、`mcp.connections.read`、`mcp.subscription-streams.read`，不使用
   已批准移除的 `mcp.sessions.read`。
@@ -56,15 +56,14 @@ ALCOMD 的入口共享同一个 `alcomd-application` 用例层，但不共享万
 - 不读取 Discord token、用户数据库，不模拟用户操作，不控制其他应用 Presence。
 - 禁用、卸载、权限撤销或后台租约结束时立即清除 Presence 并停止通信。
 
-Discord 扩展默认安装，新用户默认禁用。v3 升级
-用户迁移原 Discord 启用状态。
+Discord 扩展独立发行，用户从标准扩展入口自行安装。ALCOMD 安装包不包含该扩展，首装不预装。
 
 ## 必须进入后续契约测试的行为
 
-- AI 客户端连接可独立登记与撤销。扩展的权限可逐项授予、拒绝、查看和撤销。
+- AI 客户端免登记直连，Core 只读展示活跃连接。扩展权限可逐项授予、拒绝、查看和撤销。
 - required 权限被拒绝时扩展不能启用；optional 权限被拒绝时只能降级，不得扩大权限。
 - 权限不隐式包含子权限；高风险调用同时检查 Principal、资源范围与当前授权。
-- 撤销后旧连接、请求、订阅流、句柄和并发请求不能继续获得新能力。
+- 扩展权限撤销后，既有租约、请求和订阅流不能继续使用该项权限。
 - 写调用使用核心 Plan/Apply、revision、幂等与资源锁，并进入活动审计。
 - 恶意 UI、WASM 崩溃、CPU/内存/网络滥用和供应链替换不能影响核心完整性。
 - 第一方扩展在测试中必须能被替换为具有相同公开权限的测试扩展，以证明不存在隐藏捷径。

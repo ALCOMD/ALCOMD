@@ -31,10 +31,9 @@ Input/Output：
 
 第一方和第三方走完全相同的 WIT/interface/permission/scope/use case。扩展不得读取 `state.db` 或 Project filesystem。
 
-## MCP 客户端管理
+## MCP 只读观测
 
- `host-mcp-clients.list/create/revoke` 是独立的客户端管理接口。
-分页、事务、双 Principal、错误与秘密边界见 `mcp-management-v1.md`。
+运行时与传输接口提供当前连接、业务请求和订阅的只读数据。
 
 ## 尚未实现的宿主能力
 

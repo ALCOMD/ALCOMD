@@ -1,4 +1,4 @@
-//! Observer reports have no owner or business authority. Binding always uses current Core auth.
+//! Observer reports carry only connection activity for read-only display.
 use crate::{
     Applications, ConnectionState, DispatchAction, current_time_ms, error_action,
     require_capability, success_action,
@@ -26,7 +26,7 @@ pub(super) fn dispatch(
         let now = current_time_ms().map_err(|_| ManagementError::from(E::Unavailable))?;
         let instant = std::time::Instant::now();
         let output = match request.method.as_str() {
-            METHOD_MCP_TRANSPORT_REPORT if state.transport_observer => {
+            METHOD_MCP_TRANSPORT_REPORT if state.is_transport_observer() => {
                 if serde_json::to_vec(&request.params)
                     .map_or(true, |v| v.len() > alcomd_application::MCP_TRANSPORT_BYTES)
                 {
@@ -41,17 +41,9 @@ pub(super) fn dispatch(
                     input,
                     now,
                     instant,
-                    |bytes| getrandom::fill(bytes).map_err(|_| ()),
                 )?)
             }
-            METHOD_MCP_TRANSPORT_BIND_REQUEST
-                if !state.transport_observer && access.is_mcp_client() =>
-            {
-                let input: McpTransportBindParams = serde_json::from_value(request.params)
-                    .map_err(|_| ManagementError::from(E::InvalidArgument))?;
-                serde_json::to_value(apps.mcp_transport.bind(&input.ticket, access, instant)?)
-            }
-            METHOD_MCP_TRANSPORT_SNAPSHOT if !state.transport_observer => {
+            METHOD_MCP_TRANSPORT_SNAPSHOT if !state.is_transport_observer() => {
                 let input =
                     serde_json::from_value::<alcomd_application::McpTransportQuery>(request.params)
                         .map_err(|_| ManagementError::from(E::InvalidArgument))?;

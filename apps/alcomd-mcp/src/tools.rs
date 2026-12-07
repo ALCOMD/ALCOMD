@@ -1,4 +1,4 @@
-//! Built-in MCP tools and extension dispatch through the authenticated typed Core client.
+//! Built-in MCP tools and extension dispatch through the typed Core client.
 use alcomd_client::{AlcomdClient, ClientError};
 use alcomd_protocol as rpc;
 use rmcp::{
@@ -40,18 +40,9 @@ pub(crate) fn builtin_definition(name: &str) -> Result<Option<Tool>, ErrorData> 
         include_str!("../../../specs/mcp/desktop-actions-v1.schema.json")
     } else if matches!(
         rpc::mcp_environment_tool_capability(name),
-        Some(
-            rpc::CAPABILITY_MCP_CLIENTS_V1
-                | rpc::CAPABILITY_MCP_OAUTH_V1
-                | rpc::CAPABILITY_MCP_RUNTIME_READ_V1
-                | rpc::CAPABILITY_MCP_TRANSPORT_READ_V1
-        )
+        Some(rpc::CAPABILITY_MCP_RUNTIME_READ_V1 | rpc::CAPABILITY_MCP_TRANSPORT_READ_V1)
     ) {
         include_str!("../../../specs/mcp/ai-clients-v1.schema.json")
-    } else if rpc::mcp_environment_tool_capability(name)
-        == Some(rpc::CAPABILITY_CLIENTS_REGISTRY_V1)
-    {
-        include_str!("../../../specs/mcp/client-registry-v1.schema.json")
     } else if operations::recognized(name) {
         operations::CONTRACT
     } else if workflows::recognized(name) {
@@ -127,11 +118,6 @@ fn key(value: &str) -> bool {
 struct Cursor {
     registered_at_ms: u64,
     project_id: String,
-    #[serde(default, deserialize_with = "cursor_binding")]
-    authorization_binding: Option<String>,
-}
-fn cursor_binding<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -746,7 +732,7 @@ async fn execute_builtin(
     if !client.is_usable() {
         return Ok(error(
             "core_unavailable",
-            "The interrupted Core connection cannot be reused. Establish a new connection with the same client identity.",
+            "The interrupted Core connection cannot be reused. Establish a new MCP connection.",
             true,
             None,
             false,
@@ -756,13 +742,13 @@ async fn execute_builtin(
         match input {
             Input::List(p) => {
                 let page=client.projects_list_with_view(rpc::ProjectsListParams {
-                    cursor:p.cursor.map(|c|rpc::ProjectRegistryCursor{registered_at_ms:c.registered_at_ms,id:c.project_id,authorization_binding:c.authorization_binding}),
+                    cursor:p.cursor.map(|c|rpc::ProjectRegistryCursor{registered_at_ms:c.registered_at_ms,id:c.project_id}),
                     limit:p.limit,view:p.view,expected_view_sequence:p.expected_view_sequence,
                 }).await.map_err(read)?;
                 let items=page.projects.into_iter().map(project).collect::<Result<Vec<_>,_>>()?;
                 let mut data=json!({"projects":items});
                 if let Some(sequence)=page.view_sequence {data["view_sequence"]=json!(sequence);}
-                if let Some(c)=page.next_cursor {let mut cursor=json!({"registered_at_ms":c.registered_at_ms,"project_id":c.id});if let Some(binding)=c.authorization_binding{cursor["authorization_binding"]=json!(binding);}data["next_cursor"]=cursor;}
+                if let Some(c)=page.next_cursor {data["next_cursor"]=json!({"registered_at_ms":c.registered_at_ms,"project_id":c.id});}
                 Ok((data,"Authorized registered projects.".into(),false))
             }
             Input::Project(p) => Ok((project(client.project_get(p.project_id).await.map_err(read)?.project)?,"Registered package snapshot; planning rechecks current project files.".into(),false)),
@@ -960,43 +946,5 @@ mod tests {
         assert!(matches!(unknown,Err(e) if e.code==rmcp::model::ErrorCode::METHOD_NOT_FOUND));
         assert!(safe_numbers(&json!({"revision":MAX_SAFE})));
         assert!(!safe_numbers(&json!({"revision":MAX_SAFE+1})));
-    }
-    #[test]
-    fn project_cursor_binding_is_exposed_and_preserved_without_adapter_authority() {
-        let contract: Value = serde_json::from_str(CONTRACT).expect("contract");
-        assert_eq!(
-            contract["$defs"]["cursor"]["properties"]["authorization_binding"]["maxLength"],
-            64
-        );
-        for binding in [None, Some(json!("a".repeat(64)))] {
-            let mut cursor =
-                json!({"registered_at_ms":1,"project_id":"00000000-0000-4000-8000-000000000101"});
-            if let Some(value) = binding {
-                cursor["authorization_binding"] = value;
-            }
-            let result = parse(
-                CallToolRequestParams::new("alcomd_list_projects")
-                    .with_arguments(json!({"cursor":cursor}).as_object().expect("args").clone()),
-            )
-            .expect("optional field");
-            let Input::List(list) = result else {
-                panic!("list")
-            };
-            assert_eq!(
-                list.cursor
-                    .expect("cursor")
-                    .authorization_binding
-                    .as_deref(),
-                cursor.get("authorization_binding").and_then(Value::as_str)
-            );
-        }
-        let invalid = json!({"cursor":{"registered_at_ms":1,"project_id":"00000000-0000-4000-8000-000000000101","authorization_binding":null}});
-        assert!(
-            parse(
-                CallToolRequestParams::new("alcomd_list_projects")
-                    .with_arguments(invalid.as_object().expect("args").clone())
-            )
-            .is_err()
-        );
     }
 }

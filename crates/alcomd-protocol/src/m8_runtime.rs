@@ -7,14 +7,13 @@ pub const METHOD_MCP_RUNTIME_SNAPSHOT: &str = "mcp.runtime.snapshot";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpRuntimeSnapshotParams {
-    pub client_id: Option<String>,
     pub limit: Option<u32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpRuntimeConnectionRecord {
     pub connection_id: String,
-    pub client_id: String,
+
     pub connected_at_ms: u64,
     pub active_call_count: u32,
 }
@@ -23,7 +22,7 @@ pub struct McpRuntimeConnectionRecord {
 pub struct McpRuntimeCallRecord {
     pub call_id: String,
     pub connection_id: String,
-    pub client_id: String,
+
     pub method: McpObservedCoreMethod,
     pub started_at_ms: u64,
 }
@@ -88,7 +87,7 @@ mod tests {
         );
         let query: McpRuntimeSnapshotParams =
             serde_json::from_str("{}").expect("bounded observation DTO");
-        assert!(query.client_id.is_none());
+        assert!(query.limit.is_none());
         let snapshot = McpRuntimeSnapshotResult {
             instance_id: "00000000-0000-4000-8000-000000000001".into(),
             observed_at_ms: 1,

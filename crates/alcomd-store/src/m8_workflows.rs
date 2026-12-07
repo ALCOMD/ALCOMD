@@ -21,7 +21,7 @@ impl Drop for ContextGuard {
 }
 
 pub(super) fn require(
-    db: &Connection,
+    _db: &Connection,
     caller: &PrincipalId,
     permissions: &[Permission],
 ) -> Result<(), ToolError> {
@@ -31,11 +31,10 @@ pub(super) fn require(
     let authentication = AUTHENTICATION
         .with(|slot| slot.borrow().clone())
         .ok_or(ToolError::PermissionDenied)?;
-    let client = super::m8_tools::authenticate(db, &authentication)?;
-    if &client.principal_id != caller {
+    let access = authentication.access();
+    if !access.is_mcp_client() || access.principal() != caller {
         return Err(ToolError::PermissionDenied);
     }
-    let access = authentication.access(client)?;
     for permission in permissions {
         access
             .require(*permission)

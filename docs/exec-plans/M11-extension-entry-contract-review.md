@@ -40,9 +40,9 @@ E11 的六项业务操作及其现有授权如下。签名声明列明允许调�
 
 ## 第一方管理功能的替换与保留
 
-原生 GUI 的「设置 → 客户端」、CLI 与 MCP 的业务入口复用现有 Core 方法 `mcp.clients.list/create/issueCredential/revoke`、`mcp.runtime.snapshot`、`mcp.transport.snapshot`，以及 OAuth 登记 list/set/revoke 和授权请求 get/decide。GUI 登记、签发、吊销及活动查看不再经过 Portable UI guest。CLI 当前的 `mcp client` 仅有 list/issue-credential，`mcp oauth` 已有登记和授权请求管理。MCP 客户端管理、审核和活动工具与具体命令名由原生三端矩阵核定，遵守同一套一次性凭据签发与显示规则。令牌交换、传输报告、请求绑定是协议和传输内部职责，不能作为活动管理工具向普通用户转发。签发返回的一次性凭据只交给明确执行该操作的原生调用者，不写日志、通用历史或扩展观察投影。
+原生 GUI 的「设置 → 客户端」只读展示已建立的连接。CLI 的 `mcp client` 调用 Core 登记、签发、吊销客户端和审核管理申请，`mcp oauth` 管理 OAuth 预登记。已预登记的 OAuth 客户端通过校验后直接取得一次性授权码。MCP 客户端管理、审核和活动工具与具体命令名由原生三端矩阵核定，遵守同一套一次性凭据签发与显示规则。令牌交换、传输报告、请求绑定是协议和传输内部职责，不能作为活动管理工具向普通用户转发。签发返回的一次性凭据只交给明确执行该操作的原生调用者，不写日志、通用历史或扩展观察投影。
 
-第三方继续可用 `alcomd:mcp-management/clients@1.0.0` 的 list/create/revoke、`alcomd:mcp-runtime/observations@1.0.0` 与 `alcomd:mcp-transport/observations@1.0.0` 的 snapshot。这些公开接口原本不签发明文凭据。保留下列五个扩展业务权限及各自投影：`mcp.clients.read`、`mcp.clients.manage`、`mcp.connections.read`、`mcp.requests.read`、`mcp.subscription-streams.read`。保留这三套 WIT 及其 deps、宿主 linker、应用/Store 投影、RPC 和真实隔离访问测试。独立的 MCP provider、示例及工具 WIT 继续维护，只按 E1–E11 修订。第一方包的清单路径列在 E13，公开接口参见[客户端 RPC](../../specs/rpc/m8-mcp-clients-v1.md)、[观察接口](../../specs/extensions/wit/mcp-runtime-v1/runtime.wit)、[传输观察接口](../../specs/extensions/wit/mcp-transport-v1/transport.wit)及[公开管理接口](../../specs/extensions/wit/mcp-management-v1/management.wit)。
+现行连接管理与观察取舍以[免登记直连](direct-connections.md)为准。第三方扩展保留运行时与传输的只读观测接口。
 
 ### E13 · 逐项整文件删除清单
 
@@ -62,7 +62,7 @@ E11 的六项业务操作及其现有授权如下。签名声明列明允许调�
 ### E14 · 混合文件原位修订
 
 - 在 Core/Application/Store 及其测试中移除专为此包设置的 `PACKAGED_MCP_EXTENSION_ID`、`PackagedMcpExtension`、构造器参数、首次启动自动登记/启用及重开检查。保留通用 `first_party_packaged` 安装源，Discord 导入仍使用它。修订交叉引用、`feature-parity.toml`、`xtask/src/main.rs`、`scripts/check.ps1`、`scripts/check.sh`、`scripts/common.ps1`、`scripts/common.sh`、`scripts/validate-metadata.py`、`.github/workflows/ci.yml` 的包验证、依赖锁与缓存。更新项目规则、架构、ADR 0012、当前决策及 M6/M7/M8 合同。
-- 真实 guest 回归见 `apps/alcomd-extension-host/tests/support/m8_management_flow.rs`、`m6_lifecycle.rs`、`minimal_component.rs` 和 `crates/alcomd-testing/tests/m8_management_contract.rs`。独立 `crates/alcomd-testing/fixtures/m8/transport-guest-source` 和其 `mcp-transport-v1.wasm`/provenance 仍在验证第三方接口。为 runtime/management 补齐独立来源并执行真实调用。保留本机无扩展时的三端管理回归、第三方获得/失去管理或观察授权后的正反例。
+- 真实 guest 回归见 `apps/alcomd-extension-host/tests/support/m8_observation_flow.rs`、`m6_lifecycle.rs`、`minimal_component.rs` 和 `crates/alcomd-testing/tests/m8_observation_contract.rs`。独立 `crates/alcomd-testing/fixtures/m8/transport-guest-source` 和其 `mcp-transport-v1.wasm`/provenance 仍在验证第三方接口。为 runtime/management 补齐独立来源并执行真实调用。保留本机无扩展时的三端管理回归、第三方获得/失去管理或观察授权后的正反例。
 - `crates/alcomd-testing/fixtures/m7/mcp-management-snapshot.json` 是多端共用的 Portable UI 一致性向量；GUI renderer、浏览器 harness、Rust `m7_contract`、`m7_headless_conformance` 同时消费。将内容和引用原位调整为普通第三方管理 UI 示例，保留表单、无障碍及危险操作确认覆盖。混合 H4/M8 浏览器套件及人工记录中涉及原生管理的用例移到原生客户端设置，涉及通用扩展授予/撤销的用例仍在扩展管理测试执行。
 
 ## 实施后的验收证据
@@ -72,4 +72,4 @@ E11 的六项业务操作及其现有授权如下。签名声明列明允许调�
 3. 在真实 Core 启动 CLI 与 OAuth MCP。冻结原计划、修订和键，覆盖取消确认、确认后一次提交、系统断开、相同请求重试、不同参数、越主体、撤销认证、权限撤销及相同本地名跨入口。逐项断言业务写次数、Core 效果与重放结果。静态合同检查覆盖 State1 单一表、1 个新能力与 2 个原生方法、权限目录和 Schema/SDK/WIT 一致。
 4. 三个原生入口在无管理扩展时完成客户端登记、签发、活动查看和撤销；验证一次性秘密不出现在列表、观察投影和日志。普通第三方 guest 独立验证已公开的五项授权、管理和两类观察 WIT。分别保留 WASM 签名、清单边界和资源限制回归。
 
-现有定向入口包括 [CLI 真实调用](../../apps/alcomd-cli/tests/m1_cli.rs)、[MCP 扩展工具流程](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)、[Host 管理接口](../../apps/alcomd-extension-host/tests/support/m8_management_flow.rs)、[Store 权限和 DDL 测试](../../crates/alcomd-store/src/sqlite_authority_tests.rs)、[MCP 工具静态合同](../../crates/alcomd-testing/tests/m8_extension_tools_contract.rs)和[GUI 权限浏览器回归](../../apps/alcomd-gui/tests/browser/m8-management-permissions.spec.ts)。上述回归是后续实现的验收条件，本次 PR1 审阅只核对仓库现状。
+现有定向入口包括 [CLI 真实调用](../../apps/alcomd-cli/tests/m1_cli.rs)、[MCP 扩展工具流程](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)、[Host 管理接口](../../apps/alcomd-extension-host/tests/support/m8_observation_flow.rs)、[Store 权限和 DDL 测试](../../crates/alcomd-store/src/sqlite_authority_tests.rs)、[MCP 工具静态合同](../../crates/alcomd-testing/tests/m8_extension_tools_contract.rs)和[GUI 权限浏览器回归](../../apps/alcomd-gui/tests/browser/m8-management-permissions.spec.ts)。上述回归是后续实现的验收条件，本次 PR1 审阅只核对仓库现状。

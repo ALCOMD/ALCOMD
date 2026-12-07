@@ -1,39 +1,32 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GuiRpcClient } from "./rpc";
 
-export type NativeClientsPage = Awaited<ReturnType<GuiRpcClient["clientsList"]>>;
+export type NativeClientsPage = Awaited<ReturnType<GuiRpcClient["clientConnectionsList"]>>;
+export type AiConnectionsSnapshot = Awaited<ReturnType<GuiRpcClient["mcpTransportSnapshot"]>>;
 
-function settleRead<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
+export async function readNativeConnections(client: GuiRpcClient): Promise<NativeClientsPage> {
+    let result = await client.clientConnectionsList({ limit: 100 });
+    const items = [...result.items];
+    const coreInstanceId = result.coreInstanceId;
+    while (result.nextCursor) {
+        result = await client.clientConnectionsList({ cursor: result.nextCursor, limit: 100 });
+        if (result.coreInstanceId !== coreInstanceId) return result;
+        items.push(...result.items);
+    }
+    return { ...result, items };
+}
+
+export function readMcpConnections(client: GuiRpcClient): Promise<AiConnectionsSnapshot> {
+    return client.mcpTransportSnapshot({ limit: 100 });
+}
+
+async function settleRead<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
     return read.then(value => ({ status: "fulfilled", value }), reason => ({ status: "rejected", reason }));
 }
 
-export function readAiClients(client: GuiRpcClient, cursor?: string) {
-    const registrations = settleRead(client.aiClientsList({ cursor }));
-    const runtime = settleRead(client.aiRuntimeSnapshot({ limit: 100 }));
-    return { registrations, runtime, settled: Promise.all([registrations, runtime]) };
-}
-
-type AiClientsRead = ReturnType<typeof readAiClients>;
-export type AiRegistrationsResult = Awaited<AiClientsRead["registrations"]>;
-export type AiRuntimeResult = Awaited<AiClientsRead["runtime"]>;
-
-export function readAiRuntimeUntil(runtime: AiClientsRead["runtime"], deferUntil: number): Promise<AiRuntimeResult | undefined> {
-    const remaining = deferUntil - performance.now();
-    if (remaining <= 0) return Promise.race([runtime, undefined]);
-    return new Promise(resolve => {
-        const timer = window.setTimeout(() => resolve(undefined), remaining);
-        void runtime.then(result => {
-            window.clearTimeout(timer);
-            resolve(result);
-        });
-    });
-}
-
 export async function readSettingsClients(client: GuiRpcClient, canReadNative: boolean) {
-    const native = canReadNative
-        ? Promise.allSettled([client.clientsList({})]).then(([result]) => result)
-        : Promise.resolve(undefined);
-    return { native, ai: readAiClients(client) };
+    const native = canReadNative ? settleRead(readNativeConnections(client)) : Promise.resolve(undefined);
+    return { native, ai: settleRead(readMcpConnections(client)) };
 }
 
 export type SettingsClientsRead = Awaited<ReturnType<typeof readSettingsClients>>;

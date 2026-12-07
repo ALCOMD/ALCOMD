@@ -1,6 +1,3 @@
-#[path = "support/mcp_actor.rs"]
-mod mcp_actor;
-
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_platform::{DataConfig, IpcConfig};
 use alcomd_protocol::{
@@ -40,8 +37,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     .await
     .expect("owned test daemon");
     let mut client = AlcomdClient::connect(config.clone()).await.expect("client");
-    let issued = mcp_actor::issue_actor(&mut client, "native-repository-manager").await;
-    let mut actor = AlcomdClient::connect(config.clone().with_mcp_credential(issued.credential))
+    let mut actor = AlcomdClient::connect(config.clone().with_mcp_local())
         .await
         .expect("connect authenticated MCP client");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -631,8 +627,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         Some(remote_id.as_str())
     );
     assert_eq!(reopened.order_fingerprint, moved.order_fingerprint);
-    let issued = mcp_actor::issue_actor(&mut client, "native-repository-remover").await;
-    let mut actor = AlcomdClient::connect(config.with_mcp_credential(issued.credential))
+    let mut actor = AlcomdClient::connect(config.with_mcp_local())
         .await
         .expect("connect remover");
     let revision = reopened.repositories[0].revision.expect("revision");

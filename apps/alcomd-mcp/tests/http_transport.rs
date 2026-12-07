@@ -1,4 +1,4 @@
-//! Admission tests never authenticate against or start the user's running Core.
+//! Invalid requests are rejected at the loopback adapter, before Core dispatch.
 use alcomd_client::ClientConfig;
 use alcomd_mcp::HttpServer;
 use std::time::Duration;
@@ -24,7 +24,7 @@ async fn raw(address: std::net::SocketAddr, request: &str) -> String {
 }
 
 #[tokio::test]
-async fn loopback_admission_is_closed_without_core_or_credentials() {
+async fn loopback_admission_rejects_invalid_requests_before_core_dispatch() {
     let server = HttpServer::bind(0, ClientConfig::default().without_daemon_start())
         .await
         .expect("loopback bind");
@@ -34,14 +34,13 @@ async fn loopback_admission_is_closed_without_core_or_credentials() {
     let task = tokio::spawn(server.run_until(async {
         let _ = stopped.await;
     }));
-    let auth = "a".repeat(64);
     for (headers, path, method, status) in [
-        (format!("Host: {address}\r\n"), "/mcp", "POST", 401),
+        (format!("Host: {address}\r\n"), "/mcp", "POST", 415),
         (
             format!("Host: {address}\r\nCookie: token=secret-marker\r\n"),
             "/mcp",
             "POST",
-            401,
+            415,
         ),
         (
             format!(
@@ -106,30 +105,20 @@ async fn loopback_admission_is_closed_without_core_or_credentials() {
         ),
         (format!("Host: {address}\r\n"), "/missing", "POST", 404),
         (
-            format!("Host: {address}\r\nAuthorization: Bearer secret-marker\r\n"),
+            format!("Host: {address}\r\nForwarded: host=example.invalid\r\n"),
             "/mcp",
             "POST",
             400,
         ),
         (
-            format!(
-                "Host: {address}\r\nAuthorization: Bearer {auth}\r\nAuthorization: Bearer {auth}\r\n"
-            ),
-            "/mcp",
-            "POST",
-            400,
-        ),
-        (
-            format!(
-                "Host: {address}\r\nAuthorization: Bearer {auth}\r\nContent-Type: text/plain\r\n"
-            ),
+            format!("Host: {address}\r\nContent-Type: text/plain\r\n"),
             "/mcp",
             "POST",
             415,
         ),
         (
             format!(
-                "Host: {address}\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nAccept: application/json\r\n"
+                "Host: {address}\r\nContent-Type: application/json\r\nAccept: application/json\r\n"
             ),
             "/mcp",
             "POST",
@@ -137,7 +126,7 @@ async fn loopback_admission_is_closed_without_core_or_credentials() {
         ),
         (
             format!(
-                "Host: {address}\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Encoding: gzip\r\n"
+                "Host: {address}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Encoding: gzip\r\n"
             ),
             "/mcp",
             "POST",
@@ -152,19 +141,13 @@ async fn loopback_admission_is_closed_without_core_or_credentials() {
             response.starts_with(&format!("HTTP/1.1 {status}")),
             "unexpected status for {method} {path}"
         );
-        assert!(!response.contains("secret-marker") && !response.contains(&auth));
+        assert!(!response.contains("secret-marker"));
+        assert!(!response.to_ascii_lowercase().contains("www-authenticate"));
         assert!(
             !response
                 .to_ascii_lowercase()
                 .contains("access-control-allow-origin")
         );
-        if status == 401 {
-            assert!(
-                response
-                    .to_ascii_lowercase()
-                    .contains("www-authenticate: bearer")
-            );
-        }
     }
     let conflicting = format!(
         "POST http://evil.example/mcp HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -191,7 +174,7 @@ async fn loopback_admission_is_closed_without_core_or_credentials() {
         );
     }
     let oversize = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 4194305\r\nConnection: close\r\n\r\n"
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 4194305\r\nConnection: close\r\n\r\n"
     );
     assert!(
         raw(address, &oversize).await.starts_with("HTTP/1.1 413"),
@@ -271,7 +254,7 @@ async fn tcp_quota_slow_headers_and_shutdown_are_bounded() {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if let Ok(response) = client.post(format!("http://{address}/mcp")).send().await {
-                assert_eq!(response.status(), 401);
+                assert_eq!(response.status(), 415);
                 break;
             }
             tokio::task::yield_now().await;

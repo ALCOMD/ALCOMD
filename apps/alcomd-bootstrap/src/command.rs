@@ -27,7 +27,6 @@ pub(crate) fn run_command_with_exit_code(
     let mut process = Command::new(executable)
         .current_dir(cwd)
         .args(args)
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

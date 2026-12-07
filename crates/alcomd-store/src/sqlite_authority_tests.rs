@@ -21,17 +21,6 @@ fn extension_fixture() -> Connection {
         [EXTENSION],
     )
     .expect("data");
-    let id = Uuid::new_v4().to_string();
-    db.execute(
-        "INSERT INTO mcp_clients VALUES (?1,'mcp:'||?1,'Fixture client',4,10,NULL)",
-        [&id],
-    )
-    .expect("MCP client");
-    db.execute(
-        "INSERT INTO mcp_client_credentials VALUES (?1,?2,zeroblob(32),10,NULL)",
-        params![Uuid::new_v4().to_string(), id],
-    )
-    .expect("non-secret credential hash fixture");
     for _ in 0..3 {
         db.execute("INSERT INTO events(event_id,kind,aggregate_kind,aggregate_id,aggregate_revision,principal_id,occurred_at_ms,payload_json) VALUES (?1,'state.check.succeeded','operation',?2,1,'builtin:local-owner',20,'{}')",params![Uuid::new_v4().to_string(),Uuid::new_v4().to_string()]).expect("event");
     }
@@ -80,67 +69,6 @@ fn rows(db: &Connection) -> Vec<(String, Vec<Vec<Value>>)> {
         .collect()
 }
 
-fn client(db: &Connection, n: u32) -> String {
-    let id = format!("{n:08}-1111-4111-8111-111111111111");
-    db.execute(
-        "INSERT INTO mcp_clients VALUES (?1, 'mcp:' || ?1, 'Client', 1, 10, NULL)",
-        [&id],
-    )
-    .expect("client");
-    id
-}
-
-#[test]
-fn mcp_credentials_require_digests_and_atomic_rotation() {
-    let mut db = current_schema_fixture();
-    let id = client(&db, 1);
-    for size in [0, 31, 33] {
-        assert!(db.execute("INSERT INTO mcp_client_credentials VALUES ('22222222-1111-4111-8111-111111111111',?1,?2,10,NULL)",params![id,vec![1_u8;size]]).is_err());
-    }
-    db.execute("INSERT INTO mcp_client_credentials VALUES ('22222222-1111-4111-8111-111111111111',?1,zeroblob(32),10,NULL)",[&id]).expect("digest only");
-    assert!(db.execute("INSERT INTO mcp_client_credentials VALUES ('33333333-1111-4111-8111-111111111111',?1,?2,11,NULL)",params![id,vec![1_u8;32]]).is_err());
-    {
-        let tx = db.transaction().expect("rotation");
-        tx.execute(
-            "UPDATE mcp_client_credentials SET revoked_at_ms=11 WHERE client_id=?1",
-            [&id],
-        )
-        .expect("revoke old");
-        assert!(tx.execute("INSERT INTO mcp_client_credentials VALUES ('33333333-1111-4111-8111-111111111111',?1,zeroblob(31),11,NULL)",[&id]).is_err());
-        // Dropping a failed rotation retains the sole original live credential.
-    }
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM mcp_client_credentials WHERE revoked_at_ms IS NULL",
-            [],
-            |r| r.get::<_, u32>(0)
-        )
-        .expect("old credential"),
-        1
-    );
-    assert!(
-        db.execute(
-            "UPDATE mcp_clients SET principal_id='builtin:local-owner'",
-            []
-        )
-        .is_err()
-    );
-    assert!(
-        db.execute("UPDATE mcp_clients SET revoked_at_ms=9", [])
-            .is_err()
-    );
-}
-
-#[test]
-fn mcp_clients_are_bounded_and_credentials_require_registered_clients() {
-    let db = current_schema_fixture();
-    assert!(db.execute("INSERT INTO mcp_client_credentials VALUES ('22222222-1111-4111-8111-111111111111','22222222-1111-4111-8111-111111111111',zeroblob(32),10,NULL)", []).is_err());
-    for n in 1..=64 {
-        client(&db, n);
-    }
-    assert!(db.execute("INSERT INTO mcp_clients VALUES ('99999999-1111-4111-8111-111111111111','mcp:99999999-1111-4111-8111-111111111111','Overflow',1,10,NULL)", []).is_err());
-}
-
 #[test]
 fn extension_grants_require_explicit_permissions_and_exact_scopes() {
     let db = extension_fixture();
@@ -152,8 +80,6 @@ fn extension_grants_require_explicit_permissions_and_exact_scopes() {
     };
     for permission in [
         "projects.read",
-        "mcp.clients.read",
-        "mcp.clients.manage",
         "mcp.connections.read",
         "mcp.requests.read",
         "mcp.subscription-streams.read",
@@ -191,7 +117,7 @@ fn extension_grants_require_explicit_permissions_and_exact_scopes() {
         assert!(grant(permission, kind, id).is_err(), "{permission}/{kind}");
     }
     grant("local-ipc.connect", "LocalIpcTarget", &"a".repeat(64)).expect("explicit local target");
-    assert!(db.execute("INSERT INTO extension_grants VALUES ('dev.alcomd.missing','mcp.clients.read','Global','*','granted',1,20)", []).is_err());
+    assert!(db.execute("INSERT INTO extension_grants VALUES ('dev.alcomd.missing','mcp.connections.read','Global','*','granted',1,20)", []).is_err());
     db.execute("DELETE FROM extensions WHERE extension_id=?1", [EXTENSION])
         .expect("cascade");
     assert_eq!(
@@ -257,10 +183,7 @@ fn extension_plan_freezes_identity_permissions_installation_terms_and_presentati
 fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
     use alcomd_application as app;
     let mut db = extension_fixture();
-    let now = crate::m8_oauth::wall_time().expect("valid isolated authority fixture");
-    let id: String = db
-        .query_row("SELECT client_id FROM mcp_clients", [], |r| r.get(0))
-        .expect("valid isolated authority fixture");
+    let now = crate::m8_tools::wall_time_ms().expect("valid isolated authority fixture");
     for permission in [
         "projects.read",
         "repositories.read",
@@ -293,7 +216,7 @@ fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
         output_schema: serde_json::json!({"type":"object"}),
         uses: vec![app::ToolOperation::ApplyPlan],
     };
-    let auth = app::ToolAuthentication::Credential([0; 32]);
+    let auth = app::ToolAuthentication::LocalMcp;
     let admission = crate::m8_tools::begin(
         &mut db,
         &auth,
@@ -311,8 +234,7 @@ fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
     let authority = app::ToolInvocation {
         kind: alcomd_application::ExtensionEntryKind::Mcp,
         call_id: admission.call_id,
-        principal: app::PrincipalId::parse(format!("mcp:{id}"))
-            .expect("valid isolated authority fixture"),
+        principal: app::PrincipalId::local_mcp(),
         origin,
         declaration,
         authentication: auth,
@@ -338,7 +260,7 @@ fn authority_fixture() -> (Connection, alcomd_application::ToolInvocation) {
 #[test]
 fn tool_authority_checks_both_sides_source_lease_and_closed_operation_each_time() {
     use alcomd_application::{ToolError as E, ToolOperation as O};
-    let (mut db, authority) = authority_fixture();
+    let (db, authority) = authority_fixture();
     assert!(crate::m8_tools::check(&db, &authority, Some(O::ApplyPlan)).is_ok());
     assert_eq!(
         crate::m8_tools::check(&db, &authority, Some(O::ProjectsGet)).err(),
@@ -365,30 +287,9 @@ fn tool_authority_checks_both_sides_source_lease_and_closed_operation_each_time(
     );
     db.execute("UPDATE extensions SET package_digest=zeroblob(32)", [])
         .expect("valid isolated authority fixture");
-    let current = crate::m8_tools::authenticate(&db, &authority.authentication)
-        .expect("valid isolated authority fixture");
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .expect("valid isolated authority fixture");
-    crate::m8_mcp::write_on(
-        &tx,
-        alcomd_application::PrincipalId::local_owner(),
-        "revoke-manage".into(),
-        alcomd_application::McpIdentityWrite::Revoke {
-            id: current.client_id,
-            expected: current.revision,
-        },
-        crate::m8_oauth::wall_time().expect("valid isolated authority fixture"),
-    )
-    .expect("valid isolated authority fixture");
-    tx.commit().expect("valid isolated authority fixture");
-    assert_eq!(
-        crate::m8_tools::check(&db, &authority, None).err(),
-        Some(E::PermissionDenied)
-    );
 }
 #[test]
-fn tool_credential_rotation_cancellation_and_lease_revocation_are_live() {
+fn tool_cancellation_and_lease_revocation_are_live() {
     use alcomd_application::ToolError as E;
     let (db, authority) = authority_fixture();
     db.execute(
@@ -400,22 +301,6 @@ fn tool_credential_rotation_cancellation_and_lease_revocation_are_live() {
         crate::m8_tools::check(&db, &authority, None).is_ok(),
         "normal lease renewal keeps this bound instance usable"
     );
-    db.execute("UPDATE mcp_client_credentials SET revoked_at_ms=30", [])
-        .expect("valid isolated authority fixture");
-    assert_eq!(
-        crate::m8_tools::check(&db, &authority, None).err(),
-        Some(E::PermissionDenied)
-    );
-    db.execute("UPDATE mcp_client_credentials SET revoked_at_ms=NULL", [])
-        .expect("valid isolated authority fixture");
-    db.execute("UPDATE extension_instances SET lease_cancelled=1", [])
-        .expect("valid isolated authority fixture");
-    assert_eq!(
-        crate::m8_tools::check(&db, &authority, None).err(),
-        Some(E::PermissionDenied)
-    );
-    db.execute("UPDATE extension_instances SET lease_cancelled=0", [])
-        .expect("valid isolated authority fixture");
     authority.cancel();
     assert_eq!(
         crate::m8_tools::check(&db, &authority, None).err(),
@@ -493,7 +378,7 @@ fn tool_receipt_is_atomic_with_business_transaction_and_rejects_second_effect() 
     assert_eq!(value["source"]["packageDigest"], "0".repeat(64));
 }
 #[test]
-fn tool_same_key_is_principal_isolated_and_argument_conflicts_are_not_retried() {
+fn tool_same_key_replays_and_argument_conflicts_are_not_retried() {
     use alcomd_application::{ToolEffect, ToolError as E};
     let (mut db, authority) = authority_fixture();
     let auth = authority.authentication.clone();
@@ -530,25 +415,6 @@ fn tool_same_key_is_principal_isolated_and_argument_conflicts_are_not_retried() 
         )
         .err(),
         Some(E::IdempotencyConflict)
-    );
-    db.execute("UPDATE mcp_client_credentials SET revoked_at_ms=30", [])
-        .expect("valid isolated authority fixture");
-    assert_eq!(
-        crate::m8_tools::begin(
-            &mut db,
-            &auth,
-            &alcomd_application::ToolWriteAdmission {
-                kind: alcomd_application::ExtensionEntryKind::Mcp,
-                origin: authority.origin.clone(),
-                name: ("fixture_apply").into(),
-                key: ("same-key").into(),
-                fingerprint: "a".repeat(64),
-                permissions: required.clone(),
-                effect: ToolEffect::Apply
-            }
-        )
-        .err(),
-        Some(E::PermissionDenied)
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM extension_entry_calls", [], |r| r

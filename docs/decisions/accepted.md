@@ -8,7 +8,7 @@
 | A-004 | `alcomd` 是每用户唯一核心与唯一写入者 |
 | A-005 | GUI、CLI、MCP、API 和扩展共用同一应用用例层 |
 | A-006 | MCP 协议适配器 `alcomd-mcp` 独立于 GUI |
-| A-007 | GUI 在原生设置页「客户端」只读展示原生客户端登记及其当前连接，CLI 与 MCP 调用相同的 Core 用例 |
+| A-007 | 软件通过同账号原生 IPC 直接使用 Core。设置页「客户端」和 CLI 只读展示当前连接。连接名称与观测信息不参与权限判定。 |
 | A-008 | Discord Rich Presence、协议和连接生命周期由独立仓库中的第一方扩展实现。扩展作为第三方示例，使用与第三方相同的应用无关的公开接口。见 [ADR 0013](../adr/0013-discord-first-party-extension.md) |
 | A-009 | 第一方扩展只能使用公开 Extension API |
 | A-010 | 旧配置仅用于迁移或隔离导入。仓库清单支持显式导入 VCC TXT，统一导出为 `.alcomdrepositories` |
@@ -20,11 +20,11 @@
 | A-016 | 冻结版本 vrc-get 是 M-1 和 v4 功能对齐所必需的只读功能、安全行为、CLI 与错误处理基线；该基线不产生代码继承、依赖或源码复用关系 |
 | A-017 | 4.0.0 的三平台六格式均为公开发行门禁。官网提供 Windows x86_64 Inno Setup EXE、MSI、macOS Apple Silicon DMG、Linux x86_64 AppImage 和 Linux amd64 DEB。微软商店提供 Windows x86_64 MSIX。EXE 与 MSI 各用单一安装文件支持当前用户和全用户。新增 MSI、MSIX 首发面向 Windows 11。 |
 | A-018 | 4.0.0 优先交付 native RPC 与 TypeScript/Rust SDK；Loopback API、Python SDK 和 .NET SDK 后置，但初始公共合同不得阻碍以后兼容扩展 |
-| A-019 | 客户端管理由 Core 提供，GUI 入口为设置页「客户端」，三端共用用例。Discord 第一方扩展默认安装但新用户默认禁用；v3 升级用户迁移原 Discord 启用状态 |
+| A-019 | AI 客户端通过 STDIO 或回环 HTTP／HTTPS 直连 MCP，无需登记、凭据或审批。Discord 第一方扩展由独立仓库发行，用户通过标准扩展入口自行安装，ALCOMD 产品不预装。 |
 | A-020 | GUI 必须保持用户入口、用例、数据结果、错误、进度与可访问性等价，但不要求像素级复刻；导航或视觉重构必须有冻结流程对照与人工截图签收 |
 | A-021 | 4.0.0 不采用或广告 MCP Tasks；长任务返回 ALCOMD `OperationId`，并提供显式 query、input、approve、reject、resume 与 cancel 工具；未来只以兼容增加方式评估 Tasks |
 | A-022 | Extension ABI v1 使用 WASI 0.2 Component Model，并通过版本化 WIT 定义兼容合同；运行时采用届时合适的 Wasmtime LTS，固定主版本线，同时允许且要求升级兼容的安全与关键正确性补丁；WASI 0.3 不阻塞 4.0.0。首次发布前所有获准的 WIT 改动原位纳入 ABI 1，同步 host、guest 和测试 |
-| A-023 | MCP 管理权限使用 `mcp.requests.read`、`mcp.connections.read` 与 `mcp.subscription-streams.read`；HTTP Principal 按每请求 Bearer 身份隔离后端 RPC，STDIO 使用启动 Principal，自报 clientInfo 不参与安全决定 |
+| A-023 | STDIO 与回环 HTTP／HTTPS 均使用稳定的共享 MCP 业务身份。回环监听显式启动，仅限本机，可供本机不同账号访问。请求、连接和订阅的只读观察仍各有权限。 |
 | A-024 | ALCOMD 是基于 Rust 的多组件本地应用平台，只有 `alcomd-gui` 使用 Tauri。正式发行由全产品流水线收集、验签并打包全部必备组件。官网 Windows 使用 Inno EXE 和 MSI，商店使用 MSIX。macOS 使用 DMG，Linux 使用 AppImage 和 DEB。Tauri Bundler 可作为 `cargo xtask dist` 控制的底层工具。产品组成、安装、更新和迁移生命周期由全产品流水线负责。 |
 | A-025 | 4.0.0 平台技术基线：Windows x86_64 的正式测试范围为 Windows 10 22H2 与 Windows 11，不增加主动拒绝更旧 Windows 的应用级版本门槛；WebView2 使用 Evergreen Runtime，安装/更新先检测，缺失时支持 Microsoft 在线 Bootstrapper，并为离线安装提供 Standalone Installer 路径。Linux x86_64 以 Ubuntu 22.04 构建，发行二进制不得要求高于 `GLIBC_2.35` 的符号版本。macOS arm64 设置 `MACOSX_DEPLOYMENT_TARGET=11.0`，不增加额外应用级系统版本门槛。当前 Windows Authenticode 与 Apple Developer ID/notarization 均不是 4.0.0 blocker，允许未做平台代码签名、未公证的发行。3.5.0 交接安装包、自动更新资产、Manifest 与第一方扩展继续验证应用层签名和摘要。 |
 | A-026 | MCP v4工具命名草案保留正式Schema基线；v3的33个用例按有效产品范围审计，高影响操作优先Plan/Apply，长任务使用OperationId。公开错误保留稳定code，internal_error仍使用有界diagnostic_id。2026-11-05所有者后续明确撤销日志/活动/提示系统，原diagnostics.read、activity.read及其日志重建授权已撤销，无兼容入口；任务、Event及其权限不因删除日志改变。 |
@@ -42,6 +42,6 @@
 | A-038 | 普通 ZIP 备份使用 0、1、3、5、7、9 六档压缩，首次使用默认等级 5。单次显式选项优先于保存偏好。 |
 | A-039 | window.fullscreen 默认关闭。设置更新允许独立设置 rememberState 和 fullscreen，Core 校验字段类型及 revision。GUI 应用保存成功的偏好，恢复默认将两项置为 false 并退出全屏。 |
 | A-040 | 2026-11-05 所有者明确批准首次公开发布前将个人身份统一为组织：发布者/自有作者及版权声明为VRCLearn，Bundle/Tauri/Linux desktop ID为com.vrclearn.alcomd，声明Windows AUMID为vrclearn.ALCOMD，当前网站/服务基址为https://alcomd.vrclearn.com/。同步第一方派生扩展ID、Windows IPC命名空间及v4 Schema引用；原A-001/A-003及ADR0001原位修订，不增加旧v4别名。v3冻结请求源/迁移输入、历史证据及真实机器身份保留；更新时必须成套停旧换新，禁止新旧Core对同一数据目录并行。Inno AppId及原生AUMID显式接入不由声明变更冒充完成，不新增RPC形状、权限、Schema版本或依赖。 |
-| A-041 | GUI、CLI 和认证后的 MCP 客户端通过相同 Core 用例执行同一业务操作。Core 记录实际调用者并校验认证、撤销、资源和任务归属。扩展按公开权限及沙箱执行，扩展 projects.read 限于获准的安全摘要。 |
-| A-042 | M10 原生 RPC 以系统账号为信任边界。官方及外部原生 GUI 和 CLI 使用同一按用户隔离的端点与本机所有者权限，无配对、应用凭据或逐应用撤销。Core 对两者执行相同的业务验证。MCP 使用连接凭据和真实 Principal 取得相同业务权限，扩展使用各自的授权。 |
+| A-041 | GUI、CLI 和 MCP 客户端通过相同 Core 用例执行同一业务操作。Core 校验业务权限、资源和任务归属。扩展按公开权限及沙箱执行，扩展 projects.read 限于获准的安全摘要。 |
+| A-042 | M10 原生 RPC 以系统账号为信任边界。官方及外部原生 GUI 和 CLI 使用同一按用户隔离的端点与本机所有者权限，无配对、应用凭据或逐应用撤销。MCP 通过受限的共享本机调用身份使用公开工具，扩展使用各自的授权。 |
 | A-043 | 2026-11-25 所有者批准 M12 阶段 0。永久 Windows Inno AppId 为 `{D8D9EB1C-93FA-48FD-8D83-3AD9F28028B4}`，由产品清单派生并用于两种安装范围。安装布局、Core 登记事务、v4 更新声明、频道及卸载归属按冻结合同实施。macOS 原生验收延期，公开发版采用 A-017。[M12 阶段 0 发行合同](../exec-plans/M12-stage-0-release-contract.md) |

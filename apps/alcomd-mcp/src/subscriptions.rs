@@ -1,6 +1,5 @@
-//! Frozen tools-list invalidation streams, with independent authenticated Core IO.
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+//! Frozen tools-list invalidation streams, with independent Core IO.
+use std::sync::Arc;
 use std::time::Duration;
 
 use alcomd_client::{AlcomdClient, ClientConfig};
@@ -12,21 +11,16 @@ pub(crate) const MAX_AGE: Duration = Duration::from_secs(600);
 pub(crate) const ESTABLISH_TIME: Duration = Duration::from_secs(10);
 pub(crate) const OUTPUT_TIME: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
-pub(crate) struct Limits(Mutex<HashMap<u64, Weak<Semaphore>>>);
+pub(crate) struct Limits(Arc<Semaphore>);
+impl Default for Limits {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(4)))
+    }
+}
+
 impl Limits {
-    pub fn acquire(&self, authentication_context: u64) -> Result<OwnedSemaphorePermit, ErrorData> {
-        let mut contexts = self.0.lock().map_err(|_| unavailable())?;
-        contexts.retain(|_, weak| weak.strong_count() != 0);
-        let semaphore = contexts
-            .get(&authentication_context)
-            .and_then(Weak::upgrade)
-            .unwrap_or_else(|| {
-                let semaphore = Arc::new(Semaphore::new(4));
-                contexts.insert(authentication_context, Arc::downgrade(&semaphore));
-                semaphore
-            });
-        semaphore
+    pub fn acquire(&self) -> Result<OwnedSemaphorePermit, ErrorData> {
+        Arc::clone(&self.0)
             .try_acquire_owned()
             .map_err(|_| ErrorData::invalid_params("Too many active subscriptions", None))
     }
@@ -150,12 +144,11 @@ mod tests {
     fn filters_and_admission_are_narrow_and_released_on_drop() {
         let limits = Limits::default();
         let mut permits: Vec<_> = (0..4)
-            .map(|_| limits.acquire(1).expect("four contexts"))
+            .map(|_| limits.acquire().expect("four subscriptions"))
             .collect();
-        assert!(limits.acquire(1).is_err());
-        assert!(limits.acquire(2).is_ok());
+        assert!(limits.acquire().is_err());
         drop(permits.pop());
-        assert!(limits.acquire(1).is_ok());
+        assert!(limits.acquire().is_ok());
         assert!(accepted(&SubscriptionFilter::builder().prompts_list_changed().build()).is_none());
         let requested = SubscriptionFilter::builder()
             .tools_list_changed()

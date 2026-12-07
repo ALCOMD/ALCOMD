@@ -595,10 +595,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn resources_merge_only_identical_enrollments_and_preserve_their_revision() {
-        use alcomd_protocol::{
-            McpClientMutationParams, McpClientsCreateParams, UserPackageEnrollParams,
-            UserPackagesListParams,
-        };
+        use alcomd_protocol::{UserPackageEnrollParams, UserPackagesListParams};
         #[cfg(windows)]
         let _ipc_guard = crate::SELECTION_IPC_LOCK.lock().await;
         let root = std::env::temp_dir()
@@ -731,44 +728,6 @@ mod tests {
             "user_package_source_changed",
         );
 
-        let client = core
-            .mcp_client_create(McpClientsCreateParams {
-                display_name: "Selection test".into(),
-                idempotency_key: "test-client".into(),
-            })
-            .await
-            .expect("identity");
-        let token = core
-            .mcp_client_issue_credential(McpClientMutationParams {
-                client_id: client.client_id.clone(),
-                expected_revision: client.revision,
-                idempotency_key: "test-token".into(),
-            })
-            .await
-            .expect("credential");
-        let mut delegated = AlcomdClient::connect(config.with_mcp_credential(token.credential))
-            .await
-            .expect("authenticated connection");
-        core.mcp_client_revoke(McpClientMutationParams {
-            client_id: client.client_id,
-            expected_revision: token.revision,
-            idempotency_key: "revoke".into(),
-        })
-        .await
-        .expect("revoke identity");
-        expect_error(
-            apply_step(
-                &mut delegated,
-                Step::EnrollLocalPackage {
-                    source_path: existing,
-                    key: "revoked".into(),
-                },
-            )
-            .await
-            .expect_err("revoked connection"),
-            "permission_denied",
-        );
-        drop(delegated);
         drop(core);
         stop.send(()).expect("request shutdown");
         daemon.await.expect("daemon joined").expect("shutdown");

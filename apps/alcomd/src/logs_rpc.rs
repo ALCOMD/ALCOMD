@@ -101,7 +101,6 @@ mod tests {
 
     async fn open_private_connection(
         store: StateStoreHandle,
-        data: alcomd_platform::DataConfig,
         entry_point: &str,
         capabilities: &[&str],
     ) -> (IpcStream, tokio::task::JoinHandle<()>) {
@@ -120,21 +119,8 @@ mod tests {
                 alcomd_vpm::VpmReader::new().expect("real project reader"),
             );
             let mut stream = IpcStream::Server(server);
-            let peer = alcomd_platform::client_peer::observe(
-                alcomd_platform::client_peer::peer_pid(&stream),
-            );
-            assert_eq!(
-                peer.process
-                    .as_ref()
-                    .expect("kernel-attributed test process")
-                    .pid,
-                std::process::id()
-            );
             let mut state = ConnectionState {
-                mcp_hash: None,
-                oauth_endpoint: false,
-                transport_observer: false,
-                oauth_resource: None,
+                role: None,
                 connection_id: "private-log-test".to_owned(),
                 client_instance_id: None,
                 actor: "Local IPC".to_owned(),
@@ -147,9 +133,7 @@ mod tests {
                 request.validate().expect("valid request");
                 let access = app::AccessContext::local_owner().with_actor(state.actor.clone());
                 let action = match request.method.as_str() {
-                    rpc::METHOD_SYSTEM_HELLO => {
-                        crate::dispatch_hello(request, &state, &store).await
-                    }
+                    rpc::METHOD_SYSTEM_HELLO => crate::dispatch_hello(request, &state),
                     rpc::METHOD_PROJECTS_REGISTER => {
                         app::with_log_caller(
                             store.clone(),
@@ -169,17 +153,13 @@ mod tests {
                 };
                 if let Some(capabilities) = action.complete_handshake {
                     assert!(
-                        action.mcp_hash.is_none(),
+                        action.role.is_none(),
                         "native-only fixture; MCP tests use the full dispatcher"
                     );
                     state.handshake_complete = true;
                     state.capabilities = capabilities;
                     state.client_instance_id = action.client_instance_id;
                     assert!(action.reported.is_some());
-                    state.actor =
-                        crate::client_registry_rpc::observe(&data, Some(std::process::id()))
-                            .map_or("Local IPC", |peer| peer.actor)
-                            .to_owned();
                 }
                 write_json_frame(&mut stream, &action.response)
                     .await
@@ -234,7 +214,6 @@ mod tests {
             let path = missing.to_str().expect("fixture path");
             let (mut cli, cli_server) = open_private_connection(
                 store.clone(),
-                alcomd_platform::DataConfig::isolated(root.clone()),
                 "alcomd-cli",
                 &[rpc::CAPABILITY_PROJECTS_REGISTRY_V1],
             )
@@ -255,7 +234,6 @@ mod tests {
 
             let (mut gui, gui_server) = open_private_connection(
                 store.clone(),
-                alcomd_platform::DataConfig::isolated(root.clone()),
                 "alcomd-gui",
                 &[rpc::CAPABILITY_LOGS_READ_V1],
             )
@@ -271,7 +249,7 @@ mod tests {
             assert_eq!(page.entries.len(), 1);
             assert_eq!(page.actors, ["Local IPC"]);
             let entry = &page.entries[0];
-            assert_eq!(entry.actor, "Local IPC", "both advertised official names were claims by the same unregistered test executable");
+            assert_eq!(entry.actor, "Local IPC", "reported client names are display metadata");
             assert_eq!(entry.step, "inspect_project");
             assert_eq!(entry.outcome, rpc::LogOutcome::Failed);
             assert_eq!(

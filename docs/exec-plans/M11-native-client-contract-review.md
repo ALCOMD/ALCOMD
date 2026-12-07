@@ -40,18 +40,18 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 
 | 审批项 | 现有接口及本次变更 |
 |---|---|
-| C1 客户端身份 | `mcp.clients.list/create/issueCredential/revoke` 继续使用 `mcp.clients.v1`。保留现有 `clientId,principalId,expectedRevision,idempotencyKey` 和一次性发证结果。GUI 和 CLI 可在已建立的独立所有者渠道完成管理，以 AI 身份发起的管理变更需所有者确认。AI 客户端可查自身记录或其获准访问的请求，Core 在执行和重放前复查真实身份及撤销状态。 |
-| C2 OAuth | `mcp.oauth.registrations.list/set/revoke`、`mcp.oauth.requests.get/decide` 以及 `mcp.oauth.begin/finish/token/revoke` 沿用 `mcp.oauth.v1`。前者是管理与批准，后者各自校验协议材料。现有 `requestId/expectedFingerprint`、时效、目标资源、redirect URI、PKCE、一次性代码、轮换与撤销继续由 Core 校验。请求持有者能读取自己的安全摘要；`browserSecret`、PKCE verifier、握手自报、请求 ID 和 `approve:true` 均不能替代所有者决定。 |
-| C3 管理申请 | 提议在 `mcp.clients.v1` 增加 `mcp.clients.requests.create/get/decide`，用于 C1/C2 中需要变更其他身份或颁发新授权的管理操作。OAuth 已存在的登录申请继续用自己的 `requests.get/decide`。新增申请 `{action, idempotencyKey}`，action 为 `createClient/issueCredential/revokeClient/setOAuthRegistration/revokeOAuthRegistration` 的严格变体，以对应现行方法的业务字段绑定目标及修订。Core 返回 `{requestId, action, status, expiresAtMs, fingerprint}` 的脱敏投影。get 接受 `{requestId}`；decide 接受 `{requestId,approve,expectedFingerprint,idempotencyKey}`。独立所有者核对不可变目标、连带变化、申请者及修订后执行一次，过期、源修订已变或申请者已撤销时拒绝。没有注册的 OAuth 客户端经所有者登记后才能按现有流程 begin。 |
+| C1 客户端身份 | `mcp.clients.list/create/issueCredential/revoke` 继续使用 `mcp.clients.v1`。保留现有 `clientId,principalId,expectedRevision,idempotencyKey` 和一次性发证结果。本机 CLI 可在已建立的独立所有者渠道完成管理，以 AI 身份发起的管理变更需所有者确认。AI 客户端可查自身记录或其获准访问的请求，Core 在执行和重放前复查真实身份及撤销状态。 |
+| C2 OAuth | `mcp.oauth.registrations.list/set/revoke` 管理预登记配置，`mcp.oauth.begin/token/revoke` 由适配器驱动协议。Core 校验已启用的登记、目标资源、回调 URI 和 S256 后，直接返回含一次性授权码的回调 URL。令牌交换验证 PKCE、登记与客户端修订、凭据代次和必要的客户端秘密，继续执行时效、一次性消费、轮换和撤销规则。 |
+| C3 管理申请 | 提议在 `mcp.clients.v1` 增加 `mcp.clients.requests.create/get/decide`，用于 C1/C2 中需要变更其他身份或颁发新授权的管理操作。管理申请 `{action, idempotencyKey}`，action 为 `createClient/issueCredential/revokeClient/setOAuthRegistration/revokeOAuthRegistration` 的严格变体，以对应现行方法的业务字段绑定目标及修订。Core 返回 `{requestId, action, status, expiresAtMs, fingerprint}` 的脱敏投影。get 接受 `{requestId}`；decide 接受 `{requestId,approve,expectedFingerprint,idempotencyKey}`。独立所有者核对不可变目标、连带变化、申请者及修订后执行一次，过期、源修订已变或申请者已撤销时拒绝。没有注册的 OAuth 客户端经所有者登记后才能按现有流程 begin。 |
 | C4 一次性秘密与审计 | 现有直接发证/机密 OAuth 注册仅向独立所有者渠道一次性交付秘密；批准 C3 后如生成一次性秘密，在批准响应的该动作专属字段向所有者交付，由所有者按已有凭据交付流程配置目标客户端。申请者的创建、get、重放、审计、日志、观察流均只含脱敏状态。真实 OAuth 客户端凭自身 PKCE/授权码完成 token 交换。不可从批准 API 或列表恢复丢失的一次性秘密，沿用现有显式轮换规则。 |
-| C5 观察 | `mcp.runtime.snapshot`、`mcp.transport.snapshot` 各自保留现有 `mcp.runtime.read.v1`、`mcp.transport.read.v1` 及各字段可见性。原生管理页直接使用；CLI、MCP 也能查询有权观察的范围。`mcp.transport.report/bindRequest` 继续仅允许实际传输观察员。 |
-| C6 扩展和分发 | 移除随附管理扩展 `extensions/first-party/alcomd-extension-mcp/` 的产物和默认装配，原生设置页使用相同 Core 管理用例。将其描述为第一方扩展的规则、脚手架安装项、生成器、快照、夹具和分布测试须在删除前逐文件清点。MCP 工具提供者扩展、Discord、沙箱及权限系统继续工作。保留第三方可用的 `mcp-management/clients` WIT 和 `mcp-runtime`、`mcp-transport` 两个 world 及其管理依赖。第三方管理与观察按现有各项扩展授权执行，管理 WIT 不具备签发秘密或批准 AI 授权的接口。装配与八项文件删除按[扩展合同 E12–E13](M11-extension-entry-contract-review.md)核定。 |
+| C5 观察 | `mcp.runtime.snapshot`、`mcp.transport.snapshot` 各自保留现有 `mcp.runtime.read.v1`、`mcp.transport.read.v1` 及各字段可见性。原生设置页读取 `mcp.runtime.snapshot` 的实时 Core 连接；CLI、MCP 可查询各自有权读取的 Core 与传输观测范围。`mcp.transport.report/bindRequest` 继续仅允许实际传输观察员。 |
+| C6 扩展和分发 | 移除随附管理扩展 `extensions/first-party/alcomd-extension-mcp/` 的产物和默认装配，原生设置页使用 Core 的连接查询。将其描述为第一方扩展的规则、脚手架安装项、生成器、快照、夹具和分布测试须在删除前逐文件清点。MCP 工具提供者扩展、Discord、沙箱及权限系统继续工作。保留第三方可用的 `mcp-management/clients` WIT 和 `mcp-runtime`、`mcp-transport` 两个 world 及其管理依赖。第三方管理与观察按现有各项扩展授权执行，管理 WIT 不具备签发秘密或批准 AI 授权的接口。装配与八项文件删除按[扩展合同 E12–E13](M11-extension-entry-contract-review.md)核定。 |
 
-**独立所有者渠道。** 现有 `AccessContext::is_interactive_client` 同时对本地所有者与已认证 MCP 客户端返回真。目前 OAuth 的管理校验、`issueCredential` 的该判断无法独立证明用户批准。建议在涉及授权的用例、实际写入事务和回放路径区分 Core 已认证的原生同用户所有者、已委托 AI 身份、观察员和扩展。要让 AI 发起的请求得到批准，用户在自行打开的本机原生管理页面或 CLI 查看并决定同一个请求；MCP 工具返回请求 ID 与状态。申请者的会话和工具不能切换成所有者或通过直接调用原有 set/issue/decide 绕过审批。拥有本机用户权限的任意原生程序属于同一 OS 信任边界；“未经审批可直连”与“已委托 AI 不能自批”通过实际连接身份同时成立。所有者对自己的原生管理操作由同一用例直接受理。
+**独立所有者渠道。** 现有 `AccessContext::is_interactive_client` 同时对本地所有者与已认证 MCP 客户端返回真。目前 OAuth 的管理校验、`issueCredential` 的该判断无法独立证明用户批准。建议在涉及授权的用例、实际写入事务和回放路径区分 Core 已认证的原生同用户所有者、已委托 AI 身份、观察员和扩展。要让 AI 发起的请求得到批准，用户在本机 CLI 查看并决定同一个管理请求；MCP 工具返回请求 ID 与状态。申请者的会话和工具不能切换成所有者或通过直接调用原有 set/issue/decide 绕过审批。拥有本机用户权限的任意原生程序属于同一 OS 信任边界；“未经审批可直连”与“已委托 AI 不能自批”通过实际连接身份同时成立。所有者对自己的原生管理操作由同一用例直接受理。
 
-**存储差异。** A/B 安装记录归安装器，实时连接仅存于内存。C3 提议在 State1 原位新增管理申请表，记录申请 ID、发起 principal、动作及其规范化业务参数、指纹、目标修订、时效、状态、决定者和脱敏回执，不存明文秘密；索引覆盖请求 ID 和失效回收。以既有 caller + key 的幂等合同绑定指纹，批准/拒绝、原业务变更、审计和回执在同事务内完成。C2 登录继续使用当前 OAuth 应用层的有界内存 pending 队列，注册记录和 token 保存在现有 SQLite 表中。正式 DDL、索引、受影响的现行 State1 验证须随实施差异单核定。
+**存储差异。** A/B 安装记录归安装器，实时连接仅存于内存。C3 提议在 State1 原位新增管理申请表，记录申请 ID、发起 principal、动作及其规范化业务参数、指纹、目标修订、时效、状态、决定者和脱敏回执，不存明文秘密；索引覆盖请求 ID 和失效回收。以既有 caller + key 的幂等合同绑定指纹，批准/拒绝、原业务变更、审计和回执在同事务内完成。C2 登录使用 OAuth 应用层的有界一次性授权码队列，只在内存中保存摘要与绑定；OAuth 登记、令牌和令牌家族保存在现有 SQLite 表中。正式 DDL、索引、受影响的现行 State1 验证须随实施差异单核定。
 
-依据：[应用层身份](../../crates/alcomd-application/src/lib.rs)、[AI 客户端](../../crates/alcomd-application/src/m8_mcp.rs)、[OAuth](../../crates/alcomd-application/src/m8_oauth.rs)、[扩展入口及随附文件清理清单](M11-extension-entry-contract-review.md)、[WIT](../../specs/extensions/wit/mcp-management-v1/management.wit)。
+现行直连、连接观测和公开接口见[直连合同](direct-connections.md)。
 
 ## D．Core 本机桌面动作
 
@@ -72,13 +72,13 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 | 范围 | GUI | CLI | MCP |
 |---|---|---|---|
 | 程序、实例和断开 | 设置 → 客户端，按程序展开 | 列程序、列指定程序实例、按目标断开 | 同一分页/目标三项工具，使用 AI 身份 |
-| AI 客户端管理 | 设置内独立 AI 客户端与请求视图 | 现有 client/OAuth 命令接同一 Core 管理；可按请求 ID 审批 | 申请、查看授权范围内状态、查已提供的运行信息；需独立用户批准时返回请求 ID |
+| AI 客户端管理 | 设置页只读展示身份登记及其当前连接，包括离线的客户端 | 本机 client/OAuth 命令配置身份与凭据，按请求 ID 审核 AI 管理申请 | 申请、查看授权范围内状态、查已提供的运行信息；需独立用户批准时返回请求 ID |
 | 桌面动作 | 使用 Core 返回结果提示用户 | 发送 D1–D3 参数 | 同一请求作用于 Core 所在机器 |
 
 1. **安装器与独立 SDK。** 在三个系统的隔离安装/用户目录先放置仍未启动的官方三端及第三方 GUI 登记，启动全新 Core 就能查到四个程序。验证多版本/重复目录、损坏项、冲突官方 ID、移动、升级、卸载、重开和真实 M12 安装链。核对本机原生所有者可从 `clients.list` 取得经过 Core 验证的安装路径，路径超出传输限制时仅省略字段，通过 MCP 身份查询时安装项只返回范围和版本。Rust 客户端与 Node 客户端从独立项目经正式 SDK 接入，覆盖真正的 GUI launcher、bridge、普通脚本和未安装开发 GUI；自报同名没有身份效果。
 2. **真实连接生命周期。** 在 Named Pipe 与 Unix socket 上启动十次 CLI、一个多连接 GUI 和一个 MCP 适配器。CLI 单行，十个并发进程在详情分别可见；结束后计数归零。验证半握手、订阅、对自身断开、跨实例 ID、已结束的目标、重连、并发查询和 Core 重启。关闭 GUI 一条连接不影响相邻连接、已受理写入、审计归属或用户进程；断开未安装 GUI 全部连接后临时行消失。核对客户端能原样续传游标。
-3. **真实 AI 认证。** 两个独立 AI 客户端分别以真实凭据或 OAuth 连接，同一适配器程序与两个持久 AI 身份各自可见。申请人从三个前端分别发起等价测试，证明在独立所有者批准之前授权不变；另一个 AI、原有管理方法、伪造 hello、token 离线重试、扩展、传输观察员均不能伪造所有者批准。在隔离 Core 写入层验证拒绝、过期、撤销、同键重放、源修订变化与实际批准只落一次；验证列表、日志、MCP 工具和重放均不泄露一次性秘密。
+3. **真实 AI 认证。** 两个独立 AI 客户端分别以真实凭据或 OAuth 连接，同一适配器程序与两个持久 AI 身份各自可见。已登记的 OAuth 客户端在无人值守时通过身份和协议校验即可完成授权码交换。管理申请人从 CLI 与 MCP 分别发起等价测试，证明在独立所有者批准管理申请之前权限不变；另一个 AI、原有管理方法、伪造 hello、token 离线重试、扩展、传输观察员均不能伪造所有者批准。在隔离 Core 写入层验证拒绝、过期、撤销、同键重放、源修订变化与实际批准只落一次；验证列表、日志、MCP 工具和重放均不泄露一次性秘密。
 4. **桌面。** 三个入口对照实际进入 Core 的方法、目标、修订、key、actor 和结果。CI 使用受控平台驱动记录实际调用次数，覆盖无桌面、非 Windows 聚焦、过期项目、相同/不同 key 和撤销等待。真实桌面上分别验证文件管理器定位、浏览器打开固定地址，以及系统接受或拒绝切换前台时均返回 Unity 置前请求已发出。记录 OS 和桌面环境，后台无图形环境仅计错误路径覆盖。
-5. **原生替换和分发。** 拿掉随附管理扩展再启动官方 GUI，直接管理测试 AI 客户端、审批、撤销并观察 stdio/HTTP；分别用 CLI、MCP 和独立 SDK 复验相同用例。单独装第三方 MCP 工具扩展验证 provider ABI 和授权；核对 SDK 原生目录、Schema、生成绑定、工具清单、命令目录、产品装配及门禁与核定项一一对应。原生直连及独立 AI 审批的理由同步到当前信任模型。
+5. **原生替换和分发。** 拿掉随附管理扩展再启动官方 GUI，验证原生程序和 AI 客户端登记在离线时仍只读可见，并核对当前连接数。通过 CLI 登记测试 AI 客户端、签发凭据、审核管理申请和撤销，通过 MCP 与 SDK 复验相应已提供的用例。单独装第三方 MCP 工具扩展验证 provider ABI 和授权；核对 SDK 原生目录、Schema、生成绑定、工具清单、命令目录、产品装配及门禁与核定项一一对应。直接连接及独立审核 AI 管理申请的规则同步到当前信任模型。
 
 审批边界为 A1–A4、B1–B3、C1–C6、State1 和 D1–D3。扩展整目录与依赖清理须附生成物、测试和引用的逐文件删除清单；具体 SQL、安装平台路径、返回错误码和 SDK 映射须与最终批准方案同步。现行 SDK 目录及操作矩阵仅记录已交付入口。[现行方法目录](../../specs/rpc/native-sdk-v1.methods.json) · [首发操作矩阵](M11-client-operation-matrix.md)

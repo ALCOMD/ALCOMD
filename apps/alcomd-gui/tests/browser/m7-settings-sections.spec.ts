@@ -87,7 +87,7 @@ test("Settings child routes open directly and follow browser history", async ({ 
     await expect(clients).toHaveAttribute("aria-pressed", "true");
 });
 
-const clientMethods = ["aiClientsList", "aiRuntimeSnapshot", "clientsList"];
+const clientMethods = ["clientConnectionsList", "mcpTransportSnapshot"];
 
 function holdClientReads() {
     window.clientReadGate = method => new Promise<void>(resolve => {
@@ -115,7 +115,7 @@ function clientTables(page: Page) {
 async function openSettingsWithHeldClients(page: Page) {
     await page.clock.install();
     await page.addInitScript(holdClientReads);
-    await page.goto("/browser-harness.html?route=/settings&state=ready&seedAiLoading=1");
+    await page.goto("/browser-harness.html?route=/settings&state=ready");
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
     expect(await clientReads(page)).toEqual([]);
@@ -147,8 +147,8 @@ test("Client tab hover prepares a quick first read that appears with the rows", 
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
     await page.evaluate(releaseClientReads, clientMethods);
     const { native, ai } = clientTables(page);
-    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
-    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
+    await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
     expect(await page.evaluate(() => window.clientLoadingShown)).toBe(false);
     expect(await clientReads(page)).toEqual(clientMethods);
     await page.clock.resume();
@@ -173,11 +173,11 @@ test("Client tab waits for 99ms and shows its loading sections at the 100ms dead
         await expect(section.getByRole("table")).toHaveCount(0);
     }
     await page.clock.resume();
-    await page.evaluate(() => window.dispatchEvent(new Event("release-clientsList")));
-    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("release-clientConnectionsList")));
+    await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
     await expect(ai.getByRole("progressbar", { name: "Loading" })).toBeVisible();
     await page.evaluate(releaseClientReads, clientMethods);
-    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
     expect(await clientReads(page)).toEqual(clientMethods);
 });
 
@@ -193,12 +193,12 @@ test("Leaving the Client tab discards its visit and reentry reads both lists aga
     await page.clock.runFor(100);
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
     const { native, ai } = clientTables(page);
-    const tables = page.locator('table[aria-label="Native clients"]').or(page.getByText("Offline assistant", { exact: true }));
+    const tables = page.locator('table[aria-label="Native clients"], table[aria-label="AI clients"]');
     await expect(tables).toHaveCount(0);
 
     await clients.evaluate((button: HTMLElement) => button.click());
-    await expect(native.getByRole("cell", { name: /Installed GUI/ })).toBeVisible();
-    await expect(ai.getByText("Offline assistant", { exact: true })).toBeVisible();
+    await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
+    await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
     await expect.poll(() => clientReads(page)).toEqual([...clientMethods, ...clientMethods].sort());
     await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL(/\/settings\/general$/);
@@ -206,27 +206,25 @@ test("Leaving the Client tab discards its visit and reentry reads both lists aga
     await page.clock.resume();
 });
 
-test("Manual client refresh keeps both lists populated", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/settings/clients&state=ready&seedAiLoading=1");
+test("Manual client refresh keeps both populated tables visible", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings/clients&state=ready");
     const { native, ai } = clientTables(page);
-    const gui = native.getByRole("cell", { name: /Installed GUI/ });
-    const assistant = ai.getByText("Offline assistant", { exact: true });
+    const gui = native.getByRole("cell", { name: /Connected GUI/ });
+    const assistant = ai.getByRole("cell", { name: "Connected assistant" });
     await expect(gui).toBeVisible();
     await expect(assistant).toBeVisible();
     await page.evaluate(holdClientReads);
-    const refreshButtons = [
-        native.getByRole("button", { name: "Refresh list", exact: true }),
-        ai.locator(":scope > md-text-button").getByRole("button", { name: "Refresh list", exact: true })
-    ];
-    for (const refresh of refreshButtons) {
+    for (const section of [native, ai]) {
+        const refresh = section.getByRole("button", { name: "Refresh list", exact: true });
         await refresh.click();
         await expect(refresh).toBeDisabled();
+        await expect(section.getByRole("progressbar")).toHaveCount(0);
     }
-    for (const section of [native, ai]) await expect(section.getByRole("progressbar")).toHaveCount(0);
     await expect(gui).toBeVisible();
     await expect(assistant).toBeVisible();
     await page.evaluate(releaseClientReads, clientMethods);
-    for (const refresh of refreshButtons) await expect(refresh).toBeEnabled();
+    await expect(native.getByRole("button", { name: "Refresh list" })).toBeEnabled();
+    await expect(ai.getByRole("button", { name: "Refresh list" })).toBeEnabled();
 });
 
 test("changing settings groups keeps field instances and serializes edits made before leaving", async ({ page }) => {

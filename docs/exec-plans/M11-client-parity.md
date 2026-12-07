@@ -18,11 +18,13 @@
 
 2026-12-03 所有者批准原生客户端自动登记。Core 在可验证的本机原生连接首次完成握手后，将未安装登记程序的操作系统可执行文件身份、稳定登记 ID 和首次自报名称保存到 `native_client_registrations`。同一身份并发登记只产生一条记录，后续重连沿用原名和记录，断开及 Core 重启后登记仍然可见。共享运行时和其他无法可靠归属的连接保留临时视图。公共 `clients.list` 及相应 MCP 工具结果新增必填登记来源。State1 与客户端合同均原位保留版本 1，此为破坏性变更，旧结构的开发库需要另建。见[发现与连接规则](M11-client-discovery-platform.md)和[原生响应 Schema](../../specs/rpc/client-registry-v1.schema.json)。
 
-Windows 真实 IPC 核对了首次声明名、离线空实例、Core 重启后离线读回，以及携带新自报名称重连时复用原登记。实际 MCP 工具调用核对了首次登记名称和 `registration_source`。存储回归检查并发首次登记和结构核验，Chromium 回归检查三种登记来源、离线详情和等高布局。[Core 集成测试](../../crates/alcomd-testing/tests/m7_official_rpc.rs) · [MCP 集成测试](../../apps/alcomd-mcp/tests/support/native_clients_flow.rs) · [State1 结构测试](../../crates/alcomd-store/tests/schema_contract.rs) · [GUI 回归](../../apps/alcomd-gui/tests/browser/native-clients.spec.ts)
+历史首次登记的验证以当时候选为准。现行连接生命周期见[直连验收](direct-connections.md)。
 
 2026-12-03 所有者核定 `clients.list` 的安装项可选返回 `executablePath`，由 Core 仅向通过平台认证的本机原生所有者公开。路径必须是已验证的可执行文件绝对路径、可无损转换为 UTF-8、无控制字符且不超过 4096 UTF-8 字节，不符合时省略字段。MCP 的严格工具输出仍只允许原安装字段，原生方法参数和 State1 均无变化。此首发合同保留版本 1，对拒绝未知响应字段的旧原生消费者是破坏性变更。见[原生响应 Schema](../../specs/rpc/client-registry-v1.schema.json)。
 
 Windows 隔离 Core 验证本机可读取尚未运行的客户端路径，持 MCP 凭据的查询看不到路径且无法续读本机游标。回环 MCP 工具读出了 GUI、CLI 和 MCP 适配器的登记，安装项只含范围与版本。Chromium 回归核对离线路径、多安装项、长路径悬停和单行行高。[Core 集成测试](../../crates/alcomd-testing/tests/m7_official_rpc.rs) · [GUI 回归](../../apps/alcomd-gui/tests/browser/native-clients.spec.ts)
+
+历史连接合同由[免登记直连](direct-connections.md)取代。
 
 所有者已核定 State1 的两项原位修订。`project_unity_migration_plans.project_id` 和 `target_installation_id` 各自保存预演时的标识，采用首发计划表的规范 UUID 检查。移除项目或 Editor 登记后，原调用者的历史计划详情仍可通过活动记录读取。Apply 会重新读取当前登记；任一记录缺失时返回对应业务错误，且不会创建任务或启动 Editor。此次变更保持 Schema 编号 1，使用旧表结构的开发数据库需要另建。验收覆盖[两种登记移除后的计划持久化及任务拒绝](../../crates/alcomd-testing/tests/m7_unity_migration_worker.rs)。
 

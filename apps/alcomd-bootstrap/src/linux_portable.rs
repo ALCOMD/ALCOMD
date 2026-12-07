@@ -122,8 +122,7 @@ pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
         desktop.args(arguments);
         desktop
     };
-    Err(command.env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL").exec())
-        .context("installed portable entry could not start")
+    Err(command.exec()).context("installed portable entry could not start")
 }
 
 pub(super) fn embedded_runtime(mount: &Path) -> anyhow::Result<PathBuf> {

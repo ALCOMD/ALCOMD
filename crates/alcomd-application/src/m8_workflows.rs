@@ -5,7 +5,7 @@ tokio::task_local! {
     static WORKFLOW_AUTHENTICATION: ToolAuthentication;
 }
 
-/// Carries the verified transport credential to the workflow acceptance transaction.
+/// Carries the restricted local MCP role to the workflow acceptance transaction.
 pub async fn with_workflow_authentication<T>(
     authentication: ToolAuthentication,
     work: impl Future<Output = T>,
@@ -33,7 +33,7 @@ pub fn workflow_authentication() -> Option<ToolAuthentication> {
 /// Resource ownership and request ownership differ for delegated MCP operations.
 /// Use only for an authenticated caller or a previously accepted operation.
 pub fn workflow_resource_owner(caller: &PrincipalId) -> PrincipalId {
-    if caller.as_str().starts_with("mcp:") {
+    if caller == &PrincipalId::local_mcp() {
         PrincipalId::local_owner()
     } else {
         caller.clone()

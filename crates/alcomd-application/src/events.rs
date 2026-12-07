@@ -151,10 +151,7 @@ impl<S: StateStore> Application<S> {
 impl<S: StateStore> EventSubscription<S> {
     /// Reads committed data, then waits without retaining a database transaction.
     /// A commit racing with the read is retained by `watch::changed`.
-    pub async fn next_page(&mut self) -> Result<LiveEventPage, ApplicationError>
-    where
-        S: crate::OAuthStore,
-    {
+    pub async fn next_page(&mut self) -> Result<LiveEventPage, ApplicationError> {
         let store = &self.store;
         let owner = &self.owner;
         let sequence = self.sequence;
@@ -168,13 +165,7 @@ impl<S: StateStore> EventSubscription<S> {
         )
         .await?;
         if let Some(credential) = &self.authentication {
-            let access = credential
-                .authenticate(store)
-                .await
-                .map_err(|error| match error {
-                    crate::ToolError::Unavailable => unavailable(),
-                    _ => ApplicationError::PermissionDenied,
-                })?;
+            let access = credential.access();
             if access.principal() != &self.owner {
                 return Err(ApplicationError::PermissionDenied);
             }

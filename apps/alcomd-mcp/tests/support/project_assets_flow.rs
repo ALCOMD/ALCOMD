@@ -35,23 +35,8 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
         .await
         .expect("registered source")
         .project;
-    let actor = owner
-        .mcp_client_create(McpClientsCreateParams {
-            idempotency_key: "template-lifecycle-client".into(),
-            display_name: "Template lifecycle fixture".into(),
-        })
-        .await
-        .expect("create MCP fixture client");
-    let issued = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: actor.client_id,
-            expected_revision: actor.revision,
-            idempotency_key: "template-lifecycle-credential".into(),
-        })
-        .await
-        .expect("issue independent credential");
     let http = HttpFixture::start(&core).await;
-    let connection = sdk(&issued.credential, Some(&http.url), &core).await;
+    let connection = sdk(Some(&http.url), &core).await;
     let mut trace = Vec::new();
     let id = "com.example.lifecycle";
     let save = json!({"source":{"kind":"project","id":id,"name":"From project",
@@ -305,24 +290,8 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     let revision = registered["project"]["revision"]
         .as_u64()
         .expect("reported resource revision");
-    let identity = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Project assets fixture".into(),
-            idempotency_key: "assets-client".into(),
-        })
-        .await
-        .expect("isolated project assets fixture");
-    let identity_id = identity.client_id.clone();
-    let issued = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: identity.client_id,
-            expected_revision: identity.revision,
-            idempotency_key: "assets-credential".into(),
-        })
-        .await
-        .expect("isolated project assets fixture");
     let http = HttpFixture::start(&core).await;
-    let connection = sdk(&issued.credential, Some(&http.url), &core).await;
+    let connection = sdk(Some(&http.url), &core).await;
     let mut trace = Vec::new();
     let mut inventory_args =
         json!({"project_id":project_id,"expected_revision":revision,"limit":1});
@@ -620,33 +589,6 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
             .await
             .expect("isolated project assets fixture"),
         "package_candidate_evidence_stale",
-    );
-    let owner_row = owner
-        .mcp_clients_list(Default::default())
-        .await
-        .expect("isolated project assets fixture");
-    let row = owner_row
-        .items
-        .into_iter()
-        .find(|row| row.client_id == identity_id)
-        .expect("isolated project assets fixture");
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: identity_id,
-            expected_revision: row.revision,
-            idempotency_key: "assets-revoke".into(),
-        })
-        .await
-        .expect("isolated project assets fixture");
-    assert!(
-        call(
-            &connection,
-            &mut trace,
-            "get_project_template",
-            json!({"record_id":record_id})
-        )
-        .await
-        .is_err()
     );
     drop(connection);
     http.finish().await;

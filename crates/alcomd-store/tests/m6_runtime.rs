@@ -887,8 +887,8 @@ async fn permissions_read_frozen_declarations_and_only_active_global_grants() {
 async fn permissions_keyset_pages_reject_revocation_and_package_snapshot_changes() {
     let mut package = evidence();
     package.optional_permissions = vec![
-        "mcp.clients.manage".into(),
-        "mcp.clients.read".into(),
+        "mcp.connections.read".into(),
+        "mcp.requests.read".into(),
         "projects.read".into(),
     ];
     let (store, path, package) =
@@ -902,7 +902,7 @@ async fn permissions_keyset_pages_reject_revocation_and_package_snapshot_changes
         "permissions-background",
     )
     .await;
-    for (index, permission) in ["mcp.clients.manage", "mcp.clients.read", "projects.read"]
+    for (index, permission) in ["mcp.connections.read", "mcp.requests.read", "projects.read"]
         .into_iter()
         .enumerate()
     {
@@ -1017,19 +1017,7 @@ async fn shared_extension_permissions_are_visible_to_another_caller_and_require_
             .code(),
         M6ErrorCode::NotInstalled
     );
-    let other = alcomd_application::McpIdentityApplication::new(store.clone())
-        .write(
-            &alcomd_application::AccessContext::local_owner(),
-            "register-reader".into(),
-            alcomd_application::McpIdentityWrite::Create {
-                name: "Registered reader".into(),
-            },
-            1,
-        )
-        .await
-        .expect("real client registration")
-        .client
-        .principal_id;
+    let other = PrincipalId::local_mcp();
     let shared = store
         .list_permissions(other, package.extension_id.clone(), None, 100)
         .await
@@ -1423,10 +1411,7 @@ async fn uninstall_begin_durably_revokes_grants_before_filesystem_mutation() {
 
 #[tokio::test]
 async fn leases_renew_and_three_crashes_quarantine_without_losing_enabled_intent() {
-    for owner in [
-        PrincipalId::local_owner(),
-        PrincipalId::parse("mcp:a57cbe02-7ae2-41b4-812c-5582a103d1c8").expect("client principal"),
-    ] {
+    for owner in [PrincipalId::local_owner(), PrincipalId::local_mcp()] {
         check_crash_recovery(owner).await;
     }
 }

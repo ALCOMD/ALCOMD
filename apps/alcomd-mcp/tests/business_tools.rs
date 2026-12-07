@@ -2,7 +2,7 @@
 use alcomd_client::{AlcomdClient, ClientConfig};
 use alcomd_platform::{DataConfig, IpcConfig};
 use alcomd_protocol::*;
-use oauth_flow::CoreConfiguration;
+use connection_fixture::CoreConfiguration;
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceError,
     model::{CallToolRequestParams, CallToolResponse, CallToolResult, ProtocolVersion},
@@ -12,13 +12,11 @@ use rmcp::{
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 type Sdk = RunningService<RoleClient, ()>;
-#[path = "support/native_clients_flow.rs"]
-mod native_clients_flow;
 static REAL_CORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[path = "support/connection_fixture.rs"]
+mod connection_fixture;
 #[path = "support/extension_tools_flow.rs"]
 mod extension_tools_flow;
-#[path = "support/oauth_flow.rs"]
-mod oauth_flow;
 #[path = "support/package_catalog_flow.rs"]
 mod package_catalog_flow;
 #[path = "support/project_assets_flow.rs"]
@@ -30,6 +28,13 @@ mod project_workflows_flow;
 
 #[path = "support/extension_sources_flow.rs"]
 mod extension_sources_flow;
+
+#[path = "support/direct_https.rs"]
+mod direct_https;
+#[path = "support/direct_https_tools.rs"]
+mod direct_https_tools;
+#[path = "support/initialize_lifecycle.rs"]
+mod initialize_lifecycle;
 
 #[path = "support/subscriptions_transport_flow.rs"]
 mod subscriptions_transport_flow;
@@ -88,7 +93,7 @@ impl Drop for HttpResponseFault {
     }
 }
 impl HttpResponseFault {
-    async fn start(secret: &str, target: &str) -> (Sdk, Self) {
+    async fn start(target: &str) -> (Sdk, Self) {
         use rmcp::transport::{
             StreamableHttpClientTransport,
             streamable_http_client::StreamableHttpClientTransportConfig,
@@ -154,9 +159,7 @@ impl HttpResponseFault {
                 .no_proxy()
                 .build()
                 .expect("fault SDK client"),
-            StreamableHttpClientTransportConfig::with_uri(url)
-                .auth_header(secret)
-                .custom_headers(headers),
+            StreamableHttpClientTransportConfig::with_uri(url).custom_headers(headers),
         );
         let sdk = ()
             .serve_with_lifecycle(
@@ -171,7 +174,7 @@ impl HttpResponseFault {
     }
 }
 
-async fn sdk(secret: &str, url: Option<&str>, core: &CoreConfiguration) -> Sdk {
+async fn sdk(url: Option<&str>, core: &CoreConfiguration) -> Sdk {
     if let Some(url) = url {
         use rmcp::transport::{
             StreamableHttpClientTransport,
@@ -182,7 +185,7 @@ async fn sdk(secret: &str, url: Option<&str>, core: &CoreConfiguration) -> Sdk {
                 .no_proxy()
                 .build()
                 .expect("local HTTP client"),
-            StreamableHttpClientTransportConfig::with_uri(url.to_owned()).auth_header(secret),
+            StreamableHttpClientTransportConfig::with_uri(url.to_owned()),
         );
         return ()
             .serve_with_lifecycle(
@@ -194,14 +197,13 @@ async fn sdk(secret: &str, url: Option<&str>, core: &CoreConfiguration) -> Sdk {
             .await
             .expect("actual frozen SDK HTTP Discover");
     }
-    stdio_sdk(secret, |command| core.configure_stdio(command)).await
+    stdio_sdk(|command| core.configure_stdio(command)).await
 }
 
-async fn stdio_sdk(secret: &str, configure: impl FnOnce(&mut tokio::process::Command)) -> Sdk {
+async fn stdio_sdk(configure: impl FnOnce(&mut tokio::process::Command)) -> Sdk {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_alcomd-mcp"));
     command
-        .arg("stdio")
-        .env("ALCOMD_MCP_CLIENT_CREDENTIAL", secret)
+        .args(["stdio", "--no-start-daemon"])
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
@@ -223,15 +225,12 @@ async fn stop(client: Sdk) {
         .expect("SDK close");
 }
 
-// One real keep-alive TCP stream deliberately alternates identities and reuses
-// JSON-RPC IDs. No adapter mock or pooled-backend assumption is involved.
-async fn http_identity_and_admission(
+// One real keep-alive TCP stream reuses JSON-RPC IDs without a session.
+async fn http_shared_identity_and_admission(
     url: &str,
-    a: &str,
-    b: &str,
-    a_project: &str,
+    project_id: &str,
     expected_projects: &[&str],
-    a_operation: &str,
+    operation_id: &str,
 ) {
     use http_body_util::{BodyExt, Full};
     use hyper::{Request, body::Bytes};
@@ -255,12 +254,11 @@ async fn http_identity_and_admission(
         "name":"alcomd_list_operations","arguments":{},"_meta":{
             "io.modelcontextprotocol/protocolVersion":"2026-07-28",
             "io.modelcontextprotocol/clientCapabilities":{}}}});
-    for (token, owns_operation) in [(a, true), (b, false), (a, true)] {
+    for _ in 0..3 {
         let request = Request::builder()
             .method("POST")
             .uri("/mcp")
             .header("Host", authority)
-            .header("Authorization", format!("Bearer {token}"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json,text/event-stream")
             .header("MCP-Protocol-Version", "2026-07-28")
@@ -284,18 +282,15 @@ async fn http_identity_and_admission(
             .expect("complete response")
             .to_bytes();
         let text = std::str::from_utf8(&bytes).expect("UTF-8 response");
-        assert!(!text.contains(a) && !text.contains(b));
         let value = http_rpc_result(text);
         assert_eq!(value["id"], 7);
         let operations = value["result"]["structuredContent"]["data"]["operations"]
             .as_array()
-            .expect("operations for this credential");
-        assert_eq!(operations.len(), usize::from(owns_operation));
-        assert_eq!(
+            .expect("operations for the local MCP caller");
+        assert!(
             operations
                 .iter()
-                .any(|op| op["operation_id"] == a_operation),
-            owns_operation
+                .any(|operation| operation["operation_id"] == operation_id)
         );
     }
     drop(sender);
@@ -334,6 +329,14 @@ async fn http_identity_and_admission(
             -32020,
         ),
         (
+            request.clone(),
+            "tools/call",
+            Some("alcomd_list_projects"),
+            "2025-06-18",
+            400,
+            -32020,
+        ),
+        (
             json!({"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}),
             "tools/list",
             None,
@@ -363,8 +366,18 @@ async fn http_identity_and_admission(
             "initialize",
             None,
             "2026-07-28",
-            404,
-            -32601,
+            400,
+            -32602,
+        ),
+        (
+            json!({"jsonrpc":"2.0","id":7,"method":"initialize","params":{
+                "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}
+            }}),
+            "initialize",
+            None,
+            "2026-07-28",
+            400,
+            -32020,
         ),
         (
             json!({"jsonrpc":"2.0","id":7,"method":"ping","params":{}}),
@@ -377,7 +390,6 @@ async fn http_identity_and_admission(
     ] {
         let mut request = client
             .post(url)
-            .bearer_auth(a)
             .header("Accept", "application/json,text/event-stream")
             .header("MCP-Protocol-Version", version)
             .header("Mcp-Method", method)
@@ -392,31 +404,15 @@ async fn http_identity_and_admission(
             "boundary {method}/{version}"
         );
         let text = response.text().await.expect("bounded JSON error");
-        assert!(!text.contains(a) && !text.contains(b));
         assert_eq!(
             serde_json::from_str::<Value>(&text).expect("JSON error")["error"]["code"],
             code
         );
     }
-    let response = client
-        .post(url)
-        .bearer_auth("0".repeat(64))
-        .header("Accept", "application/json,text/event-stream")
-        .header("Content-Type", "application/json")
-        .body("{}")
-        .send()
-        .await
-        .expect("invalid credential response");
-    assert_eq!(
-        response.status(),
-        401,
-        "no owner fallback for unknown token"
-    );
-    // Reuse an ID concurrently across separate authenticated HTTP exchanges.
-    let post = |token: &str| {
+    // Reuse an ID concurrently across separate HTTP exchanges.
+    let post = || {
         client
             .post(url)
-            .bearer_auth(token)
             .header("Accept", "application/json,text/event-stream")
             .header("MCP-Protocol-Version", "2026-07-28")
             .header("Mcp-Method", "tools/call")
@@ -424,7 +420,7 @@ async fn http_identity_and_admission(
             .json(&request)
             .send()
     };
-    let (first, second) = tokio::join!(post(a), post(b));
+    let (first, second) = tokio::join!(post(), post());
     let first = first
         .expect("concurrent A")
         .text()
@@ -435,12 +431,11 @@ async fn http_identity_and_admission(
         .text()
         .await
         .expect("B response");
-    assert!(first.contains(a_project) && !first.contains("permission_denied"));
-    assert!(second.contains(a_project) && !second.contains("permission_denied"));
+    assert!(first.contains(project_id) && !first.contains("permission_denied"));
+    assert!(second.contains(project_id) && !second.contains("permission_denied"));
     for id in expected_projects {
         assert!(first.contains(id) && second.contains(id));
     }
-    assert!(!first.contains(a) && !second.contains(b));
     for (encoded, status, code) in [
         (
             "=?base64?YWxjb21kX2xpc3RfcHJvamVjdHM=?=".to_owned(),
@@ -456,7 +451,6 @@ async fn http_identity_and_admission(
     ] {
         let response = client
             .post(url)
-            .bearer_auth(a)
             .header("Accept", "application/json,text/event-stream")
             .header("MCP-Protocol-Version", "2026-07-28")
             .header("Mcp-Method", "tools/call")
@@ -467,21 +461,20 @@ async fn http_identity_and_admission(
             .expect("Base64 HTTP header response");
         assert_eq!(response.status().as_u16(), status);
         let text = response.text().await.expect("header response body");
-        assert!(!text.contains(a) && !text.contains(b) && !text.contains(&"x".repeat(100)));
+        assert!(!text.contains(&"x".repeat(100)));
         if let Some(code) = code {
             assert_eq!(
                 serde_json::from_str::<Value>(&text).expect("bounded error")["error"]["code"],
                 code
             );
         } else {
-            assert!(text.contains(a_project));
+            assert!(text.contains(project_id));
         }
     }
     let mut unsupported = request.clone();
     unsupported["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2027-01-01");
     let response = client
         .post(url)
-        .bearer_auth(a)
         .header("Accept", "application/json,text/event-stream")
         .header("MCP-Protocol-Version", "2027-01-01")
         .header("Mcp-Method", "tools/call")
@@ -495,7 +488,7 @@ async fn http_identity_and_admission(
         response.json::<Value>().await.expect("protocol error")["error"]["code"],
         -32022
     );
-    http_request_limits(url, a).await;
+    http_request_limits(url).await;
 }
 
 fn http_rpc_result(text: &str) -> Value {
@@ -505,7 +498,7 @@ fn http_rpc_result(text: &str) -> Value {
     })
 }
 
-async fn http_request_limits(url: &str, secret: &str) {
+async fn http_request_limits(url: &str) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let authority = url
         .strip_prefix("http://")
@@ -513,14 +506,14 @@ async fn http_request_limits(url: &str, secret: &str) {
         .expect("local authority");
     let mut held = Vec::new();
     // 100 Continue is emitted only when the admitted request polls its body,
-    // after its independent Core authentication and semaphore acquisition.
+    // after the request semaphore has been acquired.
     for _ in 0..16 {
         let mut stream = BufReader::new(
             tokio::net::TcpStream::connect(authority)
                 .await
                 .expect("held upload"),
         );
-        stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n").as_bytes()).await.expect("held headers");
+        stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n").as_bytes()).await.expect("held headers");
         let mut first = String::new();
         tokio::time::timeout(Duration::from_secs(5), stream.read_line(&mut first))
             .await
@@ -538,7 +531,6 @@ async fn http_request_limits(url: &str, secret: &str) {
         .expect("limit client");
     let response = client
         .post(url)
-        .bearer_auth(secret)
         .header("Accept", "application/json,text/event-stream")
         .header("Content-Type", "application/json")
         .body("{}")
@@ -553,7 +545,6 @@ async fn http_request_limits(url: &str, secret: &str) {
         loop {
             let response = client
                 .post(url)
-                .bearer_auth(secret)
                 .header("Accept", "application/json,text/event-stream")
                 .header("Content-Type", "application/json")
                 .body("{}")
@@ -575,7 +566,7 @@ async fn http_request_limits(url: &str, secret: &str) {
             .await
             .expect("chunked upload"),
     );
-    stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("chunk headers");
+    stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("chunk headers");
     let mut first = String::new();
     stream.read_line(&mut first).await.expect("chunk admission");
     assert_eq!(first, "HTTP/1.1 100 Continue\r\n");
@@ -605,13 +596,11 @@ async fn http_request_limits(url: &str, secret: &str) {
         response.starts_with("HTTP/1.1 413"),
         "chunked cannot bypass cumulative limit"
     );
-    assert!(!response.contains(secret));
 
     let exact = json!({"jsonrpc":"2.0","id":19,"method":"tools/list","params":{"_meta":{
         "io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}).to_string();
     let request = client
         .post(url)
-        .bearer_auth(secret)
         .header("Accept", "application/json,text/event-stream")
         .header("Content-Type", "application/json")
         .header("MCP-Protocol-Version", "2026-07-28")
@@ -646,7 +635,7 @@ async fn http_request_limits(url: &str, secret: &str) {
             .await
             .expect("slow body connection"),
     );
-    slow.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("slow body headers");
+    slow.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("slow body headers");
     let mut first = String::new();
     slow.read_line(&mut first)
         .await
@@ -659,67 +648,9 @@ async fn http_request_limits(url: &str, secret: &str) {
         .await
         .expect("15 second body deadline")
         .expect("408 response");
-    assert!(response.starts_with("HTTP/1.1 408") && !response.contains(secret));
+    assert!(response.starts_with("HTTP/1.1 408"));
 }
 
-async fn http_write_checks_revocation_after_hello(
-    url: &str,
-    secret: &str,
-    owner: &mut AlcomdClient,
-    client: &McpClientRecord,
-    args: &Value,
-) -> McpClientRecord {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-    let authority = url
-        .strip_prefix("http://")
-        .and_then(|v| v.strip_suffix("/mcp"))
-        .expect("local authority");
-    let body = json!({"jsonrpc":"2.0","id":81,"method":"tools/call","params":{
-        "name":"alcomd_apply_package_changes","arguments":args,"_meta":{
-            "io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}).to_string();
-    let mut stream = BufReader::new(
-        tokio::net::TcpStream::connect(authority)
-            .await
-            .expect("grant race connection"),
-    );
-    stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: alcomd_apply_package_changes\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).await.expect("headers");
-    let mut first = String::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_line(&mut first))
-        .await
-        .expect("real authenticated hello barrier")
-        .expect("100 Continue");
-    assert_eq!(first, "HTTP/1.1 100 Continue\r\n");
-    first.clear();
-    stream.read_line(&mut first).await.expect("100 end");
-    let revoked = owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: client.client_id.clone(),
-            expected_revision: client.revision,
-            idempotency_key: "http-revoke-after-hello".into(),
-        })
-        .await
-        .expect("revoke after hello");
-    stream
-        .get_mut()
-        .write_all(body.as_bytes())
-        .await
-        .expect("Apply after withdrawal");
-    let mut response = String::new();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        stream.read_to_string(&mut response),
-    )
-    .await
-    .expect("race response deadline")
-    .expect("response");
-    assert!(!response.contains("operation_id") && !response.contains(secret));
-    assert!(
-        response.starts_with("HTTP/1.1 401"),
-        "{}",
-        response.lines().next().unwrap_or_default()
-    );
-    revoked
-}
 async fn call(
     client: &Sdk,
     trace: &mut Vec<Value>,
@@ -905,39 +836,8 @@ async fn package_removal_flow(http: bool) {
     let before = std::fs::read(p.join("Packages/vpm-manifest.json")).expect("before manifest");
     let risk_before = std::fs::read(risk.join("Packages/vpm-manifest.json")).expect("risk before");
     let upm_before = std::fs::read(p.join("Packages/manifest.json")).expect("UPM before");
-    let mut a = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Tools A".into(),
-            idempotency_key: "client-a".into(),
-        })
-        .await
-        .expect("create A");
-    let b = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Tools B".into(),
-            idempotency_key: "client-b".into(),
-        })
-        .await
-        .expect("create B");
-    let token_a = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: a.client_id.clone(),
-            expected_revision: a.revision,
-            idempotency_key: "issue-a".into(),
-        })
-        .await
-        .expect("issue A");
-    a.revision = token_a.revision;
-    let token_b = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: b.client_id.clone(),
-            expected_revision: b.revision,
-            idempotency_key: "issue-b".into(),
-        })
-        .await
-        .expect("issue B");
-    let sa = sdk(&token_a.credential, url, &core).await;
-    let sb = sdk(&token_b.credential, url, &core).await;
+    let sa = sdk(url, &core).await;
+    let sb = sdk(url, &core).await;
     let mut trace = vec![];
     let definitions = sa
         .list_all_tools()
@@ -954,21 +854,15 @@ async fn package_removal_flow(http: bool) {
             .any(|tool| tool.name == "alcomd_apply_package_changes")
     );
     if let Some(url) = url {
-        let mut authenticated = AlcomdClient::connect(
-            config
-                .clone()
-                .with_mcp_credential(token_a.credential.clone()),
-        )
-        .await
-        .expect("identity A owns an operation");
+        let mut authenticated = AlcomdClient::connect(config.clone().with_mcp_local())
+            .await
+            .expect("the local MCP caller owns an operation");
         let a_operation = authenticated
             .state_check("http-tcp-owner".into())
             .await
-            .expect("operation accepted as A");
-        http_identity_and_admission(
+            .expect("operation accepted as local MCP");
+        http_shared_identity_and_admission(
             url,
-            &token_a.credential,
-            &token_b.credential,
             &id,
             &[
                 &id,
@@ -1039,12 +933,6 @@ async fn package_removal_flow(http: bool) {
         std::fs::read(p.join("Packages/vpm-manifest.json")).expect("no pre-confirm write"),
         before
     );
-    error(
-        call(&sb, &mut trace, "apply_package_changes", args.clone())
-            .await
-            .expect("foreign plan"),
-        "plan_not_found",
-    );
     let mut changed: Value = serde_json::from_slice(&before).expect("manifest");
     changed["dependencies"]["com.example.fixture"]["version"] = json!("^1.0.0");
     std::fs::write(p.join("Packages/vpm-manifest.json"), changed.to_string())
@@ -1075,44 +963,6 @@ async fn package_removal_flow(http: bool) {
     );
     let plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":id,"expected_revision":refreshed.content_revision,"package_id":"com.example.fixture"})).await.expect("fresh plan"));
     let apply = json!({"plan_id":plan["plan_id"],"expected_revision":plan["project_revision"],"idempotency_key":"accepted-removal","confirm":true});
-    if let Some(url) = url {
-        let race = owner
-            .mcp_client_create(McpClientsCreateParams {
-                display_name: "HTTP revocation race".into(),
-                idempotency_key: "race-client".into(),
-            })
-            .await
-            .expect("race client");
-        let issued = owner
-            .mcp_client_issue_credential(McpClientMutationParams {
-                client_id: race.client_id.clone(),
-                expected_revision: race.revision,
-                idempotency_key: "race-credential".into(),
-            })
-            .await
-            .expect("race credential");
-        let race_sdk = sdk(&issued.credential, Some(url), &core).await;
-        let race_plan = data(call(&race_sdk,&mut trace,"plan_package_uninstall",
-            json!({"project_id":id,"expected_revision":refreshed.content_revision,"package_id":"com.example.fixture"}))
-            .await.expect("race caller's own plan"));
-        let race_args = json!({"plan_id":race_plan["plan_id"],"expected_revision":race_plan["project_revision"],
-            "idempotency_key":"must-not-accept-race","confirm":true});
-        let active = McpClientRecord {
-            revision: issued.revision,
-            ..race
-        };
-        let previous_apply_requests = daemon.mcp_apply_request_count();
-        http_write_checks_revocation_after_hello(
-            url,
-            &issued.credential,
-            &mut owner,
-            &active,
-            &race_args,
-        )
-        .await;
-        assert_eq!(daemon.mcp_apply_request_count(), previous_apply_requests);
-        stop(race_sdk).await;
-    }
     let accepted = data(
         call(&sa, &mut trace, "apply_package_changes", apply.clone())
             .await
@@ -1122,7 +972,7 @@ async fn package_removal_flow(http: bool) {
         .as_str()
         .expect("operation ID")
         .to_owned();
-    error(
+    let observed = data(
         call(
             &sb,
             &mut trace,
@@ -1130,9 +980,9 @@ async fn package_removal_flow(http: bool) {
             json!({"operation_id":operation}),
         )
         .await
-        .expect("foreign task"),
-        "operation_not_found",
+        .expect("independent MCP connection reads the shared task"),
     );
+    assert_eq!(observed["operation_id"], operation);
     let completed = terminal(&sa, &mut trace, &operation).await;
     assert_eq!(completed["state"], "succeeded");
     assert_eq!(completed["result"]["plan_id"], plan["plan_id"]);
@@ -1141,9 +991,9 @@ async fn package_removal_flow(http: bool) {
         plan["change_set_fingerprint"]
     );
     let replay = data(
-        call(&sa, &mut trace, "apply_package_changes", apply.clone())
+        call(&sb, &mut trace, "apply_package_changes", apply.clone())
             .await
-            .expect("same key replay"),
+            .expect("same key replay from a second MCP connection"),
     );
     assert_eq!(replay["operation_id"], operation);
     assert_eq!(replay["replayed"], true);
@@ -1171,13 +1021,7 @@ async fn package_removal_flow(http: bool) {
         .await
         .expect("current task revision"),
     );
-    error(
-        call(&sb, &mut trace, "cancel_operation", json!({"operation_id":cancel_id,"expected_revision":state["revision"],"idempotency_key":"foreign-task"}))
-            .await
-            .expect("cancel still checks ownership"),
-        "operation_not_found",
-    );
-    let cancellation=call(&sa,&mut trace,"cancel_operation",json!({"operation_id":cancel_id,"expected_revision":state["revision"],"idempotency_key":"cancel"})).await.expect("real cancellation response");
+    let cancellation=call(&sb,&mut trace,"cancel_operation",json!({"operation_id":cancel_id,"expected_revision":state["revision"],"idempotency_key":"cancel"})).await.expect("real cancellation response");
     if cancellation.is_error == Some(true) {
         let code = &cancellation.structured_content.expect("cancel error")["error"]["code"];
         assert!(code == "operation_not_cancellable" || code == "revision_conflict");
@@ -1192,13 +1036,9 @@ async fn package_removal_flow(http: bool) {
     let detached_id = detached_record.project_id.expect("detached project ID");
     let cancel_terminal = terminal(&sa, &mut trace, cancel_id).await;
     assert!(cancel_terminal["state"] == "succeeded" || cancel_terminal["state"] == "cancelled");
-    let mut native = AlcomdClient::connect(
-        config
-            .clone()
-            .with_mcp_credential(token_a.credential.clone()),
-    )
-    .await
-    .expect("same identity on Core IPC");
+    let mut native = AlcomdClient::connect(config.clone().with_mcp_local())
+        .await
+        .expect("same identity on Core IPC");
     let check = native
         .state_check("owned-state-check".into())
         .await
@@ -1214,9 +1054,9 @@ async fn package_removal_flow(http: bool) {
     let detached_plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":detached_id,"expected_revision":detached_record.content_revision,"package_id":"com.example.fixture"})).await.expect("detached plan"));
     let detached_op=data(call(&sa,&mut trace,"apply_package_changes",json!({"plan_id":detached_plan["plan_id"],"expected_revision":detached_plan["project_revision"],"idempotency_key":"disconnect-after-accept","confirm":true})).await.expect("accepted before EOF"));
     // Close the actual SDK/STDIO process immediately after acceptance. Query the
-    // accepted task using a new independently authenticated SDK connection.
+    // accepted task using a new independent MCP connection.
     stop(sa).await;
-    let reconnected = sdk(&token_a.credential, url, &core).await;
+    let reconnected = sdk(url, &core).await;
     let detached_terminal = terminal(
         &reconnected,
         &mut trace,
@@ -1242,11 +1082,8 @@ async fn package_removal_flow(http: bool) {
     )
     .await
     .expect("restart authoritative data");
-    let mut owner = AlcomdClient::connect(config.clone())
-        .await
-        .expect("native owner after restart");
-    let sa = sdk(&token_a.credential, url, &core).await;
-    let sb = sdk(&token_b.credential, url, &core).await;
+    let sa = sdk(url, &core).await;
+    let sb = sdk(url, &core).await;
     let persisted = data(
         call(
             &sa,
@@ -1264,84 +1101,6 @@ async fn package_removal_flow(http: bool) {
             .expect("persistent idempotency"),
     );
     assert_eq!(persisted_replay["operation_id"], operation);
-    let mut rotated_secret = None;
-    let sa = if let Some(url) = url {
-        let rotated = owner
-            .mcp_client_issue_credential(McpClientMutationParams {
-                client_id: a.client_id.clone(),
-                expected_revision: a.revision,
-                idempotency_key: "http-rotate-a".into(),
-            })
-            .await
-            .expect("rotate while HTTP SDK remains alive");
-        a.revision = rotated.revision;
-        assert!(
-            sa.list_tools(None).await.is_err(),
-            "existing SDK must not keep old authentication"
-        );
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("rotation probe")
-            .post(url)
-            .bearer_auth(&token_a.credential)
-            .header("Accept", "application/json,text/event-stream")
-            .header("Content-Type", "application/json")
-            .body("{}")
-            .send()
-            .await
-            .expect("rotation status");
-        assert_eq!(response.status(), 401);
-        stop(sa).await;
-        let fresh = sdk(&rotated.credential, Some(url), &core).await;
-        assert_eq!(
-            data(
-                call(&fresh, &mut trace, "get_project", json!({"project_id":id}))
-                    .await
-                    .expect("new token uses original Principal")
-            )["project_id"],
-            id
-        );
-        rotated_secret = Some(rotated.credential);
-        fresh
-    } else {
-        sa
-    };
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: a.client_id.clone(),
-            expected_revision: a.revision,
-            idempotency_key: "revoke-a".into(),
-        })
-        .await
-        .expect("revoke connected client");
-    let revoked = call(&sa, &mut trace, "get_project", json!({"project_id":id})).await;
-    if http.is_some() {
-        assert!(
-            revoked.is_err(),
-            "fresh HTTP hello rejects revoked credentials"
-        );
-        trace.last_mut().expect("revoked trace")["http_authentication_rejected"] = json!(true);
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("revocation probe")
-            .post(url.expect("HTTP URL"))
-            .bearer_auth(rotated_secret.as_ref().expect("new token"))
-            .header("Accept", "application/json,text/event-stream")
-            .header("Content-Type", "application/json")
-            .body("{}")
-            .send()
-            .await
-            .expect("revocation status");
-        assert_eq!(response.status(), 401);
-    } else {
-        error(
-            revoked.expect("revoked tool returns error"),
-            "permission_denied",
-        );
-    }
-    assert!(sa.list_tools(None).await.is_err());
     assert_eq!(
         data(
             call(&sb, &mut trace, "get_project", json!({"project_id":id}))
@@ -1352,7 +1111,6 @@ async fn package_removal_flow(http: bool) {
     );
     stop(sa).await;
     stop(sb).await;
-    drop(owner);
     daemon.abort();
     let _ = daemon.await;
     assert_eq!(
@@ -1379,7 +1137,7 @@ async fn package_removal_flow(http: bool) {
             |r| r.get(0),
         )
         .expect("caller owner");
-    assert_eq!(task_owner, a.principal_id);
+    assert_eq!(task_owner, "mcp:local");
     let stored_plan: String = db
         .query_row(
             "SELECT plan_id FROM package_plans WHERE apply_operation_id=?1",
@@ -1389,12 +1147,6 @@ async fn package_removal_flow(http: bool) {
         .expect("original plan");
     assert_eq!(stored_plan, plan["plan_id"]);
     let trace_json = serde_json::to_vec_pretty(&trace).expect("trace");
-    let visible = String::from_utf8_lossy(&trace_json);
-    assert!(!visible.contains(&token_a.credential));
-    assert!(!visible.contains(&token_b.credential));
-    if let Some(secret) = rotated_secret {
-        assert!(!visible.contains(&secret));
-    }
     for entry in &trace {
         let project_read = matches!(
             entry["name"].as_str(),
@@ -1406,7 +1158,7 @@ async fn package_removal_flow(http: bool) {
         }
     }
     std::fs::write(root.join("tool-trace.json"), trace_json).expect("public contract evidence");
-    std::fs::write(root.join("coverage.json"),json!({"cancelTerminal":cancel_terminal["state"],"realSdk":"rmcp 3.10.0 Discover","business":"removed actual VPM package","revoked":true,"resourceOwnerPreserved":true}).to_string()).expect("coverage");
+    std::fs::write(root.join("coverage.json"),json!({"cancelTerminal":cancel_terminal["state"],"realSdk":"rmcp 3.10.0 Discover","business":"removed actual VPM package","sharedMcpPrincipal":true,"resourceOwnerPreserved":true}).to_string()).expect("coverage");
     if let Some(http) = http {
         http.finish().await;
     }
@@ -1477,21 +1229,6 @@ async fn transport_risks(http: bool) {
             .project;
         projects.push((directory, snapshot));
     }
-    let client = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Transport risk client".into(),
-            idempotency_key: "risk-client".into(),
-        })
-        .await
-        .expect("scoped client");
-    let token = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: client.client_id.clone(),
-            expected_revision: client.revision,
-            idempotency_key: "risk-credential".into(),
-        })
-        .await
-        .expect("real credential");
     let mut trace = Vec::new();
     let mut expected_requests = 0;
     let mut operations = Vec::new();
@@ -1507,11 +1244,10 @@ async fn transport_risks(http: bool) {
             .map(|server| server.url.as_str())
             .or(url);
         let (sdk_session, wire_fault) = if index == 2 {
-            let (sdk, fault) =
-                HttpResponseFault::start(&token.credential, url.expect("HTTP risk URL")).await;
+            let (sdk, fault) = HttpResponseFault::start(url.expect("HTTP risk URL")).await;
             (sdk, Some(fault))
         } else {
-            (sdk(&token.credential, request_url, &core).await, None)
+            (sdk(request_url, &core).await, None)
         };
         let plan = data(call(&sdk_session, &mut trace, "plan_package_uninstall", json!({
             "project_id":id,"expected_revision":snapshot.content_revision,"package_id":"com.example.fixture"
@@ -1668,7 +1404,7 @@ async fn transport_risks(http: bool) {
         stop(sdk_session).await;
         drop(wire_fault);
         // Explicit operator recovery: same identity, original Plan/revision/key.
-        let recovered = sdk(&token.credential, url, &core).await;
+        let recovered = sdk(url, &core).await;
         let replay = data(
             call(
                 &recovered,
@@ -1707,7 +1443,6 @@ async fn transport_risks(http: bool) {
         stop(recovered).await;
         operations.push(accepted.operation_id);
     }
-    drop(owner);
     daemon.abort();
     let _ = daemon.await;
     let db = rusqlite::Connection::open_with_flags(
@@ -1722,7 +1457,7 @@ async fn transport_risks(http: bool) {
         ).expect("authoritative operation");
         assert_eq!(state, "succeeded");
         assert_eq!(cancel, 0);
-        assert_eq!(owner, client.principal_id);
+        assert_eq!(owner, "mcp:local");
         let accepted: i64 = db.query_row("SELECT count(*) FROM package_filesystem_journal WHERE operation_id=?1 AND phase='accepted' AND state='completed'", [operation], |r|r.get(0)).expect("acceptance journal");
         assert_eq!(accepted, 1);
     }
@@ -1739,7 +1474,6 @@ async fn transport_risks(http: bool) {
         "one Operation per original Plan, no duplicate execution"
     );
     let visible = serde_json::to_string_pretty(&trace).expect("public trace");
-    assert!(!visible.contains(&token.credential));
     std::fs::write(root.join("risk-tool-trace.json"), visible).expect("risk trace");
     std::fs::write(root.join("risk-coverage.json"),json!({"protocol":"2026-07-28","cancelledRequestPreservedOperation":true,"truncatedCoreWriteResponse":true,"truncatedHttpResponse":http.is_some(),"coreDeadline":http.is_some(),"serverShutdown":http.is_some(),"automaticApplyRetries":0,"explicitRecoveryRequests":projects.len(),"applyRequests":expected_requests,"operations":operations,"businessCancelRequested":false,"terminal":"succeeded"}).to_string()).expect("coverage");
     if let Some(http) = http {

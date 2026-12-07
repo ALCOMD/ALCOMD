@@ -1,10 +1,8 @@
-mod client_requests;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 mod extension_commands;
-mod m8_oauth;
 mod package_catalog;
 mod unity_migration;
 
@@ -21,8 +19,6 @@ enum CliError {
     OperationDetached(String),
     LocalIo(std::io::Error),
     Usage(&'static str),
-    CredentialOutcomeUnknown,
-    OAuthCredentialOutcomeUnknown,
 }
 
 impl From<alcomd_client::ClientError> for CliError {
@@ -36,13 +32,13 @@ impl std::fmt::Display for CliError {
         match self {
             Self::Client(error) => error.fmt(formatter),
             Self::ConfirmationRequired => formatter.write_str("confirmation is required"),
-            Self::ExtensionCommandFailed { code, .. } => write!(formatter, "extension command failed: {code}"),
+            Self::ExtensionCommandFailed { code, .. } => {
+                write!(formatter, "extension command failed: {code}")
+            }
             Self::OperationFailed(_) => formatter.write_str("operation did not succeed"),
             Self::OperationDetached(_) => formatter.write_str("operation follow was interrupted"),
             Self::LocalIo(_) => formatter.write_str("local CLI I/O failed"),
             Self::Usage(message) => formatter.write_str(message),
-            Self::CredentialOutcomeUnknown => formatter.write_str("credential issuance outcome is unknown; check the client's revision before explicitly rotating again; the plaintext cannot be recovered; no retry was made"),
-            Self::OAuthCredentialOutcomeUnknown => formatter.write_str("OAuth registration update outcome is unknown; list registrations and inspect its revision before explicit rotation; the one-time client secret cannot be recovered; no retry was made"),
         }
     }
 }
@@ -56,9 +52,7 @@ impl std::error::Error for CliError {
             | Self::ExtensionCommandFailed { .. }
             | Self::OperationFailed(_)
             | Self::OperationDetached(_)
-            | Self::Usage(_)
-            | Self::CredentialOutcomeUnknown
-            | Self::OAuthCredentialOutcomeUnknown => None,
+            | Self::Usage(_) => None,
         }
     }
 }
@@ -141,7 +135,7 @@ enum Command {
         #[command(subcommand)]
         command: DesktopCommand,
     },
-    /// Inspect installed programs and their current Core connections.
+    /// Inspect active native Core connections.
     Client {
         #[command(subcommand)]
         command: NativeClientCommand,
@@ -151,7 +145,7 @@ enum Command {
         #[command(subcommand)]
         command: extension_commands::Command,
     },
-    /// Manage authenticated MCP connections.
+    /// Inspect MCP connection and request activity.
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
@@ -291,37 +285,13 @@ enum DesktopCommand {
 
 #[derive(Debug, Subcommand)]
 enum NativeClientCommand {
-    /// List installed programs including those that have never connected.
+    /// List active native IPC connections.
     List {
         #[arg(long)]
         cursor: Option<String>,
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// Show the live instances and connections of one program.
-    Instances {
-        program_key: String,
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<u32>,
-    },
-    /// Disconnect the indicated connection or the current connections of an instance.
-    Disconnect {
-        #[arg(value_enum)]
-        kind: DisconnectKind,
-        id: String,
-        #[arg(long)]
-        core_instance_id: String,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum DisconnectKind {
-    Connection,
-    Instance,
 }
 
 #[derive(Debug, Subcommand)]
@@ -346,67 +316,15 @@ fn parse_settings_update(value: &str) -> Result<Box<alcomd_protocol::SettingsUpd
 
 #[derive(Debug, Subcommand)]
 enum McpCommand {
+    /// Show observed STDIO, HTTP and HTTPS connections.
     Transport {
         #[arg(long)]
-        client_id: Option<String>,
-        #[arg(long)]
         limit: Option<u32>,
     },
+    /// Show current MCP request and connection activity.
     Runtime {
         #[arg(long)]
-        client_id: Option<String>,
-        #[arg(long)]
         limit: Option<u32>,
-    },
-    Oauth {
-        #[command(subcommand)]
-        command: m8_oauth::OAuthCommand,
-    },
-    #[command(visible_alias = "clients")]
-    Client {
-        #[command(subcommand)]
-        command: McpClientCommand,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum McpClientCommand {
-    /// Register an AI client with Core.
-    Create {
-        display_name: String,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Revoke an AI client's access.
-    Revoke {
-        client_id: String,
-        #[arg(long)]
-        expected_revision: u64,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Submit, inspect or decide a client management request.
-    Request {
-        #[command(subcommand)]
-        command: client_requests::Command,
-    },
-    /// List non-secret client records.
-    List {
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<u32>,
-    },
-    /// Issue once or rotate a credential. The old credential becomes invalid immediately.
-    IssueCredential {
-        client_id: String,
-        #[arg(long)]
-        expected_revision: u64,
-        #[arg(long)]
-        idempotency_key: String,
-        /// Explicitly permit one-time secret output to a pipe or JSON/NDJSON.
-        #[arg(long)]
-        secret_stdout: bool,
     },
 }
 
@@ -1046,19 +964,6 @@ async fn main() -> ExitCode {
         no_wait: arguments.no_wait,
     };
     let command_name = arguments.command.name();
-    let credential_output = matches!(&arguments.command,Command::Mcp{command:McpCommand::Oauth{command}} if m8_oauth::secret_output(command))
-        || matches!(
-            &arguments.command,
-            Command::Mcp {
-                command: McpCommand::Client {
-                    command: McpClientCommand::IssueCredential { .. }
-                        | McpClientCommand::Request {
-                            command: client_requests::Command::Approve { .. }
-                        }
-                }
-            }
-        );
-
     if let Command::Completion { shell } = &arguments.command {
         return write_completion(*shell);
     }
@@ -1079,18 +984,7 @@ async fn main() -> ExitCode {
     }
 
     match execute(config, arguments.command, options).await {
-        Ok(value) => {
-            let result = if credential_output {
-                print_credential_result(output_mode, command_name, &value)
-            } else {
-                print_result(output_mode, command_name, &value)
-            };
-            if credential_output {
-                credential_output_exit(result)
-            } else {
-                output_exit(result)
-            }
-        }
+        Ok(value) => output_exit(print_result(output_mode, command_name, &value)),
         Err(CliError::OperationDetached(operation_id)) => {
             let result = serde_json::json!({
                 "operationId": operation_id,
@@ -1101,38 +995,6 @@ async fn main() -> ExitCode {
         }
         Err(error) => output_error_exit(print_error(output_mode, &error)),
     }
-}
-
-fn validate_mcp_output(
-    command: &Command,
-    options: ExecutionOptions,
-    stdout_is_terminal: bool,
-) -> Result<(), CliError> {
-    if let Command::Mcp {
-        command: McpCommand::Oauth { command },
-    } = command
-    {
-        return m8_oauth::validate(command, options, stdout_is_terminal);
-    }
-    if let Command::Mcp {
-        command: McpCommand::Client { command },
-    } = command
-    {
-        if options.dry_run || options.no_wait {
-            return Err(CliError::Usage(
-                "MCP client commands do not support --dry-run or --no-wait",
-            ));
-        }
-        if let McpClientCommand::IssueCredential { secret_stdout, .. } = command
-            && (!stdout_is_terminal || options.output_mode != OutputMode::Human)
-            && !secret_stdout
-        {
-            return Err(CliError::Usage(
-                "credential output to a pipe or JSON/NDJSON requires explicit --secret-stdout; no request was sent",
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn parse_project_view(value: &str) -> Result<alcomd_protocol::ProjectListView, String> {
@@ -1173,7 +1035,6 @@ async fn execute(
     if options.dry_run && !supports_preview(&command) {
         return Err(CliError::Usage("this command does not support --dry-run"));
     }
-    validate_mcp_output(&command, options, io::stdout().is_terminal())?;
     if let Command::Events {
         command: EventsCommand::Subscribe { cursor, limit },
     } = command
@@ -1193,80 +1054,116 @@ async fn execute(
     }
     let mut client = alcomd_client::AlcomdClient::connect(config.clone()).await?;
     let value = match command {
-        Command::Desktop {command} => {
-            match command {
-                DesktopCommand::FocusProjectUnity{project_id,expected_revision,idempotency_key} =>
-                    serde_json::to_value(client.desktop_focus_project_unity(alcomd_protocol::DesktopFocusProjectUnityParams{project_id,expected_revision,idempotency_key}).await?),
-                DesktopCommand::OpenProjectDirectory{project_id,idempotency_key} =>
-                    serde_json::to_value(client.desktop_open_project_directory(alcomd_protocol::DesktopOpenProjectDirectoryParams{project_id,idempotency_key}).await?),
-                DesktopCommand::OpenUnityHubDownload{idempotency_key} =>
-                    serde_json::to_value(client.desktop_open_unity_hub_download(alcomd_protocol::DesktopOpenUnityHubDownloadParams{idempotency_key}).await?),
-            }
+        Command::Desktop { command } => match command {
+            DesktopCommand::FocusProjectUnity {
+                project_id,
+                expected_revision,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .desktop_focus_project_unity(alcomd_protocol::DesktopFocusProjectUnityParams {
+                        project_id,
+                        expected_revision,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
+            DesktopCommand::OpenProjectDirectory {
+                project_id,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .desktop_open_project_directory(
+                        alcomd_protocol::DesktopOpenProjectDirectoryParams {
+                            project_id,
+                            idempotency_key,
+                        },
+                    )
+                    .await?,
+            ),
+            DesktopCommand::OpenUnityHubDownload { idempotency_key } => serde_json::to_value(
+                client
+                    .desktop_open_unity_hub_download(
+                        alcomd_protocol::DesktopOpenUnityHubDownloadParams { idempotency_key },
+                    )
+                    .await?,
+            ),
+        },
+        Command::Client {
+            command: NativeClientCommand::List { cursor, limit },
+        } => serde_json::to_value(
+            client
+                .client_connections_list(alcomd_protocol::ClientConnectionsListParams {
+                    cursor,
+                    limit,
+                })
+                .await?,
+        ),
+        Command::Mcp {
+            command: McpCommand::Runtime { limit },
+        } => serde_json::to_value(
+            client
+                .mcp_runtime_snapshot(alcomd_protocol::McpRuntimeSnapshotParams { limit })
+                .await?,
+        ),
+        Command::Mcp {
+            command: McpCommand::Transport { limit },
+        } => serde_json::to_value(
+            client
+                .mcp_transport_snapshot(alcomd_protocol::McpTransportQuery { limit })
+                .await?,
+        ),
+        Command::Extension { command } => {
+            return extension_commands::execute(&mut client, command, options).await;
         }
-        Command::Client { command } => match command {
-            NativeClientCommand::List {cursor,limit} => serde_json::to_value(client.clients_list(alcomd_protocol::ClientsListParams {cursor,limit}).await?),
-            NativeClientCommand::Instances {program_key,cursor,limit} => serde_json::to_value(client.client_instances_list(alcomd_protocol::ClientInstancesListParams {program_key,cursor,limit}).await?),
-            NativeClientCommand::Disconnect {kind,id,core_instance_id,idempotency_key} => {
-                if !options.yes && matches!(options.output_mode, OutputMode::Human) {
-                    eprintln!("Disconnect {kind:?} {} on Core {}.", id.escape_debug(), core_instance_id.escape_debug());
-                }
-                confirm_high_impact(options)?;
-                let target = match kind {
-                    DisconnectKind::Connection => alcomd_protocol::ClientDisconnectTarget::Connection { id },
-                    DisconnectKind::Instance => alcomd_protocol::ClientDisconnectTarget::Instance { id },
-                };
-                serde_json::to_value(client.clients_disconnect(alcomd_protocol::ClientsDisconnectParams {expected_core_instance_id:core_instance_id,target,idempotency_key}).await?)
-            }
-        },
-        Command::Mcp {command:McpCommand::Runtime {client_id,limit}} => serde_json::to_value(client.mcp_runtime_snapshot(alcomd_protocol::McpRuntimeSnapshotParams {client_id,limit}).await?),
-        Command::Mcp {command:McpCommand::Transport {client_id,limit}} => serde_json::to_value(client.mcp_transport_snapshot(alcomd_protocol::McpTransportQuery {client_id,limit}).await?),
-        Command::Extension {command} => return extension_commands::execute(&mut client, command, options).await,
-        Command::Events {command:EventsCommand::Subscribe{..}} => unreachable!("subscription owns its dedicated connection"),
-        Command::Events {command:EventsCommand::List{after_sequence,limit}} => serde_json::to_value(client.events_list(after_sequence,limit).await?),
-        Command::State {command:StateCommand::Check{idempotency_key}} => serde_json::to_value(client.state_check(idempotency_key).await?),
-        Command::Logs {command:LogsCommand::Read{before_sequence,after_sequence,limit,filter}} => serde_json::to_value(client.logs_read(alcomd_protocol::LogsReadParams{before_sequence,after_sequence,limit,filter}).await?),
-        Command::Mcp{command:McpCommand::Oauth{command}}=>return m8_oauth::execute(&mut client,command,options).await,
-        Command::Mcp { command: McpCommand::Client { command } } => match command {
-            McpClientCommand::Request { command } => return client_requests::execute(&mut client,command,options).await,
-            McpClientCommand::Create {display_name,idempotency_key} => {
-                eprintln!("Register AI client {}.", display_name.escape_debug());
-                confirm_high_impact(options)?;
-                serde_json::to_value(client.mcp_client_create(alcomd_protocol::McpClientsCreateParams { display_name,idempotency_key }).await?)
-            }
-            McpClientCommand::Revoke {client_id,expected_revision,idempotency_key} => {
-                if !options.yes {
-                    let record = client_requests::lookup(&mut client,&client_id).await?;
-                    eprintln!("Permanently revoke {} ({}) at revision {expected_revision}.",record.display_name.escape_debug(),record.client_id);
-                }
-                confirm_high_impact(options)?;
-                serde_json::to_value(client.mcp_client_revoke(alcomd_protocol::McpClientMutationParams { client_id,expected_revision,idempotency_key }).await?)
-            }
-            McpClientCommand::List { cursor, limit } => serde_json::to_value(client.mcp_clients_list(alcomd_protocol::McpClientsListParams { cursor, limit }).await?),
-            McpClientCommand::IssueCredential { client_id, expected_revision, idempotency_key, .. } => {
-                if !options.yes {
-                    let record = client_requests::lookup(&mut client, &client_id).await?;
-                    eprintln!("Issue credential for {} ({}) at revision {expected_revision}. The previous credential becomes invalid immediately.", record.display_name.escape_debug(), record.client_id);
-                }
-                confirm_high_impact(options)?;
-                let issued = client.mcp_client_issue_credential(alcomd_protocol::McpClientMutationParams { client_id, expected_revision, idempotency_key }).await.map_err(|error| match error {
-                    alcomd_client::ClientError::Remote(ref remote) if matches!(remote.code.as_str(), "store_unavailable" | "internal_error" | "daemon_unavailable") => CliError::CredentialOutcomeUnknown,
-                    alcomd_client::ClientError::Remote(_) => CliError::Client(error),
-                    _ => CliError::CredentialOutcomeUnknown,
-                })?;
-                serde_json::to_value(issued)
-            }
-        },
+        Command::Events {
+            command: EventsCommand::Subscribe { .. },
+        } => unreachable!("subscription owns its dedicated connection"),
+        Command::Events {
+            command:
+                EventsCommand::List {
+                    after_sequence,
+                    limit,
+                },
+        } => serde_json::to_value(client.events_list(after_sequence, limit).await?),
+        Command::State {
+            command: StateCommand::Check { idempotency_key },
+        } => serde_json::to_value(client.state_check(idempotency_key).await?),
+        Command::Logs {
+            command:
+                LogsCommand::Read {
+                    before_sequence,
+                    after_sequence,
+                    limit,
+                    filter,
+                },
+        } => serde_json::to_value(
+            client
+                .logs_read(alcomd_protocol::LogsReadParams {
+                    before_sequence,
+                    after_sequence,
+                    limit,
+                    filter,
+                })
+                .await?,
+        ),
         Command::System {
             command: SystemCommand::Status,
         } => serde_json::to_value(client.system_status().await?),
         Command::Settings { command } => match command {
             SettingsCommand::Get => serde_json::to_value(client.settings_get().await?),
-            SettingsCommand::Update { expected_revision, update, idempotency_key } => {
-                let result = client.settings_update(alcomd_protocol::SettingsUpdateParams {
-                    idempotency_key,
-                    expected_revision,
-                    update: *update,
-                }).await?;
+            SettingsCommand::Update {
+                expected_revision,
+                update,
+                idempotency_key,
+            } => {
+                let result = client
+                    .settings_update(alcomd_protocol::SettingsUpdateParams {
+                        idempotency_key,
+                        expected_revision,
+                        update: *update,
+                    })
+                    .await?;
                 serde_json::to_value(result)
             }
         },
@@ -1275,9 +1172,7 @@ async fn execute(
                 active_only,
                 cursor,
                 limit,
-            } => {
-                serde_json::to_value(client.operations_list(cursor, limit, active_only).await?)
-            }
+            } => serde_json::to_value(client.operations_list(cursor, limit, active_only).await?),
             OperationCommand::Get { operation_id } => {
                 serde_json::to_value(client.operation_get(operation_id).await?)
             }
@@ -1296,67 +1191,181 @@ async fn execute(
         },
         Command::Template { command } => match command {
             TemplateCommand::List { cursor, limit } => serde_json::to_value(
-                client.project_templates_list(alcomd_protocol::ProjectTemplatesListParams { cursor, limit }).await?,
+                client
+                    .project_templates_list(alcomd_protocol::ProjectTemplatesListParams {
+                        cursor,
+                        limit,
+                    })
+                    .await?,
             ),
-            TemplateCommand::Get { record_id, cursor, limit } => serde_json::to_value(
-                client.template_get(alcomd_protocol::ProjectTemplateGetParams { record_id, cursor, limit }).await?,
+            TemplateCommand::Get {
+                record_id,
+                cursor,
+                limit,
+            } => serde_json::to_value(
+                client
+                    .template_get(alcomd_protocol::ProjectTemplateGetParams {
+                        record_id,
+                        cursor,
+                        limit,
+                    })
+                    .await?,
             ),
-            TemplateCommand::Edit { record_id, expected_revision, changes, idempotency_key } => {
+            TemplateCommand::Edit {
+                record_id,
+                expected_revision,
+                changes,
+                idempotency_key,
+            } => {
                 let changes = serde_json::from_value(read_template_json(changes)?)
                     .map_err(|_| CliError::Usage("Invalid template changes"))?;
-                eprintln!("Apply the selected changes to template {} at revision {expected_revision}.", record_id.escape_debug());
+                eprintln!(
+                    "Apply the selected changes to template {} at revision {expected_revision}.",
+                    record_id.escape_debug()
+                );
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.template_edit(alcomd_protocol::ProjectTemplateEditParams {
-                    record_id, expected_revision, changes, confirm: true, idempotency_key,
-                }).await?)
+                serde_json::to_value(
+                    client
+                        .template_edit(alcomd_protocol::ProjectTemplateEditParams {
+                            record_id,
+                            expected_revision,
+                            changes,
+                            confirm: true,
+                            idempotency_key,
+                        })
+                        .await?,
+                )
             }
-            TemplateCommand::Save { source, record_id, expected_revision, idempotency_key } => {
+            TemplateCommand::Save {
+                source,
+                record_id,
+                expected_revision,
+                idempotency_key,
+            } => {
                 let source = serde_json::from_value(read_template_json(source)?)
                     .map_err(|_| CliError::Usage("Invalid template source"))?;
                 eprintln!("Save a template with the supplied definition or source.");
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.project_templates_save(alcomd_protocol::ProjectTemplatesSaveParams {
-                    source, record_id, expected_revision, idempotency_key,
-                }).await?)
+                serde_json::to_value(
+                    client
+                        .project_templates_save(alcomd_protocol::ProjectTemplatesSaveParams {
+                            source,
+                            record_id,
+                            expected_revision,
+                            idempotency_key,
+                        })
+                        .await?,
+                )
             }
-            TemplateCommand::Export { record_id, destination, revision, idempotency_key } => {
-                let destination = absolute_path(destination).map_err(alcomd_client::ClientError::Transport)?;
-                eprintln!("Export template {} at revision {revision} to {}.", record_id.escape_debug(), destination.as_str().escape_debug());
+            TemplateCommand::Export {
+                record_id,
+                destination,
+                revision,
+                idempotency_key,
+            } => {
+                let destination =
+                    absolute_path(destination).map_err(alcomd_client::ClientError::Transport)?;
+                eprintln!(
+                    "Export template {} at revision {revision} to {}.",
+                    record_id.escape_debug(),
+                    destination.as_str().escape_debug()
+                );
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.project_templates_export(alcomd_protocol::ProjectTemplatesExportParams {
-                    record_id, revision, destination_file: destination, idempotency_key,
-                }).await?)
+                serde_json::to_value(
+                    client
+                        .project_templates_export(alcomd_protocol::ProjectTemplatesExportParams {
+                            record_id,
+                            revision,
+                            destination_file: destination,
+                            idempotency_key,
+                        })
+                        .await?,
+                )
             }
-            TemplateCommand::Remove { record_id, expected_revision, idempotency_key } => {
-                eprintln!("Remove template {} at revision {expected_revision}.", record_id.escape_debug());
+            TemplateCommand::Remove {
+                record_id,
+                expected_revision,
+                idempotency_key,
+            } => {
+                eprintln!(
+                    "Remove template {} at revision {expected_revision}.",
+                    record_id.escape_debug()
+                );
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.project_templates_remove(alcomd_protocol::ProjectTemplatesRemoveParams {
-                    record_id, expected_revision, idempotency_key,
-                }).await?)
+                serde_json::to_value(
+                    client
+                        .project_templates_remove(alcomd_protocol::ProjectTemplatesRemoveParams {
+                            record_id,
+                            expected_revision,
+                            idempotency_key,
+                        })
+                        .await?,
+                )
             }
         },
         Command::Project { command } => match command {
-            ProjectCommand::ApplyCopy { plan_id, expected_revision, idempotency_key } => {
+            ProjectCommand::ApplyCopy {
+                plan_id,
+                expected_revision,
+                idempotency_key,
+            } => {
                 confirm_reviewed_plan(options)?;
-                let accepted = client.project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
-                    plan_id, expected_revision, idempotency_key,
-                }).await?;
-                if options.no_wait { serde_json::to_value(accepted) } else {
-                    serde_json::to_value(wait_for_operation(&mut client, accepted.operation_id, options.output_mode).await?)
+                let accepted = client
+                    .project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
+                        plan_id,
+                        expected_revision,
+                        idempotency_key,
+                    })
+                    .await?;
+                if options.no_wait {
+                    serde_json::to_value(accepted)
+                } else {
+                    serde_json::to_value(
+                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                            .await?,
+                    )
                 }
             }
-            ProjectCommand::ApplyDeleteDirectory { plan_id, expected_revision, idempotency_key } => {
+            ProjectCommand::ApplyDeleteDirectory {
+                plan_id,
+                expected_revision,
+                idempotency_key,
+            } => {
                 confirm_reviewed_plan(options)?;
-                let accepted = client.project_apply_delete_directory(alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
-                    plan_id, expected_revision, idempotency_key,
-                }).await?;
-                if options.no_wait { serde_json::to_value(accepted) } else {
-                    serde_json::to_value(wait_for_operation(&mut client, accepted.operation_id, options.output_mode).await?)
+                let accepted = client
+                    .project_apply_delete_directory(
+                        alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
+                            plan_id,
+                            expected_revision,
+                            idempotency_key,
+                        },
+                    )
+                    .await?;
+                if options.no_wait {
+                    serde_json::to_value(accepted)
+                } else {
+                    serde_json::to_value(
+                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                            .await?,
+                    )
                 }
             }
-            ProjectCommand::ApplyUnityMigration { plan_id, in_place, copy_operation_id, idempotency_key } => {
-                return unity_migration::apply_reviewed(&mut client, &config, plan_id, in_place,
-                    copy_operation_id, idempotency_key, options).await;
+            ProjectCommand::ApplyUnityMigration {
+                plan_id,
+                in_place,
+                copy_operation_id,
+                idempotency_key,
+            } => {
+                return unity_migration::apply_reviewed(
+                    &mut client,
+                    &config,
+                    plan_id,
+                    in_place,
+                    copy_operation_id,
+                    idempotency_key,
+                    options,
+                )
+                .await;
             }
             ProjectCommand::Copy {
                 project_id,
@@ -1386,7 +1395,8 @@ async fn execute(
                         .project_apply_copy(alcomd_protocol::ProjectsApplyCopyParams {
                             plan_id: plan.plan.plan_id,
                             expected_revision: Some(expected_revision),
-                            idempotency_key: idempotency_key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
+                            idempotency_key: idempotency_key
+                                .ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
                         })
                         .await?;
                     if options.no_wait {
@@ -1412,9 +1422,15 @@ async fn execute(
                 idempotency_key,
             } => {
                 let target = project_target(target_parent, name)?;
-                let template = template_record_id
-                    .zip(template_revision)
-                    .map(|(record_id, revision)| alcomd_protocol::ProjectTemplateRef { record_id, revision });
+                let template =
+                    template_record_id
+                        .zip(template_revision)
+                        .map(
+                            |(record_id, revision)| alcomd_protocol::ProjectTemplateRef {
+                                record_id,
+                                revision,
+                            },
+                        );
                 let accepted = client
                     .projects_create(alcomd_protocol::ProjectsCreateParams {
                         target,
@@ -1432,7 +1448,11 @@ async fn execute(
                     )
                 }
             }
-            ProjectCommand::DeleteDirectory { project_id, plan_idempotency_key, idempotency_key } => {
+            ProjectCommand::DeleteDirectory {
+                project_id,
+                plan_idempotency_key,
+                idempotency_key,
+            } => {
                 let project = client.project_get(project_id.clone()).await?.project;
                 let expected_revision = project
                     .revision
@@ -1456,7 +1476,8 @@ async fn execute(
                             alcomd_protocol::ProjectsApplyDeleteDirectoryParams {
                                 plan_id: plan.plan.plan_id,
                                 expected_revision: Some(expected_revision),
-                                idempotency_key: idempotency_key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
+                                idempotency_key: idempotency_key
+                                    .ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
                             },
                         )
                         .await?;
@@ -1482,38 +1503,87 @@ async fn execute(
                 expected_revision,
                 plan_idempotency_key,
                 idempotency_key,
-            } => return unity_migration::run(
-                &mut client, &config,
-                alcomd_protocol::ProjectsPlanUnityMigrationParams {
-                    project_id, target_installation_id, expected_project_revision: expected_revision,
-                    idempotency_key: plan_idempotency_key,
-                },
-                in_place, copy_name, idempotency_key, options,
-            ).await,
-            ProjectCommand::List { cursor, limit, view, expected_view_sequence } => {
-                serde_json::to_value(client.projects_list_with_view(alcomd_protocol::ProjectsListParams {
-                    cursor, limit, view, expected_view_sequence,
-                }).await?)
+            } => {
+                return unity_migration::run(
+                    &mut client,
+                    &config,
+                    alcomd_protocol::ProjectsPlanUnityMigrationParams {
+                        project_id,
+                        target_installation_id,
+                        expected_project_revision: expected_revision,
+                        idempotency_key: plan_idempotency_key,
+                    },
+                    in_place,
+                    copy_name,
+                    idempotency_key,
+                    options,
+                )
+                .await;
             }
-            ProjectCommand::SetFavorite { project_id, favorite, expected_revision, idempotency_key } => {
-                serde_json::to_value(client.project_set_favorite(alcomd_protocol::ProjectSetFavoriteParams {
-                    project_id, favorite, expected_revision, idempotency_key,
-                }).await?)
-            }
+            ProjectCommand::List {
+                cursor,
+                limit,
+                view,
+                expected_view_sequence,
+            } => serde_json::to_value(
+                client
+                    .projects_list_with_view(alcomd_protocol::ProjectsListParams {
+                        cursor,
+                        limit,
+                        view,
+                        expected_view_sequence,
+                    })
+                    .await?,
+            ),
+            ProjectCommand::SetFavorite {
+                project_id,
+                favorite,
+                expected_revision,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .project_set_favorite(alcomd_protocol::ProjectSetFavoriteParams {
+                        project_id,
+                        favorite,
+                        expected_revision,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
             ProjectCommand::Get { project_id } => {
                 serde_json::to_value(client.project_get(project_id).await?)
             }
-            ProjectCommand::Register { path, relative_to_default, idempotency_key } => {
+            ProjectCommand::Register {
+                path,
+                relative_to_default,
+                idempotency_key,
+            } => {
                 let source = if relative_to_default {
-                    alcomd_protocol::ProjectSource::Default { relative_path: path.into_os_string().into_string().map_err(|_| CliError::Usage("project path must be UTF-8"))? }
+                    alcomd_protocol::ProjectSource::Default {
+                        relative_path: path
+                            .into_os_string()
+                            .into_string()
+                            .map_err(|_| CliError::Usage("project path must be UTF-8"))?,
+                    }
                 } else {
-                    alcomd_protocol::ProjectSource::Absolute { path: absolute_path(path).map_err(CliError::LocalIo)? }
+                    alcomd_protocol::ProjectSource::Absolute {
+                        path: absolute_path(path).map_err(CliError::LocalIo)?,
+                    }
                 };
-                serde_json::to_value(client.project_register(alcomd_protocol::ProjectRegisterParams { source, idempotency_key }).await?)
+                serde_json::to_value(
+                    client
+                        .project_register(alcomd_protocol::ProjectRegisterParams {
+                            source,
+                            idempotency_key,
+                        })
+                        .await?,
+                )
             }
             ProjectCommand::RefreshAll { idempotency_key } => serde_json::to_value(
                 client
-                    .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams { idempotency_key })
+                    .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams {
+                        idempotency_key,
+                    })
                     .await?,
             ),
             ProjectCommand::InitializeVpm {
@@ -1540,10 +1610,47 @@ async fn execute(
             ),
         },
         Command::Repository { command } => match command {
-            RepositoryCommand::Move {repository_id,before_repository_id,expected_order_fingerprint,idempotency_key} => serde_json::to_value(client.repository_move(alcomd_protocol::RepositoryMoveParams{repository_id,before_repository_id,expected_order_fingerprint,idempotency_key}).await?),
-            RepositoryCommand::SetDisplayName {repository_id,display_name,expected_revision,idempotency_key,..} => serde_json::to_value(client.repository_set_display_name(alcomd_protocol::RepositorySetDisplayNameParams{repository_id,display_name,expected_revision,idempotency_key}).await?),
-            RepositoryCommand::RefreshAll {idempotency_key} => serde_json::to_value(client.repositories_refresh_all(alcomd_protocol::RepositoryRefreshAllParams{idempotency_key}).await?),
-            RepositoryCommand::InspectListFile {path} => serde_json::to_value(client.repository_list_inspect_file(path).await?),
+            RepositoryCommand::Move {
+                repository_id,
+                before_repository_id,
+                expected_order_fingerprint,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .repository_move(alcomd_protocol::RepositoryMoveParams {
+                        repository_id,
+                        before_repository_id,
+                        expected_order_fingerprint,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
+            RepositoryCommand::SetDisplayName {
+                repository_id,
+                display_name,
+                expected_revision,
+                idempotency_key,
+                ..
+            } => serde_json::to_value(
+                client
+                    .repository_set_display_name(alcomd_protocol::RepositorySetDisplayNameParams {
+                        repository_id,
+                        display_name,
+                        expected_revision,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
+            RepositoryCommand::RefreshAll { idempotency_key } => serde_json::to_value(
+                client
+                    .repositories_refresh_all(alcomd_protocol::RepositoryRefreshAllParams {
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
+            RepositoryCommand::InspectListFile { path } => {
+                serde_json::to_value(client.repository_list_inspect_file(path).await?)
+            }
             RepositoryCommand::PreviewListImport {
                 path,
                 expected_fingerprint,
@@ -1553,30 +1660,49 @@ async fn execute(
                 package_line,
                 package_offset,
             } => serde_json::to_value(
-                client.repository_list_preview_import(alcomd_protocol::RepositoryListImportPreviewParams {
-                    path,
-                    expected_fingerprint,
-                    idempotency_key,
-                    overwrite_existing,
-                    previous_preview_id,
-                    package_line,
-                    package_offset,
-                }).await?,
+                client
+                    .repository_list_preview_import(
+                        alcomd_protocol::RepositoryListImportPreviewParams {
+                            path,
+                            expected_fingerprint,
+                            idempotency_key,
+                            overwrite_existing,
+                            previous_preview_id,
+                            package_line,
+                            package_offset,
+                        },
+                    )
+                    .await?,
             ),
-            RepositoryCommand::ImportListFile { preview_id, idempotency_key } => {
+            RepositoryCommand::ImportListFile {
+                preview_id,
+                idempotency_key,
+            } => {
                 if !options.yes && options.output_mode == OutputMode::Human {
                     eprintln!("Apply reviewed repository import preview {preview_id:?}.");
                 }
                 confirm_high_impact(options)?;
                 serde_json::to_value(
-                    client.repository_list_import_file(alcomd_protocol::RepositoryListImportParams {
-                        preview_id,
-                        idempotency_key,
-                    }).await?,
+                    client
+                        .repository_list_import_file(alcomd_protocol::RepositoryListImportParams {
+                            preview_id,
+                            idempotency_key,
+                        })
+                        .await?,
                 )
             }
-            RepositoryCommand::CancelListRegistration {idempotency_key} => serde_json::to_value(client.repository_list_cancel_registration(alcomd_protocol::RepositoryListCancelParams{idempotency_key}).await?),
-            RepositoryCommand::PreviewListExport {include_intrinsic} => serde_json::to_value(client.repository_configuration_preview_export(include_intrinsic).await?),
+            RepositoryCommand::CancelListRegistration { idempotency_key } => serde_json::to_value(
+                client
+                    .repository_list_cancel_registration(
+                        alcomd_protocol::RepositoryListCancelParams { idempotency_key },
+                    )
+                    .await?,
+            ),
+            RepositoryCommand::PreviewListExport { include_intrinsic } => serde_json::to_value(
+                client
+                    .repository_configuration_preview_export(include_intrinsic)
+                    .await?,
+            ),
             RepositoryCommand::Inspect {
                 source,
                 credentials_stdin,
@@ -1588,8 +1714,21 @@ async fn execute(
                     )
                     .await?,
             ),
-            RepositoryCommand::ExportListFile {target_path,expected_fingerprint,include_intrinsic,idempotency_key} =>
-                serde_json::to_value(client.repository_configuration_export_file(target_path,expected_fingerprint,include_intrinsic,idempotency_key).await?),
+            RepositoryCommand::ExportListFile {
+                target_path,
+                expected_fingerprint,
+                include_intrinsic,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .repository_configuration_export_file(
+                        target_path,
+                        expected_fingerprint,
+                        include_intrinsic,
+                        idempotency_key,
+                    )
+                    .await?,
+            ),
             RepositoryCommand::List { cursor, limit } => {
                 serde_json::to_value(client.repositories_list(cursor, limit).await?)
             }
@@ -1605,9 +1744,16 @@ async fn execute(
                     .repository_packages(repository_id, cursor, limit)
                     .await?,
             ),
-            RepositoryCommand::Register { preview_id, idempotency_key } => {
+            RepositoryCommand::Register {
+                preview_id,
+                idempotency_key,
+            } => {
                 confirm_reviewed_plan(options)?;
-                serde_json::to_value(client.repository_register(preview_id,idempotency_key).await?)
+                serde_json::to_value(
+                    client
+                        .repository_register(preview_id, idempotency_key)
+                        .await?,
+                )
             }
             RepositoryCommand::SetCredentials {
                 repository_id,
@@ -1647,15 +1793,33 @@ async fn execute(
             ),
         },
         Command::Package { command } => match command {
-            PackageCommand::Candidates(query) => serde_json::to_value(client.package_query_project_candidates(query.into()).await?),
+            PackageCommand::Candidates(query) => serde_json::to_value(
+                client
+                    .package_query_project_candidates(query.into())
+                    .await?,
+            ),
             PackageCommand::Bulk(request) => return request.execute(&mut client, options).await,
-            PackageCommand::Reinstall(request) => return request.execute(&mut client, options).await,
-            PackageCommand::UserPackage { command } => return command.execute(&mut client, options).await,
-            PackageCommand::Inventory { project_id, expected_revision, cursor, limit } => {
-                serde_json::to_value(client.project_inventory(alcomd_protocol::ProjectInventoryParams {
-                    project_id, expected_revision, cursor, limit,
-                }).await?)
+            PackageCommand::Reinstall(request) => {
+                return request.execute(&mut client, options).await;
             }
+            PackageCommand::UserPackage { command } => {
+                return command.execute(&mut client, options).await;
+            }
+            PackageCommand::Inventory {
+                project_id,
+                expected_revision,
+                cursor,
+                limit,
+            } => serde_json::to_value(
+                client
+                    .project_inventory(alcomd_protocol::ProjectInventoryParams {
+                        project_id,
+                        expected_revision,
+                        cursor,
+                        limit,
+                    })
+                    .await?,
+            ),
             PackageCommand::Install {
                 project_id,
                 package_id,
@@ -1678,13 +1842,10 @@ async fn execute(
                         include_prerelease,
                     })
                     .await?;
-                Ok(apply_or_return_package_plan(
-                    &mut client,
-                    plan,
-                    idempotency_key,
-                    options,
+                Ok(
+                    apply_or_return_package_plan(&mut client, plan, idempotency_key, options)
+                        .await?,
                 )
-                .await?)
             }
             PackageCommand::Remove {
                 project_id,
@@ -1699,13 +1860,10 @@ async fn execute(
                         package_id,
                     })
                     .await?;
-                Ok(apply_or_return_package_plan(
-                    &mut client,
-                    plan,
-                    idempotency_key,
-                    options,
+                Ok(
+                    apply_or_return_package_plan(&mut client, plan, idempotency_key, options)
+                        .await?,
                 )
-                .await?)
             }
             PackageCommand::Upgrade {
                 project_id,
@@ -1729,13 +1887,10 @@ async fn execute(
                         include_prerelease,
                     })
                     .await?;
-                Ok(apply_or_return_package_plan(
-                    &mut client,
-                    plan,
-                    idempotency_key,
-                    options,
+                Ok(
+                    apply_or_return_package_plan(&mut client, plan, idempotency_key, options)
+                        .await?,
                 )
-                .await?)
             }
             PackageCommand::Downgrade {
                 project_id,
@@ -1757,13 +1912,10 @@ async fn execute(
                         source: source.selector(),
                     })
                     .await?;
-                Ok(apply_or_return_package_plan(
-                    &mut client,
-                    plan,
-                    idempotency_key,
-                    options,
+                Ok(
+                    apply_or_return_package_plan(&mut client, plan, idempotency_key, options)
+                        .await?,
                 )
-                .await?)
             }
             PackageCommand::Resolve {
                 project_id,
@@ -1778,13 +1930,10 @@ async fn execute(
                         include_prerelease,
                     })
                     .await?;
-                Ok(apply_or_return_package_plan(
-                    &mut client,
-                    plan,
-                    idempotency_key,
-                    options,
+                Ok(
+                    apply_or_return_package_plan(&mut client, plan, idempotency_key, options)
+                        .await?,
                 )
-                .await?)
             }
             PackageCommand::ApplyPlan {
                 plan_id,
@@ -1810,9 +1959,24 @@ async fn execute(
             }
         },
         Command::Unity { command } => match command {
-            UnityCommand::HubOpen{expected_revision,expected_target_token,idempotency_key} =>
-                serde_json::to_value(client.unity_hub_open(alcomd_protocol::UnityHubOpenParams {expected_revision,expected_target_token,idempotency_key}).await?),
-            UnityCommand::List { cursor, limit, include_version_options } => serde_json::to_value(
+            UnityCommand::HubOpen {
+                expected_revision,
+                expected_target_token,
+                idempotency_key,
+            } => serde_json::to_value(
+                client
+                    .unity_hub_open(alcomd_protocol::UnityHubOpenParams {
+                        expected_revision,
+                        expected_target_token,
+                        idempotency_key,
+                    })
+                    .await?,
+            ),
+            UnityCommand::List {
+                cursor,
+                limit,
+                include_version_options,
+            } => serde_json::to_value(
                 client
                     .unity_installations_list(alcomd_protocol::UnityInstallationsListParams {
                         cursor,
@@ -1945,7 +2109,10 @@ async fn execute(
                         }),
                         exclude_vpm_packages,
                         include_library,
-                        destination_path: destination.map(absolute_path).transpose().map_err(CliError::LocalIo)?,
+                        destination_path: destination
+                            .map(absolute_path)
+                            .transpose()
+                            .map_err(CliError::LocalIo)?,
                         idempotency_key,
                     })
                     .await?;
@@ -1958,21 +2125,32 @@ async fn execute(
                     )
                 }
             }
-            BackupCommand::Restore { archive, name, destination, idempotency_key } => {
+            BackupCommand::Restore {
+                archive,
+                name,
+                destination,
+                idempotency_key,
+            } => {
                 let archive_path = absolute_path(archive).map_err(CliError::LocalIo)?;
-                let destination_path = destination.map(absolute_path).transpose().map_err(CliError::LocalIo)?;
+                let destination_path = destination
+                    .map(absolute_path)
+                    .transpose()
+                    .map_err(CliError::LocalIo)?;
                 confirm_high_impact(options)?;
-                let accepted = client.backup_restore(alcomd_protocol::BackupRestoreParams {
-                    archive_path,
-                    project_name: name,
-                    destination_path,
-                    idempotency_key,
-                }).await?;
+                let accepted = client
+                    .backup_restore(alcomd_protocol::BackupRestoreParams {
+                        archive_path,
+                        project_name: name,
+                        destination_path,
+                        idempotency_key,
+                    })
+                    .await?;
                 if options.no_wait {
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode).await?,
+                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                            .await?,
                     )
                 }
             }
@@ -1991,29 +2169,15 @@ impl Command {
                 DesktopCommand::OpenProjectDirectory { .. } => "desktop open-project-directory",
                 DesktopCommand::OpenUnityHubDownload { .. } => "desktop open-unity-hub-download",
             },
-            Self::Client { command } => match command {
-                NativeClientCommand::List { .. } => "client list",
-                NativeClientCommand::Instances { .. } => "client instances",
-                NativeClientCommand::Disconnect { .. } => "client disconnect",
-            },
+            Self::Client {
+                command: NativeClientCommand::List { .. },
+            } => "client list",
             Self::Mcp {
                 command: McpCommand::Runtime { .. },
             } => "mcp runtime",
             Self::Mcp {
                 command: McpCommand::Transport { .. },
             } => "mcp transport",
-            Self::Mcp {
-                command: McpCommand::Oauth { command },
-            } => m8_oauth::name(command),
-            Self::Mcp {
-                command: McpCommand::Client { command },
-            } => match command {
-                McpClientCommand::Create { .. } => "mcp client create",
-                McpClientCommand::Revoke { .. } => "mcp client revoke",
-                McpClientCommand::Request { command } => command.name(),
-                McpClientCommand::List { .. } => "mcp client list",
-                McpClientCommand::IssueCredential { .. } => "mcp client issue-credential",
-            },
             Self::Extension { command } => command.name(),
             Self::System { .. } => "system status",
             Self::Settings { command } => match command {
@@ -2163,32 +2327,6 @@ fn print_result(
     write_result(&mut output, output_mode, command, value)
 }
 
-fn print_credential_result(
-    output_mode: OutputMode,
-    command: &str,
-    value: &serde_json::Value,
-) -> io::Result<()> {
-    let stdout = io::stdout();
-    #[cfg(windows)]
-    if stdout.is_terminal() {
-        // Preserve the standard library's Unicode console handling.
-        return write_result(&mut stdout.lock(), output_mode, command, value);
-    }
-    // Stdout tolerates EBADF on Unix. One-time secrets must observe actual
-    // file/pipe failures; duplicate the existing handle, never open a destination.
-    #[cfg(unix)]
-    let file = {
-        use std::os::fd::AsFd;
-        std::fs::File::from(stdout.as_fd().try_clone_to_owned()?)
-    };
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::io::AsHandle;
-        std::fs::File::from(stdout.as_handle().try_clone_to_owned()?)
-    };
-    write_result(&mut io::BufWriter::new(file), output_mode, command, value)
-}
-
 fn write_result(
     output: &mut impl Write,
     output_mode: OutputMode,
@@ -2202,8 +2340,6 @@ fn write_result(
             "result": value,
         });
         writeln!(output, "{document}")
-    } else if command == "mcp oauth request show" {
-        m8_oauth::write_review(output, value)
     } else if let (Some(product), Some(version), Some(state), Some(rpc_version)) = (
         value.get("product").and_then(serde_json::Value::as_str),
         value
@@ -2483,14 +2619,6 @@ fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
     if matches!(output_mode, OutputMode::Json | OutputMode::Ndjson) {
         let (code, message) = match error {
             CliError::Usage(message) => ("invalid_arguments", *message),
-            CliError::CredentialOutcomeUnknown => (
-                "credential_outcome_unknown",
-                "issuance may have succeeded; check current revision; plaintext cannot be recovered; no retry was made",
-            ),
-            CliError::OAuthCredentialOutcomeUnknown => (
-                "credential_outcome_unknown",
-                "OAuth registration update may have succeeded; list registrations and check its revision before explicit rotation; the one-time client secret cannot be recovered; no retry was made",
-            ),
             CliError::ConfirmationRequired => ("confirmation_required", "confirmation is required"),
             CliError::ExtensionCommandFailed {
                 code,
@@ -2559,16 +2687,6 @@ fn output_exit(result: io::Result<()>) -> ExitCode {
     }
 }
 
-fn credential_output_exit(result: io::Result<()>) -> ExitCode {
-    if result.is_err() {
-        eprintln!(
-            "credential was issued, but output failed; plaintext cannot be recovered; no automatic reissue was made"
-        );
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
-}
-
 fn output_error_exit(result: io::Result<()>) -> ExitCode {
     match result {
         Ok(()) | Err(_) => ExitCode::FAILURE,
@@ -2600,18 +2718,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn credential_output_failure_is_never_a_successful_exit() {
-        for kind in [io::ErrorKind::BrokenPipe, io::ErrorKind::PermissionDenied] {
-            assert_eq!(credential_output_exit(Err(kind.into())), ExitCode::FAILURE);
-        }
-        assert_eq!(credential_output_exit(Ok(())), ExitCode::SUCCESS);
-        assert_eq!(
-            output_exit(Err(io::ErrorKind::BrokenPipe.into())),
-            ExitCode::SUCCESS
-        );
-    }
-
-    #[test]
     fn result_output_reports_a_failure_deferred_until_flush() {
         struct FlushFailure;
         impl Write for FlushFailure {
@@ -2632,48 +2738,6 @@ mod tests {
             .expect_err("a completed format write does not prove buffered delivery");
             assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         }
-    }
-
-    #[test]
-    fn mcp_secret_output_requires_opt_in_before_any_connection() {
-        let parse = |extra: &[&str]| {
-            let mut args = vec![
-                "alcomd-cli",
-                "mcp",
-                "client",
-                "issue-credential",
-                "00000000-0000-4000-8000-000000000001",
-                "--expected-revision",
-                "1",
-                "--idempotency-key",
-                "issue",
-            ];
-            args.extend_from_slice(extra);
-            Arguments::try_parse_from(args).expect("CLI")
-        };
-        let command = parse(&[]).command;
-        let mut options = ExecutionOptions {
-            output_mode: OutputMode::Human,
-            yes: true,
-            dry_run: false,
-            no_wait: false,
-        };
-        assert!(validate_mcp_output(&command, options, true).is_ok());
-        assert!(matches!(
-            validate_mcp_output(&command, options, false),
-            Err(CliError::Usage(_))
-        ));
-        options.output_mode = OutputMode::Json;
-        assert!(validate_mcp_output(&command, options, true).is_err());
-        let permitted = parse(&["--secret-stdout"]).command;
-        assert!(validate_mcp_output(&permitted, options, false).is_ok());
-        options.output_mode = OutputMode::Ndjson;
-        assert!(validate_mcp_output(&permitted, options, false).is_ok());
-        options.dry_run = true;
-        assert!(validate_mcp_output(&permitted, options, false).is_err());
-        options.dry_run = false;
-        options.no_wait = true;
-        assert!(validate_mcp_output(&permitted, options, false).is_err());
     }
 
     #[test]

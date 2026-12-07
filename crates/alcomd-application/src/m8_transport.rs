@@ -1,7 +1,8 @@
-//! Bounded, transient adapter reports. Only Core authentication can attach a client.
+//! Bounded transient connection, request and subscription observations.
 use crate::m8_transport_types::*;
 use crate::{
-    AccessContext, ManagementError, ManagementErrorCode as E, McpClientId, OperationId, Permission,
+    AccessContext, ManagementError, ManagementErrorCode as E, OperationId, Permission,
+    observed_client_name,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -59,7 +60,6 @@ struct Observer {
 struct Request {
     input: McpTransportRequestInput,
     row: McpTransportRequestRow,
-    ticket: Option<([u8; 32], Instant)>,
 }
 fn id(value: &str) -> bool {
     OperationId::parse(value).is_ok_and(|id| id.to_string() == value)
@@ -130,7 +130,6 @@ impl McpTransportObservations {
         report: McpTransportReport,
         now_ms: u64,
         now: Instant,
-        mut entropy: impl FnMut(&mut [u8; 32]) -> Result<(), ()>,
     ) -> Result<McpTransportReportResult, ManagementError> {
         if !valid(&report) {
             return Err(E::InvalidArgument.into());
@@ -187,7 +186,6 @@ impl McpTransportObservations {
             requests: BTreeMap::new(),
             streams: BTreeMap::new(),
         };
-        let mut bindings = Vec::new();
         if !over_capacity {
             for input in report.connections {
                 let mut row = old
@@ -199,42 +197,32 @@ impl McpTransportObservations {
                         source: McpTransportSource::AdapterReported,
                         first_observed_at_ms: now_ms,
                         stage: input.stage,
+                        client_name: None,
                     });
                 row.stage = input.stage;
+                row.client_name = input.client_name.as_deref().and_then(observed_client_name);
                 next.connections.insert(input.local_ref, row);
             }
             for input in report.requests {
                 let connection_id = next.connections[&input.connection_ref]
                     .connection_id
                     .clone();
-                let (mut row, ticket) =
-                    if let Some(previous) = old.and_then(|o| o.requests.get(&input.local_ref)) {
-                        (previous.row.clone(), previous.ticket)
-                    } else {
-                        let mut bytes = [0; 32];
-                        entropy(&mut bytes).map_err(|_| ManagementError::from(E::Unavailable))?;
-                        let ticket = crate::oauth_hex(&bytes);
-                        bindings.push(McpTransportBinding {
-                            request_ref: input.local_ref.clone(),
-                            ticket: ticket.clone(),
-                        });
-                        (
-                            McpTransportRequestRow {
-                                request_id: OperationId::new().to_string(),
-                                connection_id,
-                                observer_id: observer_id.clone(),
-                                source: McpTransportSource::AdapterReported,
-                                first_observed_at_ms: now_ms,
-                                method: input.method,
-                                stage: input.stage,
-                                client_id: None,
-                            },
-                            Some((crate::mcp_credential_hash(&ticket), now)),
-                        )
-                    };
+                let mut row = old
+                    .and_then(|o| o.requests.get(&input.local_ref))
+                    .filter(|previous| previous.row.connection_id == connection_id)
+                    .map(|previous| previous.row.clone())
+                    .unwrap_or_else(|| McpTransportRequestRow {
+                        request_id: OperationId::new().to_string(),
+                        connection_id,
+                        observer_id: observer_id.clone(),
+                        source: McpTransportSource::AdapterReported,
+                        first_observed_at_ms: now_ms,
+                        method: input.method,
+                        stage: input.stage,
+                    });
                 row.stage = input.stage;
                 next.requests
-                    .insert(input.local_ref.clone(), Request { input, row, ticket });
+                    .insert(input.local_ref.clone(), Request { input, row });
             }
             for input in report.subscription_streams {
                 let request = &next.requests[&input.request_ref];
@@ -252,7 +240,6 @@ impl McpTransportObservations {
                         .filter(|s| s.request_id == request.row.request_id)
                         .map_or(now_ms, |s| s.first_observed_at_ms),
                     tools_list_changed: true,
-                    client_id: request.row.client_id.clone(),
                 };
                 next.streams.insert(input.local_ref, row);
             }
@@ -261,62 +248,8 @@ impl McpTransportObservations {
         state.insert(channel.to_owned(), next);
         Ok(McpTransportReportResult {
             observer_id,
-            request_bindings: bindings,
             coverage_incomplete: incomplete,
         })
-    }
-    pub fn bind(
-        &self,
-        ticket: &str,
-        access: &AccessContext,
-        now: Instant,
-    ) -> Result<McpTransportBindResult, ManagementError> {
-        let client = access
-            .principal()
-            .as_str()
-            .strip_prefix("mcp:")
-            .and_then(|s| McpClientId::parse(s).ok())
-            .ok_or_else(|| ManagementError::from(E::PermissionDenied))?;
-        if ticket.len() != 64
-            || !ticket
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(E::PermissionDenied.into());
-        }
-        let hash = crate::mcp_credential_hash(ticket);
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| ManagementError::from(E::Unavailable))?;
-        expire_rows(&mut state, now);
-        for observer in state.values_mut() {
-            if now.saturating_duration_since(observer.last) >= Duration::from_secs(5) {
-                continue;
-            }
-            for request in observer.requests.values_mut() {
-                if let Some((expected, issued)) = request.ticket
-                    && now.saturating_duration_since(issued) < Duration::from_secs(10)
-                    && hash
-                        .iter()
-                        .zip(expected)
-                        .fold(0u8, |different, (a, b)| different | (*a ^ b))
-                        == 0
-                {
-                    request.ticket = None;
-                    request.row.client_id = Some(client.to_string());
-                    for stream in observer
-                        .streams
-                        .values_mut()
-                        .filter(|s| s.request_id == request.row.request_id)
-                    {
-                        stream.client_id = Some(client.to_string());
-                    }
-                    return Ok(McpTransportBindResult { bound: true });
-                }
-            }
-        }
-        Err(E::PermissionDenied.into())
     }
     pub fn snapshot(
         &self,
@@ -329,12 +262,7 @@ impl McpTransportObservations {
             return Err(E::PermissionDenied.into());
         }
         let limit = query.limit.unwrap_or(25) as usize;
-        if !(1..=100).contains(&limit)
-            || query
-                .client_id
-                .as_ref()
-                .is_some_and(|id| McpClientId::parse(id).is_err())
-        {
+        if !(1..=100).contains(&limit) {
             return Err(E::InvalidArgument.into());
         }
         let mut state = self
@@ -370,33 +298,14 @@ impl McpTransportObservations {
             if status != McpTransportAvailability::Available {
                 continue;
             }
-            let matches = |id: &Option<String>| {
-                query
-                    .client_id
-                    .as_ref()
-                    .is_none_or(|filter| id.as_ref() == Some(filter))
-            };
-            let selected: Vec<_> = observer
-                .requests
-                .values()
-                .filter(|r| matches(&r.row.client_id))
-                .collect();
-            for connection in observer.connections.values().filter(|c| {
-                query.client_id.is_none()
-                    || selected
-                        .iter()
-                        .any(|r| r.row.connection_id == c.connection_id)
-            }) {
-                connections.push(connection.clone());
-            }
-            requests.extend(selected.into_iter().map(|r| r.row.clone()));
-            streams.extend(
+            connections.extend(observer.connections.values().cloned());
+            requests.extend(
                 observer
-                    .streams
+                    .requests
                     .values()
-                    .filter(|s| matches(&s.client_id))
-                    .cloned(),
+                    .map(|request| request.row.clone()),
             );
+            streams.extend(observer.streams.values().cloned());
         }
         connections.sort_by(|a, b| {
             (a.first_observed_at_ms, &a.connection_id)
@@ -493,6 +402,7 @@ mod tests {
             connections: vec![McpTransportConnectionInput {
                 local_ref: c.clone(),
                 stage: McpTransportConnectionStage::Active,
+                client_name: Some("Example MCP".into()),
             }],
             requests: vec![McpTransportRequestInput {
                 local_ref: r,
@@ -511,139 +421,60 @@ mod tests {
             streams: true,
         }
     }
-    fn client() -> AccessContext {
-        AccessContext::new(
-            crate::PrincipalId::parse(format!("mcp:{}", McpClientId::new())).expect("identity"),
-            [],
-        )
-    }
     fn report(
         registry: &McpTransportObservations,
         channel: &str,
         value: McpTransportReport,
         now: Instant,
     ) -> McpTransportReportResult {
-        let mut n = 0u64;
-        registry
-            .report(channel, value, 100, now, |bytes| {
-                n += 1;
-                bytes[..8].copy_from_slice(&n.to_le_bytes());
-                Ok(())
-            })
-            .expect("report")
+        registry.report(channel, value, 100, now).expect("report")
     }
+
     #[test]
-    fn only_current_core_identity_binds_once_and_tcp_has_no_owner() {
+    fn stable_ids_survive_updates_and_names_are_diagnostic() {
         let registry = McpTransportObservations::new();
         let now = Instant::now();
         let mut value = fixture();
-        let mut second = value.requests[0].clone();
-        second.local_ref = OperationId::new().to_string();
-        value.requests.push(second);
-        let response = report(&registry, "one", value.clone(), now);
-        let a = client();
-        let b = client();
-        assert_eq!(
-            registry
-                .bind(
-                    &response.request_bindings[0].ticket,
-                    &AccessContext::local_owner(),
-                    now
-                )
-                .expect_err("owner cannot claim identity")
-                .code,
-            E::PermissionDenied
-        );
-        registry
-            .bind(&response.request_bindings[0].ticket, &a, now)
-            .expect("actual A");
-        registry
-            .bind(&response.request_bindings[1].ticket, &b, now)
-            .expect("actual B");
-        assert!(
-            registry
-                .bind(&response.request_bindings[0].ticket, &b, now)
-                .is_err()
-        );
-        let snapshot = registry
+        let first = report(&registry, "one", value.clone(), now);
+        let initial = registry
             .snapshot(Default::default(), all(), 100, now)
-            .expect("snapshot");
+            .expect("transport observation fixture");
+        let initial_connections = initial.connections.expect("transport observation fixture");
+        let row = &initial_connections.items[0];
+        assert_eq!(row.client_name.as_deref(), Some("Example MCP"));
+
+        value.sequence += 1;
+        value.connections[0].client_name = Some("Invalid\nlabel".into());
+        let later = now + Duration::from_secs(1);
         assert_eq!(
-            snapshot
-                .connections
-                .as_ref()
-                .expect("connections")
-                .items
-                .len(),
-            1
-        );
-        let rows = &snapshot.requests.as_ref().expect("requests").items;
-        assert_eq!(
-            rows.iter()
-                .filter(|r| r.client_id.as_deref()
-                    == Some(a.principal().as_str().strip_prefix("mcp:").expect("A")))
-                .count(),
-            1
-        );
-        assert_eq!(
-            rows.iter()
-                .filter(|r| r.client_id.as_deref()
-                    == Some(b.principal().as_str().strip_prefix("mcp:").expect("B")))
-                .count(),
-            1
-        );
-        let raw = serde_json::to_string(&snapshot).expect("projection");
-        for binding in response.request_bindings {
-            assert!(!raw.contains(&binding.ticket));
-            assert!(!format!("{binding:?}").contains(&binding.ticket));
-        }
-        let mut forged = serde_json::to_value(value).expect("input");
-        forged["requests"][0]["clientId"] = serde_json::json!("claimed-owner");
-        assert!(serde_json::from_value::<McpTransportReport>(forged).is_err());
-    }
-    #[test]
-    fn order_validation_and_entropy_failure_do_not_partially_replace_state() {
-        let registry = McpTransportObservations::new();
-        let now = Instant::now();
-        let mut value = fixture();
-        report(&registry, "one", value.clone(), now);
-        assert_eq!(
-            registry
-                .report(
-                    "one",
-                    value.clone(),
-                    200,
-                    now + Duration::from_secs(1),
-                    |_| Ok(())
-                )
-                .expect_err("sequence")
-                .code,
-            E::RevisionConflict
-        );
-        value.sequence = 2;
-        value.requests[0].local_ref = OperationId::new().to_string();
-        assert!(
-            registry
-                .report(
-                    "one",
-                    value.clone(),
-                    200,
-                    now + Duration::from_secs(1),
-                    |_| Err(())
-                )
-                .is_err()
+            report(&registry, "one", value.clone(), later).observer_id,
+            first.observer_id
         );
         let snapshot = registry
-            .snapshot(Default::default(), all(), 200, now + Duration::from_secs(1))
-            .expect("original snapshot");
-        assert_eq!(snapshot.requests.expect("requests").total_tracked, 1);
+            .snapshot(Default::default(), all(), 200, later)
+            .expect("transport observation fixture");
+        let connections = snapshot.connections.expect("transport observation fixture");
+        assert_eq!(connections.items[0].connection_id, row.connection_id);
+        assert!(connections.items[0].client_name.is_none());
+
+        value.sequence += 1;
         value.requests[0].connection_ref = OperationId::new().to_string();
         assert!(
             registry
-                .report("one", value, 200, now + Duration::from_secs(1), |_| Ok(()))
+                .report("one", value, 300, later + Duration::from_secs(1))
                 .is_err()
         );
+        assert_eq!(
+            registry
+                .snapshot(Default::default(), all(), 200, later)
+                .expect("transport observation fixture")
+                .requests
+                .expect("transport observation fixture")
+                .total_tracked,
+            1
+        );
     }
+
     #[test]
     fn stale_unavailable_disconnect_and_restart_never_mean_zero_activity_success() {
         let registry = McpTransportObservations::new();
@@ -692,39 +523,15 @@ mod tests {
         );
     }
     #[test]
-    fn expired_tickets_and_unreadable_groups_are_denied() {
+    fn only_authorized_observation_groups_are_returned() {
         let registry = McpTransportObservations::new();
         let now = Instant::now();
-        let mut value = fixture();
-        let first = report(&registry, "one", value.clone(), now);
-        for second in 1..=9 {
-            value.sequence += 1;
-            assert!(
-                report(
-                    &registry,
-                    "one",
-                    value.clone(),
-                    now + Duration::from_secs(second)
-                )
-                .request_bindings
-                .is_empty()
-            );
-        }
-        assert!(
-            registry
-                .bind(
-                    &first.request_bindings[0].ticket,
-                    &client(),
-                    now + Duration::from_secs(11)
-                )
-                .is_err()
-        );
+        report(&registry, "one", fixture(), now);
         assert!(
             registry
                 .snapshot(Default::default(), TransportReadAccess::default(), 100, now)
                 .is_err()
         );
-        assert!(!TransportReadAccess::from_client(&client()).connections);
         let only = registry
             .snapshot(
                 Default::default(),
@@ -733,7 +540,7 @@ mod tests {
                     ..Default::default()
                 },
                 100,
-                now + Duration::from_secs(9),
+                now,
             )
             .expect("one group");
         assert!(only.connections.is_none());
@@ -741,15 +548,7 @@ mod tests {
         assert!(only.requests.is_some());
         assert!(
             registry
-                .snapshot(
-                    McpTransportQuery {
-                        limit: Some(101),
-                        ..Default::default()
-                    },
-                    all(),
-                    100,
-                    now
-                )
+                .snapshot(McpTransportQuery { limit: Some(101) }, all(), 100, now)
                 .is_err()
         );
     }

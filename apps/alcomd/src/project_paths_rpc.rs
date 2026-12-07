@@ -7,7 +7,9 @@ use super::{Applications, ConnectionState, DispatchAction, error_action, invalid
 
 fn request_fingerprint(value: &impl serde::Serialize) -> Result<String, serde_json::Error> {
     use sha2::{Digest, Sha256};
-    serde_json::to_string(&app::oauth_hex(&Sha256::digest(serde_json::to_vec(value)?)))
+    serde_json::to_string(&app::encode_hex(&Sha256::digest(serde_json::to_vec(
+        value,
+    )?)))
 }
 
 fn ordinary_leaf(name: &str) -> bool {

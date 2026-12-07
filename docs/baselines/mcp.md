@@ -120,6 +120,5 @@ RPC 用例、最小权限、资源 scope、Plan/Apply、Operation 和错误族�
 ## 后续里程碑工作
 
 - MCP 工具合同的后续正式 Schema/快照与兼容别名策略实现。
-- MCP 客户端 OAuth scope 到 A-023 权限/Principal 的映射细节。
 - `waiting_for_input` 的 input/approve/reject/resume 工具 Schema。
 - Rust SDK 候选版本、MSRV、规范覆盖和 conformance 版本；M-1 不新增生产 SDK 依赖。

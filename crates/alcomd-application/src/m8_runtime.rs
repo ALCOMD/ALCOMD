@@ -1,7 +1,7 @@
 //! Ephemeral Core IPC observations; never a credential, session or Operation owner.
 use crate::{
     AccessContext, ExtensionInstanceLease, ExtensionUiInvocationAuthority, ManagementError,
-    ManagementErrorCode as E, McpClientId, OperationId, Permission,
+    ManagementErrorCode as E, OperationId, Permission,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,7 +17,6 @@ pub const MCP_RUNTIME_INTERFACE: &str = "alcomd:mcp-runtime/observations@1.0.0";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeSnapshotQuery {
-    pub client_id: Option<String>,
     pub limit: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,7 +36,7 @@ impl RuntimeReadAccess {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeConnection {
     pub connection_id: String,
-    pub client_id: McpClientId,
+
     pub connected_at_ms: u64,
     pub active_call_count: u32,
 }
@@ -46,7 +45,7 @@ pub struct RuntimeConnection {
 pub struct RuntimeCall {
     pub call_id: String,
     pub connection_id: String,
-    pub client_id: McpClientId,
+
     pub method: ObservedCoreMethod,
     pub started_at_ms: u64,
 }
@@ -180,13 +179,7 @@ impl McpRuntimeObservations {
             state: Arc::default(),
         }
     }
-    /// Only Core's successfully authenticated connection path supplies these identities.
-    pub fn connect(
-        &self,
-        id: String,
-        client_id: McpClientId,
-        now_ms: u64,
-    ) -> RuntimeConnectionGuard {
+    pub fn connect(&self, id: String, now_ms: u64) -> RuntimeConnectionGuard {
         let tracked = if let Ok(mut state) = self.state.lock() {
             if state.connections.len() < MCP_RUNTIME_CONNECTION_LIMIT
                 && !state.connections.contains_key(&id)
@@ -196,7 +189,6 @@ impl McpRuntimeObservations {
                     LiveConnection {
                         record: RuntimeConnection {
                             connection_id: id.clone(),
-                            client_id,
                             connected_at_ms: now_ms,
                             active_call_count: 0,
                         },
@@ -233,7 +225,6 @@ impl McpRuntimeObservations {
                 live.call = Some(RuntimeCall {
                     call_id: call_id.clone(),
                     connection_id: connection.into(),
-                    client_id: live.record.client_id,
                     method,
                     started_at_ms: now_ms,
                 });
@@ -264,33 +255,25 @@ impl McpRuntimeObservations {
         if !(1..=100).contains(&limit) || now_ms > i64::MAX as u64 {
             return Err(E::InvalidArgument.into());
         }
-        let filter = query
-            .client_id
-            .map(|id| {
-                McpClientId::parse(&id)
-                    .ok()
-                    .filter(|parsed| parsed.to_string() == id)
-                    .ok_or_else(|| ManagementError::from(E::InvalidArgument))
-            })
-            .transpose()?;
         let state = self
             .state
             .lock()
             .map_err(|_| ManagementError::from(E::Unavailable))?;
-        let matching = || {
-            state.connections.values().filter(|live| {
-                filter
-                    .as_ref()
-                    .is_none_or(|id| *id == live.record.client_id)
-            })
-        };
         let mut connections: Vec<_> = if access.connections {
-            matching().map(|live| live.record.clone()).collect()
+            state
+                .connections
+                .values()
+                .map(|live| live.record.clone())
+                .collect()
         } else {
             vec![]
         };
         let mut calls: Vec<_> = if access.requests {
-            matching().filter_map(|live| live.call.clone()).collect()
+            state
+                .connections
+                .values()
+                .filter_map(|live| live.call.clone())
+                .collect()
         } else {
             vec![]
         };
@@ -384,24 +367,21 @@ mod tests {
     #[test]
     fn observations_are_ephemeral_scoped_and_do_not_turn_calls_into_operations() {
         let runtime = McpRuntimeObservations::new();
-        let first = McpClientId::new();
-        let second = McpClientId::new();
         let id = OperationId::new().to_string();
-        let connection = runtime.connect(id.clone(), first, 1);
-        let other = runtime.connect(OperationId::new().to_string(), second, 2);
+        let connection = runtime.connect(id.clone(), 1);
+        let other = runtime.connect(OperationId::new().to_string(), 2);
         let call = runtime.begin_call(&id, ObservedCoreMethod::PackageApply, 3);
         let view = runtime
-            .snapshot(
-                RuntimeSnapshotQuery {
-                    client_id: Some(first.to_string()),
-                    limit: None,
-                },
-                all(),
-                4,
-            )
+            .snapshot(RuntimeSnapshotQuery::default(), all(), 4)
             .expect("runtime observation fixture");
         assert_eq!(
-            view.connections.expect("runtime observation fixture").items[0].active_call_count,
+            view.connections
+                .expect("runtime observation fixture")
+                .items
+                .iter()
+                .find(|row| row.connection_id == id)
+                .expect("active connection")
+                .active_call_count,
             1
         );
         assert_eq!(
@@ -437,7 +417,7 @@ mod tests {
     #[test]
     fn unavailable_permissions_and_unknown_names_never_expose_rows() {
         let runtime = McpRuntimeObservations::new();
-        let _connection = runtime.connect(OperationId::new().to_string(), McpClientId::new(), 1);
+        let _connection = runtime.connect(OperationId::new().to_string(), 1);
         assert!(matches!(
             runtime
                 .snapshot(Default::default(), Default::default(), 2)
@@ -472,42 +452,13 @@ mod tests {
         assert!(ObservedCoreMethod::parse_static("secret-user-controlled-method").is_none());
         assert!(
             runtime
-                .snapshot(
-                    RuntimeSnapshotQuery {
-                        client_id: Some("invalid".into()),
-                        limit: None
-                    },
-                    all(),
-                    2
-                )
-                .is_err()
-        );
-        assert!(
-            runtime
-                .snapshot(
-                    RuntimeSnapshotQuery {
-                        client_id: None,
-                        limit: Some(0)
-                    },
-                    all(),
-                    2
-                )
+                .snapshot(RuntimeSnapshotQuery { limit: Some(0) }, all(), 2)
                 .is_err()
         );
     }
     #[test]
     fn connected_client_can_observe_runtime() {
-        let id = crate::McpClientId::new();
-        let client = crate::McpClient {
-            client_id: id,
-            principal_id: alcomd_domain::PrincipalId::parse(format!("mcp:{id}"))
-                .expect("principal"),
-            display_name: "test".into(),
-            revision: 1,
-            created_at_ms: 0,
-            revoked_at_ms: None,
-        };
-        let access = crate::mcp_access(&client).expect("client");
+        let access = AccessContext::local_mcp();
         for permission in [
             alcomd_domain::Permission::McpConnectionsRead,
             alcomd_domain::Permission::McpRequestsRead,
@@ -519,20 +470,12 @@ mod tests {
     #[test]
     fn overflow_is_explicit_bounded_and_clears_when_untracked_connection_closes() {
         let runtime = McpRuntimeObservations::new();
-        let client = McpClientId::new();
         let connections: Vec<_> = (0..MCP_RUNTIME_CONNECTION_LIMIT)
-            .map(|_| runtime.connect(OperationId::new().to_string(), client, 1))
+            .map(|_| runtime.connect(OperationId::new().to_string(), 1))
             .collect();
-        let excess = runtime.connect(OperationId::new().to_string(), client, 1);
+        let excess = runtime.connect(OperationId::new().to_string(), 1);
         let view = runtime
-            .snapshot(
-                RuntimeSnapshotQuery {
-                    client_id: None,
-                    limit: Some(1),
-                },
-                all(),
-                2,
-            )
+            .snapshot(RuntimeSnapshotQuery { limit: Some(1) }, all(), 2)
             .expect("runtime observation fixture");
         assert!(view.coverage_incomplete);
         assert_eq!(

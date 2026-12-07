@@ -85,7 +85,6 @@ mod events_tests;
 #[cfg(test)]
 mod idle_shutdown_tests;
 
-mod client_requests;
 mod config;
 mod m3;
 mod m4;
@@ -100,9 +99,6 @@ mod m7_delete;
 mod m7_unity_migration;
 mod m7_user_packages;
 pub use m6_resources::OrdinaryResourceAction;
-mod m8_management;
-mod m8_mcp;
-mod m8_oauth;
 mod m8_packages;
 mod m8_tools;
 mod m8_workflows;
@@ -111,7 +107,6 @@ pub use m8_packages::{
 };
 mod desktop;
 mod external_write;
-mod native_client_registrations;
 mod operation_logs;
 mod project_create;
 mod project_template_jobs;
@@ -457,18 +452,6 @@ impl M3RegistryStore for StateStoreHandle {
             .await
     }
 
-    async fn list_oauth_projects(
-        &self,
-        principal: PrincipalId,
-        cursor: Option<RegistryCursor<ProjectId>>,
-        limit: u32,
-        guard: alcomd_application::OAuthAccessGuard,
-    ) -> Result<ProjectPage, M3Error> {
-        self.request_m3(move |db| {
-            m8_mcp::authorized_projects(db, &principal, cursor, limit, Some(&guard))
-        })
-        .await
-    }
     async fn register_project(
         &self,
         caller: PrincipalId,
@@ -522,7 +505,19 @@ impl M3RegistryStore for StateStoreHandle {
         limit: u32,
     ) -> Result<ProjectPage, M3Error> {
         self.request_m3(move |connection| {
-            m8_mcp::authorized_projects(connection, &owner, cursor, limit, None)
+            let tx = connection.transaction().map_err(|error| {
+                M3Error::new(alcomd_application::M3ErrorCode::StoreUnavailable).with_source(error)
+            })?;
+            let owner = m3::project_resource_owner(
+                &tx,
+                &owner,
+                alcomd_application::Permission::ProjectsRead,
+            )?;
+            let page = m3::list_projects(&tx, &owner, cursor, limit)?;
+            tx.commit().map_err(|error| {
+                M3Error::new(alcomd_application::M3ErrorCode::StoreUnavailable).with_source(error)
+            })?;
+            Ok(page)
         })
         .await
     }
@@ -993,32 +988,6 @@ impl M4Store for StateStoreHandle {
         .await
     }
 
-    async fn accept_package_plan_with_oauth(
-        &self,
-        owner: PrincipalId,
-        plan_id: PlanId,
-        expected_revision: Revision,
-        idempotency_key: IdempotencyKey,
-        created_at_ms: u64,
-        guard: Option<alcomd_application::OAuthAccessGuard>,
-    ) -> Result<ApplyPlanOutcome, M4Error> {
-        self.request_worker(
-            move |db| {
-                m4::accept_package_plan_with_oauth(
-                    db,
-                    &owner,
-                    plan_id,
-                    expected_revision,
-                    &idempotency_key,
-                    created_at_ms,
-                    guard.as_ref(),
-                )
-            },
-            || M4Error::new(alcomd_application::M4ErrorCode::StoreUnavailable),
-        )
-        .await
-    }
-
     async fn accept_delegated_package_plan(
         &self,
         owner: PrincipalId,
@@ -1037,7 +1006,6 @@ impl M4Store for StateStoreHandle {
                     expected_revision,
                     &idempotency_key,
                     created_at_ms,
-                    None,
                     Some(&authentication),
                 )
             },

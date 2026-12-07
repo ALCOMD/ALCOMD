@@ -4,7 +4,6 @@ use alcomd_application::{
 };
 
 pub struct DelegatedPackageCatalog {
-    pub authorization_revision: u64,
     pub project: Option<ProjectRecord>,
     pub sources: Vec<DelegatedPackageSource>,
     pub entries: Vec<CandidateCatalogEntry>,
@@ -39,12 +38,10 @@ impl super::StateStoreHandle {
                 let tx = db
                     .transaction()
                     .map_err(|_| CandidateQueryError::Unavailable)?;
-                let client = super::m8_tools::authenticate(&tx, &authentication)
-                    .map_err(|_| CandidateQueryError::PermissionDenied)?;
-                let authorization_revision = client.revision;
-                let access = authentication
-                    .access(client)
-                    .map_err(|_| CandidateQueryError::PermissionDenied)?;
+                let access = authentication.access();
+                if !access.is_mcp_client() {
+                    return Err(CandidateQueryError::PermissionDenied);
+                }
                 for permission in [Permission::RepositoriesRead, Permission::PackagesRead] {
                     access
                         .require(permission)
@@ -78,7 +75,6 @@ impl super::StateStoreHandle {
                     )?
                 };
                 Ok(DelegatedPackageCatalog {
-                    authorization_revision,
                     project,
                     entries,
                     sources,

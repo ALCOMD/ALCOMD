@@ -52,7 +52,7 @@ export interface ClientInfo {
 }
 
 export interface ExtensionPermissionGrant {
-    permission: "background.run" | "projects.read" | "projects.manage" | "repositories.manage" | "mcp.clients.read" | "mcp.clients.manage" | "mcp.connections.read" | "mcp.requests.read" | "mcp.subscription-streams.read" | "repositories.read" | "packages.read" | "packages.manage" | "operations.read" | "operations.cancel" | "unity.sessions.read" | "local-ipc.connect";
+    permission: "background.run" | "projects.read" | "projects.manage" | "repositories.manage" | "mcp.connections.read" | "mcp.requests.read" | "mcp.subscription-streams.read" | "repositories.read" | "packages.read" | "packages.manage" | "operations.read" | "operations.cancel" | "unity.sessions.read" | "local-ipc.connect";
     resourceKind: "Extension" | "Global" | "LocalIpcTarget";
     resourceId: string;
 }
@@ -102,4 +102,4 @@ export * from "./extension-sources.js";
 
 export type * from "./core-models.js";
 export { SDK_METHODS, type NativeRpcMethods, type BackupCreateParams, type BackupRestoreParams } from "./sdk-methods.js";
-export type { ClientInstanceSummary, ClientProgramSummary } from "./client-registry.js";
+export type { ClientConnectionSummary, ClientConnectionsListParams, ClientConnectionsListResult } from "./client-registry.js";

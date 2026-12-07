@@ -11,20 +11,12 @@ use std::{
 fn now() -> Result<u64, E> {
     super::current_time_ms().map_err(|_| E::Unavailable)
 }
-pub(super) fn auth(
-    state: &ConnectionState,
-    access: &app::AccessContext,
-) -> Result<app::ToolAuthentication, E> {
-    if !access.is_mcp_client() {
-        return Err(E::PermissionDenied);
+pub(super) fn auth(access: &app::AccessContext) -> Result<app::ToolAuthentication, E> {
+    if access.is_mcp_client() {
+        Ok(app::ToolAuthentication::LocalMcp)
+    } else {
+        Err(E::PermissionDenied)
     }
-    if let Some(guard) = access.oauth_guard() {
-        return Ok(app::ToolAuthentication::OAuth(guard.clone()));
-    }
-    state
-        .mcp_hash
-        .map(app::ToolAuthentication::Credential)
-        .ok_or(E::PermissionDenied)
 }
 fn failure(id: String, error: E) -> DispatchAction {
     let error=match error {
@@ -118,10 +110,6 @@ fn builtin_entries(capabilities: &HashSet<String>) -> Result<Vec<Entry>, E> {
     append_builtin_tools(
         &mut entries,
         include_str!("../../../specs/mcp/ai-clients-v1.schema.json"),
-    )?;
-    append_builtin_tools(
-        &mut entries,
-        include_str!("../../../specs/mcp/client-registry-v1.schema.json"),
     )?;
     append_builtin_tools(
         &mut entries,
@@ -219,7 +207,7 @@ async fn entries(
         }
         let origin = app::ToolOrigin {
             extension_id: provider.record.extension_id.clone(),
-            package_digest: app::oauth_hex(&provider.record.package_digest),
+            package_digest: app::encode_hex(&provider.record.package_digest),
             version: provider.record.version.clone(),
         };
         let declarations = match kind {
@@ -539,7 +527,7 @@ pub(super) async fn dispatch(
     let result = async {
         let authentication = if kind == ExtensionEntryKind::Cli && access.principal() == &app::PrincipalId::local_owner(){
             app::ToolAuthentication::Native(access.clone())
-        } else { auth(state, access)? };
+        } else { auth(access)? };
         match request.method.as_str() {
             rpc::METHOD_MCP_TOOLS_CATALOG => {
                 let params = serde_json::from_value(request.params).map_err(|_| E::InvalidInput)?;
@@ -756,16 +744,7 @@ mod connection_access_tests {
 
     #[test]
     fn connection_authorizes_every_published_builtin_tool() {
-        let client_id = app::McpClientId::new();
-        let client = app::McpClient {
-            client_id,
-            principal_id: app::PrincipalId::parse(format!("mcp:{client_id}")).expect("principal"),
-            display_name: "Tool contract fixture".into(),
-            revision: 1,
-            created_at_ms: 0,
-            revoked_at_ms: None,
-        };
-        let access = app::mcp_access(&client).expect("authenticated client");
+        let access = app::AccessContext::local_mcp();
         for tool in builtin_entries(
             &[
                 rpc::CAPABILITY_BACKUPS_CREATE_V1,

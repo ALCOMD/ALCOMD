@@ -342,9 +342,6 @@ impl HostMessage {
                             | "host-local-ipc.close"
                             | "host-mcp-runtime.snapshot"
                             | "host-mcp-transport.snapshot"
-                            | "host-mcp-clients.list"
-                            | "host-mcp-clients.create"
-                            | "host-mcp-clients.revoke"
                             | "host-operations.projects.list"
                             | "host-operations.projects.get"
                             | "host-operations.packages.planUninstall"
@@ -360,7 +357,6 @@ impl HostMessage {
                 validate_value(input)?;
                 if (capability == "host-mcp-runtime.snapshot"
                     || capability == "host-mcp-transport.snapshot"
-                    || capability.starts_with("host-mcp-clients.")
                     || capability.starts_with("host-operations."))
                     && serde_json::to_vec(input).map_or(true, |bytes| bytes.len() > 65_536)
                 {
@@ -723,10 +719,10 @@ mod tests {
     }
 
     #[test]
-    fn management_channel_has_a_narrower_payload_bound_and_no_credential_capability() {
+    fn observation_channel_has_a_narrower_payload_bound_and_a_closed_capability_list() {
         let call = |capability: &str, input| {
             message(HostMessageBody::CapabilityCall {
-                call_id: "management-call".into(),
+                call_id: "observation-call".into(),
                 invocation_context_id: invocation_context_id(),
                 lease_id: "00000000-0000-4000-8000-000000000003".into(),
                 capability: capability.into(),
@@ -737,7 +733,7 @@ mod tests {
         let at_limit = Value::String("x".repeat(65_534));
         assert_eq!(serde_json::to_vec(&at_limit).expect("JSON").len(), 65_536);
         assert!(
-            call("host-mcp-clients.list", at_limit)
+            call("host-mcp-runtime.snapshot", at_limit)
                 .validate_bounds()
                 .is_ok()
         );
@@ -748,11 +744,11 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            call("host-mcp-clients.list", too_large).validate_bounds(),
+            call("host-mcp-runtime.snapshot", too_large).validate_bounds(),
             Err(HostProtocolError::FrameLimit)
         );
         assert_eq!(
-            call("host-mcp-clients.issue-credential", Value::Null).validate_bounds(),
+            call("host-mcp-runtime.unknown", Value::Null).validate_bounds(),
             Err(HostProtocolError::InvalidEnvelope)
         );
     }

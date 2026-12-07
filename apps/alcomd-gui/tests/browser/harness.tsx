@@ -83,7 +83,8 @@ declare global {
         resumePackageProject?: () => void;
         resumePackageBulk?: () => void;
         resumePackagePlan?: () => void;
-        clientReadGate?: (method: "aiClientsList" | "aiRuntimeSnapshot" | "clientsList") => Promise<void>;
+        clientReadGate?: (method: "mcpTransportSnapshot" | "clientConnectionsList") => Promise<void>;
+        disconnectedClientFixture?: boolean;
         clientLoadingShown: boolean;
         settingsWrites: Array<{ expectedRevision: number; revision: number }>;
         settingsRequests: Array<{ expectedRevision: number; update: Parameters<GuiRpcClient["settingsUpdate"]>[1] }>;
@@ -188,7 +189,7 @@ const SUPPORTED_CAPABILITIES = [
     RPC_CAPABILITIES.repositoriesListFiles,
     RPC_CAPABILITIES.repositoriesListImport,
     "state.check.v1",
-    "clients.registry.v1",
+    "clients.connections.v1",
     "desktop.actions.v1",
     "projects.create.v1",
     "projectTemplates.v1",
@@ -269,136 +270,37 @@ class BrowserUnityWindows implements GuiUnityWindows {
 }
 
 class DeterministicGuiClient implements GuiRpcClient {
-    async aiRuntimeSnapshot(): ReturnType<GuiRpcClient["aiRuntimeSnapshot"]> {
-        if (window.clientReadGate) await window.clientReadGate("aiRuntimeSnapshot");
-        if (query.has("aiRuntimeUnavailable")) throw { code: "daemon_unavailable", message: "" };
-        const connections = query.has("aiConnection") ? [{ connectionId: "mcp-connection-fixture", clientId: "connected-ai", connectedAtMs: 1, activeCallCount: 0 }] : [];
-        const rows = {items:[],totalTracked:0,truncated:false};
-        return {instanceId:"core-fixture",observedAtMs:1,canReadConnections:true,canReadRequests:true,coverageIncomplete:false,connections:{items:connections,totalTracked:connections.length,truncated:false},requests:rows};
+    async mcpTransportSnapshot(): ReturnType<GuiRpcClient["mcpTransportSnapshot"]> {
+        if (window.clientReadGate) await window.clientReadGate("mcpTransportSnapshot");
+        if (query.has("mcpObservationUnavailable")) throw { code: "daemon_unavailable", message: "" };
+        const transports = query.has("allMcpTransports") ? ["stdio", "http", "https"] as const : ["stdio"] as const;
+        const observers = query.has("noMcpConnections") || window.disconnectedClientFixture ? [] :
+            transports.map(transport => ({ observerId: transport, transport, lastReportAtMs: 1, status: "available" as const }));
+        const items = observers.map(({ observerId }, index) => ({
+            connectionId: "mcp-connection-fixture-" + observerId, observerId, source: "adapterReported" as const,
+            firstObservedAtMs: 1, stage: index === 0 ? "active" as const : "idle" as const,
+            ...(index === 0 ? { clientName: "Connected assistant" } : {}),
+        }));
+        const truncated = query.has("mcpObservationTruncated");
+        return { instanceId: "core-fixture", observedAtMs: 1, status: "available", canReadConnections: true, canReadRequests: true,
+            canReadSubscriptionStreams: true, coverageIncomplete: false, observers,
+            connections: { items, totalTracked: items.length + Number(truncated), truncated },
+            requests: { items: [], totalTracked: 0, truncated: false } };
     }
-    async aiTransportSnapshot(): ReturnType<GuiRpcClient["aiTransportSnapshot"]> {
-        const rows = {items:[],totalTracked:0,truncated:false};
-        return {instanceId:"core-fixture",observedAtMs:1,status:"available",canReadConnections:true,canReadRequests:true,
-            canReadSubscriptionStreams:true,coverageIncomplete:false,observers:[],connections:rows,requests:rows,subscriptionStreams:rows};
-    }
-    private readonly aiReviews = new Map<string, Awaited<ReturnType<GuiRpcClient["aiRequestGet"]>>>();
-    private readonly registrations = new Map<string, Awaited<ReturnType<GuiRpcClient["aiOAuthRevoke"]>>>();
-    async aiRequestCreate(p: Parameters<GuiRpcClient["aiRequestCreate"]>[0]): ReturnType<GuiRpcClient["aiRequestCreate"]> {
-        const id = crypto.randomUUID();
-        const record = {requestId:id,action:p.action,requester:"local:owner",fingerprint:crypto.randomUUID(),status:"pending" as const, expiresAtMs:Date.now()+600000};
-        this.aiReviews.set(id,record);
-        return record;
-    }
-    async aiRequestGet({requestId}: Parameters<GuiRpcClient["aiRequestGet"]>[0]): ReturnType<GuiRpcClient["aiRequestGet"]> {
-        const record = this.aiReviews.get(requestId);
-        if (!record) throw {code:"invalid_request"};
-        return record;
-    }
-    async aiRequestList(): ReturnType<GuiRpcClient["aiRequestList"]> {return {items:[...this.aiReviews.values()],nextCursor:null};}
-    async aiRequestDecide(p: Parameters<GuiRpcClient["aiRequestDecide"]>[0]): ReturnType<GuiRpcClient["aiRequestDecide"]> {
-        const previous = await this.aiRequestGet(p);
-        if (previous.fingerprint !== p.expectedFingerprint || previous.status !== "pending") throw {code:"revision_conflict"};
-        const request = {...previous,status:p.approve ? "approved" as const : "denied" as const};
-        let credential: string | undefined;
-        let clientSecret: string | undefined;
-        if (p.approve) {
-            const action = request.action;
-            const key = {idempotencyKey:p.idempotencyKey};
-            switch (action.kind) {
-                case "createClient": await this.aiClientCreate({...action,...key}); break;
-                case "issueCredential": credential = (await this.aiClientIssueCredential({...action,...key})).credential; break;
-                case "revokeClient": await this.aiClientRevoke({...action,...key}); break;
-                case "setOAuthRegistration": clientSecret = (await this.aiOAuthSet({...action,...key})).clientSecret ?? undefined; break;
-                case "revokeOAuthRegistration": await this.aiOAuthRevoke({...action,...key}); break;
-            }
+    async clientConnectionsList({ cursor }: Parameters<GuiRpcClient["clientConnectionsList"]>[0]): ReturnType<GuiRpcClient["clientConnectionsList"]> {
+        if (window.clientReadGate) await window.clientReadGate("clientConnectionsList");
+        const items = window.disconnectedClientFixture ? [] : [
+            { connectionId: "native-gui", clientName: "Connected GUI", connectedAtMs: 1 },
+            ...(query.has("nativeConnections") ? [
+                { connectionId: "native-gui-2", clientName: "Connected GUI", connectedAtMs: 1 },
+                { connectionId: "native-unnamed", connectedAtMs: 1 },
+            ] : []),
+        ];
+        const base = { coreInstanceId: "core-fixture", coverageIncomplete: false };
+        if (query.has("nativeConnections") && items.length > 0) {
+            return cursor ? { ...base, items: items.slice(1) } : { ...base, items: items.slice(0, 1), nextCursor: "native-next" };
         }
-        this.aiReviews.set(request.requestId,request);
-        return {request,credential,clientSecret};
-    }
-    async aiOAuthList(): ReturnType<GuiRpcClient["aiOAuthList"]> {return {items:[...this.registrations.values()]};}
-    async aiOAuthSet(p: Parameters<GuiRpcClient["aiOAuthSet"]>[0]): ReturnType<GuiRpcClient["aiOAuthSet"]> {
-        const previous = [...this.registrations.values()].find(item => item.clientId === p.clientId && !item.revokedAtMs);
-        if ((previous?.revision ?? 0) !== p.expectedRevision) throw {code:"revision_conflict"};
-        const registration = {clientId:p.clientId,issuer:p.issuer,resource:p.resource,redirectUris:p.redirectUris,confidential:p.confidential,
-            allowRefresh:p.allowRefresh,oauthClientId:previous?.oauthClientId ?? crypto.randomUUID(),revision:p.expectedRevision+1,createdAtMs:Date.now()};
-        this.registrations.set(registration.oauthClientId,registration);
-        return {registration,clientSecret:p.confidential ? "browser-fixture-once" : undefined};
-    }
-    async aiOAuthRevoke(p: Parameters<GuiRpcClient["aiOAuthRevoke"]>[0]): ReturnType<GuiRpcClient["aiOAuthRevoke"]> {
-        const previous = this.registrations.get(p.oauthClientId);
-        if (!previous || previous.revision !== p.expectedRevision) throw {code:"revision_conflict"};
-        const record = {...previous,revision:previous.revision+1,revokedAtMs:Date.now()};
-        this.registrations.set(record.oauthClientId,record);
-        return record;
-    }
-    async aiOAuthRequestGet({requestId}: Parameters<GuiRpcClient["aiOAuthRequestGet"]>[0]): ReturnType<GuiRpcClient["aiOAuthRequestGet"]> {
-        if (requestId !== "oauth-browser-request") throw {code:"mcp_oauth_expired"};
-        return {requestId,oauthClientId:"browser-oauth",clientId:"browser-client",displayName:"Browser client",issuer:"https://localhost:4443",resource:"https://localhost:4443/mcp",redirectUri:"http://localhost:8080/callback",scopes:["mcp"],approvalFingerprint:"browser-review",status:"pending",expiresAtMs:Date.now()+600000};
-    }
-    async aiOAuthRequestDecide(p: Parameters<GuiRpcClient["aiOAuthRequestDecide"]>[0]): ReturnType<GuiRpcClient["aiOAuthRequestDecide"]> {
-        const review = await this.aiOAuthRequestGet(p);
-        if (review.approvalFingerprint !== p.expectedFingerprint) throw {code:"revision_conflict"};
-        return {requestId:p.requestId,status:p.approve ? "approved" : "denied"};
-    }
-    private readonly aiClients = new Map<string, Awaited<ReturnType<GuiRpcClient["aiClientCreate"]>>>();
-    async aiClientsList(): ReturnType<GuiRpcClient["aiClientsList"]> {
-        if (window.clientReadGate) await window.clientReadGate("aiClientsList");
-        if (query.has("seedAiLoading")) return { items: [
-            { clientId: "connected-ai", principalId: "mcp:connected-ai", displayName: "Connected assistant", revision: 1, createdAtMs: 1, revokedAtMs: null },
-            { clientId: "offline-ai", principalId: "mcp:offline-ai", displayName: "Offline assistant", revision: 1, createdAtMs: 1, revokedAtMs: null },
-        ], nextCursor: null };
-        return { items: Array.from(this.aiClients.values()), nextCursor: null };
-    }
-    async aiClientCreate(params: Parameters<GuiRpcClient["aiClientCreate"]>[0]): ReturnType<GuiRpcClient["aiClientCreate"]> {
-        const clientId = crypto.randomUUID();
-        const item = { clientId, principalId: `mcp:${clientId}`, displayName: params.displayName, revision: 1, createdAtMs: Date.now(), revokedAtMs: null };
-        this.aiClients.set(clientId, item);
-        return item;
-    }
-    async aiClientRevoke(params: Parameters<GuiRpcClient["aiClientRevoke"]>[0]): ReturnType<GuiRpcClient["aiClientRevoke"]> {
-        const current = this.aiClients.get(params.clientId);
-        if (!current || current.revision !== params.expectedRevision) throw { code: "revision_conflict" };
-        const item = { ...current, revision: current.revision + 1, revokedAtMs: Date.now() };
-        this.aiClients.set(item.clientId, item);
-        return item;
-    }
-    async aiClientIssueCredential(params: Parameters<GuiRpcClient["aiClientIssueCredential"]>[0]): ReturnType<GuiRpcClient["aiClientIssueCredential"]> {
-        const current = this.aiClients.get(params.clientId);
-        if (!current || current.revision !== params.expectedRevision) throw { code: "revision_conflict" };
-        const revision = current.revision + 1;
-        this.aiClients.set(current.clientId, { ...current, revision });
-        return { clientId: current.clientId, revision, credentialId: crypto.randomUUID(), credential: "browser-fixture-one-time-credential" };
-    }
-    async clientsList(): ReturnType<GuiRpcClient["clientsList"]> {
-        if (window.clientReadGate) await window.clientReadGate("clientsList");
-        const optionalConnections = Number(query.has("nativeConnections"));
-        return { coreInstanceId: "core-fixture", coverageIncomplete: false, items: [
-            { programKey: "org.test.gui", programId: "org.test.gui", displayName: "Installed GUI", kind: "gui", registrationSource: "installation",
-                installations: [{ scope: "user", productVersion: "1.0", executablePath: "\\\\?\\C:\\ALCOMD\\alcomd-gui.exe" }],
-                activeInstanceCount: 1, activeConnectionCount: 1 },
-            { programKey: "org.test.cli", programId: "org.test.cli", displayName: "Installed CLI", kind: "cli", registrationSource: "installation",
-                installations: [{ scope: "user", productVersion: "1.0", executablePath: "/opt/" + "nested-directory/".repeat(14) + "alcomd-cli" }],
-                activeInstanceCount: optionalConnections, activeConnectionCount: optionalConnections },
-            { programKey: "org.test.mcp", programId: "org.test.mcp", displayName: "Installed MCP adapter", kind: "mcp", registrationSource: "installation",
-                installations: [
-                    { scope: "user", productVersion: "1.0", executablePath: "/home/alcomd/bin/alcomd-mcp" },
-                    { scope: "machine", productVersion: "1.0", executablePath: "/usr/bin/alcomd-mcp" },
-                ], activeInstanceCount: optionalConnections, activeConnectionCount: optionalConnections },
-            { programKey: "org.test.offline", programId: "org.test.offline", displayName: "Offline program", kind: "gui", registrationSource: "installation",
-                installations: [{ scope: "user", productVersion: "1.0" }], activeInstanceCount: 0, activeConnectionCount: 0 },
-            { programKey: "discovered-fixture", displayName: "Discovered program", kind: "unknown", registrationSource: "discovered",
-                installations: [], activeInstanceCount: 0, activeConnectionCount: 0 },
-            { programKey: "temporary-fixture", displayName: "Temporary program", kind: "unknown", registrationSource: "temporary",
-                installations: [], activeInstanceCount: 1, activeConnectionCount: 1 },
-        ] };
-    }
-    async clientInstancesList({ programKey }: Parameters<GuiRpcClient["clientInstancesList"]>[0]): ReturnType<GuiRpcClient["clientInstancesList"]> {
-        const { coreInstanceId, items } = await this.clientsList();
-        const program = items.find(item => item.programKey === programKey);
-        if (!program) throw { code: "client_registry_not_found", message: "" };
-        if (program.activeConnectionCount === 0) return { coreInstanceId, items: [] };
-        return { coreInstanceId, items: [{ instanceId: "instance-fixture", connections: [{ connectionId: "connection-fixture",
-            connectedAtMs: 1, reported: { name: `self-reported ${program.kind.toUpperCase()}`, version: "1.0", instanceId: "diagnostic" } }] }] };
+        return { ...base, items };
     }
     readonly unityWindows = query.has("unityWindows") ? (window.unityWindowEvidence = new BrowserUnityWindows()) : undefined;
     async logsRead(params: LogsReadParams): Promise<LogsReadResult> {
@@ -1884,7 +1786,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     extensionsList(): ReturnType<GuiRpcClient["extensionsList"]> { return this.value({ extensions: this.mode === "empty" ? [] : [extension(DISCORD_ID), extension(MCP_ID)] }); }
     extensionPermissionsList(extensionId: string): ReturnType<GuiRpcClient["extensionPermissionsList"]> {
         if (this.permissionReadFailing) return Promise.reject({ code: "store_unavailable" });
-        return this.value({ availablePermissions: ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"] as import("@alcomd/sdk").ExtensionPermissionGrant["permission"][], extensionId, grantRevision: 3, requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"], grants: [] });
+        return this.value({ availablePermissions: ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"] as import("@alcomd/sdk").ExtensionPermissionGrant["permission"][], extensionId, grantRevision: 3, requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"], grants: [] });
     }
     extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {

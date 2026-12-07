@@ -193,11 +193,12 @@
             }
         },
         "projectRegistryCursor": {
-            "type": "object", "additionalProperties": false, "required": ["registeredAtMs", "id"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["registeredAtMs", "id"],
             "properties": {
                 "registeredAtMs": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
-                "id": {"$ref": "#/$defs/uuid"},
-                "authorizationBinding": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
+                "id": {"$ref": "#/$defs/uuid"}
             }
         },
         "packageCursor": {

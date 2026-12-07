@@ -202,10 +202,10 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             const offset = parts === undefined ? 0 : Number(parts[2]);
             const all = grants.get(extensionId) ?? [];
             const page = all.slice(offset, offset + 1);
-            const availablePermissions: ManagementGrant["permission"][] = ["background.run", "projects.read", ...resourcePermissions, "mcp.clients.read", "mcp.clients.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"];
+            const availablePermissions: ManagementGrant["permission"][] = ["background.run", "projects.read", ...resourcePermissions, "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"];
             if (scopedActivation) availablePermissions.push("unity.sessions.read", "local-ipc.connect");
             return response("extensions.permissions.list", { availablePermissions, extensionId, grantRevision: extension.grantRevision,
-                requiredPermissions: query.has("m8-tool-provider") || query.has("m8-mcp-permissions") ? [] : ["projects.read"], optionalPermissions: scopedActivation && extensionId === H4_ALPHA ? ["background.run", "unity.sessions.read", "local-ipc.connect"] : query.has("m8-runtime-permissions") ? runtimePermissions : query.has("m8-tool-provider") ? providerPermissions : query.has("m8-mcp-permissions") ? ["mcp.clients.read", "mcp.clients.manage", "projects.read"] : ["background.run"], grants: structuredClone(page),
+                requiredPermissions: query.has("m8-tool-provider") || query.has("m8-mcp-permissions") ? [] : ["projects.read"], optionalPermissions: scopedActivation && extensionId === H4_ALPHA ? ["background.run", "unity.sessions.read", "local-ipc.connect"] : query.has("m8-runtime-permissions") ? runtimePermissions : query.has("m8-tool-provider") ? providerPermissions : query.has("m8-mcp-permissions") ? ["mcp.connections.read", "mcp.requests.read", "projects.read"] : ["background.run"], grants: structuredClone(page),
                 ...(offset + page.length < all.length ? { nextCursor: `${extensionId}:${extension.grantRevision}:${offset + page.length}` } : {}) });
         },
         async extensionInspectSource(url) {
@@ -294,7 +294,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             await response("extensions.setGrant", undefined);
             const extension = installed(extensionId);
             if (extension.grantRevision !== expectedGrantRevision) throw { code: "revision_conflict" };
-            const isGlobal = (value: string): value is ManagementGrant["permission"] => ["projects.read", "mcp.clients.read", "mcp.clients.manage", ...runtimePermissions, ...providerPermissions, ...resourcePermissions].some((item) => item === value);
+            const isGlobal = (value: string): value is ManagementGrant["permission"] => ["projects.read", ...runtimePermissions, ...providerPermissions, ...resourcePermissions].some((item) => item === value);
             const global = isGlobal(permission);
             if ((!global && permission !== "background.run") || (resourceKind !== "Global" && resourceKind !== "Extension")) throw { code: "invalid_request" };
             if (global ? resourceKind !== "Global" || resourceId !== "*" : resourceKind !== "Extension" || resourceId !== extensionId) throw { code: "extension_scope_denied" };

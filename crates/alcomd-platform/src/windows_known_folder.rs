@@ -102,10 +102,6 @@ pub(super) fn local_app_data_directory() -> io::Result<PathBuf> {
     known_folder_path(&FOLDERID_LocalAppData, 0)
 }
 
-pub(crate) fn program_data_directory() -> io::Result<PathBuf> {
-    known_folder_path(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramData, 0)
-}
-
 pub(crate) fn program_files_64_directory() -> io::Result<PathBuf> {
     known_folder_path(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFilesX64, 0)
 }

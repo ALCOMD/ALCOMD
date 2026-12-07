@@ -104,11 +104,10 @@ pub fn start_installed_core() -> anyhow::Result<()> {
         .context("installed Core registration did not verify")?;
     let core = runtime.join(CORE_EXECUTABLE_NAME);
     let arguments = [OsStr::new("register-installation"), OsStr::new("--serve")];
-    let credential = "ALCOMD_MCP_CLIENT_CREDENTIAL";
     if matches!(managed, Some((WindowsInstallChannel::Msix, _))) {
-        start_packaged_core_process(&core, arguments, Some(&runtime), credential)
+        start_packaged_core_process(&core, arguments, Some(&runtime))
     } else {
-        start_core_process(&core, arguments, Some(&runtime), credential)
+        start_core_process(&core, arguments, Some(&runtime))
     }
     .context("installed Core could not start")
 }

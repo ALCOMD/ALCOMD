@@ -742,6 +742,42 @@ description = "验证 3.5.0 按已识别的安装格式只接受普通 4.0.0 安
 evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
 [[test]]
+id = "connections.native-live"
+stage = "M11"
+kind = "integration"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+description = "软件通过受保护 IPC 免登记连接，独立客户端验证启动、连接列表、关闭收敛和重启后的可见性。"
+evidence = ["docs/exec-plans/direct-connections.md", "crates/alcomd-testing/tests/m7_official_rpc.rs"]
+
+[[test]]
+id = "connections.mcp-transports"
+stage = "M11"
+kind = "integration"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+description = "STDIO、HTTP、HTTPS 免凭据调用以及运行时观察和任务恢复。使用实际 Core 和协议测试客户端。"
+evidence = ["docs/exec-plans/direct-connections.md", "apps/alcomd-mcp/tests/http_transport.rs"]
+
+[[test]]
+id = "connections.gui-live"
+stage = "M11"
+kind = "browser"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+description = "GUI 只读展示两类当前接入，包括同名和未命名连接、传输信息、连接结束后的刷新和观测不完整提示。"
+evidence = ["apps/alcomd-gui/tests/browser/native-clients.spec.ts", "apps/alcomd-gui/tests/browser/ai-clients.spec.ts"]
+
+[[test]]
+id = "connections.codex-live"
+stage = "M11"
+kind = "integration"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+description = "在真实 Codex 中验证免凭据发现、工具列表和业务调用。Windows 已验证 STDIO 与 HTTP 读取项目，独立消费者另行覆盖三种传输及同键恢复。"
+evidence = ["docs/exec-plans/direct-connections.md"]
+
+[[test]]
 id = "migration.native-staging"
 stage = "M11"
 kind = "integration"

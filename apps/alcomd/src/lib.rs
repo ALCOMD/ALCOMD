@@ -17,9 +17,9 @@ use alcomd_application::{
 };
 use alcomd_platform::{BindError, DaemonInstance, DataConfig, IpcConfig, IpcListener, IpcStream};
 use alcomd_protocol::{
-    CAPABILITY_EVENTS_REPLAY_V1, CAPABILITY_MCP_CLIENTS_V1, CAPABILITY_OPERATIONS_V1,
-    CAPABILITY_STATE_CHECK_V1, ErrorResponse, Event, EventsListParams, EventsListResult,
-    HelloParams, HelloResult, METHOD_EVENTS_LIST, METHOD_OPERATIONS_CANCEL, METHOD_OPERATIONS_GET,
+    CAPABILITY_EVENTS_REPLAY_V1, CAPABILITY_OPERATIONS_V1, CAPABILITY_STATE_CHECK_V1,
+    ConnectionRole, ErrorResponse, Event, EventsListParams, EventsListResult, HelloParams,
+    HelloResult, METHOD_EVENTS_LIST, METHOD_OPERATIONS_CANCEL, METHOD_OPERATIONS_GET,
     METHOD_OPERATIONS_LIST, METHOD_STATE_CHECK, METHOD_SYSTEM_HELLO, METHOD_SYSTEM_STATUS,
     Operation, OperationAccepted, OperationProgress, OperationState, OperationWriteResult,
     OperationsCancelParams, OperationsGetParams, OperationsListCursor, OperationsListParams,
@@ -52,10 +52,6 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
         for entry in std::fs::read_dir(directory)? {
             let entry = entry?;
             if entry.file_name() == "config" {
-                continue;
-            }
-            if entry.file_name() == alcomd_platform::client_installation::DIRECTORY {
-                alcomd_platform::resolve_plain_storage_directory(&entry.path())?;
                 continue;
             }
             #[cfg(target_os = "linux")]
@@ -121,8 +117,6 @@ mod m7_official_rpc;
 mod m7_rpc;
 mod m7_unity_migration_rpc;
 mod m7_user_packages_rpc;
-mod m8_mcp_rpc;
-mod m8_oauth_rpc;
 mod m8_packages_rpc;
 mod m8_project_assets_rpc;
 mod m8_runtime_rpc;
@@ -201,7 +195,6 @@ struct Applications {
     #[cfg(feature = "test-kill-gates")]
     desktop_driver: std::sync::OnceLock<Arc<test_support::ObservedDesktop>>,
     client_registry: alcomd_application::ClientRegistry,
-    client_installation_data: DataConfig,
     locks: Arc<ResourceLockCoordinator>,
     tools_cursor_key: [u8; 32],
     mcp_runtime: alcomd_application::McpRuntimeObservations,
@@ -209,14 +202,8 @@ struct Applications {
     #[cfg(feature = "test-kill-gates")]
     runtime_call_gate: tokio::sync::Mutex<Option<Arc<test_support::RuntimeCallGate>>>,
     extension_runtime: m6_runtime::PlatformExtensionRuntime,
-    oauth: alcomd_application::OAuthApplication<StateStoreHandle>,
     #[cfg(feature = "test-kill-gates")]
     mcp_write_response_gate: tokio::sync::Mutex<Option<Arc<test_support::McpWriteResponseGate>>>,
-    #[cfg(feature = "test-kill-gates")]
-    oauth_token_response_gate: tokio::sync::Mutex<Option<Arc<test_support::OneTimeResponseGate>>>,
-    #[cfg(feature = "test-kill-gates")]
-    transport_binding_response_gate:
-        tokio::sync::Mutex<Option<Arc<test_support::OneTimeResponseGate>>>,
     #[cfg(feature = "test-kill-gates")]
     mcp_apply_request_count: std::sync::atomic::AtomicU64,
     store: StateStoreHandle,
@@ -384,8 +371,7 @@ async fn initialize_daemon_with_adapters(
         Arc::new(hub_platform::PlatformUnityHubAdapter),
         Arc::new(hub_platform::PlatformUnityHubLauncher::default()),
         directory_platform,
-    )
-    .with_mcp_identity_store(store.clone());
+    );
     official_gui
         .initialize_settings()
         .await
@@ -540,38 +526,26 @@ async fn initialize_daemon_with_adapters(
     let m3 = M3ReadApplication::with_locks(store.clone(), reader.clone(), Arc::clone(&locks));
     let repository_auto_refresh =
         alcomd_application::RepositoryAutoRefresh::new(m3.clone(), official_gui.clone());
-    let mut oauth_cursor_key = [0u8; 32];
-    getrandom::fill(&mut oauth_cursor_key)
-        .map_err(|_| BindError::Io(io::Error::other("OAuth cursor key initialization failed")))?;
+    let mut tools_cursor_key = [0u8; 32];
+    getrandom::fill(&mut tools_cursor_key)
+        .map_err(|_| BindError::Io(io::Error::other("Tool cursor key initialization failed")))?;
     store
         .tool_recover_startup()
         .await
         .map_err(|_| BindError::Io(io::Error::other("Tool recovery failed")))?;
-    let discovered_clients = store
-        .list_discovered_native_clients()
-        .await
-        .map_err(|error| BindError::Io(io::Error::other(error)))?;
     let applications = Arc::new(Applications {
         #[cfg(feature = "test-kill-gates")]
         desktop_driver: std::sync::OnceLock::new(),
-        client_registry: alcomd_application::ClientRegistry::with_discovered_clients(
-            discovered_clients,
-        ),
-        client_installation_data: data,
+        client_registry: alcomd_application::ClientRegistry::default(),
         locks: Arc::clone(&locks),
-        tools_cursor_key: oauth_cursor_key,
+        tools_cursor_key,
         mcp_runtime: alcomd_application::McpRuntimeObservations::new(),
         mcp_transport: alcomd_application::McpTransportObservations::new(),
         #[cfg(feature = "test-kill-gates")]
         runtime_call_gate: tokio::sync::Mutex::new(None),
         extension_runtime,
-        oauth: alcomd_application::OAuthApplication::new(store.clone(), oauth_cursor_key),
         #[cfg(feature = "test-kill-gates")]
         mcp_write_response_gate: tokio::sync::Mutex::new(None),
-        #[cfg(feature = "test-kill-gates")]
-        oauth_token_response_gate: tokio::sync::Mutex::new(None),
-        #[cfg(feature = "test-kill-gates")]
-        transport_binding_response_gate: tokio::sync::Mutex::new(None),
         #[cfg(feature = "test-kill-gates")]
         mcp_apply_request_count: std::sync::atomic::AtomicU64::new(0),
         store: store.clone(),
@@ -740,10 +714,7 @@ fn bind_as_io(error: BindError) -> io::Error {
 
 #[derive(Clone)]
 struct ConnectionState {
-    oauth_endpoint: bool,
-    transport_observer: bool,
-    oauth_resource: Option<String>,
-    mcp_hash: Option<[u8; 32]>,
+    role: Option<ConnectionRole>,
     connection_id: String,
     client_instance_id: Option<String>,
     actor: String,
@@ -751,15 +722,22 @@ struct ConnectionState {
     capabilities: HashSet<String>,
 }
 
+impl ConnectionState {
+    fn is_mcp(&self) -> bool {
+        matches!(self.role, Some(ConnectionRole::Mcp))
+    }
+
+    fn is_transport_observer(&self) -> bool {
+        matches!(self.role, Some(ConnectionRole::McpTransportObserver))
+    }
+}
+
 async fn serve_connection(
     mut stream: IpcStream,
     applications: Arc<Applications>,
 ) -> io::Result<()> {
     let mut state = ConnectionState {
-        mcp_hash: None,
-        oauth_endpoint: false,
-        transport_observer: false,
-        oauth_resource: None,
+        role: None,
         connection_id: OperationId::new().to_string(),
         client_instance_id: None,
         actor: "Local IPC".to_owned(),
@@ -767,21 +745,14 @@ async fn serve_connection(
         capabilities: HashSet::new(),
     };
     let mut observed_connection = None;
-    let (close, mut closing) = tokio::sync::watch::channel(false);
-    let peer_pid = alcomd_platform::client_peer::peer_pid(&stream);
     let result = async {
         loop {
-            let received = tokio::select! {
-                biased;
-                _ = closing.changed() => return Ok(()),
-                received = read_frame(&mut stream) => received?,
-            };
-            let payload = match received {
+            let payload = match read_frame(&mut stream).await? {
                 Some(payload) => payload,
                 None => return Ok(()),
             };
             #[cfg(feature = "test-kill-gates")]
-            let mcp_request = if state.mcp_hash.is_some() {
+            let mcp_request = if state.is_mcp() {
                 serde_json::from_slice::<Value>(&payload).ok()
             } else {
                 None
@@ -800,32 +771,10 @@ async fn serve_connection(
                 // invocation's authority; the detached finalizer preserves accepted work.
                 let mut probe=[0u8;1];
                 tokio::select! {
-                    _ = closing.changed() => return Ok(()),
                     action=Box::pin(dispatch_payload(&payload,&state,&applications))=>action,
                     closed=tokio::io::AsyncReadExt::read(&mut stream,&mut probe)=>{closed?;return Ok(());}
                 }
             }else{Box::pin(dispatch_payload(&payload,&state,&applications)).await};
-            #[cfg(feature = "test-kill-gates")]
-            if state.transport_observer
-                && action.response["result"]["requestBindings"].as_array().is_some_and(|v|!v.is_empty())
-                && serde_json::from_slice::<Value>(&payload).is_ok_and(|v|v["method"]==alcomd_protocol::METHOD_MCP_TRANSPORT_REPORT)
-                && let Some(gate)=applications.transport_binding_response_gate.lock().await.take() {
-                // Genuine in-memory acceptance, then lose only this one-time
-                // metadata reply. The gate never captures a ticket or payload.
-                gate.intercept().await;
-                return Ok(());
-            }
-            #[cfg(feature = "test-kill-gates")]
-            if state.oauth_endpoint
-                && action.response["result"]["accessToken"].is_string()
-                && serde_json::from_slice::<Value>(&payload)
-                    .is_ok_and(|v| v["method"] == alcomd_protocol::METHOD_MCP_OAUTH_TOKEN)
-                && let Some(gate) = applications.oauth_token_response_gate.lock().await.take()
-            {
-                // No response or secret is captured: commit is known, then lose this IPC reply.
-                gate.intercept().await;
-                return Ok(());
-            }
             #[cfg(feature = "test-kill-gates")]
             let held_write = match mcp_method {
                 Some(alcomd_protocol::METHOD_PACKAGES_APPLY_PLAN)
@@ -860,47 +809,15 @@ async fn serve_connection(
                     return Ok(());
                 }
             }
-            if let Some(client_id) = action.authenticated_mcp_client {
-                observed_connection = Some(applications.mcp_runtime.connect(
-                    state.connection_id.clone(), client_id, current_time_ms().unwrap_or(0)));
-            }
             if let Some(capabilities) = action.complete_handshake {
-                state.mcp_hash = action.mcp_hash;
-                state.oauth_endpoint = action.oauth_endpoint;
-                state.transport_observer = action.transport_observer;
-                state.oauth_resource = action.oauth_resource;
+                state.role = action.role;
                 state.handshake_complete = true;
                 state.capabilities = capabilities;
                 state.client_instance_id = action.client_instance_id;
-            }
-            let pending_connection = if let Some(reported) = action.reported {
-                // Observe the process while it is still connected. Register it
-                // only after sending the successful hello response.
-                let data = applications.client_installation_data.clone();
-                let peer = tokio::task::spawn_blocking(move || {
-                    client_registry_rpc::observe(&data, peer_pid)
-                })
-                .await
-                .map_err(io::Error::other)?;
-                state.actor = if state.mcp_hash.is_some() {
-                    "MCP"
-                } else {
-                    peer.as_ref().map_or("Local IPC", |peer| peer.actor)
+                if state.is_mcp() {
+                    state.actor = "MCP".to_owned();
                 }
-                .into();
-                let connection = alcomd_application::RegistryConnection {
-                    connection_id: state.connection_id.clone(),
-                    connected_at_ms: current_time_ms().map_err(io::Error::other)?,
-                    reported: alcomd_application::RegistryReported {
-                        name: reported.name,
-                        version: reported.version,
-                        instance_id: reported.instance_id,
-                    },
-                };
-                Some((peer, connection))
-            } else {
-                None
-            };
+            }
             if action.event_subscription.is_some() {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(5),
@@ -913,25 +830,18 @@ async fn serve_connection(
             } else {
                 write_json_frame(&mut stream, &action.response).await?;
             }
-            if let Some((peer, connection)) = pending_connection {
-                let native = state.mcp_hash.is_none()
-                    && !state.oauth_endpoint
-                    && !state.transport_observer;
-                client_registry_rpc::record_connection(
-                    &applications,
-                    peer,
-                    native,
-                    connection,
-                    close.clone(),
-                )
-                .await;
+            if let Some(reported) = action.reported {
+                let now = current_time_ms().unwrap_or(0);
+                if state.is_mcp() {
+                    observed_connection = Some(applications.mcp_runtime.connect(
+                        state.connection_id.clone(), now));
+                } else if !state.is_transport_observer() {
+                    applications.client_registry.connect(
+                        state.connection_id.clone(), now, Some(&reported.name));
+                }
             }
             if let Some(subscription) = action.event_subscription {
-                return tokio::select! {
-                    biased;
-                    _ = closing.changed() => Ok(()),
-                    result = events_rpc::serve(&mut stream, subscription) => result,
-                };
+                return events_rpc::serve(&mut stream, subscription).await;
             }
             if action.close_after_response {
                 return Ok(());
@@ -950,11 +860,7 @@ async fn serve_connection(
 }
 
 struct DispatchAction {
-    authenticated_mcp_client: Option<alcomd_application::McpClientId>,
-    oauth_endpoint: bool,
-    transport_observer: bool,
-    oauth_resource: Option<String>,
-    mcp_hash: Option<[u8; 32]>,
+    role: Option<ConnectionRole>,
     response: Value,
     complete_handshake: Option<HashSet<String>>,
     client_instance_id: Option<String>,
@@ -986,12 +892,12 @@ async fn dispatch_payload(
     }
 
     if request.method == METHOD_SYSTEM_HELLO {
-        return dispatch_hello(request, state, &applications.store).await;
+        return dispatch_hello(request, state);
     }
     if !state.handshake_complete {
         return error_action(Some(request.id), RpcError::handshake_required(), false);
     }
-    if state.transport_observer {
+    if state.is_transport_observer() {
         let access = AccessContext::new(
             alcomd_application::PrincipalId::parse("transport:mcp-transport-observer")
                 .expect("fixed Principal"),
@@ -999,46 +905,14 @@ async fn dispatch_payload(
         );
         return m8_transport_rpc::dispatch(request, state, applications, &access);
     }
-    if state.oauth_endpoint {
-        let access = AccessContext::new(
-            alcomd_application::PrincipalId::parse("transport:mcp-oauth-endpoint")
-                .expect("fixed Principal"),
-            [],
-        );
-        return m8_oauth_rpc::dispatch(request, state, &applications.oauth, &access).await;
-    }
-    let access =
-        if let (Some(hash), Some(resource)) = (state.mcp_hash, state.oauth_resource.as_ref()) {
-            match applications
-                .oauth
-                .authenticate(
-                    alcomd_application::OAuthAccessGuard::new(hash, resource.clone()),
-                    current_time_ms().unwrap_or(u64::MAX),
-                )
-                .await
-            {
-                Ok(access) => access.with_actor("MCP".into()),
-                Err(e) => return m8_oauth_rpc::error(request.id, e, true),
-            }
-        } else if let Some(hash) = state.mcp_hash {
-            match alcomd_application::McpIdentityApplication::new(applications.store.clone())
-                .authenticate(hash)
-                .await
-            {
-                Ok(access) => access.with_actor("MCP".into()),
-                Err(e) => return m8_mcp_rpc::error(request.id, e, true),
-            }
-        } else {
-            AccessContext::local_owner().with_actor(state.actor.clone())
-        };
-    let authentication = if access.is_mcp_client() {
-        match m8_tools_rpc::auth(state, &access) {
-            Ok(authentication) => Some(authentication),
-            Err(_) => return error_action(Some(request.id), RpcError::permission_denied(), false),
-        }
+    let access = if state.is_mcp() {
+        AccessContext::local_mcp().with_actor(state.actor.clone())
     } else {
-        None
+        AccessContext::local_owner().with_actor(state.actor.clone())
     };
+    let authentication = state
+        .is_mcp()
+        .then_some(alcomd_application::ToolAuthentication::LocalMcp);
     let dispatch = dispatch_authenticated(request, state, applications, &access, payload);
     if let Some(authentication) = authentication {
         alcomd_application::with_workflow_authentication(authentication, dispatch).await
@@ -1079,7 +953,7 @@ async fn dispatch_authenticated(
         return m8_transport_rpc::dispatch(request, state, applications, access);
     }
     if request.method.starts_with("clients.") {
-        return client_registry_rpc::dispatch(request, state, applications, access).await;
+        return client_registry_rpc::dispatch(request, state, applications, access);
     }
     if request.method.starts_with("desktop.") {
         return desktop_rpc::dispatch(request, state, applications, access).await;
@@ -1112,12 +986,6 @@ async fn dispatch_authenticated(
     ) {
         return m8_tools_rpc::dispatch(request, state, applications, access).await;
     }
-    if request.method.starts_with("mcp.clients.") {
-        return m8_mcp_rpc::dispatch(request, state, &applications.store, access).await;
-    }
-    if request.method.starts_with("mcp.oauth.") {
-        return m8_oauth_rpc::dispatch(request, state, &applications.oauth, access).await;
-    }
     let repository_read = matches!(
         request.method.as_str(),
         alcomd_protocol::METHOD_PACKAGES_QUERY_PROJECT_CANDIDATES
@@ -1148,11 +1016,7 @@ async fn dispatch_authenticated(
     action
 }
 
-async fn dispatch_hello(
-    request: RequestEnvelope,
-    state: &ConnectionState,
-    store: &StateStoreHandle,
-) -> DispatchAction {
+fn dispatch_hello(request: RequestEnvelope, state: &ConnectionState) -> DispatchAction {
     if state.handshake_complete {
         return error_action(
             Some(request.id),
@@ -1160,15 +1024,14 @@ async fn dispatch_hello(
             false,
         );
     }
-    let supplied_auth = request.params.get("authentication").is_some();
     let hello: HelloParams = match serde_json::from_value(request.params) {
         Ok(hello) => hello,
         Err(_) => {
-            return error_action(Some(request.id), RpcError::invalid_request(), supplied_auth);
+            return error_action(Some(request.id), RpcError::invalid_request(), false);
         }
     };
     if hello.validate().is_err() {
-        return error_action(Some(request.id), RpcError::invalid_request(), supplied_auth);
+        return error_action(Some(request.id), RpcError::invalid_request(), false);
     }
     if hello.rpc_version != RPC_VERSION {
         return error_action(
@@ -1177,64 +1040,10 @@ async fn dispatch_hello(
             true,
         );
     }
-    let transport_observer = hello
-        .authentication
-        .as_ref()
-        .is_some_and(|auth| auth.kind == "mcp-transport-observer");
-    let oauth_endpoint = hello
-        .authentication
-        .as_ref()
-        .is_some_and(|auth| auth.kind == "mcp-oauth-endpoint");
-    let oauth_resource = hello
-        .authentication
-        .as_ref()
-        .filter(|auth| auth.kind == "mcp-oauth-access")
-        .and_then(|auth| auth.resource.clone());
-    let mcp_hash = hello
-        .authentication
-        .as_ref()
-        .filter(|auth| auth.kind != "mcp-oauth-endpoint" && auth.kind != "mcp-transport-observer")
-        .map(|auth| alcomd_application::mcp_credential_hash(&auth.credential));
-    let authenticated_mcp_client =
-        if let (Some(hash), Some(resource)) = (mcp_hash, oauth_resource.as_ref()) {
-            use alcomd_application::OAuthStore;
-            match store
-                .oauth_authenticate(
-                    alcomd_application::OAuthAccessGuard::new(hash, resource.clone()),
-                    current_time_ms().unwrap_or(u64::MAX),
-                )
-                .await
-            {
-                Ok(authenticated) => Some(authenticated.client_id),
-                Err(error) => return m8_oauth_rpc::error(request.id, error, true),
-            }
-        } else if let Some(hash) = mcp_hash {
-            match alcomd_application::McpIdentityApplication::new(store.clone())
-                .authenticate(hash)
-                .await
-            {
-                Ok(access) => match access
-                    .principal()
-                    .as_str()
-                    .strip_prefix("mcp:")
-                    .and_then(|id| alcomd_application::McpClientId::parse(id).ok())
-                {
-                    Some(id) => Some(id),
-                    None => {
-                        return error_action(
-                            Some(request.id),
-                            RpcError::internal(OperationId::new().to_string()),
-                            true,
-                        );
-                    }
-                },
-                Err(error) => return m8_mcp_rpc::error(request.id, error, true),
-            }
-        } else {
-            None
-        };
+    let role = hello.connection_role;
+    let transport_observer = matches!(role, Some(ConnectionRole::McpTransportObserver));
     let supported = [
-        alcomd_protocol::CAPABILITY_CLIENTS_REGISTRY_V1,
+        alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1,
         alcomd_protocol::CAPABILITY_DESKTOP_ACTIONS_V1,
         alcomd_protocol::CAPABILITY_MCP_RUNTIME_READ_V1,
         alcomd_protocol::CAPABILITY_MCP_EXTENSION_TOOLS_V1,
@@ -1244,8 +1053,6 @@ async fn dispatch_hello(
         alcomd_protocol::CAPABILITY_PROJECT_INVENTORY_V1,
         alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1,
         alcomd_protocol::CAPABILITY_MCP_TRANSPORT_READ_V1,
-        alcomd_protocol::CAPABILITY_MCP_OAUTH_V1,
-        CAPABILITY_MCP_CLIENTS_V1,
         CAPABILITY_STATE_CHECK_V1,
         CAPABILITY_OPERATIONS_V1,
         CAPABILITY_EVENTS_REPLAY_V1,
@@ -1289,8 +1096,7 @@ async fn dispatch_hello(
                 && (!transport_observer
                     || capability == alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1)
                 && (transport_observer
-                    || capability != alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1
-                    || mcp_hash.is_some())
+                    || capability != alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1)
         })
         .collect::<HashSet<_>>();
     let mut result_capabilities = capabilities.iter().cloned().collect::<Vec<_>>();
@@ -1301,11 +1107,7 @@ async fn dispatch_hello(
         Some(capabilities),
     );
     action.client_instance_id = Some(client_instance_id);
-    action.mcp_hash = mcp_hash;
-    action.authenticated_mcp_client = authenticated_mcp_client;
-    action.oauth_endpoint = oauth_endpoint;
-    action.transport_observer = transport_observer;
-    action.oauth_resource = oauth_resource;
+    action.role = role;
     action.reported = Some(hello.client);
     action
 }
@@ -1798,11 +1600,7 @@ fn success_action<T: serde::Serialize>(
     let response = serde_json::to_value(SuccessResponse { id, result })
         .expect("approved response DTOs must serialize");
     DispatchAction {
-        authenticated_mcp_client: None,
-        mcp_hash: None,
-        oauth_endpoint: false,
-        transport_observer: false,
-        oauth_resource: None,
+        role: None,
         response,
         complete_handshake: handshake,
         client_instance_id: None,
@@ -1816,11 +1614,7 @@ fn error_action(id: Option<String>, error: RpcError, close: bool) -> DispatchAct
     let response = serde_json::to_value(ErrorResponse { id, error })
         .expect("approved error DTO must serialize");
     DispatchAction {
-        authenticated_mcp_client: None,
-        mcp_hash: None,
-        oauth_endpoint: false,
-        transport_observer: false,
-        oauth_resource: None,
+        role: None,
         response,
         complete_handshake: None,
         client_instance_id: None,
@@ -1857,49 +1651,45 @@ async fn write_json_frame(stream: &mut IpcStream, value: &Value) -> io::Result<(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn supplied_mcp_authentication_failure_closes_without_native_fallback() {
-        let path = std::env::temp_dir().join(format!("alcomd-auth-{}.db", OperationId::new()));
-        let store = StateStoreHandle::open(path.clone()).expect("isolated store");
+    #[test]
+    fn observer_handshake_negotiates_only_reporting_and_never_selects_business_role() {
         let state = ConnectionState {
-            mcp_hash: None,
-            oauth_endpoint: false,
-            transport_observer: false,
-            oauth_resource: None,
-            connection_id: "negative-auth".into(),
+            role: None,
+            connection_id: "observer-handshake".into(),
             client_instance_id: None,
             actor: "Local IPC".into(),
             handshake_complete: false,
             capabilities: HashSet::new(),
         };
-        for auth in [
-            serde_json::Value::Null,
-            serde_json::json!({"kind":"mcp-client","credential":"invalid".repeat(12)}),
-            serde_json::json!({"kind":"local-owner","credential":"invalid".repeat(12)}),
-            serde_json::json!({"kind":"mcp-client","credential":"invalid".repeat(12),"principalId":"builtin:local-owner"}),
-        ] {
-            let request = RequestEnvelope {
-                id: "auth-denied".into(),
+        let action = dispatch_hello(
+            RequestEnvelope {
+                id: "observer".into(),
                 method: METHOD_SYSTEM_HELLO.into(),
-                params: serde_json::json!({"rpcVersion":RPC_VERSION,"client":{"name":"alcomd-gui","version":"1","instanceId":"claimed-owner"},"capabilities":[],"authentication":auth}),
-            };
-            let action = dispatch_hello(request, &state, &store).await;
-            assert!(action.response.get("error").is_some());
-            assert!(action.complete_handshake.is_none());
-            assert!(action.mcp_hash.is_none());
-            assert!(action.close_after_response);
-        }
-        drop(store);
-        std::fs::remove_file(path).expect("remove owned isolated database");
+                params: serde_json::json!({
+                    "rpcVersion": RPC_VERSION,
+                    "client": {"name":"adapter","version":"1","instanceId":"test"},
+                    "capabilities": [CAPABILITY_STATE_CHECK_V1, alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1],
+                    "connectionRole": "mcp-transport-observer",
+                }),
+            },
+            &state,
+        );
+        assert!(matches!(
+            action.role,
+            Some(ConnectionRole::McpTransportObserver)
+        ));
+        assert_eq!(
+            action.complete_handshake,
+            Some(HashSet::from([
+                alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1.to_owned()
+            ]))
+        );
     }
 
-    #[tokio::test]
-    async fn hello_dispatch_advertises_the_current_store_schema_and_negotiated_capabilities() {
+    #[test]
+    fn hello_dispatch_advertises_the_current_store_schema_and_negotiated_capabilities() {
         let state = ConnectionState {
-            mcp_hash: None,
-            oauth_endpoint: false,
-            transport_observer: false,
-            oauth_resource: None,
+            role: None,
             connection_id: "schema-handshake-test".to_owned(),
             client_instance_id: None,
             actor: "Local IPC".to_owned(),
@@ -1908,7 +1698,7 @@ mod tests {
         };
         let requested = [
             CAPABILITY_STATE_CHECK_V1,
-            CAPABILITY_MCP_CLIENTS_V1,
+            alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1,
             alcomd_protocol::CAPABILITY_MCP_EXTENSION_TOOLS_V1,
             "unsupported.test-capability",
         ];
@@ -1927,12 +1717,7 @@ mod tests {
                 }),
             },
             &state,
-            &StateStoreHandle::open(
-                std::env::temp_dir().join(format!("alcomd-hello-{}.db", OperationId::new())),
-            )
-            .expect("isolated store"),
-        )
-        .await;
+        );
         let response: SuccessResponse<HelloResult> =
             serde_json::from_value(action.response).expect("successful typed hello response");
         assert_eq!(response.id, "schema-handshake");
@@ -1947,7 +1732,7 @@ mod tests {
         assert_eq!(
             response.result.capabilities,
             [
-                CAPABILITY_MCP_CLIENTS_V1,
+                alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1,
                 alcomd_protocol::CAPABILITY_MCP_EXTENSION_TOOLS_V1,
                 CAPABILITY_STATE_CHECK_V1,
             ]
@@ -1956,7 +1741,7 @@ mod tests {
             action.complete_handshake,
             Some(HashSet::from([
                 CAPABILITY_STATE_CHECK_V1.to_owned(),
-                CAPABILITY_MCP_CLIENTS_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_EXTENSION_TOOLS_V1.to_owned(),
             ]))
         );

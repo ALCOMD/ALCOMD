@@ -1,9 +1,17 @@
 package alcomd:mcp-transport@1.0.0;
 
 interface observations {
-    use alcomd:mcp-management/clients@1.0.0.{management-error};
+    enum error-code {
+        invalid-argument, permission-denied, scope-denied, lease-expired, lease-revoked,
+        revision-conflict, idempotency-conflict, resource-limit, cancelled, unavailable,
+        write-outcome-unknown, internal-error,
+    }
+    record management-error {
+        code: error-code,
+        diagnostic-id: option<string>,
+    }
     enum availability { available, stale, unavailable }
-    enum transport-kind { stdio, http, https-oauth }
+    enum transport-kind { stdio, http, https }
     enum report-source { adapter-reported }
     enum connection-stage { accepted, tls, idle, active }
     enum request-stage { receiving, executing, streaming }
@@ -11,15 +19,15 @@ interface observations {
     record observer-status { observer-id: string, transport: transport-kind, last-report-at-ms: u64, status: availability }
     record connection-row {
         connection-id: string, observer-id: string, source: report-source,
-        first-observed-at-ms: u64, stage: connection-stage,
+        first-observed-at-ms: u64, stage: connection-stage, client-name: option<string>,
     }
     record request-row {
         request-id: string, connection-id: string, observer-id: string, source: report-source,
-        first-observed-at-ms: u64, method: request-method, stage: request-stage, client-id: option<string>,
+        first-observed-at-ms: u64, method: request-method, stage: request-stage,
     }
     record stream-row {
         stream-id: string, request-id: string, observer-id: string, source: report-source,
-        first-observed-at-ms: u64, tools-list-changed: bool, client-id: option<string>,
+        first-observed-at-ms: u64, tools-list-changed: bool,
     }
     record connection-page { items: list<connection-row>, total-tracked: u32, truncated: bool }
     record request-page { items: list<request-row>, total-tracked: u32, truncated: bool }
@@ -30,9 +38,9 @@ interface observations {
         coverage-incomplete: bool, observers: list<observer-status>,
         connections: option<connection-page>, requests: option<request-page>, subscription-streams: option<stream-page>,
     }
-    snapshot: func(client-id: option<string>, limit: option<u32>) -> result<transport-snapshot, management-error>;
+    snapshot: func(limit: option<u32>) -> result<transport-snapshot, management-error>;
 }
 world transport-v1 {
-    include alcomd:mcp-management/management-v1@1.0.0;
+    include alcomd:extension/portable-ui-v1@1.0.0;
     import observations;
 }

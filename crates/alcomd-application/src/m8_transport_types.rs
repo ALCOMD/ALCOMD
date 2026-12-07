@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub enum McpTransportKind {
     Stdio,
     Http,
-    HttpsOauth,
+    Https,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +39,8 @@ pub enum McpTransportMethod {
 pub struct McpTransportConnectionInput {
     pub local_ref: String,
     pub stage: McpTransportConnectionStage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,46 +67,15 @@ pub struct McpTransportReport {
     pub subscription_streams: Vec<McpTransportStreamInput>,
     pub coverage_incomplete: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpTransportBinding {
-    pub request_ref: String,
-    pub ticket: String,
-}
-impl std::fmt::Debug for McpTransportBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("McpTransportBinding")
-            .field("request_ref", &self.request_ref)
-            .field("ticket", &"[REDACTED]")
-            .finish()
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpTransportReportResult {
     pub observer_id: String,
-    pub request_bindings: Vec<McpTransportBinding>,
     pub coverage_incomplete: bool,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpTransportBindParams {
-    pub ticket: String,
-}
-impl std::fmt::Debug for McpTransportBindParams {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("McpTransportBindParams { ticket: [REDACTED] }")
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpTransportBindResult {
-    pub bound: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpTransportQuery {
-    pub client_id: Option<String>,
     pub limit: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,6 +106,8 @@ pub struct McpTransportConnectionRow {
     pub source: McpTransportSource,
     pub first_observed_at_ms: u64,
     pub stage: McpTransportConnectionStage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -146,7 +119,6 @@ pub struct McpTransportRequestRow {
     pub first_observed_at_ms: u64,
     pub method: McpTransportMethod,
     pub stage: McpTransportRequestStage,
-    pub client_id: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -157,7 +129,6 @@ pub struct McpTransportStreamRow {
     pub source: McpTransportSource,
     pub first_observed_at_ms: u64,
     pub tools_list_changed: bool,
-    pub client_id: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

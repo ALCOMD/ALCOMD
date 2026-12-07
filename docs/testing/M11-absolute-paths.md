@@ -19,4 +19,4 @@ GUI 和 CLI 使用原生 RPC，Rust 与 Node SDK 对应同一套公开方法。�
 
 MCP 项目路径 IPC 用例包含配置目录外的空格和 Unicode 路径、相对路径与父目录遍历拒绝、已有目标拒绝、目标目录换向与身份变化、普通结果脱敏、跨进程 Apply、同键回放和撤销复验。
 
-[MCP SDK HTTP 回归](../../apps/alcomd-mcp/tests/support/project_workflows_flow.rs)使用配置目录外的路径登记项目、写入 ZIP 和恢复项目，并验证回包丢失后的同键回执。[MCP OAuth 回归](../../apps/alcomd-mcp/tests/support/oauth_flow.rs)覆盖同意后的备份、同键重试及撤销。两项均使用隔离 Core。
+[MCP SDK HTTP 回归](../../apps/alcomd-mcp/tests/support/project_workflows_flow.rs)使用配置目录外的路径登记项目、写入 ZIP 和恢复项目，并验证回包丢失后的同键回执。隔离 Core 用于验证当前 HTTP 传输。

@@ -60,7 +60,6 @@ fn run(action: Action) -> Result<Status, &'static str> {
     };
     let result = Command::new(bootstrap)
         .args(["portable-cli", action])
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

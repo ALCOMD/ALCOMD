@@ -2,14 +2,15 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{OsStr, OsString, c_void};
+#[cfg(test)]
+use std::ffi::OsString;
+use std::ffi::{OsStr, c_void};
 use std::fs::File;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
-use std::process::Command;
 use std::ptr::{NonNull, addr_of, null, null_mut};
 
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
@@ -33,11 +34,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_READ, GetDiskFreeSpaceExW, GetDriveTypeW,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessW,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-    PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY, PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW,
-    UpdateProcThreadAttribute,
+    CREATE_NO_WINDOW, CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
+    PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
 };
 
 use crate::BindError;
@@ -62,21 +62,12 @@ pub(crate) fn available_storage(directory: &Path) -> io::Result<u64> {
 }
 
 /// Starts the selected Core in the background without inheriting caller handles.
-/// The child receives the current environment except for the named variable.
 pub fn start_core_process<'a>(
     program: &Path,
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
-    excluded_variable: &str,
 ) -> io::Result<()> {
-    create_background_process(
-        program,
-        arguments,
-        working_directory,
-        excluded_variable,
-        false,
-    )
-    .map(drop)
+    create_background_process(program, arguments, working_directory, false).map(drop)
 }
 
 /// Starts the package-owned Bootstrap or Core in the current Windows desktop package context.
@@ -84,7 +75,6 @@ pub fn start_packaged_core_process<'a>(
     program: &Path,
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
-    excluded_variable: &str,
 ) -> io::Result<()> {
     if !program.file_name().is_some_and(|name| {
         name == crate::CORE_EXECUTABLE_NAME || name == crate::WINDOWS_BOOTSTRAP_EXECUTABLE_NAME
@@ -95,21 +85,13 @@ pub fn start_packaged_core_process<'a>(
             "Store Core startup requires the installed product package",
         ));
     }
-    create_background_process(
-        program,
-        arguments,
-        working_directory,
-        excluded_variable,
-        true,
-    )
-    .map(drop)
+    create_background_process(program, arguments, working_directory, true).map(drop)
 }
 
 fn create_background_process<'a>(
     program: &Path,
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
-    excluded_variable: &str,
     retain_package_context: bool,
 ) -> io::Result<OwnedHandle> {
     let mut command_line =
@@ -124,7 +106,6 @@ fn create_background_process<'a>(
     let directory = working_directory
         .map(|path| wide_process_value(crate::external_filesystem_path(path).as_os_str()))
         .transpose()?;
-    let environment = core_environment(std::env::vars_os(), excluded_variable);
     let desktop = retain_package_context
         .then(DesktopAppProcessAttributes::new)
         .transpose()?;
@@ -154,8 +135,8 @@ fn create_background_process<'a>(
             null(),
             null(),
             0,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | extended,
-            environment.as_ptr().cast(),
+            CREATE_NO_WINDOW | extended,
+            null(),
             directory.as_ref().map_or(null(), |value| value.as_ptr()),
             &startup.StartupInfo,
             &mut process,
@@ -291,33 +272,6 @@ pub(super) fn push_quoted_argument(command_line: &mut Vec<u16>, argument: &[u16]
     }
     command_line.extend(std::iter::repeat_n(BACKSLASH, 2 * backslashes));
     command_line.push(QUOTE);
-}
-
-fn core_environment(
-    variables: impl IntoIterator<Item = (OsString, OsString)>,
-    excluded_variable: &str,
-) -> Vec<u16> {
-    // Use Command's Windows environment-key ordering and ordinal casing. This
-    // sorts the snapshot and removes every OS-equivalent spelling of the
-    // excluded name, while preserving per-drive variables beginning with '='.
-    let mut snapshot = Command::new(OsStr::new("unused"));
-    snapshot
-        .env_clear()
-        .envs(variables)
-        .env_remove(excluded_variable);
-    let mut environment = Vec::new();
-    for (name, value) in snapshot.get_envs() {
-        let Some(value) = value else { continue };
-        environment.extend(name.encode_wide());
-        environment.push(b'=' as u16);
-        environment.extend(value.encode_wide());
-        environment.push(0);
-    }
-    if environment.is_empty() {
-        environment.push(0);
-    }
-    environment.push(0);
-    environment
 }
 
 pub(super) struct WindowsInstanceGuard {
@@ -780,7 +734,6 @@ mod tests {
     use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
     const DETACHED_CHILD: &str = "alcomd-detached-core-launch-probe";
-    const TEST_CREDENTIAL: &str = "ALCOMD_MCP_CLIENT_CREDENTIAL";
 
     #[test]
     fn current_sid_is_usable_in_sddl() {
@@ -884,23 +837,6 @@ mod tests {
     }
 
     #[test]
-    fn core_environment_excludes_case_variants_and_preserves_native_values() {
-        let units = [
-            ("=C:", r"C:\work"),
-            ("alcomd_mcp_client_credential", "test-marker"),
-            ("Path", r"C:\bin"),
-            ("UNICODE", "目录"),
-        ];
-        let variables = units.map(|(name, value)| (name.into(), value.into()));
-        let block = core_environment(variables, TEST_CREDENTIAL);
-        let expected: Vec<_> = "=C:=C:\\work\0Path=C:\\bin\0UNICODE=目录\0\0"
-            .encode_utf16()
-            .collect();
-        assert_eq!(block, expected);
-        assert_eq!(core_environment([], TEST_CREDENTIAL), [0, 0]);
-    }
-
-    #[test]
     fn background_process_does_not_keep_an_inheritable_pipe_open() {
         // Keep the inheritable fixture handle in a dedicated process so other
         // tests spawning children cannot inherit it in parallel.
@@ -942,14 +878,9 @@ mod tests {
             "--skip",
             DETACHED_CHILD,
         ];
-        let child = create_background_process(
-            &program,
-            args.map(OsStr::new),
-            program.parent(),
-            TEST_CREDENTIAL,
-            false,
-        )
-        .expect("start detached test child");
+        let child =
+            create_background_process(&program, args.map(OsStr::new), program.parent(), false)
+                .expect("start detached test child");
         drop(writer);
         // SAFETY: child owns a valid process handle and this wait does not
         // consume it. The child must still be alive while its pipe is checked.

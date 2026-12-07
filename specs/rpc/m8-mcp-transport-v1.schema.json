@@ -15,14 +15,6 @@
                 "$ref": "#/$defs/reportResult"
             }
         },
-        "mcp.transport.bindRequest": {
-            "params": {
-                "$ref": "#/$defs/bind"
-            },
-            "result": {
-                "$ref": "#/$defs/bindResult"
-            }
-        },
         "mcp.transport.snapshot": {
             "params": {
                 "$ref": "#/$defs/query"
@@ -37,14 +29,6 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
-                },
                 "limit": {
                     "type": [
                         "integer",
@@ -72,6 +56,10 @@
                         "idle",
                         "active"
                     ]
+                },
+                "clientName": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             },
             "required": [
@@ -153,7 +141,7 @@
                     "enum": [
                         "stdio",
                         "http",
-                        "https-oauth"
+                        "https"
                     ]
                 },
                 "connections": {
@@ -190,52 +178,6 @@
                 "coverageIncomplete"
             ]
         },
-        "bind": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "ticket": {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{64}$",
-                    "writeOnly": true
-                }
-            },
-            "required": [
-                "ticket"
-            ]
-        },
-        "bindResult": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "bound": {
-                    "const": true
-                }
-            },
-            "required": [
-                "bound"
-            ]
-        },
-        "binding": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "requestRef": {
-                    "type": "string",
-                    "format": "uuid",
-                    "maxLength": 36
-                },
-                "ticket": {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{64}$",
-                    "writeOnly": true
-                }
-            },
-            "required": [
-                "requestRef",
-                "ticket"
-            ]
-        },
         "reportResult": {
             "type": "object",
             "additionalProperties": false,
@@ -245,20 +187,12 @@
                     "format": "uuid",
                     "maxLength": 36
                 },
-                "requestBindings": {
-                    "type": "array",
-                    "maxItems": 128,
-                    "items": {
-                        "$ref": "#/$defs/binding"
-                    }
-                },
                 "coverageIncomplete": {
                     "type": "boolean"
                 }
             },
             "required": [
                 "observerId",
-                "requestBindings",
                 "coverageIncomplete"
             ]
         },
@@ -275,7 +209,7 @@
                     "enum": [
                         "stdio",
                         "http",
-                        "https-oauth"
+                        "https"
                     ]
                 },
                 "lastReportAtMs": {
@@ -327,6 +261,10 @@
                         "idle",
                         "active"
                     ]
+                },
+                "clientName": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             },
             "required": [
@@ -378,14 +316,6 @@
                         "executing",
                         "streaming"
                     ]
-                },
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
                 }
             },
             "required": [
@@ -395,8 +325,7 @@
                 "source",
                 "firstObservedAtMs",
                 "method",
-                "stage",
-                "clientId"
+                "stage"
             ]
         },
         "stream": {
@@ -428,14 +357,6 @@
                 },
                 "toolsListChanged": {
                     "const": true
-                },
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
                 }
             },
             "required": [
@@ -444,8 +365,7 @@
                 "observerId",
                 "source",
                 "firstObservedAtMs",
-                "toolsListChanged",
-                "clientId"
+                "toolsListChanged"
             ]
         },
         "connectionPage": {

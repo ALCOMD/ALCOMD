@@ -160,36 +160,6 @@ impl TestDaemon {
         *slot = Some(Arc::clone(&gate));
         gate
     }
-    /// A one-shot reply-loss gate after real OAuth commit. It retains no token payload.
-    pub async fn hold_next_oauth_token_response(&self) -> Arc<OneTimeResponseGate> {
-        let gate = Arc::new(OneTimeResponseGate {
-            accepted: std::sync::atomic::AtomicBool::new(false),
-            released: std::sync::atomic::AtomicBool::new(false),
-            ready: tokio::sync::Notify::new(),
-            release: tokio::sync::Notify::new(),
-        });
-        let mut slot = self.applications.oauth_token_response_gate.lock().await;
-        assert!(slot.is_none(), "only one OAuth reply fault may be armed");
-        *slot = Some(Arc::clone(&gate));
-        gate
-    }
-    /// Lose one real ticket-bearing observer reply; no ticket payload is captured.
-    pub async fn hold_next_transport_binding_response(&self) -> Arc<OneTimeResponseGate> {
-        let gate = Arc::new(OneTimeResponseGate {
-            accepted: std::sync::atomic::AtomicBool::new(false),
-            released: std::sync::atomic::AtomicBool::new(false),
-            ready: tokio::sync::Notify::new(),
-            release: tokio::sync::Notify::new(),
-        });
-        let mut slot = self
-            .applications
-            .transport_binding_response_gate
-            .lock()
-            .await;
-        assert!(slot.is_none(), "one observer response fault at a time");
-        *slot = Some(Arc::clone(&gate));
-        gate
-    }
     pub fn mcp_apply_request_count(&self) -> u64 {
         self.applications
             .mcp_apply_request_count
@@ -281,39 +251,6 @@ impl RuntimeCallGate {
 impl Drop for RuntimeCallGate {
     fn drop(&mut self) {
         self.release();
-    }
-}
-
-pub struct OneTimeResponseGate {
-    accepted: std::sync::atomic::AtomicBool,
-    released: std::sync::atomic::AtomicBool,
-    ready: tokio::sync::Notify,
-    release: tokio::sync::Notify,
-}
-impl OneTimeResponseGate {
-    pub(super) async fn intercept(&self) {
-        self.accepted.store(true, Ordering::Release);
-        self.ready.notify_waiters();
-        loop {
-            let notified = self.release.notified();
-            if self.released.load(Ordering::Acquire) {
-                return;
-            }
-            notified.await;
-        }
-    }
-    pub async fn accepted(&self) {
-        loop {
-            let notified = self.ready.notified();
-            if self.accepted.load(Ordering::Acquire) {
-                return;
-            }
-            notified.await;
-        }
-    }
-    pub fn release(&self) {
-        self.released.store(true, Ordering::Release);
-        self.release.notify_waiters();
     }
 }
 
@@ -765,7 +702,7 @@ mod tests {
         use alcomd_application::{
             AccessContext, ExtensionDesiredState, ExtensionInstallConsent, ExtensionSourceKind,
             IdempotencyKey, OperationState, ResourceOrigin, ResourceProvider, StateStore,
-            oauth_hex,
+            encode_hex,
         };
 
         let path = std::env::var("ALCOMD_VRCHAT_TEST_PACKAGE").expect("fixture path");
@@ -797,7 +734,7 @@ mod tests {
                 key("vrchat-core-install"),
                 "install",
                 Some(ExtensionInstallConsent {
-                    plan_fingerprint: oauth_hex(&plan.plan_fingerprint),
+                    plan_fingerprint: encode_hex(&plan.plan_fingerprint),
                     installation_terms_accepted: false,
                     required_permissions_accepted: false,
                 }),

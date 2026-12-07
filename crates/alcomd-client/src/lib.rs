@@ -23,15 +23,12 @@ use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod events;
-mod m8_oauth;
 #[doc(hidden)]
 pub mod sdk_stdio;
 pub use events::EventSubscription;
-pub use m8_oauth::OAuthRejection;
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
-const MCP_CREDENTIAL_ENVIRONMENT_KEY: &str = "ALCOMD_MCP_CLIENT_CREDENTIAL";
 static REPORTED_PROCESS_INSTANCE: OnceLock<String> = OnceLock::new();
 
 /// Client connection settings.
@@ -43,7 +40,7 @@ pub struct ClientConfig {
     start_daemon: bool,
     require_installation: bool,
     daemon_path: Option<PathBuf>,
-    authentication: Option<alcomd_protocol::McpAuthentication>,
+    connection_role: Option<alcomd_protocol::ConnectionRole>,
 }
 
 impl Default for ClientConfig {
@@ -55,7 +52,7 @@ impl Default for ClientConfig {
             start_daemon: true,
             require_installation: false,
             daemon_path: None,
-            authentication: None,
+            connection_role: None,
         }
     }
 }
@@ -74,19 +71,14 @@ impl ClientConfig {
     /// Dedicated protected-IPC reporting role; never native owner or business authority.
     #[must_use]
     pub fn with_transport_observer(mut self) -> Self {
-        self.authentication = Some(alcomd_protocol::McpAuthentication {
-            kind: "mcp-transport-observer".into(),
-            credential: String::new(),
-            resource: None,
-        });
+        self.connection_role = Some(alcomd_protocol::ConnectionRole::McpTransportObserver);
         self
     }
-    pub fn with_mcp_credential(mut self, credential: String) -> Self {
-        self.authentication = Some(alcomd_protocol::McpAuthentication {
-            kind: "mcp-client".into(),
-            credential,
-            resource: None,
-        });
+
+    /// Uses the restricted shared role for the local MCP adapter.
+    #[must_use]
+    pub fn with_mcp_local(mut self) -> Self {
+        self.connection_role = Some(alcomd_protocol::ConnectionRole::Mcp);
         self
     }
 
@@ -136,7 +128,6 @@ impl ClientConfig {
 /// A connection to the per-user `alcomd` process.
 pub struct AlcomdClient {
     hello_result: HelloResult,
-    oauth_rejection: Option<OAuthRejection>,
     stream: IpcStream,
     next_request_id: u64,
     usable: bool,
@@ -148,13 +139,6 @@ impl AlcomdClient {
         params: alcomd_protocol::McpTransportReport,
     ) -> Result<alcomd_protocol::McpTransportReportResult, ClientError> {
         self.call(alcomd_protocol::METHOD_MCP_TRANSPORT_REPORT, params)
-            .await
-    }
-    pub async fn mcp_transport_bind_request(
-        &mut self,
-        params: alcomd_protocol::McpTransportBindParams,
-    ) -> Result<alcomd_protocol::McpTransportBindResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_TRANSPORT_BIND_REQUEST, params)
             .await
     }
     pub async fn mcp_transport_snapshot(
@@ -220,13 +204,12 @@ impl AlcomdClient {
         let stream = connect_with_policy(&config).await?;
         let mut client = Self {
             hello_result: HelloResult::ready(Vec::new(), 1),
-            oauth_rejection: None,
             stream,
             next_request_id: 1,
             usable: true,
         };
         client
-            .hello(&config.client_name, config.authentication.clone())
+            .hello(&config.client_name, config.connection_role)
             .await?;
         Ok(client)
     }
@@ -239,64 +222,11 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn mcp_client_request_create(
+    pub async fn client_connections_list(
         &mut self,
-        params: alcomd_protocol::McpClientRequestCreateParams,
-    ) -> Result<alcomd_protocol::ClientManagementReview, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENT_REQUESTS_CREATE, params)
-            .await
-    }
-
-    pub async fn mcp_client_request_get(
-        &mut self,
-        params: alcomd_protocol::McpClientRequestGetParams,
-    ) -> Result<alcomd_protocol::ClientManagementReview, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENT_REQUESTS_GET, params)
-            .await
-    }
-
-    pub async fn mcp_client_request_list(
-        &mut self,
-        params: alcomd_protocol::McpClientsListParams,
-    ) -> Result<alcomd_protocol::ClientRequestPage, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENT_REQUESTS_LIST, params)
-            .await
-    }
-
-    pub async fn mcp_client_request_decide(
-        &mut self,
-        params: alcomd_protocol::McpClientRequestDecideParams,
-    ) -> Result<alcomd_protocol::ClientManagementDecision, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENT_REQUESTS_DECIDE, params)
-            .await
-    }
-
-    pub async fn mcp_clients_list(
-        &mut self,
-        params: alcomd_protocol::McpClientsListParams,
-    ) -> Result<alcomd_protocol::McpClientsListResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENTS_LIST, params)
-            .await
-    }
-    pub async fn clients_list(
-        &mut self,
-        params: alcomd_protocol::ClientsListParams,
-    ) -> Result<alcomd_protocol::ClientsListResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_CLIENTS_LIST, params)
-            .await
-    }
-    pub async fn client_instances_list(
-        &mut self,
-        params: alcomd_protocol::ClientInstancesListParams,
-    ) -> Result<alcomd_protocol::ClientInstancesListResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_CLIENT_INSTANCES_LIST, params)
-            .await
-    }
-    pub async fn clients_disconnect(
-        &mut self,
-        params: alcomd_protocol::ClientsDisconnectParams,
-    ) -> Result<alcomd_protocol::ClientsDisconnectResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_CLIENTS_DISCONNECT, params)
+        params: alcomd_protocol::ClientConnectionsListParams,
+    ) -> Result<alcomd_protocol::ClientConnectionsListResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_CLIENT_CONNECTIONS_LIST, params)
             .await
     }
 
@@ -330,33 +260,11 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn mcp_client_create(
-        &mut self,
-        params: alcomd_protocol::McpClientsCreateParams,
-    ) -> Result<alcomd_protocol::McpClientRecord, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENTS_CREATE, params)
-            .await
-    }
-    pub async fn mcp_client_issue_credential(
-        &mut self,
-        params: alcomd_protocol::McpClientMutationParams,
-    ) -> Result<alcomd_protocol::McpClientCredentialResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENTS_ISSUE_CREDENTIAL, params)
-            .await
-    }
-    pub async fn mcp_client_revoke(
-        &mut self,
-        params: alcomd_protocol::McpClientMutationParams,
-    ) -> Result<alcomd_protocol::McpClientRecord, ClientError> {
-        self.call(alcomd_protocol::METHOD_MCP_CLIENTS_REVOKE, params)
-            .await
-    }
-
     /// Performs the mandatory M1 handshake.
     async fn hello(
         &mut self,
         client_name: &str,
-        authentication: Option<alcomd_protocol::McpAuthentication>,
+        connection_role: Option<alcomd_protocol::ConnectionRole>,
     ) -> Result<(), ClientError> {
         let reported_instance = REPORTED_PROCESS_INSTANCE.get_or_init(|| {
             let started = std::time::SystemTime::now()
@@ -365,7 +273,7 @@ impl AlcomdClient {
             format!("{}-{}", std::process::id(), started.as_nanos())
         });
         let params = HelloParams {
-            authentication,
+            connection_role,
             rpc_version: RPC_VERSION,
             client: ClientInfo {
                 name: client_name.to_owned(),
@@ -381,9 +289,7 @@ impl AlcomdClient {
                 alcomd_protocol::CAPABILITY_TEMPLATE_EDIT_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_TRANSPORT_READ_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_MCP_OAUTH_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_MCP_CLIENTS_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_CLIENTS_REGISTRY_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_DESKTOP_ACTIONS_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_RUNTIME_READ_V1.to_owned(),
                 CAPABILITY_STATE_CHECK_V1.to_owned(),
@@ -1407,7 +1313,6 @@ impl AlcomdClient {
         params: P,
         deadline: Option<Duration>,
     ) -> Result<T, ClientError> {
-        self.oauth_rejection = None;
         if !self.usable {
             return Err(ClientError::InvalidResponse);
         }
@@ -1421,14 +1326,6 @@ impl AlcomdClient {
             None => self.exchange(method, params).await,
         };
         self.usable = result.is_ok() || matches!(&result, Err(ClientError::Remote(_)));
-        if let Err(ClientError::Remote(error)) = &result
-            && let Some(tag) = error.data.as_ref().and_then(|v| v["oauthError"].as_str())
-        {
-            self.oauth_rejection = match tag {
-                "invalid_grant" | "invalid_client" => Some(OAuthRejection::InvalidToken),
-                _ => None,
-            };
-        }
         result
     }
 
@@ -1482,7 +1379,7 @@ fn read_deadline(method: &str) -> Option<Duration> {
             | METHOD_OPERATIONS_GET
             | METHOD_OPERATIONS_LIST
             | METHOD_MCP_TOOLS_CATALOG
-            | METHOD_MCP_CLIENTS_LIST
+            | METHOD_CLIENT_CONNECTIONS_LIST
             | METHOD_MCP_RUNTIME_SNAPSHOT
             | METHOD_LOGS_READ
             | METHOD_EVENTS_LIST
@@ -1578,7 +1475,6 @@ fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
         std::path::Path::new(command.get_program()),
         command.get_args(),
         command.get_current_dir(),
-        MCP_CREDENTIAL_ENVIRONMENT_KEY,
     );
     #[cfg(not(windows))]
     let started = {
@@ -1617,7 +1513,6 @@ fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
     } else {
         implicit_daemon_command(config)?
     };
-    command.env_remove(MCP_CREDENTIAL_ENVIRONMENT_KEY);
     if let Some(runtime_directory) = &config.runtime_directory {
         command.arg("--runtime-dir").arg(runtime_directory);
     }
@@ -1859,21 +1754,6 @@ mod connection_reuse_tests {
     use super::*;
 
     #[test]
-    fn mcp_startup_secret_is_redacted_and_excluded_from_daemon_environment() {
-        let marker = "startup-secret-must-not-be-in-debug".repeat(2);
-        let config = ClientConfig::default()
-            .with_daemon_path(PathBuf::from("not-executed"))
-            .with_mcp_credential(marker.clone());
-        assert!(!format!("{config:?}").contains(&marker));
-        let command = daemon_command(&config).expect("construct, never spawn");
-        let environment: Vec<_> = command.get_envs().collect();
-        assert_eq!(
-            environment,
-            [(std::ffi::OsStr::new(MCP_CREDENTIAL_ENVIRONMENT_KEY), None)]
-        );
-    }
-
-    #[test]
     fn development_data_override_uses_sibling_without_reading_installation_registration() {
         // A relative temporary location would fail registration validation.
         // Command construction alone never reads or modifies its contents.
@@ -1934,7 +1814,6 @@ mod connection_reuse_tests {
     fn client(stream: IpcStream) -> AlcomdClient {
         AlcomdClient {
             hello_result: HelloResult::ready(Vec::new(), 1),
-            oauth_rejection: None,
             stream,
             next_request_id: 1,
             usable: true,

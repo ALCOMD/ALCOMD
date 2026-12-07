@@ -30,7 +30,7 @@ export const capabilities = {
     repositoriesRegistry: "repositories.registry.v1",
     eventsReplay: "events.replay.v1",
     stateCheck: "state.check.v1",
-    clientRegistry: "clients.registry.v1",
+    clientConnections: "clients.connections.v1",
     desktopActions: "desktop.actions.v1",
     projectsCreate: "projects.create.v1",
     projectTemplates: "projectTemplates.v1",

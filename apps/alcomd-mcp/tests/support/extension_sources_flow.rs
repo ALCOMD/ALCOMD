@@ -1,4 +1,5 @@
 //! Actual HTTPS source -> typed RPC -> Core -> verified package -> durable install.
+use super::direct_https::{CERT, KEY};
 use super::*;
 use alcomd_application::ExtensionSourceFetcher;
 use sha2::{Digest, Sha256};
@@ -7,11 +8,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-const CERT: &[u8] = include_bytes!(
-    "../../../../crates/alcomd-testing/fixtures/m8/oauth-localhost.test-certificate.der"
-);
-const KEY: &[u8] =
-    include_bytes!("../../../../crates/alcomd-testing/fixtures/m8/oauth-localhost.test-key.pkcs8");
 const ID: &str = "dev.alcomd.tools-fixture";
 const PACKAGE_AUTHORIZATION: &str = "Bearer isolated-vpm-package-fixture";
 fn hex(bytes: &[u8]) -> String {
@@ -248,7 +244,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             .code(),
         alcomd_application::M6ErrorCode::SourceUnavailable
     );
-    let core = oauth_flow::CoreConfiguration::new();
+    let core = CoreConfiguration::new();
     let data = root.join("data");
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let daemon = alcomd_daemon::test_support::start_with_extension_source_until(
@@ -273,25 +269,9 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             .iter()
             .any(|c| c == CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1)
     );
-    let created = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "source-client".into(),
-            idempotency_key: "source-client-create".into(),
-        })
+    let mut external = AlcomdClient::connect(core.client.clone().with_mcp_local())
         .await
-        .expect("registered MCP identity");
-    let issued = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: created.client_id,
-            expected_revision: created.revision,
-            idempotency_key: "source-client-issue".into(),
-        })
-        .await
-        .expect("isolated client credential");
-    let mut external =
-        AlcomdClient::connect(core.client.clone().with_mcp_credential(issued.credential))
-            .await
-            .expect("real external Principal");
+        .expect("real external Principal");
     let observed = external
         .extension_inspect_source(ExtensionInspectSourceParams {
             url: format!("{}/index", source.base),
@@ -308,29 +288,6 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             .description
             .as_deref(),
         Some("測試用工具。")
-    );
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: issued.client_id,
-            expected_revision: issued.revision,
-            idempotency_key: "revoke-source-client".into(),
-        })
-        .await
-        .expect("revoke client");
-    let request_count = source.requests.lock().await.len();
-    rejected(
-        external
-            .extension_inspect_source(ExtensionInspectSourceParams {
-                url: format!("{}/index", source.base),
-            })
-            .await,
-        "permission_denied",
-    )
-    .await;
-    assert_eq!(
-        source.requests.lock().await.len(),
-        request_count,
-        "revoked client rejected before network"
     );
     drop(external);
     let url = format!("{}/redirect", source.base);

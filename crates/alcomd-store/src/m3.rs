@@ -73,22 +73,16 @@ impl<'a> RepositoryWriteScope<'a> {
 
     fn require_permission(
         &self,
-        connection: &Connection,
+        _connection: &Connection,
         permission: app::Permission,
     ) -> Result<(), M3Error> {
         if let Some(authority) = self.authority {
             let denied = || M3Error::new(M3ErrorCode::PermissionDenied);
-            let client = super::m8_tools::authenticate(connection, &authority.authentication)
-                .map_err(|_| denied())?;
-            if client.principal_id != authority.caller {
+            let access = authority.authentication.access();
+            if !access.is_mcp_client() || access.principal() != &authority.caller {
                 return Err(denied());
             }
-            authority
-                .authentication
-                .access(client)
-                .map_err(|_| denied())?
-                .require(permission)
-                .map_err(|_| denied())?;
+            access.require(permission).map_err(|_| denied())?;
         }
         Ok(())
     }
@@ -801,7 +795,6 @@ pub(super) fn list_projects(
             projects.last().map(|record| RegistryCursor {
                 registered_at_ms: record.registered_at_ms,
                 id: record.project_id,
-                authorization_binding: None,
             })
         })
         .flatten();
@@ -834,19 +827,11 @@ pub(super) fn list_project_view(
     let owner = &app::workflow_resource_owner(access.principal());
     if access.is_mcp_client() {
         let denied = || M3Error::new(M3ErrorCode::PermissionDenied);
-        let client =
-            super::m8_tools::authenticate(&transaction, authentication.ok_or_else(denied)?)
-                .map_err(|_| denied())?;
-        if &client.principal_id != access.principal() {
+        let authenticated = authentication.ok_or_else(denied)?.access();
+        if !authenticated.is_mcp_client() || authenticated.principal() != access.principal() {
             return Err(denied());
         }
     }
-    super::m8_mcp::validate_project_cursor(
-        &transaction,
-        access.principal(),
-        cursor.as_ref(),
-        access.oauth_guard(),
-    )?;
     let sequence: i64 = transaction
         .query_row(
             "SELECT COALESCE(MAX(sequence),0) FROM events
@@ -953,16 +938,14 @@ pub(super) fn list_project_view(
         let id = ProjectId::parse(&row.id).map_err(|_| internal())?;
         projects.push(load_project(&transaction, owner, id)?);
     }
-    let mut next_cursor = if rows.len() > offset + projects.len() {
+    let next_cursor = if rows.len() > offset + projects.len() {
         projects.last().map(|record| RegistryCursor {
             registered_at_ms: record.registered_at_ms,
             id: record.project_id,
-            authorization_binding: None,
         })
     } else {
         None
     };
-    super::m8_mcp::bind_project_cursor(&transaction, access.oauth_guard(), next_cursor.as_mut())?;
     Ok(ProjectViewPage {
         page: ProjectPage {
             projects,

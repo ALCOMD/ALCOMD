@@ -144,7 +144,6 @@ impl<S: ProjectRefreshStore, R: M3ReadAdapter> M3Application<S, R> {
                     cursor: RegistryCursor {
                         registered_at_ms: project.registered_at_ms,
                         id,
-                        authorization_binding: None,
                     },
                     revision: project.revision,
                     observation,

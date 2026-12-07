@@ -1,7 +1,7 @@
-//! Approved loopback-only, preconfigured Bearer HTTP binding. Core owns identity.
-use super::{MCP_PROTOCOL_VERSION, ProtocolService, tools};
+//! Loopback-only Streamable HTTP and HTTPS for the local MCP service.
+use super::{INITIALIZE_PROTOCOL_VERSION, Lifecycle, MCP_PROTOCOL_VERSION, ProtocolService, tools};
 use super::{observations, subscriptions};
-use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
+use alcomd_client::{AlcomdClient, ClientConfig};
 use http_body_util::{BodyExt, Full, Limited, combinators::BoxBody};
 use hyper::{
     Request as HttpRequest, Response, StatusCode,
@@ -19,7 +19,6 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use std::hash::BuildHasher;
 use std::{
     borrow::Cow,
     convert::Infallible,
@@ -46,7 +45,7 @@ const CORE_TIME: Duration = Duration::from_secs(60);
 const OUTPUT_TIME: Duration = Duration::from_secs(10);
 const SUBSCRIPTION_FINAL_FRAME_RESERVE: Duration = Duration::from_secs(1);
 type Sdk = StreamableHttpService<HttpHandler, NeverSessionManager>;
-mod oauth;
+mod tls;
 mod write_bound;
 
 pub struct HttpServer {
@@ -64,19 +63,13 @@ impl HttpServer {
         })
     }
     /// Explicit TLS profile; never changes certificate trust or falls back to HTTP.
-    pub async fn bind_oauth(
+    pub async fn bind_https(
         port: u16,
         config: ClientConfig,
         cert: std::path::PathBuf,
         key: std::path::PathBuf,
     ) -> io::Result<Self> {
-        if port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "OAuth requires a stable nonzero port",
-            ));
-        }
-        let tls = oauth::tls_config(&cert, &key)?;
+        let tls = tls::server_config(&cert, &key)?;
         Ok(Self {
             listener: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?,
             config,
@@ -92,10 +85,10 @@ impl HttpServer {
         } else {
             self.local_addr()?.to_string()
         };
-        let oauth_issuer = self.tls.as_ref().map(|_| format!("https://{authority}"));
         let tls = self.tls.clone();
+        let https = tls.is_some();
         let mut allowed_hosts = vec![authority.clone()];
-        if oauth_issuer.as_deref() == Some("https://localhost:443") {
+        if https && authority == "localhost:443" {
             allowed_hosts.push("localhost".into());
         }
         let config = StreamableHttpServerConfig::default()
@@ -110,7 +103,7 @@ impl HttpServer {
         let sdk_shutdown = config.cancellation_token.clone();
         let observations = observations::Tracker::start(
             if self.tls.is_some() {
-                alcomd_protocol::McpTransportKind::HttpsOauth
+                alcomd_protocol::McpTransportKind::Https
             } else {
                 alcomd_protocol::McpTransportKind::Http
             },
@@ -122,10 +115,8 @@ impl HttpServer {
             config: self.config,
             requests: Arc::new(Semaphore::new(16)),
             http_config: config,
-            oauth_issuer,
-            oauth_rate: Mutex::new(oauth::Rate::default()),
+            https,
             subscription_limits: Default::default(),
-            authentication_keys: std::collections::hash_map::RandomState::new(),
         });
         let connections = Arc::new(Semaphore::new(32));
         let (stop, _) = watch::channel(false);
@@ -234,10 +225,8 @@ struct State {
     config: ClientConfig,
     requests: Arc<Semaphore>,
     http_config: StreamableHttpServerConfig,
-    oauth_issuer: Option<String>,
-    oauth_rate: Mutex<oauth::Rate>,
+    https: bool,
     subscription_limits: subscriptions::Limits,
-    authentication_keys: std::collections::hash_map::RandomState,
 }
 #[derive(Clone)]
 struct BoundRequest {
@@ -245,8 +234,10 @@ struct BoundRequest {
     call_writes: Result<Option<bool>, ErrorData>,
     deadline: Instant,
     notifications: bool,
+    initializes: bool,
     subscription: Arc<Mutex<Option<(subscriptions::Prepared, Instant)>>>,
     observed_request: Option<Arc<observations::Request>>,
+    observed_connection: Option<Arc<observations::Connection>>,
 }
 
 impl State {
@@ -266,31 +257,20 @@ impl State {
         };
         if let Some(authority) = parts.uri.authority()
             && (authority.as_str() != host
-                || parts.uri.scheme_str()
-                    != Some(if self.oauth_issuer.is_some() {
-                        "https"
-                    } else {
-                        "http"
-                    }))
+                || parts.uri.scheme_str() != Some(if self.https { "https" } else { "http" }))
         {
             return rejected(StatusCode::BAD_REQUEST);
         }
         if host != self.authority
-            && !(self.oauth_issuer.as_deref() == Some("https://localhost:443")
-                && host == "localhost")
+            && !(self.https && self.authority == "localhost:443" && host == "localhost")
         {
             return rejected(StatusCode::FORBIDDEN);
         }
-        if let Some(issuer) = &self.oauth_issuer {
-            if headers
-                .keys()
-                .any(|key| key.as_str() == "forwarded" || key.as_str().starts_with("x-forwarded-"))
-            {
-                return rejected(StatusCode::BAD_REQUEST);
-            }
-            if parts.uri.path() != "/mcp" {
-                return oauth::handle(self, issuer, parts, body).await;
-            }
+        if headers
+            .keys()
+            .any(|key| key.as_str() == "forwarded" || key.as_str().starts_with("x-forwarded-"))
+        {
+            return rejected(StatusCode::BAD_REQUEST);
         }
         if headers.contains_key(header::ORIGIN) {
             return rejected(StatusCode::FORBIDDEN);
@@ -313,27 +293,12 @@ impl State {
         }
         // Unlike the SDK's Mcp-Method/Name helper, its protocol-version
         // lookup reads a single value. Reject ambiguous versions up front.
-        if unique(headers, "mcp-protocol-version").is_err() {
+        let Ok(protocol_header) = unique(headers, "mcp-protocol-version") else {
             return rejected(StatusCode::BAD_REQUEST);
-        }
-        let credential = match if self.oauth_issuer.is_some() {
-            oauth::access_bearer(headers)
-        } else {
-            bearer(headers)
-        } {
-            Ok(Some(secret)) => secret,
-            Ok(None) => return self.unauthorized(false),
-            Err(()) => return rejected(StatusCode::BAD_REQUEST),
         };
-        if self.oauth_issuer.is_some()
-            && !(credential.len() == 68
-                && credential.starts_with("oa1_")
-                && credential[4..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-        {
-            return self.unauthorized(true);
-        }
+        let initialize_version = INITIALIZE_PROTOCOL_VERSION.as_str();
+        let initialize_header = protocol_header == Some(initialize_version);
+        let has_protocol_header = protocol_header.is_some();
         if !json_content_type(headers) {
             return rejected(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
@@ -361,28 +326,7 @@ impl State {
             } else {
                 CORE_TIME
             };
-        let authentication_context = self.authentication_keys.hash_one(&credential);
-        // A request never borrows STDIO's startup identity and never retries as owner.
-        let config = if let Some(issuer) = &self.oauth_issuer {
-            self.config
-                .clone()
-                .with_client_name("alcomd-mcp")
-                .with_oauth_access(credential, format!("{issuer}/mcp"))
-        } else {
-            self.config
-                .clone()
-                .with_client_name("alcomd-mcp")
-                .with_mcp_credential(credential)
-        };
-        let mut core =
-            match tokio::time::timeout_at(deadline, AlcomdClient::connect(config.clone())).await {
-                Ok(Ok(core)) => core,
-                Ok(Err(error)) if is_credential_rejection(&error) => {
-                    return self.unauthorized(true);
-                }
-                _ => return rejected(StatusCode::SERVICE_UNAVAILABLE),
-            };
-        // Remove secrets before SDK request Parts can enter any context or tracing.
+        // Unrelated headers must not enter MCP request context or tracing.
         parts.headers.remove(header::AUTHORIZATION);
         parts.headers.remove(header::COOKIE);
         parts.headers.remove("baggage");
@@ -400,35 +344,86 @@ impl State {
             Ok(v) => v,
             Err(_) => return protocol_rejected(StatusCode::BAD_REQUEST, Value::Null, -32700),
         };
-        if !value.is_object() || value.get("id").is_none() || !value["method"].is_string() {
+        let Some(method) = value["method"].as_str() else {
+            return protocol_rejected(StatusCode::BAD_REQUEST, Value::Null, -32600);
+        };
+        if initialize_header && method == "notifications/initialized" && value.get("id").is_none() {
+            if !matches!(serde_json::from_slice::<ClientJsonRpcMessage>(&bytes),
+                Ok(ClientJsonRpcMessage::Notification(notification))
+                    if matches!(notification.notification, ClientNotification::InitializedNotification(_)))
+            {
+                return rejected(StatusCode::BAD_REQUEST);
+            }
+            let mut response = Response::new(GuardedBody::new(
+                Full::new(Bytes::new()).boxed(),
+                None,
+                None,
+            ));
+            *response.status_mut() = StatusCode::ACCEPTED;
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("no-store"),
+            );
+            return response;
+        }
+        if value.get("id").is_none() {
             return protocol_rejected(StatusCode::BAD_REQUEST, Value::Null, -32600);
         }
         let id = value["id"].clone();
-        let method = value["method"].as_str().unwrap_or_default();
-        if !matches!(
-            method,
-            "server/discover" | "tools/list" | "tools/call" | "subscriptions/listen"
-        ) {
+        let initializes = if method == "initialize" {
+            let Some(requested) = value["params"]["protocolVersion"].as_str() else {
+                return protocol_rejected(StatusCode::BAD_REQUEST, id, -32602);
+            };
+            if requested != initialize_version {
+                return protocol_rejected(StatusCode::BAD_REQUEST, id, -32022);
+            }
+            if has_protocol_header && !initialize_header {
+                return protocol_rejected(StatusCode::BAD_REQUEST, id, -32020);
+            }
+            true
+        } else {
+            initialize_header
+        };
+        let allowed = if initializes {
+            matches!(method, "initialize" | "ping" | "tools/list" | "tools/call")
+        } else {
+            matches!(
+                method,
+                "server/discover" | "tools/list" | "tools/call" | "subscriptions/listen"
+            )
+        };
+        if !allowed {
             return protocol_rejected(StatusCode::NOT_FOUND, id, -32601);
         }
+        // Classic requests select their version in the HTTP header. An inline
+        // version marker belongs to the discovery lifecycle.
+        if initializes
+            && method != "initialize"
+            && value["params"]["_meta"]
+                .get("io.modelcontextprotocol/protocolVersion")
+                .is_some()
+        {
+            return protocol_rejected(StatusCode::BAD_REQUEST, id, -32020);
+        }
+        let config = super::core_configuration(self.config.clone());
+        let mut core =
+            match tokio::time::timeout_at(deadline, AlcomdClient::connect(config.clone())).await {
+                Ok(Ok(core)) => core,
+                _ => return rejected(StatusCode::SERVICE_UNAVAILABLE),
+            };
         let observed_request = observed
             .as_ref()
-            .and_then(|c| {
-                observations::method(method).and_then(|m| c.request(m, Some(config.clone())))
-            })
+            .and_then(|c| observations::method(method).and_then(|m| c.request(m)))
             .map(Arc::new);
         let notifications =
             core.supports_capability(alcomd_protocol::CAPABILITY_MCP_TOOLS_NOTIFICATIONS_V1);
         let is_listen = method == "subscriptions/listen";
         // Resolve tool metadata after reading the body but before the SDK can
-        // send SSE headers. A revoked credential here has reached no business call.
+        // send SSE headers.
         let call_writes = match (method, value["params"]["name"].as_str()) {
             ("tools/call", Some(name)) => {
                 match tokio::time::timeout_at(deadline, tools::descriptor(&mut core, name)).await {
                     Ok(Ok(tool)) => Ok(tool.as_ref().map(tools::descriptor_writes)),
-                    Ok(Err(error)) if is_credential_rejection(&error) => {
-                        return self.unauthorized(true);
-                    }
                     Ok(Err(_)) => Err(ErrorData::internal_error(
                         "The current tool catalogue is unavailable.",
                         None,
@@ -454,7 +449,7 @@ impl State {
                 if subscriptions::accepted(&requested).is_none() {
                     return protocol_rejected(StatusCode::BAD_REQUEST, id, -32602);
                 }
-                let permit = match self.subscription_limits.acquire(authentication_context) {
+                let permit = match self.subscription_limits.acquire() {
                     Ok(permit) => permit,
                     Err(_) => return rejected(StatusCode::TOO_MANY_REQUESTS),
                 };
@@ -463,12 +458,7 @@ impl State {
                         .await
                     {
                         Ok(Ok(value)) => value,
-                        _ => {
-                            if core.take_oauth_rejection().is_some() {
-                                return self.unauthorized(true);
-                            }
-                            return rejected(StatusCode::SERVICE_UNAVAILABLE);
-                        }
+                        _ => return rejected(StatusCode::SERVICE_UNAVAILABLE),
                     };
                 (
                     None,
@@ -485,6 +475,7 @@ impl State {
             observed_connection: None,
             notifications,
             subscription_limits: Default::default(),
+            lifecycle: Lifecycle::Http { initializes },
         });
         let subscription_deadline = subscription
             .as_ref()
@@ -494,10 +485,20 @@ impl State {
             call_writes,
             deadline,
             notifications,
+            initializes,
             subscription: Arc::new(Mutex::new(subscription.zip(subscription_deadline))),
             observed_request: observed_request.clone(),
+            observed_connection: observed,
         };
         let request = HttpRequest::from_parts(parts, Full::new(bytes));
+        let sdk_config = if initializes {
+            self.http_config
+                .clone()
+                .with_stateless_protocol_metadata_required(false)
+                .with_json_response(true)
+        } else {
+            self.http_config.clone()
+        };
         let sdk: Sdk = StreamableHttpService::new(
             move || {
                 Ok(HttpHandler {
@@ -505,7 +506,7 @@ impl State {
                 })
             },
             Arc::new(NeverSessionManager::default()),
-            self.http_config.clone(),
+            sdk_config,
         );
         let response = if is_listen {
             match tokio::time::timeout_at(deadline, sdk.handle(request)).await {
@@ -515,20 +516,6 @@ impl State {
         } else {
             sdk.handle(request).await
         };
-        if self.oauth_issuer.is_some() {
-            let rejection = service
-                .core
-                .lock()
-                .await
-                .as_mut()
-                .and_then(AlcomdClient::take_oauth_rejection);
-            match rejection {
-                Some(alcomd_client::OAuthRejection::InvalidToken) => {
-                    return self.unauthorized(true);
-                }
-                None => {}
-            }
-        }
         let (mut parts, body) = response.into_parts();
         parts.headers.insert(
             header::CACHE_CONTROL,
@@ -562,24 +549,6 @@ impl State {
         }
         Response::from_parts(parts, body)
     }
-    fn unauthorized(&self, invalid: bool) -> Response<GuardedBody> {
-        match &self.oauth_issuer {
-            Some(issuer) => oauth::challenge(
-                issuer,
-                StatusCode::UNAUTHORIZED,
-                invalid.then_some("invalid_token"),
-                &["mcp"],
-            ),
-            None => rejected(StatusCode::UNAUTHORIZED),
-        }
-    }
-}
-
-fn is_credential_rejection(error: &ClientError) -> bool {
-    matches!(error, ClientError::Remote(remote) if matches!(
-        remote.code.as_str(),
-        "permission_denied" | "authorization_required" | "mcp_oauth_invalid_grant" | "mcp_oauth_expired"
-    ))
 }
 
 fn unique<'a>(headers: &'a hyper::HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
@@ -591,25 +560,6 @@ fn unique<'a>(headers: &'a hyper::HeaderMap, name: &str) -> Result<Option<&'a st
         return Err(());
     }
     first.to_str().map(Some).map_err(|_| ())
-}
-fn bearer(headers: &hyper::HeaderMap) -> Result<Option<String>, ()> {
-    let Some(value) = unique(headers, header::AUTHORIZATION.as_str())? else {
-        return Ok(None);
-    };
-    let Some((scheme, token)) = value.split_once(' ') else {
-        return Err(());
-    };
-    // HTTP auth-scheme is followed by one or more SP, never arbitrary whitespace.
-    let token = token.trim_start_matches(' ');
-    if !scheme.eq_ignore_ascii_case("bearer")
-        || token.len() != 64
-        || !token
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
-    {
-        return Err(());
-    }
-    Ok(Some(token.to_owned()))
 }
 fn json_content_type(headers: &hyper::HeaderMap) -> bool {
     let Ok(Some(content)) = unique(headers, header::CONTENT_TYPE.as_str()) else {
@@ -657,12 +607,6 @@ fn rejected(status: StatusCode) -> Response<GuardedBody> {
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
     );
-    if status == StatusCode::UNAUTHORIZED {
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            header::HeaderValue::from_static("Bearer realm=\"alcomd-mcp\""),
-        );
-    }
     if status == StatusCode::TOO_MANY_REQUESTS {
         response
             .headers_mut()
@@ -762,12 +706,38 @@ impl Body for GuardedBody {
 struct HttpHandler {
     binding: BoundRequest,
 }
+impl HttpHandler {
+    fn observe_client(&self, context: &RequestContext<RoleServer>) {
+        if let Some(request) = &self.binding.observed_request {
+            request.client_name(context.meta.client_info().map(|info| info.name));
+        }
+    }
+}
 impl ServerHandler for HttpHandler {
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
-        Cow::Owned(vec![MCP_PROTOCOL_VERSION])
+        Cow::Owned(vec![if self.binding.initializes {
+            INITIALIZE_PROTOCOL_VERSION
+        } else {
+            MCP_PROTOCOL_VERSION
+        }])
     }
     fn get_info(&self) -> ServerConfig {
-        super::server_info(true, self.binding.notifications)
+        if self.binding.initializes {
+            super::server_info(true, false).with_protocol_version(INITIALIZE_PROTOCOL_VERSION)
+        } else {
+            super::server_info(true, self.binding.notifications)
+        }
+    }
+    async fn initialize(
+        &self,
+        params: InitializeRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        let result = super::initialize_info(&params.protocol_version, true)?;
+        if let Some(connection) = &self.binding.observed_connection {
+            connection.client_name(Some(params.client_info.name));
+        }
+        Ok(result)
     }
     fn accepted_subscription_filter(
         &self,
@@ -779,6 +749,7 @@ impl ServerHandler for HttpHandler {
         subscriptions::accepted(requested)
     }
     async fn listen(&self, context: rmcp::service::SubscriptionContext) -> Result<(), ErrorData> {
+        self.observe_client(context.request_context());
         let (prepared, deadline) = self
             .binding
             .subscription
@@ -804,6 +775,7 @@ impl ServerHandler for HttpHandler {
         &self,
         context: RequestContext<RoleServer>,
     ) -> Result<DiscoverResult, ErrorData> {
+        self.observe_client(&context);
         let bound = self.binding.clone();
         tokio::select! {
             biased;
@@ -822,6 +794,7 @@ impl ServerHandler for HttpHandler {
         params: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        self.observe_client(&context);
         let bound = self.binding.clone();
         let response = tokio::time::timeout_at(
             bound.deadline,
@@ -846,6 +819,7 @@ impl ServerHandler for HttpHandler {
         params: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        self.observe_client(&context);
         let bound = self.binding.clone();
         // A source change after lookup cannot turn a keyless read into a persistent action.
         // Conservatively retain unknown-write semantics when reserved write controls exist.
@@ -1002,26 +976,8 @@ mod tests {
     }
 
     #[test]
-    fn bearer_and_media_admission_never_accept_ambiguous_values() {
+    fn media_admission_never_accepts_ambiguous_values() {
         let mut headers = hyper::HeaderMap::new();
-        let token = "a".repeat(64);
-        headers.insert(
-            header::AUTHORIZATION,
-            format!("bEaReR {token}").parse().expect("header"),
-        );
-        assert_eq!(bearer(&headers), Ok(Some(token)));
-        headers.insert(
-            header::AUTHORIZATION,
-            format!("Bearer   {}", "b".repeat(64))
-                .parse()
-                .expect("HTTP auth spacing"),
-        );
-        assert_eq!(bearer(&headers), Ok(Some("b".repeat(64))));
-        headers.append(
-            header::AUTHORIZATION,
-            "Bearer invalid".parse().expect("header"),
-        );
-        assert!(bearer(&headers).is_err());
         for accept in [
             "application/json",
             "application/json,text/event-stream;q=0",

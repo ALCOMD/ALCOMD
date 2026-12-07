@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use alcomd_application::{
     BackupCompression, BackupCreateOptions, BackupCreateRequest, BackupDestination, IdempotencyKey,
-    M3RegistryStore, M5BackupErrorCode, M5BackupStore, ManifestState, McpIdentityStore,
-    McpIdentityWrite, OperationState, PrincipalId, ProjectObservation, ProjectType, Revision,
-    StateStore, ToolAuthentication, mcp_credential_hash, with_workflow_authentication,
+    M3RegistryStore, M5BackupErrorCode, M5BackupStore, ManifestState, OperationState, PrincipalId,
+    ProjectObservation, ProjectType, Revision, StateStore, ToolAuthentication,
+    with_workflow_authentication,
 };
 use alcomd_store::StateStoreHandle;
 use uuid::Uuid;
@@ -53,7 +53,7 @@ fn selection(request: &BackupCreateRequest) -> BackupCreateOptions {
 }
 
 #[tokio::test]
-async fn mcp_backup_acceptance_uses_shared_project_and_checks_live_authority() {
+async fn mcp_backup_acceptance_shares_resources_and_reconnects_with_the_same_receipt() {
     let directory = TestDirectory::new();
     let store = StateStoreHandle::open(directory.database()).expect("isolated store");
     let owner = PrincipalId::local_owner();
@@ -82,40 +82,7 @@ async fn mcp_backup_acceptance_uses_shared_project_and_checks_live_authority() {
         .await
         .expect("native registration")
         .value;
-    let mut clients = Vec::new();
-    for name in ["first", "second"] {
-        let client = store
-            .mcp_write(
-                owner.clone(),
-                format!("create-{name}"),
-                McpIdentityWrite::Create {
-                    name: name.to_owned(),
-                },
-                2,
-            )
-            .await
-            .expect("client")
-            .client;
-        let hash = mcp_credential_hash(name);
-        let issued = store
-            .mcp_write(
-                owner.clone(),
-                format!("issue-{name}"),
-                McpIdentityWrite::Issue {
-                    id: client.client_id,
-                    expected: client.revision,
-                    hash,
-                },
-                3,
-            )
-            .await
-            .expect("issue")
-            .client;
-        clients.push((issued, ToolAuthentication::Credential(hash)));
-    }
-    let [(first, first_auth), (second, second_auth)] = clients.as_slice() else {
-        panic!("two distinct clients");
-    };
+    let caller = PrincipalId::local_mcp();
     let new_backup = || BackupCreateRequest {
         project_id: project.project_id,
         expected_revision: project.revision,
@@ -134,49 +101,28 @@ async fn mcp_backup_acceptance_uses_shared_project_and_checks_live_authority() {
         let options = selection(&request);
         store.accept_backup_create(caller, request, options, key("same-key"))
     };
+    let unrelated = PrincipalId::parse("mcp:unrelated").expect("unrelated caller");
     for unauthorized in [
-        accept(first.principal_id.clone()).await,
-        with_workflow_authentication(second_auth.clone(), accept(first.principal_id.clone())).await,
+        accept(caller.clone()).await,
+        with_workflow_authentication(ToolAuthentication::LocalMcp, accept(unrelated)).await,
     ] {
         assert_eq!(
             unauthorized
-                .expect_err("missing or mismatched authority")
+                .expect_err("missing or mismatched workflow context")
                 .code(),
             M5BackupErrorCode::PermissionDenied
         );
     }
-    let result =
-        with_workflow_authentication(first_auth.clone(), accept(first.principal_id.clone()))
-            .await
-            .expect("authorized write");
-    let replay =
-        with_workflow_authentication(first_auth.clone(), accept(first.principal_id.clone()))
-            .await
-            .expect("authorized replay");
+    let result = with_workflow_authentication(ToolAuthentication::LocalMcp, accept(caller.clone()))
+        .await
+        .expect("MCP write");
+    let replay = with_workflow_authentication(ToolAuthentication::LocalMcp, accept(caller))
+        .await
+        .expect("reconnected MCP client replays the same operation");
     assert!(replay.replayed);
     assert_eq!(replay.operation_id, result.operation_id);
-    let independent =
-        with_workflow_authentication(second_auth.clone(), accept(second.principal_id.clone()))
-            .await
-            .expect("independent write");
+    let independent = accept(owner).await.expect("separate native caller receipt");
     assert_ne!(independent.operation_id, result.operation_id);
-    store
-        .mcp_write(
-            owner,
-            "revoke-backup-write".to_owned(),
-            McpIdentityWrite::Revoke {
-                id: first.client_id,
-                expected: first.revision,
-            },
-            5,
-        )
-        .await
-        .expect("revoke");
-    let denied =
-        with_workflow_authentication(first_auth.clone(), accept(first.principal_id.clone()))
-            .await
-            .expect_err("live grants apply to existing credentials and replay");
-    assert_eq!(denied.code(), M5BackupErrorCode::PermissionDenied);
     drop(store);
 }
 

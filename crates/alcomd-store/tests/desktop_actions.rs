@@ -196,41 +196,15 @@ async fn desktop_dispatch_replays_success_failure_and_uncertain_crash_without_an
 }
 
 #[tokio::test]
-async fn revoked_delegation_cannot_accept_prepared_desktop_action_or_replay_a_receipt() {
-    let root = std::env::temp_dir().join(format!("alcomd-desktop-revoke-{}", OperationId::new()));
+async fn local_mcp_desktop_replay_requires_the_workflow_context() {
+    let root =
+        std::env::temp_dir().join(format!("alcomd-desktop-local-mcp-{}", OperationId::new()));
     std::fs::create_dir(&root).expect("isolated desktop fixture");
     let store = StateStoreHandle::open(root.join("state.db")).expect("isolated desktop fixture");
-    let owner = PrincipalId::local_owner();
-    let client = store
-        .mcp_write(
-            owner.clone(),
-            "create".into(),
-            McpIdentityWrite::Create { name: "AI".into() },
-            1,
-        )
-        .await
-        .expect("isolated desktop fixture")
-        .client;
-    let hash = mcp_credential_hash("test credential");
-    let client = store
-        .mcp_write(
-            owner.clone(),
-            "issue".into(),
-            McpIdentityWrite::Issue {
-                id: client.client_id,
-                expected: client.revision,
-                hash,
-            },
-            2,
-        )
-        .await
-        .expect("isolated desktop fixture")
-        .client;
-    let auth = ToolAuthentication::Credential(hash);
-    let access = mcp_access(&client).expect("isolated desktop fixture");
+    let access = AccessContext::local_mcp();
     let desktop = RecordedDesktop::default();
     with_workflow_authentication(
-        auth.clone(),
+        ToolAuthentication::LocalMcp,
         run_desktop_action(
             &access,
             &store,
@@ -247,37 +221,38 @@ async fn revoked_delegation_cannot_accept_prepared_desktop_action_or_replay_a_re
         key: key("new"),
     };
     assert_eq!(
-        with_workflow_authentication(auth.clone(), store.desktop_replay(pending.clone()))
-            .await
-            .expect("isolated desktop fixture"),
-        None
-    );
-    store
-        .mcp_write(
-            owner,
-            "revoke".into(),
-            McpIdentityWrite::Revoke {
-                id: client.client_id,
-                expected: client.revision,
-            },
-            3,
+        with_workflow_authentication(
+            ToolAuthentication::LocalMcp,
+            store.desktop_replay(pending.clone())
         )
         .await
-        .expect("isolated desktop fixture");
+        .expect("isolated desktop fixture"),
+        None
+    );
     assert!(matches!(
-        with_workflow_authentication(auth.clone(), store.desktop_accept(pending, None, 4)).await,
+        store.desktop_accept(pending, None, 4).await,
         Err(DesktopError::PermissionDenied)
     ));
+    let resumed = AccessContext::local_mcp();
+    with_workflow_authentication(
+        ToolAuthentication::LocalMcp,
+        run_desktop_action(
+            &resumed,
+            &store,
+            &desktop,
+            DesktopAction::Download,
+            "done".into(),
+        ),
+    )
+    .await
+    .expect("same MCP caller replays the accepted result");
     assert_eq!(
-        with_workflow_authentication(
-            auth,
-            run_desktop_action(
-                &access,
-                &store,
-                &desktop,
-                DesktopAction::Download,
-                "done".into()
-            )
+        run_desktop_action(
+            &access,
+            &store,
+            &desktop,
+            DesktopAction::Download,
+            "done".into()
         )
         .await,
         Err(DesktopError::PermissionDenied)

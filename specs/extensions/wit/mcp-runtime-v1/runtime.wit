@@ -1,17 +1,23 @@
 package alcomd:mcp-runtime@1.0.0;
 
 interface observations {
-    use alcomd:mcp-management/clients@1.0.0.{management-error};
+    enum error-code {
+        invalid-argument, permission-denied, scope-denied, lease-expired, lease-revoked,
+        revision-conflict, idempotency-conflict, resource-limit, cancelled, unavailable,
+        write-outcome-unknown, internal-error,
+    }
+    record management-error {
+        code: error-code,
+        diagnostic-id: option<string>,
+    }
     record connection-row {
         connection-id: string,
-        client-id: string,
         connected-at-ms: u64,
         active-call-count: u32,
     }
     record request-row {
         call-id: string,
         connection-id: string,
-        client-id: string,
         method: string,
         started-at-ms: u64,
     }
@@ -26,10 +32,10 @@ interface observations {
         connections: option<connection-page>,
         requests: option<request-page>,
     }
-    snapshot: func(client-id: option<string>, limit: option<u32>) -> result<runtime-snapshot, management-error>;
+    snapshot: func(limit: option<u32>) -> result<runtime-snapshot, management-error>;
 }
 
 world runtime-v1 {
-    include alcomd:mcp-management/management-v1@1.0.0;
+    include alcomd:extension/portable-ui-v1@1.0.0;
     import observations;
 }

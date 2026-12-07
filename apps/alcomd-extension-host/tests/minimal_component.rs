@@ -56,9 +56,9 @@ fn host_reports_ready_only_for_a_prepared_component() {
 }
 
 #[test]
-fn management_component_links_new_import_and_keeps_permission_failure_readable() {
+fn observation_component_links_and_keeps_permission_failure_readable() {
     let root = std::env::temp_dir().join(format!(
-        "alcomd-management-host-{}-{}",
+        "alcomd-observation-host-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -69,7 +69,7 @@ fn management_component_links_new_import_and_keeps_permission_failure_readable()
     let component = root.join("extension.wasm");
     std::fs::write(
         &component,
-        include_bytes!("../../../crates/alcomd-testing/fixtures/m8/third-party-management-v1.wasm"),
+        include_bytes!("../../../crates/alcomd-testing/fixtures/m8/mcp-runtime-v1.wasm"),
     )
     .expect("actual guest component");
     let mut child = Command::new(env!("CARGO_BIN_EXE_alcomd-extension-host"))
@@ -127,7 +127,7 @@ fn management_component_links_new_import_and_keeps_permission_failure_readable()
     else {
         panic!("guest did not call the new Host import")
     };
-    assert_eq!(capability, "host-mcp-clients.list");
+    assert_eq!(capability, "host-mcp-runtime.snapshot");
     assert_eq!(actual_context, context);
     assert_eq!(lease_id, lease);
     // This is a Host ABI/consumer test. Real Core permission authority is tested separately.
@@ -142,34 +142,7 @@ fn management_component_links_new_import_and_keeps_permission_failure_readable()
             error: None,
         },
     );
-    let mut seq = 4;
-    let result = loop {
-        let result = read_host_message(&mut output).expect("readable error document");
-        let HostMessageBody::CapabilityCall {
-            ref call_id,
-            ref capability,
-            ..
-        } = result.body
-        else {
-            break result;
-        };
-        assert!(
-            capability.starts_with("host-mcp-runtime.")
-                || capability.starts_with("host-mcp-transport.")
-        );
-        send(
-            &mut input,
-            epoch,
-            instance,
-            seq,
-            HostMessageBody::CapabilityResult {
-                call_id: call_id.clone(),
-                result: Some(json!({"error":{"code":"permission-denied","diagnosticId":null}})),
-                error: None,
-            },
-        );
-        seq += 1;
-    };
+    let result = read_host_message(&mut output).expect("readable error document");
     let HostMessageBody::ExportResult {
         result: Some(document),
         error: None,
@@ -182,11 +155,10 @@ fn management_component_links_new_import_and_keeps_permission_failure_readable()
         .expect("normal Portable UI contract");
     document.validate().expect("same public UI validator");
     let text = serde_json::to_string(&document).expect("document");
-    assert!(text.contains("clients unavailable"));
+    assert!(text.contains("runtime_error=permission_denied"));
     assert!(text.contains("neutral"));
     assert!(!text.contains("permission-denied"));
-    assert!(!text.contains("create client"));
-    send(&mut input, epoch, instance, seq, HostMessageBody::Shutdown);
+    send(&mut input, epoch, instance, 4, HostMessageBody::Shutdown);
     drop(input);
     assert!(child.wait().expect("Host exit").success());
     std::fs::remove_dir_all(root).expect("cleanup");

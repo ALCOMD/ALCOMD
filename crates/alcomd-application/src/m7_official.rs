@@ -467,25 +467,20 @@ pub struct M7OfficialApplication {
     config: Arc<dyn ConfigStore>,
     hub_platform: Arc<dyn UnityHubPlatform>,
     hub_launcher: Arc<dyn UnityHubLauncher>,
-    mcp_identity: Option<Arc<McpIdentityVerifier>>,
     directory_platform: Arc<dyn StorageDirectoryPlatform>,
     directory_defaults: Arc<OnceLock<StorageDirectories>>,
     settings_lock: Arc<Mutex<Option<ConfigSnapshot>>>,
     project_discovery_notify: Arc<Notify>,
 }
 
-type McpIdentityVerifier =
-    dyn Fn(&crate::ToolAuthentication) -> Result<AccessContext, crate::ToolError> + Send + Sync;
-
 struct McpSettingsCaller {
     principal: crate::PrincipalId,
     credential: crate::ToolAuthentication,
-    verify: Arc<McpIdentityVerifier>,
 }
 
 impl McpSettingsCaller {
     fn require(&self, permissions: &[Permission]) -> Result<(), crate::ToolError> {
-        let current = (self.verify)(&self.credential)?;
+        let current = self.credential.access();
         if current.principal() != &self.principal
             || permissions
                 .iter()
@@ -522,21 +517,11 @@ impl M7OfficialApplication {
             config,
             hub_platform,
             hub_launcher,
-            mcp_identity: None,
             directory_platform,
             directory_defaults: Arc::new(OnceLock::new()),
             settings_lock: Arc::new(Mutex::new(None)),
             project_discovery_notify: Arc::new(Notify::new()),
         }
-    }
-
-    #[must_use]
-    pub fn with_mcp_identity_store(mut self, store: impl crate::OAuthStore) -> Self {
-        self.mcp_identity = Some(Arc::new(move |authentication| {
-            // Settings and Hub revalidate in their blocking worker. The store has its own worker.
-            tokio::runtime::Handle::current().block_on(authentication.authenticate(&store))
-        }));
-        self
     }
 
     fn mcp_settings_caller(&self, access: &AccessContext) -> Result<Option<McpSettingsCaller>, ()> {
@@ -546,7 +531,6 @@ impl M7OfficialApplication {
         Ok(Some(McpSettingsCaller {
             principal: access.principal().clone(),
             credential: crate::workflow_authentication().ok_or(())?,
-            verify: self.mcp_identity.clone().ok_or(())?,
         }))
     }
 

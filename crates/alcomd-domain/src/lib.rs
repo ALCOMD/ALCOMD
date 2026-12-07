@@ -9,33 +9,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Core-issued external MCP client identifier.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct McpClientId(Uuid);
-impl McpClientId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-    pub fn parse(value: &str) -> Result<Self, DomainValueError> {
-        let id = Uuid::parse_str(value).map_err(|_| DomainValueError::InvalidPrincipalId)?;
-        if id.to_string() != value {
-            return Err(DomainValueError::InvalidPrincipalId);
-        }
-        Ok(Self(id))
-    }
-}
-impl Default for McpClientId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-impl fmt::Display for McpClientId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 /// Stable identifier for a registered Unity project.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -422,6 +395,14 @@ impl PrincipalId {
     /// Frozen M2 built-in Principal.
     pub const LOCAL_OWNER: &'static str = "builtin:local-owner";
 
+    /// Stable identity shared by the local MCP adapter transports.
+    pub const LOCAL_MCP: &'static str = "mcp:local";
+
+    #[must_use]
+    pub fn local_mcp() -> Self {
+        Self(Self::LOCAL_MCP.to_owned())
+    }
+
     /// Constructs the M2 built-in Principal.
     #[must_use]
     pub fn local_owner() -> Self {
@@ -547,10 +528,6 @@ pub enum Permission {
     /// Open and interact with one explicitly scoped extension Portable UI.
     #[serde(rename = "extensions.ui.use")]
     ExtensionsUiUse,
-    #[serde(rename = "mcp.clients.read")]
-    McpClientsRead,
-    #[serde(rename = "mcp.clients.manage")]
-    McpClientsManage,
     #[serde(rename = "mcp.connections.read")]
     McpConnectionsRead,
     #[serde(rename = "mcp.requests.read")]
@@ -592,8 +569,6 @@ impl Permission {
             Self::ExtensionsManage => "extensions.manage",
             Self::ExtensionsPermissionsManage => "extensions.permissions.manage",
             Self::ExtensionsUiUse => "extensions.ui.use",
-            Self::McpClientsRead => "mcp.clients.read",
-            Self::McpClientsManage => "mcp.clients.manage",
             Self::McpConnectionsRead => "mcp.connections.read",
             Self::McpRequestsRead => "mcp.requests.read",
             Self::McpSubscriptionStreamsRead => "mcp.subscription-streams.read",

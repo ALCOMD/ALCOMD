@@ -68,23 +68,8 @@ async fn project_catalog_parity() {
     let mut owner = AlcomdClient::connect(core.client.clone())
         .await
         .expect("open native owner connection");
-    let actor = owner
-        .mcp_client_create(McpClientsCreateParams {
-            idempotency_key: "parity-client".into(),
-            display_name: "Project catalog parity".into(),
-        })
-        .await
-        .expect("create MCP client");
-    let issued = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: actor.client_id,
-            expected_revision: actor.revision,
-            idempotency_key: "parity-credential".into(),
-        })
-        .await
-        .expect("issue MCP credential");
     let http = HttpFixture::start(&core).await;
-    let connection = sdk(&issued.credential, Some(&http.url), &core).await;
+    let connection = sdk(Some(&http.url), &core).await;
     let mut trace = Vec::new();
     let tools = connection
         .list_all_tools()

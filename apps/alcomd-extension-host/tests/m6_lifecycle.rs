@@ -25,8 +25,8 @@ const CRASH_ROOT_ENV: &str = "ALCOMD_M6_CRASH_ROOT";
 const CRASH_METADATA_ENV: &str = "ALCOMD_M6_CRASH_METADATA";
 const KILL_GATE_ENV: &str = "ALCOMD_TEST_M6_KILL_GATE";
 const KILL_SIGNAL_ENV: &str = "ALCOMD_TEST_M6_KILL_SIGNAL";
-#[path = "support/m8_management_flow.rs"]
-mod m8_management_flow;
+#[path = "support/m8_observation_flow.rs"]
+mod m8_observation_flow;
 #[path = "support/m9_discord_flow.rs"]
 mod m9_discord_flow;
 
@@ -1376,7 +1376,7 @@ async fn install_consent_and_undeclared_permissions_use_real_core_and_package() 
     fs::create_dir(&runtime).expect("real Core installation consent flow");
     fs::create_dir(&data).expect("real Core installation consent flow");
     let package = fixture.path().join("consent.alcomdextension");
-    let mut profile = portable_ui_profile(&["projects.read"], &["mcp.clients.read"]);
+    let mut profile = portable_ui_profile(&["projects.read"], &["mcp.connections.read"]);
     profile["installation_terms"] =
         json!({"title": "Fixture conditions", "text": "Use disposable data only."});
     create_package_with_profile(
@@ -1455,8 +1455,6 @@ async fn install_consent_and_undeclared_permissions_use_real_core_and_package() 
             "projects.read",
             "projects.manage",
             "repositories.manage",
-            "mcp.clients.read",
-            "mcp.clients.manage",
             "mcp.connections.read",
             "mcp.requests.read",
             "mcp.subscription-streams.read",

@@ -4,11 +4,9 @@ M8 已于 2026-11-20 收尾。当前首发合同与验收由[首发合同归一�
 
 ## 连接与业务权限
 
-STDIO、回环 HTTP Bearer、HTTPS OAuth 连接均由 Core 认证。连接属于登记的 MCP 客户端。每次请求重验凭据或令牌、资源和撤销状态；闭环重放仍检查 Plan 与 Operation 的归属。GUI、CLI 和已认证 MCP 客户端使用相同的业务权限。预登记 HTTPS 使用单一连接 scope `mcp`，管理操作和授权端点按握手角色分派。凭据仅在签发时返回一次。
+当前连接与只读观测合同见[免登记直连](direct-connections.md)。本页后续历史验收绑定当时的候选版本。
 
-- [MCP 客户端 RPC](../../specs/rpc/m8-mcp-clients-v1.md)
-- [OAuth RPC](../../specs/rpc/m8-mcp-oauth-v1.md)
-- [回环 HTTP](../../specs/mcp/http-loopback-v1.md)与[HTTPS OAuth](../../specs/mcp/http-oauth-v1.md)
+- [回环 HTTP 与 HTTPS](../../specs/mcp/http-loopback-v1.md)
 
 ## 工具与管理界面
 
@@ -17,7 +15,7 @@ STDIO、回环 HTTP Bearer、HTTPS OAuth 连接均由 Core 认证。连接属于
 第一方管理扩展通过 Portable UI 和公开的管理、运行时及传输观察 WIT 工作。扩展宿主检查接口声明、实际调用者、扩展 grant、调用种类、租约与 UI 会话。观察报告限制大小，连接与请求提供可复核的身份绑定。签名的第三方工具提供者遵守相同沙箱、授权与取消规则。
 
 - [工具目录](../../specs/mcp/toolset-v1.md)及[扩展提供方](../../specs/mcp/extension-tools-v1.md)
-- [管理扩展](../../specs/extensions/mcp-management-v1.md)及[权限目录](../../specs/extensions/permissions-v1.md)
+- [只读观测](../../specs/extensions/mcp-runtime-v1.md)及[权限目录](../../specs/extensions/permissions-v1.md)
 - [在线扩展来源](../../specs/extensions/source-v1.md)
 
 ### 桌面添加深链（2026-11-19，所有者批准独立工作树实施）

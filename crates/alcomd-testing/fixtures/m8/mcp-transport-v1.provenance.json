@@ -1,15 +1,15 @@
 {
     "artifact": "crates/alcomd-testing/fixtures/m8/mcp-transport-v1.wasm",
-    "sha256": "b3b9297861c780a91783711df8eceee196a70576883336952bf9668fd5c44271",
+    "sha256": "467752b2f48de1b5c862e25dce742989e8545e7a4481b71c73c8e1533f66b6b8",
     "toolchain": "1.97.1",
     "target": "wasm32-unknown-unknown",
     "profile": "release",
     "bindings": "wit-bindgen 0.57.1; existing frozen build-only dependency",
-    "encoder": "wit-component 0.254.2 via existing cargo xtask component",
+    "encoder": "wit-component 0.254.2 ComponentEncoder with validation",
     "inputs": {
         "crates/alcomd-testing/fixtures/m8/transport-guest-source/Cargo.lock": "6d1dd54e992d3f5c7ec432ca987dc84e427f3ac87d185ad7f2ae17aefc833805",
         "crates/alcomd-testing/fixtures/m8/transport-guest-source/Cargo.toml": "120c942d7ed2bc649b357b07aa98fabd5b5bd89417a66dfb10dbbc582ebec0d5",
-        "crates/alcomd-testing/fixtures/m8/transport-guest-source/src/lib.rs": "69f1a819796b2fc0cb8046effe13b40fa12186eea211028b5379e23a07b3161f",
+        "crates/alcomd-testing/fixtures/m8/transport-guest-source/src/lib.rs": "4cc1dc771048b2f2b7545fe06313116d5580019c33144243d332c324542df4f6",
         "rust-toolchain.toml": "8e390d6a0838315f972690f46ef8bae8b7ecc9ee6c1ed70140ef852869c2482e",
         "specs/extensions/wit/mcp-transport-v1/deps/extension/guest-lifecycle.wit": "78b4e7fb822a560c464d24f6e5ef31901a28ad059202ffe711b89b51281577a1",
         "specs/extensions/wit/mcp-transport-v1/deps/extension/guest-ui.wit": "82157011b38f03125ba3ff44a253df6c28b5c50b543882ad5f56898bbd5dbd99",
@@ -17,8 +17,7 @@
         "specs/extensions/wit/mcp-transport-v1/deps/extension/host-projects.wit": "aa7fd7d38f2af28ca3606d7f70471586b134abb5a76dd4f82154bebd31a4dacb",
         "specs/extensions/wit/mcp-transport-v1/deps/extension/types.wit": "4fe1c69e2779b043f2f6ca81ca836e1e8f4132fa000f38cac256e03e9d2147bd",
         "specs/extensions/wit/mcp-transport-v1/deps/extension/world.wit": "501cd19062d5b98643c62d39f135e2e2786f93d6e535ee91af0a3e6f97d0ced4",
-        "specs/extensions/wit/mcp-transport-v1/deps/mcp-management/management.wit": "1b8a6d2c39dacc58c2e41e73b1abac1ba6eafc6e971bf18477d115fca374dec9",
-        "specs/extensions/wit/mcp-transport-v1/transport.wit": "72cf59022a46984cce3221d888ed86426c73d506e7953c22ee143af4eeed0cdd"
+        "specs/extensions/wit/mcp-transport-v1/transport.wit": "613d8e4d7838099001302a469f2e11ee4bdfa4e63c50c1cf285dd83ecebdd9e6"
     },
-    "sourceCandidate": "MCP client management and observation interfaces for the first release"
+    "sourceCandidate": "Read-only MCP transport observations"
 }

@@ -413,14 +413,14 @@ test("Permission management separates required optional and other permissions an
     await expect(required.getByRole("switch", { name: "Read projects", exact: true })).toBeVisible();
     await expect(optional.getByRole("switch")).toHaveCount(1);
     await expect(optional.getByRole("switch", { name: "Run in background", exact: true })).toBeVisible();
-    await expect(other.getByRole("switch")).toHaveCount(12);
+    await expect(other.getByRole("switch")).toHaveCount(10);
     await expect(other.getByRole("switch", { name: "Read MCP subscription streams", exact: true })).toBeVisible();
-    await expect(modal(page).getByRole("switch")).toHaveCount(14);
-    const toggle = other.getByRole("switch", { name: "Read MCP clients", exact: true });
+    await expect(modal(page).getByRole("switch")).toHaveCount(12);
+    const toggle = other.getByRole("switch", { name: "Read MCP Core connections", exact: true });
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();
-    expect((await requests(page, "extensions.setGrant"))[0]!.params).toMatchObject({ permission: "mcp.clients.read", resourceKind: "Global", resourceId: "*" });
+    expect((await requests(page, "extensions.setGrant"))[0]!.params).toMatchObject({ permission: "mcp.connections.read", resourceKind: "Global", resourceId: "*" });
     await toggle.click();
     await expect(toggle).not.toBeChecked();
 });

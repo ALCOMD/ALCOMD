@@ -12,52 +12,18 @@ fn key(value: &str) -> IdempotencyKey {
 }
 
 #[tokio::test]
-async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_audit_per_caller() {
+async fn local_mcp_connections_share_projects_receipts_and_audit() {
     use alcomd_application as app;
     use app::ProjectRefreshStore as _;
     struct Client {
         access: AccessContext,
         credential: app::ToolAuthentication,
-        record: app::McpClient,
     }
     impl Client {
-        async fn issue(store: &StateStoreHandle, name: &str) -> Self {
-            let identities = app::McpIdentityApplication::new(store.clone());
-            let owner = AccessContext::local_owner();
-            let client = identities
-                .write(
-                    &owner,
-                    format!("create-{name}"),
-                    app::McpIdentityWrite::Create { name: name.into() },
-                    1,
-                )
-                .await
-                .expect("create identity")
-                .client;
-            let hash = app::mcp_credential_hash(&uuid::Uuid::new_v4().to_string());
-            let record = identities
-                .write(
-                    &owner,
-                    format!("issue-{name}"),
-                    app::McpIdentityWrite::Issue {
-                        id: client.client_id,
-                        expected: client.revision,
-                        hash,
-                    },
-                    2,
-                )
-                .await
-                .expect("issue identity")
-                .client;
-            let access = identities
-                .authenticate(hash)
-                .await
-                .expect("authenticate identity")
-                .with_actor("MCP".into());
+        fn connect() -> Self {
             Self {
-                access,
-                credential: app::ToolAuthentication::Credential(hash),
-                record,
+                access: AccessContext::local_mcp(),
+                credential: app::ToolAuthentication::LocalMcp,
             }
         }
         async fn call<T>(&self, store: &StateStoreHandle, work: impl Future<Output = T>) -> T {
@@ -70,8 +36,8 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
     }
     let directory = Directory::new();
     let store = StateStoreHandle::open(directory.database()).expect("isolated registry");
-    let first = Client::issue(&store, "first").await;
-    let second = Client::issue(&store, "second").await;
+    let first = Client::connect();
+    let second = Client::connect();
     let owner = PrincipalId::local_owner();
     let mut records = Vec::new();
     for (index, client) in [&first, &second].into_iter().enumerate() {
@@ -82,7 +48,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
             store.register_project(
                 client.access.principal().clone(),
                 observation.clone(),
-                key("register"),
+                key(&format!("register-{index}")),
                 3,
             )
         };
@@ -96,7 +62,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
             record.value
         );
         assert!(
-            client
+            second
                 .call(&store, register())
                 .await
                 .expect("same caller replay")
@@ -141,7 +107,10 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
                 .all(|project| records.contains(project))
         );
     }
-    for (client, record) in [(&first, &records[1]), (&second, &records[0])] {
+    for (index, (client, record)) in [(&first, &records[1]), (&second, &records[0])]
+        .into_iter()
+        .enumerate()
+    {
         let principal = client.access.principal().clone();
         let id = record.project_id;
         assert_eq!(
@@ -159,7 +128,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
                     id,
                     true,
                     record.revision,
-                    key("favorite"),
+                    key(&format!("favorite-{index}")),
                     5,
                 ),
             )
@@ -172,13 +141,12 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
                 &store,
                 store.record_project_refresh(
                     principal.clone(),
-                    key("refresh"),
+                    key(&format!("refresh-{index}")),
                     app::ProjectRefreshProgress::default(),
                     Some(app::ProjectRefreshItem {
                         cursor: RegistryCursor {
                             registered_at_ms: record.registered_at_ms,
                             id,
-                            authorization_binding: None,
                         },
                         revision: favorite.value.revision,
                         observation: Ok(observation),
@@ -194,7 +162,13 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
         client
             .call(
                 &store,
-                store.record_project_refresh(principal.clone(), key("refresh"), progress, None, 6),
+                store.record_project_refresh(
+                    principal.clone(),
+                    key(&format!("refresh-{index}")),
+                    progress,
+                    None,
+                    6,
+                ),
             )
             .await
             .expect("complete refresh");
@@ -208,7 +182,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
                 principal.clone(),
                 id,
                 refresh.revision,
-                key("unregister"),
+                key(&format!("unregister-{index}")),
                 7,
             )
         };
@@ -232,7 +206,7 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
         let principal = client.access.principal().as_str();
         let receipts: i64 = db.query_row("SELECT count(*) FROM idempotency_records WHERE principal_id=?1 AND method LIKE 'projects.%'", [principal], |r| r.get(0)).expect("caller receipts");
         let logs: i64 = db.query_row("SELECT count(*) FROM operation_log_entries WHERE owner=?1 AND actor='MCP' AND action LIKE 'projects.%'", [principal], |r| r.get(0)).expect("caller audit");
-        assert_eq!((receipts, logs), (4, 4));
+        assert_eq!((receipts, logs), (8, 8));
     }
     let events: i64 = db
         .query_row(
@@ -242,91 +216,6 @@ async fn authenticated_project_registry_shares_resources_but_keeps_receipts_and_
         )
         .expect("shared registry events");
     assert_eq!(events, 8);
-    let identities = app::McpIdentityApplication::new(store.clone());
-    identities
-        .write(
-            &AccessContext::local_owner(),
-            "revoke-first".into(),
-            app::McpIdentityWrite::Revoke {
-                id: first.record.client_id,
-                expected: first.record.revision,
-            },
-            8,
-        )
-        .await
-        .expect("revoke first");
-    let principal = first.access.principal().clone();
-    let registered = &records[0];
-    let changed = &records[1];
-    let id = changed.project_id;
-    let revision = changed.revision;
-    let favorite_revision = revision.checked_next().expect("favorite revision");
-    let refreshed_revision = favorite_revision.checked_next().expect("refresh revision");
-    let denied = app::M3ErrorCode::PermissionDenied;
-    assert_eq!(
-        first
-            .call(&store, store.get_project(principal.clone(), id))
-            .await
-            .expect_err("revoked read")
-            .code(),
-        denied
-    );
-    assert_eq!(
-        first
-            .call(
-                &store,
-                store.register_project(
-                    principal.clone(),
-                    registered.observation.clone(),
-                    key("register"),
-                    9
-                )
-            )
-            .await
-            .expect_err("revoked register replay")
-            .code(),
-        denied
-    );
-    assert_eq!(
-        first
-            .call(
-                &store,
-                store.set_project_favorite(
-                    principal.clone(),
-                    id,
-                    true,
-                    revision,
-                    key("favorite"),
-                    9
-                )
-            )
-            .await
-            .expect_err("revoked favorite replay")
-            .code(),
-        denied
-    );
-    assert_eq!(
-        first
-            .call(
-                &store,
-                store.read_project_refresh(principal.clone(), key("refresh"))
-            )
-            .await
-            .expect_err("revoked refresh replay")
-            .code(),
-        denied
-    );
-    assert_eq!(
-        first
-            .call(
-                &store,
-                store.unregister_project(principal, id, refreshed_revision, key("unregister"), 9)
-            )
-            .await
-            .expect_err("revoked unregister replay")
-            .code(),
-        denied
-    );
 }
 
 #[tokio::test]

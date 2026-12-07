@@ -22,9 +22,10 @@ pub use external_write::*;
 pub use project_inventory::*;
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 
-mod client_requests;
+mod client_registry;
 mod error_context;
 mod events;
+mod extension_ui_error;
 mod m4;
 mod m5;
 mod m5_backup;
@@ -39,16 +40,10 @@ mod m7_official;
 mod m7_presentation;
 mod m7_unity_migration;
 mod m7_user_packages;
-mod m8_management;
 mod project_vpm_initialization;
-pub use client_requests::*;
-mod client_registry;
 pub use client_registry::*;
 mod desktop;
 pub use desktop::*;
-mod m8_mcp;
-mod m8_oauth;
-mod m8_oauth_types;
 mod m8_runtime;
 mod m8_tools;
 mod m8_transport;
@@ -74,6 +69,7 @@ pub use m6::*;
 pub use m9_local_ipc::*;
 pub use project_vpm_initialization::VpmInitializationAdapter;
 mod m6_sources;
+pub use extension_ui_error::*;
 pub use m6_sources::*;
 pub use m7::*;
 pub use m7_candidates::*;
@@ -84,10 +80,6 @@ pub use m7_official::*;
 pub use m7_presentation::*;
 pub use m7_unity_migration::*;
 pub use m7_user_packages::*;
-pub use m8_management::*;
-pub use m8_mcp::*;
-pub use m8_oauth::*;
-pub use m8_oauth_types::*;
 pub use m8_runtime::*;
 pub use m8_tools::*;
 pub use m8_transport::*;
@@ -449,8 +441,6 @@ pub struct RepositoryRecord {
 pub struct RegistryCursor<I> {
     pub registered_at_ms: u64,
     pub id: I,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authorization_binding: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -816,15 +806,6 @@ pub trait M3RegistryStore: Clone + Send + Sync + 'static {
         key: IdempotencyKey,
         now_ms: u64,
     ) -> impl Future<Output = Result<SyncWrite<ProjectRecord>, M3Error>> + Send;
-    fn list_oauth_projects(
-        &self,
-        _principal: PrincipalId,
-        _cursor: Option<RegistryCursor<ProjectId>>,
-        _limit: u32,
-        _guard: OAuthAccessGuard,
-    ) -> impl Future<Output = Result<ProjectPage, M3Error>> + Send {
-        std::future::ready(Err(M3Error::new(M3ErrorCode::PermissionDenied)))
-    }
     fn get_project(
         &self,
         owner: PrincipalId,
@@ -1288,7 +1269,6 @@ pub struct AccessContext {
     permissions: HashSet<Permission>,
     extension_ui_scopes: ExtensionUiScopes,
     mcp_identity: bool,
-    oauth_guard: Option<OAuthAccessGuard>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1309,7 +1289,6 @@ impl AccessContext {
             permissions: permissions.into_iter().collect(),
             extension_ui_scopes: ExtensionUiScopes::None,
             mcp_identity: false,
-            oauth_guard: None,
         }
     }
 
@@ -1319,13 +1298,19 @@ impl AccessContext {
         Self::interactive_client(PrincipalId::local_owner())
     }
 
+    /// Shared business identity for the local MCP adapter.
+    #[must_use]
+    pub fn local_mcp() -> Self {
+        Self::interactive_client(PrincipalId::local_mcp())
+            .with_mcp_identity()
+            .with_actor("MCP".into())
+    }
+
     /// Business permissions shared by the GUI, CLI and authenticated MCP clients.
     pub(crate) fn interactive_client(principal: PrincipalId) -> Self {
         let mut access = Self::new(
             principal,
             [
-                Permission::McpClientsRead,
-                Permission::McpClientsManage,
                 Permission::McpConnectionsRead,
                 Permission::McpRequestsRead,
                 Permission::McpSubscriptionStreamsRead,
@@ -1822,22 +1807,10 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
     ) -> Result<ProjectPage, M3Error> {
         require_m3(access, Permission::ProjectsRead)?;
         validate_m3_limit(limit)?;
-        if access.oauth_guard().is_none()
-            && cursor
-                .as_ref()
-                .is_some_and(|c| c.authorization_binding.is_some())
-        {
-            return Err(M3Error::new(M3ErrorCode::RevisionConflict));
-        }
-        let mut page = if let Some(guard) = access.oauth_guard() {
-            self.store
-                .list_oauth_projects(access.principal().clone(), cursor, limit, guard.clone())
-                .await?
-        } else {
-            self.store
-                .list_projects(access.principal().clone(), cursor, limit)
-                .await?
-        };
+        let mut page = self
+            .store
+            .list_projects(access.principal().clone(), cursor, limit)
+            .await?;
         self.observe_project_directories(&mut page).await;
         Ok(page)
     }
@@ -1851,13 +1824,6 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         expected_sequence: Option<u64>,
     ) -> Result<ProjectViewPage, M3Error> {
         require_m3(access, Permission::ProjectsRead)?;
-        if access.oauth_guard().is_none()
-            && cursor
-                .as_ref()
-                .is_some_and(|c| c.authorization_binding.is_some())
-        {
-            return Err(M3Error::new(M3ErrorCode::RevisionConflict));
-        }
         validate_m3_limit(limit)?;
         if cursor.is_some() != expected_sequence.is_some()
             || expected_sequence.is_some_and(|value| value > i64::MAX as u64)

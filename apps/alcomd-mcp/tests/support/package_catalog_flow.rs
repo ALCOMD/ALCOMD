@@ -36,43 +36,9 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         .content_revision
         .expect("registered content revision");
     let installed = fixture.join("Packages/com.example.catalog");
-    let a = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Catalog A".into(),
-            idempotency_key: "catalog-a".into(),
-        })
+    let mut authenticated = AlcomdClient::connect(core.client.clone().with_mcp_local())
         .await
-        .expect("client A");
-    let b = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Catalog B".into(),
-            idempotency_key: "catalog-b".into(),
-        })
-        .await
-        .expect("client B");
-    let ca = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: a.client_id.clone(),
-            expected_revision: a.revision,
-            idempotency_key: "issue-catalog-a".into(),
-        })
-        .await
-        .expect("credential A");
-    let cb = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: b.client_id,
-            expected_revision: b.revision,
-            idempotency_key: "issue-catalog-b".into(),
-        })
-        .await
-        .expect("credential B");
-    let mut authenticated = AlcomdClient::connect(
-        core.client
-            .clone()
-            .with_mcp_credential(ca.credential.clone()),
-    )
-    .await
-    .expect("same MCP principal over native IPC");
+        .expect("same MCP principal over native IPC");
     let mut packages = Vec::new();
     for (name, version, dependencies) in [
         (
@@ -124,8 +90,8 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             assert_eq!(&fetched.user_package, package);
         }
     }
-    let sa = sdk(&ca.credential, None, &core).await;
-    let sb = sdk(&cb.credential, None, &core).await;
+    let sa = sdk(None, &core).await;
+    let sb = sdk(None, &core).await;
     let mut trace = Vec::new();
     let first = data(
         call(&sa, &mut trace, "search_packages", json!({"limit":1}))
@@ -141,11 +107,13 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             .expect("second page"),
     );
     assert_eq!(second["items"][0]["package_id"], "com.example.dependency");
-    error(
-        call(&sb, &mut trace, "search_packages", next)
-            .await
-            .expect("foreign cursor"),
-        "revision_conflict",
+    assert_eq!(
+        data(
+            call(&sb, &mut trace, "search_packages", next)
+                .await
+                .expect("shared MCP cursor")
+        ),
+        second
     );
     let details_request = json!({
         "package_id":"com.example.catalog", "project_id":project_id, "expected_revision":revision
@@ -234,14 +202,8 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         "revision_conflict",
     );
     let apply = json!({"plan_id":plan["plan"]["plan_id"],"expected_revision":plan["plan"]["project_revision"],"idempotency_key":"catalog-install","confirm":true});
-    error(
-        call(&sb, &mut trace, "apply_package_changes", apply.clone())
-            .await
-            .expect("foreign plan"),
-        "plan_not_found",
-    );
     let result = data(
-        call(&sa, &mut trace, "apply_package_changes", apply.clone())
+        call(&sb, &mut trace, "apply_package_changes", apply.clone())
             .await
             .expect("apply original install"),
     );
@@ -488,14 +450,17 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         next["operations"][0]["operation_id"],
         accepted["operation_id"]
     );
-    assert_eq!(
-        data(
-            call(&sb, &mut trace, "list_operations", json!({}))
-                .await
-                .expect("other principal")
-        )
-        .get("operations"),
-        Some(&json!([]))
+    let shared = data(
+        call(&sb, &mut trace, "list_operations", json!({}))
+            .await
+            .expect("read the shared MCP operations"),
+    );
+    assert!(
+        shared["operations"]
+            .as_array()
+            .expect("operations")
+            .iter()
+            .any(|op| op["operation_id"] == accepted["operation_id"])
     );
     let native_plan = authenticated
         .package_plan_resolve(alcomd_protocol::PackagePlanResolveParams {
@@ -527,25 +492,6 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     assert_eq!(
         terminal(&sa, &mut trace, &receipt.operation_id).await["state"],
         "succeeded"
-    );
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: a.client_id,
-            expected_revision: ca.revision,
-            idempotency_key: "catalog-revoke".into(),
-        })
-        .await
-        .expect("revoke connection");
-    error(
-        call(
-            &sa,
-            &mut trace,
-            "get_package",
-            json!({"package_id":"com.example.catalog"}),
-        )
-        .await
-        .expect("revoked while connected"),
-        "permission_denied",
     );
     std::fs::write(
         root.join("catalog-flow.json"),

@@ -126,7 +126,7 @@ function Get-LockFileSnapshot {
     $lockFiles = @(
         "Cargo.lock",
         "package-lock.json",
-        "crates/alcomd-testing/fixtures/m8/management-guest-source/Cargo.lock"
+        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock"
     )
     foreach ($relative in $lockFiles) {
         if (-not (Test-Path -LiteralPath $relative -PathType Leaf)) {

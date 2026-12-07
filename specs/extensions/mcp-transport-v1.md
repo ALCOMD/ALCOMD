@@ -8,13 +8,11 @@ Core validates the current interactive Client + Extension authority, extension
 ownership, active UI invocation, deadline, lease, lifecycle and grant revision.
 The three read groups require their corresponding permissions independently;
 missing groups are omitted, not exposed as empty readable groups. Background,
-UI-close and MCP tool invocations cannot use this management read bridge.
-The host cannot submit reports, bind tickets or claim a Principal through WIT.
+UI-close and MCP tool invocations cannot use this read-only observation bridge.
+The host interface only reads observation snapshots.
 
 Threat boundary: a protected local reporter can lie about transport activity, so
 all rows retain adapterReported source and explicit freshness/coverage. Neither
-these reports nor a successful read authorizes business. Core alone authenticates
-bound identities. No ticket, credential, request content or tool result crosses
-the extension bridge. Partial, stale and unavailable states remain distinguishable.
+these reports nor a successful read authorizes business. The extension bridge exposes bounded metadata and excludes request content and tool results. Partial, stale and unavailable states remain distinguishable.
 The existing Core IPC observations retain their separate authoritative meaning.
 Extension manual review remains deferred by the owner; no claim of that acceptance.

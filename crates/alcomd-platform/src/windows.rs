@@ -39,12 +39,9 @@ pub(crate) use file_identity::{file_identity_from_file, is_volume_root};
 pub(crate) use file_publish::{
     delete_open_file, lock_file_byte, publish_path_no_replace, replace_owned_file,
 };
-pub(crate) use known_folder::{
-    ComInitializationGuard, program_data_directory, program_files_64_directory,
-};
+pub(crate) use known_folder::{ComInitializationGuard, program_files_64_directory};
 pub use local_ipc::connect_verified_local_pipe;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
-pub(crate) use local_ipc::{client_process_id, client_process_image};
 pub(crate) use security::{create_machine_directory, create_machine_record};
 pub use security::{start_core_process, start_packaged_core_process};
 

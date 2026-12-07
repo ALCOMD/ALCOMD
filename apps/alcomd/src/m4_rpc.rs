@@ -30,7 +30,7 @@ pub(super) async fn dispatch(
         Ok(value) => value,
         Err(()) => return invalid(request.id),
     };
-    let authentication = super::m8_tools_rpc::auth(state, access).ok();
+    let authentication = super::m8_tools_rpc::auth(access).ok();
     match application
         .plan_authenticated(access, plan_request, authentication)
         .await
@@ -65,7 +65,7 @@ async fn apply(
         Ok(value) => value,
         Err(_) => return invalid(request.id),
     };
-    let authentication = super::m8_tools_rpc::auth(state, access).ok();
+    let authentication = super::m8_tools_rpc::auth(access).ok();
     match application
         .apply_plan_authenticated(access, plan_id, revision, key, authentication)
         .await

@@ -123,15 +123,11 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
         .expect("private pipe");
     let client = ClientOptions::new().open(&pipe).expect("private client");
     server.connect().await.expect("accept private client");
-    let hello_store = store.clone();
     let configured_directory = root.clone();
     let task = tokio::spawn(async move {
         let mut stream = IpcStream::Server(server);
         let mut state = ConnectionState {
-            mcp_hash: None,
-            oauth_endpoint: false,
-            transport_observer: false,
-            oauth_resource: None,
+            role: None,
             connection_id: "private-create-test".to_owned(),
             client_instance_id: None,
             actor: "Local IPC".to_owned(),
@@ -149,7 +145,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
                 serde_json::from_slice(&bytes).expect("request DTO");
             request.validate().expect("valid envelope");
             let action = if request.method == rpc::METHOD_SYSTEM_HELLO {
-                crate::dispatch_hello(request, &state, &hello_store).await
+                crate::dispatch_hello(request, &state)
             } else if !state.handshake_complete {
                 error_action(Some(request.id), rpc::RpcError::handshake_required(), false)
             } else if request.method == rpc::METHOD_PROJECTS_CREATE {
@@ -166,7 +162,7 @@ async fn project_creation_and_template_mutation_fixture() -> std::path::PathBuf 
             };
             if let Some(capabilities) = action.complete_handshake {
                 assert!(
-                    action.mcp_hash.is_none(),
+                    action.role.is_none(),
                     "native-only fixture; MCP tests use the full dispatcher"
                 );
                 state.handshake_complete = true;

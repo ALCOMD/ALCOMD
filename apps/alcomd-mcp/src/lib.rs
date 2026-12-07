@@ -1,6 +1,6 @@
-//! Independent MCP transport. Business tools require Core-authenticated clients.
+//! Local MCP transports backed by Core's shared MCP business identity.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Mutex};
 
 use rmcp::{
     ErrorData, RoleServer, Service,
@@ -14,16 +14,20 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 mod http;
 mod observations;
+#[cfg(test)]
+mod stdio_tests;
 mod stdio_transport;
 mod subscriptions;
 mod tools;
 pub use http::HttpServer;
 
-/// The sole frozen MCP revision. No legacy handshake or session is supported.
+/// The stateless discovery revision, with required per-request metadata.
 pub const MCP_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
+const INITIALIZE_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2025_06_18;
 
-/// Run bounded NDJSON over the caller's streams; never connects to Core.
-pub async fn serve_stdio<R, W>(input: R, output: W) -> anyhow::Result<()>
+/// Exercise bounded STDIO framing without Core in protocol unit tests.
+#[cfg(test)]
+async fn serve_stdio<R, W>(input: R, output: W) -> anyhow::Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -31,27 +35,28 @@ where
     serve_stdio_with_client(input, output, None, None).await
 }
 
-/// Connect through the existing typed client; authentication failure never retries as owner.
-pub async fn connect_core(
+/// Run MCP over the caller's streams with the local Core connection.
+pub async fn serve_connected_stdio<R, W>(
+    input: R,
+    output: W,
     config: alcomd_client::ClientConfig,
-    secret: String,
-) -> anyhow::Result<alcomd_client::AlcomdClient> {
-    alcomd_client::AlcomdClient::connect(
-        config
-            .with_client_name("alcomd-mcp")
-            .with_mcp_credential(secret),
-    )
-    .await
-    .map_err(|error| {
-        let message=match error {
-            alcomd_client::ClientError::Remote(ref error) if matches!(error.code.as_str(),"permission_denied"|"authorization_required")=>"Core rejected the MCP client credentials",
-            alcomd_client::ClientError::Remote(_)=>"Core rejected the MCP client connection; verify that Core supports client authentication",
-            _=>"MCP Core connection is unavailable",
-        };
-        anyhow::anyhow!(message)
-    })
+) -> anyhow::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let config = core_configuration(config);
+    let core = alcomd_client::AlcomdClient::connect(config.clone())
+        .await
+        .map_err(|_| anyhow::anyhow!("MCP Core connection is unavailable"))?;
+    serve_stdio_with_client(input, output, Some(core), Some(config)).await
 }
-pub async fn serve_stdio_with_client<R, W>(
+
+fn core_configuration(config: alcomd_client::ClientConfig) -> alcomd_client::ClientConfig {
+    config.with_client_name("alcomd-mcp").with_mcp_local()
+}
+
+async fn serve_stdio_with_client<R, W>(
     input: R,
     output: W,
     client: Option<alcomd_client::AlcomdClient>,
@@ -70,13 +75,11 @@ where
         observations::Tracker::start(alcomd_protocol::McpTransportKind::Stdio, config.clone())
     });
     let observed_connection = observations
-        .and_then(|tracker| {
-            tracker.connection(alcomd_protocol::McpTransportConnectionStage::Active)
-        })
+        .and_then(|tracker| tracker.connection(alcomd_protocol::McpTransportConnectionStage::Idle))
         .map(std::sync::Arc::new);
     let transport = stdio_transport::StdioTransport::new(input, output);
-    // SDK's handshake entry also accepts legacy pre-init ping. Start its normal
-    // dispatcher directly and validate every request here, without session state.
+    // Start the SDK dispatcher directly so it can serve either lifecycle. STDIO
+    // keeps only the selected lifecycle for the duration of its own pipes.
     serve_directly(
         ProtocolService {
             core: tokio::sync::Mutex::new(client),
@@ -86,6 +89,7 @@ where
             notifications,
             subscription_limits: Default::default(),
             observed_connection,
+            lifecycle: Lifecycle::Stdio(Mutex::new(StdioPhase::Pending)),
         },
         transport,
         None,
@@ -93,6 +97,19 @@ where
     .waiting()
     .await?;
     Ok(())
+}
+
+enum Lifecycle {
+    Stdio(Mutex<StdioPhase>),
+    Http { initializes: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StdioPhase {
+    Pending,
+    AwaitingInitialized,
+    Initialized,
+    Discover,
 }
 
 struct ProtocolService {
@@ -103,27 +120,31 @@ struct ProtocolService {
     notifications: bool,
     subscription_limits: subscriptions::Limits,
     observed_connection: Option<std::sync::Arc<observations::Connection>>,
+    lifecycle: Lifecycle,
 }
 
 impl ProtocolService {
     async fn ensure_current(&self) -> Result<(), ErrorData> {
         if let Some(core) = self.core.lock().await.as_mut() {
-            core.system_status().await.map_err(|error| {
-                let message = match error {
-                    alcomd_client::ClientError::Remote(ref error)
-                        if matches!(
-                            error.code.as_str(),
-                            "permission_denied" | "authorization_required"
-                        ) =>
-                    {
-                        "Core client authorization is no longer valid"
-                    }
-                    _ => "Core connection is unavailable",
-                };
-                ErrorData::internal_error(message, None)
-            })?;
+            core.system_status()
+                .await
+                .map_err(|_| ErrorData::internal_error("Core connection is unavailable", None))?;
         }
         Ok(())
+    }
+
+    fn uses_initialize_lifecycle(&self) -> Result<bool, ErrorData> {
+        match &self.lifecycle {
+            Lifecycle::Http { initializes } => Ok(*initializes),
+            Lifecycle::Stdio(phase) => match *phase.lock().map_err(|_| lifecycle_unavailable())? {
+                StdioPhase::Pending | StdioPhase::Discover => Ok(false),
+                StdioPhase::AwaitingInitialized => Err(ErrorData::invalid_request(
+                    "Expected notifications/initialized",
+                    None,
+                )),
+                StdioPhase::Initialized => Ok(true),
+            },
+        }
     }
 }
 
@@ -133,28 +154,54 @@ impl Service<RoleServer> for ProtocolService {
         request: ClientRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<ServerResult, ErrorData> {
-        if matches!(request, ClientRequest::InitializeRequest(_)) {
-            return Err(unsupported_method());
+        if let ClientRequest::InitializeRequest(request) = request {
+            let Lifecycle::Stdio(phase) = &self.lifecycle else {
+                return Err(unsupported_method());
+            };
+            let params = request.params;
+            let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
+            if *phase != StdioPhase::Pending {
+                return Err(ErrorData::invalid_request(
+                    "MCP lifecycle already selected",
+                    None,
+                ));
+            }
+            let result = initialize_info(&params.protocol_version, self.bound)?;
+            *phase = StdioPhase::AwaitingInitialized;
+            if let Some(connection) = &self.observed_connection {
+                connection.client_name(Some(params.client_info.name));
+            }
+            return Ok(ServerResult::InitializeResult(result));
         }
-        let missing = context.meta.missing_required_keys(&MCP_PROTOCOL_VERSION);
-        if !missing.is_empty() {
-            return Err(ErrorData::invalid_params(
-                format!(
-                    "Missing or malformed request metadata: {}",
-                    missing.join(", ")
-                ),
-                None,
-            ));
-        }
-        let requested = context
-            .meta
-            .protocol_version()
-            .ok_or_else(|| ErrorData::invalid_params("Missing request protocol version", None))?;
-        if requested != MCP_PROTOCOL_VERSION {
-            return Err(ErrorData::unsupported_protocol_version(
-                requested,
-                &[MCP_PROTOCOL_VERSION],
-            ));
+        let initializes = self.uses_initialize_lifecycle()?;
+        if initializes {
+            if let Some(version) = context.meta.protocol_version()
+                && version != INITIALIZE_PROTOCOL_VERSION
+            {
+                return Err(ErrorData::unsupported_protocol_version(
+                    version,
+                    &[INITIALIZE_PROTOCOL_VERSION],
+                ));
+            }
+            match request {
+                ClientRequest::PingRequest(_) => return Ok(ServerResult::empty(())),
+                ClientRequest::ListToolsRequest(_) | ClientRequest::CallToolRequest(_) => {}
+                _ => return Err(unsupported_method()),
+            }
+        } else {
+            validate_discovery_metadata(&context)?;
+            if let Lifecycle::Stdio(phase) = &self.lifecycle {
+                let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
+                match *phase {
+                    StdioPhase::Pending | StdioPhase::Discover => *phase = StdioPhase::Discover,
+                    _ => {
+                        return Err(ErrorData::invalid_request(
+                            "MCP lifecycle already selected",
+                            None,
+                        ));
+                    }
+                }
+            }
         }
         let observed_method = match &request {
             ClientRequest::DiscoverRequest(_) => {
@@ -174,7 +221,10 @@ impl Service<RoleServer> for ProtocolService {
         let observed_request = self
             .observed_connection
             .as_ref()
-            .and_then(|c| observed_method.and_then(|m| c.request(m, self.configuration.clone())))
+            .and_then(|connection| {
+                connection.client_name(context.meta.client_info().map(|info| info.name));
+                observed_method.and_then(|method| connection.request(method))
+            })
             .map(std::sync::Arc::new);
         if let ClientRequest::SubscriptionsListenRequest(request) = request {
             if !self.notifications {
@@ -186,7 +236,7 @@ impl Service<RoleServer> for ProtocolService {
                     None,
                 ));
             }
-            let permit = self.subscription_limits.acquire(0)?;
+            let permit = self.subscription_limits.acquire()?;
             let config = self.configuration.clone().ok_or_else(unsupported_method)?;
             let prepared = tokio::select! {
                 biased;
@@ -230,8 +280,7 @@ impl Service<RoleServer> for ProtocolService {
                 }
             };
         }
-        // Bound connections are revalidated by Core on every discovery too;
-        // rotation/revocation never becomes a stale successful protocol response.
+        // Discovery checks that its bound Core connection is still current.
         self.ensure_current().await?;
         match request {
             ClientRequest::DiscoverRequest(_) => Ok(ServerResult::DiscoverResult(
@@ -245,19 +294,25 @@ impl Service<RoleServer> for ProtocolService {
                     tools::list(core, cursor).await?,
                 ))
             }
-            // Do not return empty business results or advertise unimplemented
-            // capabilities while Core identity/tool contracts remain pending.
+            // A protocol-only test transport does not advertise business tools.
             _ => Err(unsupported_method()),
         }
     }
 
     async fn handle_notification(
         &self,
-        _notification: ClientNotification,
+        notification: ClientNotification,
         _context: NotificationContext<RoleServer>,
     ) -> Result<(), ErrorData> {
-        // No subscriptions or side effects exist at this stage. Request
-        // cancellation is handled by the SDK, never as Core Operation cancel.
+        if matches!(notification, ClientNotification::InitializedNotification(_))
+            && let Lifecycle::Stdio(phase) = &self.lifecycle
+        {
+            let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
+            if *phase == StdioPhase::AwaitingInitialized {
+                *phase = StdioPhase::Initialized;
+            }
+        }
+        // SDK request cancellation never cancels an accepted Core operation.
         Ok(())
     }
 
@@ -268,6 +323,44 @@ impl Service<RoleServer> for ProtocolService {
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
         Cow::Owned(vec![MCP_PROTOCOL_VERSION])
     }
+}
+
+fn validate_discovery_metadata(context: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
+    let missing = context.meta.missing_required_keys(&MCP_PROTOCOL_VERSION);
+    if !missing.is_empty() {
+        return Err(ErrorData::invalid_params(
+            format!(
+                "Missing or malformed request metadata: {}",
+                missing.join(", ")
+            ),
+            None,
+        ));
+    }
+    let requested = context
+        .meta
+        .protocol_version()
+        .ok_or_else(|| ErrorData::invalid_params("Missing request protocol version", None))?;
+    if requested != MCP_PROTOCOL_VERSION {
+        return Err(ErrorData::unsupported_protocol_version(
+            requested,
+            &[MCP_PROTOCOL_VERSION],
+        ));
+    }
+    Ok(())
+}
+
+fn lifecycle_unavailable() -> ErrorData {
+    ErrorData::internal_error("MCP lifecycle unavailable", None)
+}
+
+fn initialize_info(requested: &ProtocolVersion, bound: bool) -> Result<ServerConfig, ErrorData> {
+    if *requested != INITIALIZE_PROTOCOL_VERSION {
+        return Err(ErrorData::unsupported_protocol_version(
+            requested.clone(),
+            &[INITIALIZE_PROTOCOL_VERSION],
+        ));
+    }
+    Ok(server_info(bound, false).with_protocol_version(INITIALIZE_PROTOCOL_VERSION))
 }
 
 fn server_info(bound: bool, notifications: bool) -> ServerConfig {

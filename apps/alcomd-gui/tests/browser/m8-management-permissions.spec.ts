@@ -36,8 +36,8 @@ test("permission switches use keyboard input, lock pending writes and restore au
     await page.goto(route);
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
-    const manage = dialog.getByRole("switch", { name: "Manage MCP clients", exact: true });
-    const read = dialog.getByRole("switch", { name: "Read MCP clients", exact: true });
+    const manage = dialog.getByRole("switch", { name: "Read MCP Core calls", exact: true });
+    const read = dialog.getByRole("switch", { name: "Read MCP Core connections", exact: true });
     await expect(manage).not.toBeChecked();
     await expect(read).not.toBeChecked();
     await page.evaluate(() => window.h4Management.hold("extensions.setGrant", true));
@@ -69,10 +69,10 @@ test("permission switches use keyboard input, lock pending writes and restore au
     await expect(dialog.getByRole("alert")).toHaveCount(0);
     const writes = await page.evaluate(() => window.h4Management.requests.filter((r) => ["extensions.setGrant", "extensions.revokeGrant"].includes(r.method)));
     expect(writes.map((r) => [r.method, r.params.permission, r.params.resourceKind, r.params.resourceId, r.params.expectedGrantRevision])).toEqual([
-        ["extensions.setGrant", "mcp.clients.manage", "Global", "*", 3],
-        ["extensions.setGrant", "mcp.clients.manage", "Global", "*", 3],
-        ["extensions.revokeGrant", "mcp.clients.manage", "Global", "*", 4],
-        ["extensions.revokeGrant", "mcp.clients.manage", "Global", "*", 4]
+        ["extensions.setGrant", "mcp.requests.read", "Global", "*", 3],
+        ["extensions.setGrant", "mcp.requests.read", "Global", "*", 3],
+        ["extensions.revokeGrant", "mcp.requests.read", "Global", "*", 4],
+        ["extensions.revokeGrant", "mcp.requests.read", "Global", "*", 4]
     ]);
 });
 
@@ -80,7 +80,7 @@ test("permission reload never exposes old writable switches after a successful g
     await page.goto(route);
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
-    const manage = dialog.getByRole("switch", { name: "Manage MCP clients", exact: true });
+    const manage = dialog.getByRole("switch", { name: "Read MCP Core calls", exact: true });
     await expect(manage).not.toBeChecked();
     await expect(manage).toBeEnabled();
     await page.evaluate(() => window.h4Management.hold("extensions.setGrant", true));
@@ -122,7 +122,7 @@ test("permission readback retains disabled rows without moving the next pointer 
     await page.goto(route);
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
-    const manage = dialog.getByRole("switch", { name: "Manage MCP clients", exact: true });
+    const manage = dialog.getByRole("switch", { name: "Read MCP Core calls", exact: true });
     await expect(manage).not.toBeChecked();
     await expect(manage).toBeEnabled();
     // The switch is actionable before the dialog's opening and initial resize animations finish.
@@ -144,7 +144,7 @@ test("permission readback retains disabled rows without moving the next pointer 
     });
     try {
         await expect.poll(() => page.evaluate(() => window.h4Management.pending.filter((request) => request.method === "extensions.permissions.list").length)).toBeGreaterThan(0);
-        await expect(dialog.getByRole("switch")).toHaveCount(14);
+        await expect(dialog.getByRole("switch")).toHaveCount(12);
         await expect(manage).toBeDisabled();
         const pending = await manage.boundingBox();
         expect(pending).not.toBeNull();
@@ -165,34 +165,34 @@ test("permission readback retains disabled rows without moving the next pointer 
     expect(await page.evaluate(() => window.h4Management.requests.filter((request) => request.method === "extensions.revokeGrant").length)).toBe(1);
 });
 
-test("MCP management permission rows read every grant page and use the exact global scope", async ({ page }) => {
+test("MCP observation permission rows read every grant page and use the exact global scope", async ({ page }) => {
     await page.goto(route);
     await page.evaluate((id) => window.h4Management.setGrants(id, [
         { permission: "projects.read", resourceKind: "Global", resourceId: "*" },
-        { permission: "mcp.clients.read", resourceKind: "Global", resourceId: "*" }
+        { permission: "mcp.connections.read", resourceKind: "Global", resourceId: "*" }
     ]), H4_ALPHA);
     await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
-    const read = dialog.getByRole("group", { name: "Read MCP clients", exact: true });
-    const manage = dialog.getByRole("group", { name: "Manage MCP clients", exact: true });
+    const read = dialog.getByRole("group", { name: "Read MCP Core connections", exact: true });
+    const manage = dialog.getByRole("group", { name: "Read MCP Core calls", exact: true });
     const projects = dialog.getByRole("group", { name: "Read projects", exact: true });
-    await expect(read.getByRole("switch", { name: "Read MCP clients", exact: true })).toBeChecked();
-    await expect(manage.getByRole("switch", { name: "Manage MCP clients", exact: true })).not.toBeChecked();
+    await expect(read.getByRole("switch", { name: "Read MCP Core connections", exact: true })).toBeChecked();
+    await expect(manage.getByRole("switch", { name: "Read MCP Core calls", exact: true })).not.toBeChecked();
     await expect(projects.getByRole("switch", { name: "Read projects", exact: true })).toBeChecked();
     await expect(dialog.getByRole("combobox", { name: "Permission", exact: true })).toHaveCount(0);
     await expect(dialog.getByRole("region", { name: "Requested permissions", exact: true })).toHaveCount(0);
     await expect(dialog.getByRole("region", { name: "Required permissions", exact: true }).getByText("None", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("region", { name: "Optional permissions", exact: true }).getByRole("switch")).toHaveCount(3);
-    await expect(dialog.getByRole("region", { name: "Other permissions", exact: true }).getByRole("switch")).toHaveCount(11);
+    await expect(dialog.getByRole("region", { name: "Other permissions", exact: true }).getByRole("switch")).toHaveCount(9);
     await expect(dialog.getByText("Required", { exact: true })).toHaveCount(0);
-    await expect(manage).toContainText("Create and permanently revoke MCP clients.");
+    await expect(manage).toContainText("View Core calls currently executing for all MCP clients.");
     expect(await page.evaluate(() => window.h4Management.requests.filter((r) => r.method === "extensions.setGrant").length)).toBe(0);
-    await confirmPermissionChange(page, "extensions.setGrant", () => manage.getByRole("switch", { name: "Manage MCP clients", exact: true }).click());
-    await expect(manage.getByRole("switch", { name: "Manage MCP clients", exact: true })).toBeChecked();
+    await confirmPermissionChange(page, "extensions.setGrant", () => manage.getByRole("switch", { name: "Read MCP Core calls", exact: true }).click());
+    await expect(manage.getByRole("switch", { name: "Read MCP Core calls", exact: true })).toBeChecked();
     await expect.poll(() => page.evaluate(() => window.h4Management.requests.filter((r) => r.method === "extensions.setGrant").at(-1)?.params)).toEqual({
-        extensionId: H4_ALPHA, permission: "mcp.clients.manage", resourceKind: "Global", resourceId: "*", expectedGrantRevision: 4
+        extensionId: H4_ALPHA, permission: "mcp.requests.read", resourceKind: "Global", resourceId: "*", expectedGrantRevision: 4
     });
-    await expect(read.getByRole("switch", { name: "Read MCP clients", exact: true })).toBeChecked();
+    await expect(read.getByRole("switch", { name: "Read MCP Core connections", exact: true })).toBeChecked();
     await expect(projects.getByRole("switch", { name: "Read projects", exact: true })).toBeChecked();
     const reads = await page.evaluate(() => window.h4Management.requests.filter((r) => r.method === "extensions.permissions.list"));
     expect(reads.some((r) => r.params.cursor === `${H4_ALPHA}:4:1`)).toBe(true);
@@ -209,7 +209,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         const dialog = page.locator("md-dialog[open]");
         const projects = dialog.getByRole("switch", { name: "Read projects", exact: true });
         await expect(projects).not.toBeChecked();
-        await expect(dialog.getByRole("switch")).toHaveCount(14);
+        await expect(dialog.getByRole("switch")).toHaveCount(12);
         await expect(dialog.getByRole("combobox")).toHaveCount(0);
         await confirmPermissionChange(page, "extensions.setGrant", async () => {
             await projects.focus();
@@ -243,7 +243,7 @@ test("Core observation permissions are optional global switches and never grant 
     const dialog=page.locator("md-dialog[open]");
     const connections=dialog.getByRole("switch",{name:"Read MCP Core connections",exact:true});
     const calls=dialog.getByRole("switch",{name:"Read MCP Core calls",exact:true});
-    await expect(dialog.getByRole("switch")).toHaveCount(14);
+    await expect(dialog.getByRole("switch")).toHaveCount(12);
     await expect(connections).not.toBeChecked();await expect(calls).not.toBeChecked();
     await expect(dialog.getByText("Required",{exact:true})).toHaveCount(0);
     await confirmPermissionChange(page,"extensions.setGrant",()=>connections.click());
@@ -261,5 +261,5 @@ test("Core observation permissions are optional global switches and never grant 
         ["mcp.connections.read","Global","*",3],["mcp.requests.read","Global","*",4],
         ["mcp.requests.read","Global","*",4],["mcp.connections.read","Global","*",5]
     ]);
-    expect(await page.evaluate(()=>window.h4Management.requests.filter(r=>r.method==="projects.list"||r.method==="mcp.clients.create").length)).toBe(0);
+    expect(await page.evaluate(()=>window.h4Management.requests.filter(r=>r.method==="projects.list").length)).toBe(0);
 });

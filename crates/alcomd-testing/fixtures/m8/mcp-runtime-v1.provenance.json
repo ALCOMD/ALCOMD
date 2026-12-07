@@ -1,0 +1,23 @@
+{
+    "artifact": "crates/alcomd-testing/fixtures/m8/mcp-runtime-v1.wasm",
+    "sha256": "bb6723834b61130e8b327f80bba9961d9cc55122074e6c2f858e541733aab2a7",
+    "toolchain": "1.97.1",
+    "target": "wasm32-unknown-unknown",
+    "profile": "release",
+    "bindings": "wit-bindgen 0.57.1; existing frozen build-only dependency",
+    "encoder": "wit-component 0.254.2 ComponentEncoder with validation",
+    "inputs": {
+        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock": "6206d8b4a7f41107a39a690842ef6b6dd4ff06c3266c83cafd298084ffdf50bd",
+        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml": "186a02b1319df7a50f96e72bd1881899b8aecab47d9118a184de80d841c98cab",
+        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/src/lib.rs": "71bbbfbf7fe89583e157e466d6302f8cb41000804d8cf913b4d114d93344868b",
+        "rust-toolchain.toml": "8e390d6a0838315f972690f46ef8bae8b7ecc9ee6c1ed70140ef852869c2482e",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/guest-lifecycle.wit": "78b4e7fb822a560c464d24f6e5ef31901a28ad059202ffe711b89b51281577a1",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/guest-ui.wit": "82157011b38f03125ba3ff44a253df6c28b5c50b543882ad5f56898bbd5dbd99",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/host-data.wit": "2f70a251ae30d1d463faab2dee9e6baa08b277ab87d6efa4e65761ba914d7347",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/host-projects.wit": "aa7fd7d38f2af28ca3606d7f70471586b134abb5a76dd4f82154bebd31a4dacb",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/types.wit": "4fe1c69e2779b043f2f6ca81ca836e1e8f4132fa000f38cac256e03e9d2147bd",
+        "specs/extensions/wit/mcp-runtime-v1/deps/extension/world.wit": "501cd19062d5b98643c62d39f135e2e2786f93d6e535ee91af0a3e6f97d0ced4",
+        "specs/extensions/wit/mcp-runtime-v1/runtime.wit": "f6c545d528f64522bdc10fe8ff5ecf308659d0995f39d1c396b2317183a7bc26"
+    },
+    "sourceCandidate": "Read-only MCP runtime observations"
+}

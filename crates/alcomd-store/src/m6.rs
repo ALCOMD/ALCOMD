@@ -28,17 +28,8 @@ struct InterfaceEvidence {
     optional: Vec<String>,
 }
 
-// Registration binds delegated MCP principals to the same installation inventory
-// as the local owner. Revocation terminates access while retaining ownership
-// history so the owner can still manage packages installed by that client.
-fn shares_local_inventory(connection: &Connection, caller: &PrincipalId) -> Result<bool, M6Error> {
-    if caller == &PrincipalId::local_owner() {
-        return Ok(true);
-    }
-    connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mcp_clients WHERE principal_id=?1 AND revoked_at_ms IS NULL)",
-        [caller.as_str()], |row| row.get(0)
-    ).map_err(store_error)
+fn shares_local_inventory(caller: &PrincipalId) -> bool {
+    caller == &PrincipalId::local_owner() || caller == &PrincipalId::local_mcp()
 }
 
 fn visible_extension(
@@ -46,11 +37,19 @@ fn visible_extension(
     caller: &PrincipalId,
     id: &str,
 ) -> Result<bool, M6Error> {
-    connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM extensions WHERE extension_id=?1 AND
-         (principal_id=?2 OR (?3 AND (principal_id=?4 OR principal_id IN (SELECT principal_id FROM mcp_clients)))))",
-        params![id, caller.as_str(), shares_local_inventory(connection,caller)?, PrincipalId::local_owner().as_str()], |row| row.get(0)
-    ).map_err(store_error)
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM extensions WHERE extension_id=?1 AND
+         (principal_id=?2 OR (?3 AND (principal_id=?4 OR principal_id='mcp:local'))))",
+            params![
+                id,
+                caller.as_str(),
+                shares_local_inventory(caller),
+                PrincipalId::local_owner().as_str()
+            ],
+            |row| row.get(0),
+        )
+        .map_err(store_error)
 }
 
 pub(super) fn list_extensions(
@@ -68,7 +67,7 @@ pub(super) fn list_extensions(
                     e.presentation_json
              FROM extensions e
              LEFT JOIN extension_instances i ON i.extension_id=e.extension_id
-             WHERE e.extension_id>?1 AND (e.principal_id=?3 OR (?4 AND (e.principal_id=?5 OR e.principal_id IN (SELECT principal_id FROM mcp_clients))))
+             WHERE e.extension_id>?1 AND (e.principal_id=?3 OR (?4 AND (e.principal_id=?5 OR e.principal_id='mcp:local')))
              ORDER BY e.extension_id LIMIT ?2",
         )
         .map_err(store_error)?;
@@ -78,7 +77,7 @@ pub(super) fn list_extensions(
                 cursor.map_or("", ExtensionCursor::last_extension_id),
                 i64::from(limit) + 1,
                 caller.as_str(),
-                shares_local_inventory(connection, caller)?,
+                shares_local_inventory(caller),
                 PrincipalId::local_owner().as_str()
             ],
             load_extension_row,
@@ -753,7 +752,7 @@ pub(super) fn begin_apply(
             return Err(error(M6ErrorCode::RecoveryRequired));
         }
         notify_resource_change(&transaction, &plan.evidence.extension_id, now_ms)?;
-        extension_changed = shares_local_inventory(&transaction, &plan.owner)?;
+        extension_changed = shares_local_inventory(&plan.owner);
         transaction
             .execute(
                 "DELETE FROM extension_grants WHERE extension_id=?1",
@@ -1391,7 +1390,7 @@ pub(super) fn set_grant(
     super::operation_logs::committed(&transaction, owner, now_ms, log)
         .map_err(|cause| unavailable().with_source(cause))?;
     save_idempotent(&transaction, owner, method, key, &fingerprint, &result, now)?;
-    let changed = shares_local_inventory(&transaction, owner)?;
+    let changed = shares_local_inventory(owner);
     transaction.commit().map_err(store_error)?;
     Ok((result, changed))
 }
@@ -1551,7 +1550,7 @@ pub(super) fn set_desired(
     )
     .map_err(|cause| unavailable().with_source(cause))?;
     save_idempotent(&transaction, owner, method, key, &fingerprint, &result, now)?;
-    let changed = shares_local_inventory(&transaction, owner)?;
+    let changed = shares_local_inventory(owner);
     transaction.commit().map_err(store_error)?;
     Ok((result, changed))
 }
@@ -1888,7 +1887,7 @@ pub(super) fn prepare_instance(
         background_integration: Default::default(),
         activation_kind: alcomd_application::ExtensionActivationKind::Background,
     };
-    let changed = shares_local_inventory(&transaction, owner)?;
+    let changed = shares_local_inventory(owner);
     transaction.commit().map_err(store_error)?;
     Ok((context, changed))
 }
@@ -2127,7 +2126,7 @@ pub(super) fn recover_instances(
     let local_changed = transaction
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM extension_instances i JOIN extensions e
-         ON e.extension_id=i.extension_id WHERE (e.principal_id=?1 OR e.principal_id IN (SELECT principal_id FROM mcp_clients)) AND i.daemon_epoch<>?2
+         ON e.extension_id=i.extension_id WHERE (e.principal_id=?1 OR e.principal_id='mcp:local') AND i.daemon_epoch<>?2
          AND i.runtime_state IN ('starting', 'running', 'stopping'))",
             params![PrincipalId::LOCAL_OWNER, daemon_epoch],
             |row| row.get::<_, bool>(0),

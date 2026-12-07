@@ -987,7 +987,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         }
         use sha2::{Digest, Sha256};
         let fingerprint = serde_json::json!({
-            "templateEditSha256": crate::oauth_hex(&Sha256::digest(&request))
+            "templateEditSha256": crate::encode_hex(&Sha256::digest(&request))
         })
         .to_string();
         let caller = access.principal().clone();

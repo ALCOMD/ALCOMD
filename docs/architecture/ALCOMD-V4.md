@@ -436,11 +436,9 @@ ALCOMD 长任务通过核心 `OperationId` 表达。4.0.0 不采用或广告 MCP
 query、input、approve、reject、resume 与 cancel。未来只能以兼容增加方式评估 Tasks，不得把
 旧实验性 Tasks API 当成稳定核心协议。
 
-MCP 启用后，认证成功的客户端可调用全部当前发布的工具。STDIO 使用启动凭据。HTTP 按请求验证
-Bearer 凭据或单一 `mcp` scope 的 OAuth 令牌。Core 绑定已登记的客户端 Principal，并继续检查凭据
-撤销、业务条件、计划和任务归属。自报 clientInfo 仅用于展示。
+AI 客户端通过 STDIO、HTTP 或 HTTPS 连接 MCP，三种传输无需应用层凭据。STDIO 使用调用进程启动的适配器。HTTP／HTTPS 仅在用户启动监听时开放回环端点，允许本机不同系统账号访问，保留 Host 和 Origin 校验。HTTPS 使用标准服务器证书。Core 使用共享的本机 MCP 调用者归属业务任务，适配器只转发公开工具。
 
-Core 负责原生客户端发现、实例和 AI 客户端的登记、撤销及独立所有者审批。Core 以系统验证的可执行文件身份自动登记未匹配安装记录的本机原生程序，保留首次成功握手声明的名称和稳定登记。GUI 在设置页「客户端」只读展示原生客户端登记与当前连接，并提供 AI 客户端管理入口。CLI 和 MCP 走相同用例。第三方扩展仍可按授予的权限管理或观察连接。客户端管理使用 `mcp.clients.read/manage`，观测分别使用 `mcp.requests.read`、`mcp.connections.read` 和 `mcp.subscription-streams.read`。原生入口与现存第一方扩展的替换进度见[三端实施计划](../exec-plans/M11-client-parity.md)。
+Core 在内存中记录原生连接与 MCP 观测。GUI 和 CLI 只读展示当前连接、传输和可用名称。显示数据不参与认证或授权。连接关闭或观察过期后从列表移除。详见[直连合同](../exec-plans/direct-connections.md)。
 
 ## 17. Discord
 
@@ -765,7 +763,7 @@ Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 4. 只有 `alcomd` 可以写数据库和项目。
 5. 所有入口使用同一应用用例层。
 6. MCP 协议独立于 GUI。
-7. GUI 设置页「客户端」通过 Core 管理原生客户端和 AI 客户端连接。
+7. GUI 设置页「客户端」通过 Core 只读展示原生客户端和 AI 客户端的当前连接。
 8. Discord 全部功能是第一方扩展。
 9. 第一方扩展不得拥有隐藏捷径。
 10. v3/VCC 兼容代码不得进入正常运行时。

@@ -756,8 +756,6 @@
                                 "enum": [
                                     "background.run",
                                     "projects.read",
-                                    "mcp.clients.read",
-                                    "mcp.clients.manage",
                                     "mcp.connections.read",
                                     "mcp.requests.read",
                                     "mcp.subscription-streams.read",
@@ -804,8 +802,6 @@
                                     "permission": {
                                         "enum": [
                                             "projects.read",
-                                            "mcp.clients.read",
-                                            "mcp.clients.manage",
                                             "mcp.connections.read",
                                             "mcp.requests.read",
                                             "mcp.subscription-streams.read",
@@ -975,9 +971,15 @@
                                             "minimum": 1,
                                             "maximum": 4294967295
                                         },
-                                        "display_name": {"$ref": "#/$defs/m6-extension-runtime.sourceDisplayName"},
-                                        "description": {"$ref": "#/$defs/m6-extension-runtime.sourceDescription"},
-                                        "localizations": {"$ref": "#/$defs/m6-extension-runtime.sourceLocalizations"}
+                                        "display_name": {
+                                            "$ref": "#/$defs/m6-extension-runtime.sourceDisplayName"
+                                        },
+                                        "description": {
+                                            "$ref": "#/$defs/m6-extension-runtime.sourceDescription"
+                                        },
+                                        "localizations": {
+                                            "$ref": "#/$defs/m6-extension-runtime.sourceLocalizations"
+                                        }
                                     }
                                 }
                             },
@@ -1016,8 +1018,12 @@
                             "additionalProperties": false,
                             "minProperties": 1,
                             "properties": {
-                                "display_name": {"$ref": "#/$defs/m6-extension-runtime.sourceDisplayName"},
-                                "description": {"$ref": "#/$defs/m6-extension-runtime.sourceDescription"}
+                                "display_name": {
+                                    "$ref": "#/$defs/m6-extension-runtime.sourceDisplayName"
+                                },
+                                "description": {
+                                    "$ref": "#/$defs/m6-extension-runtime.sourceDescription"
+                                }
                             }
                         },
                         "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
@@ -3165,8 +3171,6 @@
                         "enum": [
                             "background.run",
                             "projects.read",
-                            "mcp.clients.read",
-                            "mcp.clients.manage",
                             "mcp.connections.read",
                             "mcp.requests.read",
                             "mcp.subscription-streams.read",
@@ -3222,8 +3226,6 @@
                                     "permission": {
                                         "enum": [
                                             "projects.read",
-                                            "mcp.clients.read",
-                                            "mcp.clients.manage",
                                             "mcp.connections.read",
                                             "mcp.requests.read",
                                             "mcp.subscription-streams.read",
@@ -3415,8 +3417,6 @@
                         "enum": [
                             "background.run",
                             "projects.read",
-                            "mcp.clients.read",
-                            "mcp.clients.manage",
                             "mcp.connections.read",
                             "mcp.requests.read",
                             "mcp.subscription-streams.read",
@@ -3472,8 +3472,6 @@
                                     "permission": {
                                         "enum": [
                                             "projects.read",
-                                            "mcp.clients.read",
-                                            "mcp.clients.manage",
                                             "mcp.connections.read",
                                             "mcp.requests.read",
                                             "mcp.subscription-streams.read",

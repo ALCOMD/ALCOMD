@@ -156,7 +156,6 @@ fn run(request: Request) -> Result<ResultValue, &'static str> {
         .arg("--category")
         .arg(request.category.argument())
         .current_dir(runtime)
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     if let Some(digest) = &request.plan_digest {

@@ -330,13 +330,11 @@ fn start_bootstrap(installation: &Installation, arguments: &[OsString]) -> io::R
         &installation.bootstrap,
         arguments,
         Some(working_directory),
-        "ALCOMD_MCP_CLIENT_CREDENTIAL",
     );
     #[cfg(not(windows))]
     std::process::Command::new(&installation.bootstrap)
         .args(arguments)
         .current_dir(working_directory)
-        .env_remove("ALCOMD_MCP_CLIENT_CREDENTIAL")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

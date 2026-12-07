@@ -1,19 +1,17 @@
-export interface ClientProgramSummary {
-    programKey: string;
-    programId?: string;
-    displayName: string;
-    kind: "gui" | "cli" | "mcp" | "unknown";
-    registrationSource: "installation" | "discovered" | "temporary";
-    installations: { scope: "user" | "machine"; productVersion: string; executablePath?: string }[];
-    activeInstanceCount: number;
-    activeConnectionCount: number;
+export interface ClientConnectionsListParams {
+    cursor?: string;
+    limit?: number;
 }
 
-export interface ClientInstanceSummary {
-    instanceId: string;
-    connections: {
-        connectionId: string;
-        connectedAtMs: number;
-        reported: { name: string; version: string; instanceId: string };
-    }[];
+export interface ClientConnectionSummary {
+    connectionId: string;
+    connectedAtMs: number;
+    clientName?: string;
+}
+
+export interface ClientConnectionsListResult {
+    coreInstanceId: string;
+    items: ClientConnectionSummary[];
+    nextCursor?: string;
+    coverageIncomplete: boolean;
 }

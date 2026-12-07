@@ -689,9 +689,7 @@ fn run_confirmation_required_cli(runtime: Option<PathBuf>) -> std::process::Outp
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mcp_cli_issues_once_and_broken_stdout_never_reissues() {
-    use alcomd_protocol::{McpClientsCreateParams, McpClientsListParams};
-    use std::process::Stdio;
+async fn cli_lists_live_connections_without_persistent_client_records() {
     let _serial = RPC_TEST_LOCK.lock().await;
     let (ipc, config, runtime) = isolated_configuration();
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -700,474 +698,53 @@ async fn mcp_cli_issues_once_and_broken_stdout_never_reissues() {
             .await
             .expect("owned isolated Core");
     wait_until_ready(config.clone()).await;
-    let mut owner = AlcomdClient::connect(config.clone()).await.expect("owner");
-    let record = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "CLI isolated client".into(),
-            idempotency_key: "cli-create".into(),
-        })
-        .await
-        .expect("zero grants");
-    let request = run_group_cli(
-        runtime.clone(),
-        &[
-            "mcp",
-            "client",
-            "request",
-            "create",
-            "--action",
-            r#"{"kind":"createClient","displayName":"Reviewed assistant"}"#,
-            "--idempotency-key",
-            "request-review",
-            "--yes",
-        ],
-    );
-    assert!(
-        request.status.success(),
-        "{}",
-        String::from_utf8_lossy(&request.stderr)
-    );
-    let pending: serde_json::Value = serde_json::from_slice(&request.stdout).expect("request");
-    let id = pending["result"]["requestId"].as_str().expect("request ID");
-    let listed = run_group_cli(
-        runtime.clone(),
-        &["mcp", "client", "request", "list", "--limit", "1"],
-    );
-    assert!(listed.status.success());
-    let list: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("list");
-    assert_eq!(list["result"]["items"][0], pending["result"]);
-    let rejected = run_group_cli(
-        runtime.clone(),
-        &[
-            "mcp",
-            "client",
-            "request",
-            "deny",
-            id,
-            "--idempotency-key",
-            "deny-review",
-            "--yes",
-        ],
-    );
-    assert!(
-        rejected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&rejected.stderr)
-    );
-    let review = run_group_cli(runtime.clone(), &["mcp", "client", "request", "get", id]);
-    assert!(review.status.success());
-    let read: serde_json::Value = serde_json::from_slice(&review.stdout).expect("review");
-    assert_eq!(read["result"]["status"], "denied");
-    let args = [
-        "mcp",
-        "client",
-        "issue-credential",
-        record.client_id.as_str(),
-        "--expected-revision",
-        "1",
-        "--idempotency-key",
-        "cli-issue",
-        "--yes",
-    ];
-    let denied = run_group_cli(runtime.clone(), &args);
-    assert!(!denied.status.success());
-    let error: serde_json::Value =
-        serde_json::from_slice(&denied.stderr).expect("safe preflight error");
-    assert_eq!(error["error"]["code"], "invalid_arguments");
-    assert_eq!(
-        owner
-            .mcp_clients_list(McpClientsListParams::default())
+    let client =
+        AlcomdClient::connect(config.with_client_name("CLI connection visibility fixture"))
             .await
-            .expect("unchanged")
-            .items[0]
-            .revision,
-        1
-    );
-    let mut allowed = args.to_vec();
-    allowed.push("--secret-stdout");
-    let issued = run_group_cli(runtime.clone(), &allowed);
-    assert!(issued.status.success());
-    let result: serde_json::Value =
-        serde_json::from_slice(&issued.stdout).expect("one-time response");
-    let secret = result["result"]["credential"]
-        .as_str()
-        .expect("credential field")
-        .to_owned();
-    assert_eq!(secret.len(), 64);
-    assert!(!String::from_utf8_lossy(&issued.stderr).contains(&secret));
-    assert!(
-        AlcomdClient::connect(config.clone().with_mcp_credential(secret.clone()))
-            .await
-            .is_ok()
-    );
-    let repeated = run_group_cli(runtime.clone(), &allowed);
-    assert!(!repeated.status.success());
-    assert_eq!(
-        owner
-            .mcp_clients_list(McpClientsListParams::default())
-            .await
-            .expect("no repeated issue")
-            .items[0]
-            .revision,
-        2
-    );
-    let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
-    command.args(["--json", "--no-start-daemon"]);
-    if let Some(path) = &runtime {
-        command.arg("--runtime-dir").arg(path);
-    }
-    command.args([
-        "mcp",
-        "client",
-        "issue-credential",
-        &record.client_id,
-        "--expected-revision",
-        "2",
-        "--idempotency-key",
-        "cli-broken-output",
-        "--yes",
-        "--secret-stdout",
-    ]);
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let output_path =
-        std::env::temp_dir().join(format!("alcomd-cli-stdout-{}-{nonce}", std::process::id()));
-    let mut marker = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&output_path)
-        .expect("owned output marker");
-    std::io::Write::write_all(&mut marker, b"preserved output sentinel").expect("sentinel");
-    drop(marker);
-    // A valid read-only OS handle deterministically rejects writes; a closed anonymous
-    // pipe did not provide a reliable failure on the first Windows run.
-    let read_only = std::fs::File::open(&output_path).expect("read-only output handle");
-    let failed = command
-        .stdout(Stdio::from(read_only))
-        .stderr(Stdio::piped())
-        .output()
-        .expect("join CLI");
-    assert!(!failed.status.success());
-    let error = String::from_utf8_lossy(&failed.stderr);
-    assert!(error.contains("credential was issued, but output failed"));
-    assert!(!error.contains(&secret));
-    assert_eq!(
-        std::fs::read(&output_path).expect("preserved sentinel"),
-        b"preserved output sentinel"
-    );
-    std::fs::remove_file(output_path).expect("remove only owned output marker");
-    let current = owner
-        .mcp_clients_list(McpClientsListParams::default())
-        .await
-        .expect("authoritative final record");
-    assert_eq!(current.items[0].revision, 3);
-    assert!(current.items[0].revoked_at_ms.is_none());
-    assert!(
-        AlcomdClient::connect(config.clone().with_mcp_credential(secret.clone()))
-            .await
-            .is_err()
-    );
-    // A closed pipe is a separate real OS failure from the read-only file above.
-    // Ordinary CLI output may treat BrokenPipe as success; a lost one-time secret cannot.
-    let (reader, writer) = std::io::pipe().expect("owned output pipe");
-    drop(reader);
-    let mut broken_pipe = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
-    broken_pipe.args(["--json", "--no-start-daemon"]);
-    if let Some(path) = &runtime {
-        broken_pipe.arg("--runtime-dir").arg(path);
-    }
-    let failed = broken_pipe
-        .args([
-            "mcp",
-            "client",
-            "issue-credential",
-            &record.client_id,
-            "--expected-revision",
-            "3",
-            "--idempotency-key",
-            "cli-closed-output",
-            "--yes",
-            "--secret-stdout",
-        ])
-        .stdout(Stdio::from(writer))
-        .stderr(Stdio::piped())
-        .output()
-        .expect("join closed-pipe CLI");
-    assert!(!failed.status.success());
-    let error = String::from_utf8_lossy(&failed.stderr);
-    assert!(error.contains("credential was issued, but output failed"));
-    assert!(!error.contains(&secret));
-    let current = owner
-        .mcp_clients_list(McpClientsListParams::default())
-        .await
-        .expect("one closed-pipe rotation");
-    assert_eq!(current.items[0].revision, 4);
-    assert!(current.items[0].revoked_at_ms.is_none());
-    shutdown.store(true, Ordering::Release);
-    assert!(daemon.await.expect("shutdown isolated Core").is_ok());
-    if let Some(path) = runtime {
-        let _ = std::fs::remove_dir_all(path);
-    }
-}
+            .expect("native client");
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn oauth_cli_registration_and_consent_preserve_one_time_output_rules() {
-    use alcomd_protocol::*;
-    use std::process::Stdio;
-    let _serial = RPC_TEST_LOCK.lock().await;
-    let (ipc, config, runtime) = isolated_configuration();
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon =
-        alcomd_daemon::test_support::start_until(ipc, wait_for_shutdown(Arc::clone(&shutdown)))
-            .await
-            .expect("owned isolated OAuth CLI Core");
-    let mut owner = AlcomdClient::connect(config.clone())
-        .await
-        .expect("native owner");
-    let record = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "OAuth CLI isolated".into(),
-            idempotency_key: "cli-oauth-client".into(),
-        })
-        .await
-        .expect("explicit client grants");
-    let base = [
-        "mcp",
-        "oauth",
-        "registration",
-        "set",
-        record.client_id.as_str(),
-        "--port",
-        "5443",
-        "--redirect-uri",
-        "http://localhost:3456/callback",
-        "--confidential",
-        "--allow-refresh",
-        "--expected-revision",
-        "0",
-        "--idempotency-key",
-        "cli-oauth-create",
-        "--yes",
-    ];
-    let rejected = run_group_cli(runtime.clone(), &base);
-    assert!(!rejected.status.success());
+    let rows = || {
+        let output = run_group_cli(runtime.clone(), &["client", "list"]);
+        assert!(output.status.success(), "{output:?}");
+        let document: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("connection list");
+        document["result"]["items"]
+            .as_array()
+            .expect("native rows")
+            .clone()
+    };
+    let active = rows();
+    let fixture = active
+        .iter()
+        .find(|row| row["clientName"] == "CLI connection visibility fixture")
+        .expect("connected fixture appears in CLI");
+    let connection_id = fixture["connectionId"].clone();
+    drop(client);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while rows()
+        .iter()
+        .any(|row| row["connectionId"] == connection_id)
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "closed connection remained visible"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let transport = run_group_cli(runtime.clone(), &["mcp", "transport"]);
+    assert!(transport.status.success(), "{transport:?}");
+    let observed: serde_json::Value =
+        serde_json::from_slice(&transport.stdout).expect("MCP observations");
     assert!(
-        owner
-            .oauth_registrations_list(McpOAuthPageParams::default())
-            .await
-            .expect("no mutation")
-            .items
+        observed["result"]["observers"]
+            .as_array()
+            .expect("observers")
             .is_empty()
     );
-    let mut allowed = base.to_vec();
-    allowed.push("--secret-stdout");
-    let issued = run_group_cli(runtime.clone(), &allowed);
-    assert!(issued.status.success());
-    let result: serde_json::Value =
-        serde_json::from_slice(&issued.stdout).expect("explicit one-time JSON");
-    let secret = result["result"]["clientSecret"]
-        .as_str()
-        .expect("secret")
-        .to_string();
-    assert_eq!(secret.len(), 64);
-    assert!(!String::from_utf8_lossy(&issued.stderr).contains(&secret));
-    let repeated = run_group_cli(runtime.clone(), &allowed);
-    assert!(!repeated.status.success());
-    let list = owner
-        .oauth_registrations_list(McpOAuthPageParams::default())
-        .await
-        .expect("registration list");
-    assert_eq!(list.items.len(), 1);
-    assert_eq!(list.items[0].revision, 1);
-    assert!(
-        !serde_json::to_string(&list)
-            .expect("ordinary list")
-            .contains(&secret)
-    );
-    let (reader, writer) = std::io::pipe().expect("real closed output pipe");
-    drop(reader);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
-    command.args(["--json", "--no-start-daemon"]);
-    if let Some(path) = &runtime {
-        command.arg("--runtime-dir").arg(path);
-    }
-    let failed = command
-        .args([
-            "mcp",
-            "oauth",
-            "registration",
-            "set",
-            &record.client_id,
-            "--port",
-            "5443",
-            "--redirect-uri",
-            "http://localhost:3456/callback",
-            "--confidential",
-            "--allow-refresh",
-            "--expected-revision",
-            "1",
-            "--idempotency-key",
-            "cli-oauth-closed-output",
-            "--yes",
-            "--secret-stdout",
-        ])
-        .stdout(Stdio::from(writer))
-        .stderr(Stdio::piped())
-        .output()
-        .expect("join closed-pipe CLI");
-    assert!(!failed.status.success());
-    let error = String::from_utf8_lossy(&failed.stderr);
-    assert!(error.contains("credential was issued, but output failed"));
-    assert!(!error.contains(&secret));
-    let after = owner
-        .oauth_registrations_list(McpOAuthPageParams::default())
-        .await
-        .expect("authoritative list");
-    assert_eq!(after.items[0].revision, 2);
-    let correction = run_group_cli(
-        runtime.clone(),
-        &[
-            "mcp",
-            "oauth",
-            "registration",
-            "set",
-            &record.client_id,
-            "--port",
-            "5443",
-            "--redirect-uri",
-            "http://localhost:3456/callback",
-            "--confidential",
-            "--allow-refresh",
-            "--expected-revision",
-            "2",
-            "--idempotency-key",
-            "cli-oauth-explicit-recovery",
-            "--yes",
-            "--secret-stdout",
-        ],
-    );
-    assert!(correction.status.success());
-    let corrected: serde_json::Value =
-        serde_json::from_slice(&correction.stdout).expect("explicit recovery response");
-    let new_secret = corrected["result"]["clientSecret"]
-        .as_str()
-        .expect("new secret")
-        .to_string();
-    assert!(new_secret != secret);
-    let registration = owner
-        .oauth_registrations_list(McpOAuthPageParams::default())
-        .await
-        .expect("current registration")
-        .items
-        .remove(0);
-    assert_eq!(registration.revision, 3);
-    let mut endpoint = AlcomdClient::connect(config.clone().with_oauth_endpoint())
-        .await
-        .expect("restricted OAuth endpoint");
-    let begin = endpoint
-        .oauth_begin(McpOAuthBeginParams {
-            oauth_client_id: registration.oauth_client_id.clone(),
-            issuer: registration.issuer.clone(),
-            resource: registration.resource.clone(),
-            redirect_uri: registration.redirect_uris[0].clone(),
-            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
-            code_challenge_method: "S256".into(),
-            scopes: vec!["mcp".into()],
-            state: None,
-        })
-        .await
-        .expect("real pending request");
-    let shown = run_group_cli(
-        runtime.clone(),
-        &["mcp", "oauth", "request", "show", &begin.request_id],
-    );
-    assert!(shown.status.success());
-    let shown_json: serde_json::Value = serde_json::from_slice(&shown.stdout).expect("review JSON");
-    let fp = shown_json["result"]["approvalFingerprint"]
-        .as_str()
-        .expect("fingerprint");
-    assert!(!String::from_utf8_lossy(&shown.stdout).contains(&new_secret));
-    assert!(!String::from_utf8_lossy(&shown.stdout).contains(&begin.browser_secret));
-    let approved = run_group_cli(
-        runtime.clone(),
-        &[
-            "mcp",
-            "oauth",
-            "request",
-            "approve",
-            &begin.request_id,
-            "--expected-fingerprint",
-            fp,
-            "--idempotency-key",
-            "cli-oauth-approve",
-            "--yes",
-        ],
-    );
-    assert!(approved.status.success());
-    let finished = endpoint
-        .oauth_finish(McpOAuthFinishParams {
-            request_id: begin.request_id,
-            browser_secret: begin.browser_secret,
-        })
-        .await
-        .expect("approved browser continuation");
-    let url = finished.redirect_url.expect("callback");
-    let code = url
-        .split_once('?')
-        .expect("query")
-        .1
-        .split('&')
-        .find_map(|p| p.strip_prefix("code="))
-        .expect("code");
-    let token = endpoint
-        .oauth_token(McpOAuthTokenParams {
-            grant_type: "authorization_code".into(),
-            oauth_client_id: registration.oauth_client_id.clone(),
-            resource: registration.resource.clone(),
-            code: Some(code.into()),
-            redirect_uri: Some(registration.redirect_uris[0].clone()),
-            code_verifier: Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into()),
-            refresh_token: None,
-            scopes: None,
-            client_secret: Some(new_secret),
-        })
-        .await
-        .expect("real code exchange after CLI approval");
-    assert_eq!(token.scope, "mcp");
-    let mut authenticated =
-        AlcomdClient::connect(config.with_oauth_access(token.access_token, registration.resource))
-            .await
-            .expect("OAuth identity");
-    assert!(authenticated.system_status().await.is_ok());
-    let revoked = run_group_cli(
-        runtime.clone(),
-        &[
-            "mcp",
-            "oauth",
-            "registration",
-            "revoke",
-            &registration.oauth_client_id,
-            "--expected-revision",
-            "3",
-            "--idempotency-key",
-            "cli-oauth-revoke",
-            "--yes",
-        ],
-    );
-    assert!(revoked.status.success());
-    assert!(
-        matches!(authenticated.system_status().await,Err(alcomd_client::ClientError::Remote(ref e)) if e.code=="permission_denied" && e.data.as_ref().is_some_and(|v|v["oauthError"]=="invalid_client"))
-    );
-    drop(authenticated);
-    drop(endpoint);
-    drop(owner);
+
     shutdown.store(true, Ordering::Release);
     assert!(daemon.await.expect("stop isolated Core").is_ok());
-    if let Some(path) = runtime {
-        let _ = std::fs::remove_dir_all(path);
-    }
 }
 
 #[path = "../../../crates/alcomd-testing/fixtures/m8/entry_package.rs"]

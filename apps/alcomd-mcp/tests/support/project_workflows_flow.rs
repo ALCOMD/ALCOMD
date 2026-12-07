@@ -29,29 +29,10 @@ async fn claude_code_http_setup_uses_isolated_profile_and_real_core() {
     )
     .await
     .expect("exclusive isolated Core");
-    let mut owner = AlcomdClient::connect(core.client.clone())
-        .await
-        .expect("owner");
-    let actor = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Claude Code fixture".into(),
-            idempotency_key: "claude-fixture-client".into(),
-        })
-        .await
-        .expect("dedicated client");
-    let issued = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: actor.client_id,
-            expected_revision: actor.revision,
-            idempotency_key: "claude-fixture-credential".into(),
-        })
-        .await
-        .expect("dedicated credential");
     let http = HttpFixture::start(&core).await;
     let configuration = json!({
         "type": "http",
-        "url": http.url,
-        "headers": {"Authorization": "Bearer ${ALCOMD_CLAUDE_BEARER}"}
+        "url": http.url
     });
     let profile_file = profile.join(".claude.json");
     let sentinel = json!({"type": "http", "url": "http://127.0.0.1:1/mcp"});
@@ -71,7 +52,6 @@ async fn claude_code_http_setup_uses_isolated_profile_and_real_core() {
             .env("DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("DISABLE_AUTOUPDATER", "1")
             .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
-            .env("ALCOMD_CLAUDE_BEARER", &issued.credential)
             .args(arguments)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -101,12 +81,6 @@ async fn claude_code_http_setup_uses_isolated_profile_and_real_core() {
     };
     let read_config = || {
         let bytes = std::fs::read(&profile_file).expect("read isolated Claude profile");
-        assert!(
-            !bytes
-                .windows(issued.credential.len())
-                .any(|field| field == issued.credential.as_bytes()),
-            "only the environment variable reference belongs in the profile"
-        );
         let profile: serde_json::Value = serde_json::from_slice(&bytes).expect("parse profile");
         assert_eq!(profile["mcpServers"]["unrelated-fixture"], sentinel);
         profile
@@ -133,7 +107,6 @@ async fn claude_code_http_setup_uses_isolated_profile_and_real_core() {
     );
     assert!(read_config()["mcpServers"].get("alcomd").is_none());
     http.finish().await;
-    drop(owner);
     stop_core.send(()).expect("stop Core");
     daemon.await.expect("join").expect("Core shutdown");
 }
@@ -179,23 +152,8 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
             "projects":{"autoDiscover":false}
         }
     })).expect("fixture settings")).await.expect("isolated storage");
-    let actor = owner
-        .mcp_client_create(McpClientsCreateParams {
-            display_name: "Project workflows fixture".into(),
-            idempotency_key: "workflow-client".into(),
-        })
-        .await
-        .expect("registered client");
-    let credential = owner
-        .mcp_client_issue_credential(McpClientMutationParams {
-            client_id: actor.client_id.clone(),
-            expected_revision: actor.revision,
-            idempotency_key: "workflow-credential".into(),
-        })
-        .await
-        .expect("independent credential");
     let http = HttpFixture::start(&core).await;
-    let sdk = sdk(&credential.credential, Some(&http.url), &core).await;
+    let sdk = sdk(Some(&http.url), &core).await;
     let mut trace = Vec::new();
     let register = json!({
         "source":{"kind":"absolute","path":source},
@@ -379,7 +337,7 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
     let mut lost_response = backup.clone();
     lost_response["idempotency_key"] = json!("workflow-backup-lost-response");
     lost_response["destination_path"] = json!(lost_archive);
-    let (fault_sdk, fault) = HttpResponseFault::start(&credential.credential, &http.url).await;
+    let (fault_sdk, fault) = HttpResponseFault::start(&http.url).await;
     fault.armed.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(
         call(
@@ -436,19 +394,6 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
     );
     stop(fault_sdk).await;
     drop(fault);
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: actor.client_id,
-            expected_revision: credential.revision,
-            idempotency_key: "workflow-revoke".into(),
-        })
-        .await
-        .expect("revoke connection");
-    assert!(
-        call(&sdk, &mut trace, "create_backup", backup)
-            .await
-            .is_err()
-    );
     std::fs::write(
         root.join("project-workflows-flow.json"),
         serde_json::to_vec_pretty(&trace).expect("trace"),

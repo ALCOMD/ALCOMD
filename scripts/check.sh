@@ -13,10 +13,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo check --locked --package alcomd-gui
 
-management_fixture="crates/alcomd-testing/fixtures/m8/management-guest-source/Cargo.toml"
-cargo fmt --manifest-path "$management_fixture" -- --check
-cargo clippy --locked --manifest-path "$management_fixture" --all-targets -- -D warnings
-cargo test --locked --manifest-path "$management_fixture"
+runtime_fixture="crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml"
+cargo fmt --manifest-path "$runtime_fixture" -- --check
+cargo clippy --locked --manifest-path "$runtime_fixture" --all-targets -- -D warnings
+cargo test --locked --manifest-path "$runtime_fixture"
 
 npm run check
 npm run build

@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**2026-12-07：免登记直连、只读连接列表和 Codex 接入已进入候选验收。** Windows 原生 SDK 和三种 MCP 传输通过真实 Core 验证。真实 Codex 0.153.4 通过 STDIO 与回环 HTTP 列工具和读取项目。修正包筛选测试的故障注入时序后，Windows 全量 Chromium 805 项通过。正式载荷签发、实包装卸与同 SHA 托管检查按候选回执记录。[实施合同与验收记录](exec-plans/direct-connections.md)
+
 **2026-12-07：已安装扩展支持本地化名称与简介。** Core 从已验证清单固定展示文案，并在安装事务保存。扩展列表、详情及启停响应向 GUI、CLI 和 MCP 提供当前安装版本的文案。GUI 在列表和详情复用 VPM 的逐字段回退，管理对话框和 Portable UI 宿主页也能显示本地化名称。通过 Store、本地及 HTTPS 安装、重启与中断恢复、原生 CLI、RPC/MCP 合同和 40 项 Chromium 定向回归。[合同与验收](exec-plans/M6-extension-runtime.md#2026-12-07-已安装扩展的展示文案)
 
 **2026-12-07：ALCOMD 桌面端支持 VPM 仓库与软件包的本地化展示。** Core 从 VPM 索引和已安装软件包清单读取名称与简介。界面按字段依次采用完整标签、同语言的其他地区和原文，用户设定的仓库别名优先。仓库和包展示合同同步更新，原生 IPC、State1 和 Chromium 定向回归均通过。[合同与验收](exec-plans/M3-project-repository-readonly.md#2026-12-07-vpm-仓库与软件包展示文案)
@@ -18,8 +20,6 @@
 
 **2026-12-04：扩展发布模板及在线演示已发布。** 公开模板仓库 `ALCOMD/Template-Extension-Listing` 的 `main` 指向已验签的 `c731da04`。干净克隆使用 Discord Presence 和 VRChat Resources 的开发签名包生成了各自的 `index.json` 和安装页。5 组回归、工作流静态检查、Chromium 安装链接、复制地址和窄屏排版均通过。Core 经隔离 HTTPS 成功读取两份索引、下载验包并准备安装，同时核对 VRChat Resources 的两个仓库和六个模板。GitHub Pages 从独立 `demo` 分支部署演示，About 链接已设置。线上网页、索引和两个示例归档均与本地验收文件一致。[模板仓库](https://github.com/ALCOMD/Template-Extension-Listing) · [在线演示](https://alcomd.github.io/Template-Extension-Listing/) · [在线安装合同](../specs/extensions/source-v1.md)
 
-**2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)
-
 **2026-12-04：去除随包 Discord 的配对通过 Windows 当前用户实包验收。** 本地签名配对 `1d9b601c`／`9e841305` 在 Windows Sandbox 通过手动更新、自动更新、已有 v4 资料保护和丢回执后的同事务离线恢复。三条实际迁移路径均保留启用过 Discord 的 v3 配置原文件，首启 v4 无已安装扩展，其余样本资料对账成功。[签名实包验收](exec-plans/M12-v35-handoff-contract.md#15-2026-12-04-discord-独立分发后的签名实包复验)
 
 **2026-12-04：产品打包已移除 Discord，3.5.0 交接跳过 Discord 资料。** 用户需要时自行安装和配置独立扩展。Windows 的 3.5.0 交接程序 45 项、v4 初始化与原生迁移 18 项、打包和更新 20 项、扩展包校验 11 项通过。v3 桌面端检查、v4 定向严格 Clippy 和三个目标的无扩展发行载荷夹具通过。仓库检查在排除本地旧验收副本的源码快照中通过。[发行实现](exec-plans/M12-full-product-distribution.md#discord-独立分发2026-12-04) · [交接合同](exec-plans/M12-v35-handoff-contract.md)
@@ -27,6 +27,8 @@
 **2026-12-03：普通 4.0.0 安装包交接通过 Windows 当前用户隔离实包验收。** 签名配对 `7b7d5f34`／`ca428623` 通过手动和自动更新、精确清理、已有 v4 资料保护，以及断网丢回执后恢复同一事务。独立桥接包和专用路由已取消。Windows 当前用户完整迁移，其余格式部署后尽力导入一次。正式发行仍需固定获批的 4.0.0 配对，并随普通安装包签发分离签名。[现行合同与验收](exec-plans/M12-v35-handoff-contract.md#14-2026-12-03-普通-400-安装包交接复验)
 
 **2026-12-03：同一普通安装包的 Windows 全用户共存实包通过。** 两版 GUI 可启动，发起账号的示例项目成功导入，原 v3 程序和资料保留。Linux 通过 42 项定向测试及严格 Clippy。Linux AppImage／DEB 和 macOS 未重建配对整包做原生端到端验收。[现行配对的其他平台取证](exec-plans/M12-v35-handoff-contract.md#其他安装方式复验)
+
+**2026-12-03：PR #22 已处理扩展权限、State1 审查意见及 CI 阻塞。** GUI 支持普通资源权限，State1 接受 64 字符模板声明键。Windows、Ubuntu 和 macOS 的托管 `Check` 与四项 CodeQL 已通过。Ubuntu 和 macOS 全量浏览器发现的 12 项失败均在隔离基线复现，经批准修正原有用例的路由、刷新动作及对话框入场时序断言。相关 Chromium 96 项与前端工作区检查通过。[实施与验收记录](exec-plans/extension-resource-registry.md)
 
 **2026-12-03：固有资源注册和独立 VRChat 扩展已在隔离工作树实现。** Core 首启提供通用空白模板，VRChat 资源随扩展启停登记和撤下。仓库按固有区和用户区排序，原生导出按选定范围与顺序去重，TXT 仅供导入。Windows 隔离原生 IPC 已验证独立扩展的安装、启用和禁用。Windows 整仓测试 1,151 项通过、27 项忽略，Chromium 定向复验 94 项通过。格式、`cargo xtask check`、前端类型检查和生产构建通过。严格 Clippy 受基线五处测试 `unwrap` 阻挡，三平台 Hosted CI、CodeQL 和正式签名尚未执行。[实施与验收记录](exec-plans/extension-resource-registry.md)
 
@@ -204,7 +206,7 @@ M12 首批工程候选 `5d58b43b` 已快进到远端 `main`。本机、Windows H
 
 `49b25485` 的完整 DEB 通过独立下载发行演练的九项检查。隔离回环 HTTPS 复验清单签名、包摘要、撤回、原件恢复和原生 APT 安装，撤回前已验签的包仍可离线安装并冷启动 Core。[DEB 独立下载发行演练](exec-plans/M12-full-product-distribution.md#2026-11-27-deb-独立下载发行演练)
 
-M11 已实施[三端调用、客户端管理与扩展入口](exec-plans/M11-client-parity.md)，从当前生产注册和[三端操作矩阵](exec-plans/M11-client-operation-matrix.md)核对用户入口。GUI 设置页「客户端」区分安装登记、首次连接登记和临时连接，登记在离线时仍然可见。Windows 真实 IPC 已验证原生程序首次连接自动保存声明名称，Core 重启和同一程序重连后沿用原登记。本机原生调用可在安装项读取已验证的可选可执行文件绝对路径，MCP 工具的安装项只显示范围和版本。扩展可分别声明 GUI、CLI 和 MCP 入口，启用后由对应客户端发现，执行时由 Core 核对业务权限。
+M11 完成三端 Core 用例覆盖和扩展入口核对。扩展可分别声明 GUI、CLI 和 MCP 入口，启用后由对应客户端发现，执行时由 Core 核对业务权限。客户端连接遵循[现行直连合同](exec-plans/direct-connections.md)，三端业务入口见[操作矩阵](exec-plans/M11-client-operation-matrix.md)。
 
 Unity `6000.0.67f1` 的两个内置模板和八组迁移已完成 Windows 开发验收。三平台门禁见 [PR #13](https://github.com/ALCOMD/ALCOMD/pull/13)。[Unity 6 ExecPlan](exec-plans/unity-6-first-release.md)
 

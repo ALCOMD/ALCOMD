@@ -780,89 +780,9 @@ CREATE TABLE operations (
     )
 ) STRICT;
 
-CREATE TABLE native_client_registrations (
-    registration_id TEXT PRIMARY KEY CHECK (
-        length(registration_id) = 36 AND registration_id = lower(registration_id)
-        AND substr(registration_id, 9, 1) = '-' AND substr(registration_id, 14, 1) = '-'
-        AND substr(registration_id, 19, 1) = '-' AND substr(registration_id, 24, 1) = '-'
-        AND length(replace(registration_id, '-', '')) = 32
-        AND replace(registration_id, '-', '') NOT GLOB '*[^0-9a-f]*'
-    ),
-    executable_identity BLOB NOT NULL UNIQUE CHECK (length(executable_identity) BETWEEN 1 AND 128),
-    display_name TEXT NOT NULL CHECK (length(CAST(display_name AS BLOB)) BETWEEN 1 AND 64)
-) STRICT;
-
-CREATE TABLE mcp_clients (
-    client_id TEXT PRIMARY KEY CHECK (length(client_id) = 36),
-    principal_id TEXT NOT NULL UNIQUE CHECK (principal_id = 'mcp:' || client_id),
-    display_name TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
-    revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 9223372036854775807),
-    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
-    revoked_at_ms INTEGER CHECK (revoked_at_ms >= created_at_ms)
-) STRICT;
-
-CREATE TABLE mcp_client_requests (
-    request_id TEXT PRIMARY KEY NOT NULL CHECK(length(request_id)=36),
-    requester TEXT NOT NULL CHECK(length(requester) BETWEEN 1 AND 128),
-    action_json TEXT NOT NULL CHECK(json_valid(action_json) AND length(action_json)<=65536),
-    fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
-    created_at_ms INTEGER NOT NULL CHECK(created_at_ms>=0),
-    expires_at_ms INTEGER NOT NULL CHECK(expires_at_ms>created_at_ms),
-    status TEXT NOT NULL CHECK(status IN ('pending','approved','denied')),
-    decided_by TEXT,
-    decided_at_ms INTEGER,
-    CHECK((status='pending' AND decided_by IS NULL AND decided_at_ms IS NULL)
-        OR (status<>'pending' AND decided_by IS NOT NULL AND decided_at_ms IS NOT NULL
-        AND decided_at_ms>=created_at_ms AND decided_at_ms<expires_at_ms))
-) STRICT;
-CREATE INDEX mcp_client_requests_expiry ON mcp_client_requests(status,expires_at_ms);
-CREATE INDEX mcp_client_requests_actor ON mcp_client_requests(requester,created_at_ms,request_id);
-
-CREATE TABLE mcp_client_credentials (
-    credential_id TEXT PRIMARY KEY CHECK (length(credential_id) = 36),
-    client_id TEXT NOT NULL REFERENCES mcp_clients(client_id),
-    token_hash BLOB NOT NULL UNIQUE CHECK (length(token_hash) = 32),
-    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
-    revoked_at_ms INTEGER CHECK (revoked_at_ms >= created_at_ms)
-) STRICT;
-
-CREATE TABLE mcp_oauth_registrations (
-    oauth_client_id TEXT PRIMARY KEY NOT NULL CHECK(length(oauth_client_id)=36),
-    client_id TEXT NOT NULL REFERENCES mcp_clients(client_id),
-    issuer TEXT NOT NULL CHECK(length(issuer) BETWEEN 1 AND 2048),
-    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 2048),
-    redirect_uris_json TEXT NOT NULL CHECK(json_valid(redirect_uris_json) AND length(redirect_uris_json)<=32768),
-    confidential INTEGER NOT NULL CHECK(confidential IN (0,1)),
-    secret_hash BLOB CHECK(secret_hash IS NULL OR length(secret_hash)=32),
-    allow_refresh INTEGER NOT NULL CHECK(allow_refresh IN (0,1)),
-    revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9223372036854775807),
-    created_at_ms INTEGER NOT NULL CHECK(created_at_ms>=0),
-    revoked_at_ms INTEGER CHECK(revoked_at_ms IS NULL OR revoked_at_ms>=created_at_ms),
-    CHECK((confidential=1 AND secret_hash IS NOT NULL) OR (confidential=0 AND secret_hash IS NULL))
-) STRICT;
-
-CREATE TABLE mcp_oauth_tokens (
-    token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
-    kind TEXT NOT NULL CHECK(kind IN ('access','refresh')),
-    oauth_client_id TEXT NOT NULL REFERENCES mcp_oauth_registrations(oauth_client_id),
-    registration_revision INTEGER NOT NULL CHECK(registration_revision>=1),
-    family_id TEXT NOT NULL CHECK(length(family_id)=36),
-    parent_hash BLOB CHECK(parent_hash IS NULL OR length(parent_hash)=32),
-    source_code_hash BLOB CHECK(source_code_hash IS NULL OR length(source_code_hash)=32),
-    credential_generation TEXT NOT NULL CHECK(length(credential_generation) IN (0,36)),
-    issuer TEXT NOT NULL CHECK(length(issuer) BETWEEN 1 AND 2048),
-    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 2048),
-    created_at_ms INTEGER NOT NULL CHECK(created_at_ms>=0),
-    expires_at_ms INTEGER NOT NULL CHECK(expires_at_ms>created_at_ms),
-    family_expires_at_ms INTEGER NOT NULL CHECK(family_expires_at_ms>=expires_at_ms),
-    consumed_at_ms INTEGER CHECK(consumed_at_ms IS NULL OR consumed_at_ms>=created_at_ms),
-    revoked_at_ms INTEGER CHECK(revoked_at_ms IS NULL OR revoked_at_ms>=created_at_ms),
-    CHECK(kind='refresh' OR consumed_at_ms IS NULL)
-) STRICT;
-
 CREATE TABLE extension_entry_calls (
     call_id TEXT PRIMARY KEY CHECK(length(call_id)=36),
-    principal_id TEXT NOT NULL CHECK(length(principal_id) BETWEEN 5 AND 128 AND (principal_id LIKE 'mcp:%' OR principal_id='builtin:local-owner')),
+    principal_id TEXT NOT NULL CHECK(length(principal_id) BETWEEN 5 AND 128 AND (principal_id='mcp:local' OR principal_id='builtin:local-owner')),
     entry_kind TEXT NOT NULL CHECK(entry_kind IN ('cli','mcp')),
     entry_name TEXT NOT NULL CHECK(length(entry_name) BETWEEN 1 AND 32),
     idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) BETWEEN 1 AND 128),
@@ -913,7 +833,7 @@ CREATE TABLE "extension_plans" (
 
 CREATE TABLE "extension_grants" (
     extension_id TEXT NOT NULL REFERENCES extensions(extension_id) ON DELETE CASCADE,
-    permission_name TEXT NOT NULL CHECK(permission_name IN ('background.run','projects.read','projects.manage','repositories.manage','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read','local-ipc.connect')),
+    permission_name TEXT NOT NULL CHECK(permission_name IN ('background.run','projects.read','projects.manage','repositories.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read','local-ipc.connect')),
     resource_kind TEXT NOT NULL CHECK(resource_kind IN ('Extension','Global','LocalIpcTarget')),
     resource_id TEXT NOT NULL CHECK(length(resource_id) BETWEEN 1 AND 255),
     state TEXT NOT NULL CHECK(state IN ('granted','revoked')),
@@ -921,7 +841,7 @@ CREATE TABLE "extension_grants" (
     updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms BETWEEN 0 AND 9223372036854775807),
     PRIMARY KEY(extension_id,permission_name,resource_kind,resource_id),
     CHECK((permission_name='background.run' AND resource_kind='Extension' AND resource_id=extension_id)
- OR (permission_name IN ('projects.read','projects.manage','repositories.manage','mcp.clients.read','mcp.clients.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read') AND resource_kind='Global' AND resource_id='*')
+ OR (permission_name IN ('projects.read','projects.manage','repositories.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read') AND resource_kind='Global' AND resource_id='*')
  OR (permission_name='local-ipc.connect' AND resource_kind='LocalIpcTarget' AND length(resource_id)=64 AND resource_id NOT GLOB '*[^0-9a-f]*'))
 ) STRICT;
 
@@ -995,17 +915,6 @@ CREATE INDEX operations_owner_page
 
 CREATE INDEX operations_recovery
     ON operations(state, created_at_ms ASC, operation_id ASC);
-
-CREATE UNIQUE INDEX mcp_client_one_active_credential ON mcp_client_credentials(client_id)
-    WHERE revoked_at_ms IS NULL;
-
-CREATE UNIQUE INDEX mcp_oauth_active_client ON mcp_oauth_registrations(client_id) WHERE revoked_at_ms IS NULL;
-
-CREATE UNIQUE INDEX mcp_oauth_code_once ON mcp_oauth_tokens(source_code_hash) WHERE source_code_hash IS NOT NULL;
-
-CREATE INDEX mcp_oauth_family ON mcp_oauth_tokens(family_id);
-
-CREATE INDEX mcp_oauth_registration_tokens ON mcp_oauth_tokens(oauth_client_id,expires_at_ms);
 
 CREATE INDEX extension_plans_owner_created
     ON extension_plans(owner_principal_id, created_at_ms DESC, plan_id DESC);
@@ -1234,10 +1143,6 @@ WHEN NEW.resolver_ready = 1 AND (
 BEGIN
     SELECT RAISE(ABORT, 'resolver-ready package metadata is incomplete');
 END;
-
-CREATE TRIGGER mcp_clients_capacity BEFORE INSERT ON mcp_clients
-WHEN (SELECT count(*) FROM mcp_clients) >= 64
-BEGIN SELECT RAISE(ABORT, 'MCP client capacity exceeded'); END;
 
 CREATE TRIGGER extension_plans_immutable
 BEFORE UPDATE ON extension_plans

@@ -7,7 +7,7 @@
 - Unity 项目和备份。
 - 包、仓库与模板状态。
 - 用户隐私设置。
-- 外部客户端凭据。
+- 私有仓库凭据。
 - 更新信任链。
 - 扩展权限。
 
@@ -16,7 +16,7 @@
 - 同机恶意进程伪装官方客户端。
 - 浏览器页面攻击 localhost API。
 - DNS Rebinding。
-- token 泄露或重放。
+- 仓库凭据泄露。
 - 路径注入。
 - 客户端篡改 revision。
 - 日志泄露敏感信息。
@@ -25,10 +25,9 @@
 ## 最低缓解
 
 - 用户限定 IPC ACL。
-- MCP 每客户端身份和权限，扩展每实例实际授权。
-- Loopback API 默认关闭。
-- Host / Origin 校验。
-- MCP 客户端的独立可撤销凭据。
+- MCP 适配器仅公开正式工具。扩展按实例校验权限。
+- MCP 监听需显式启动，限于本机回环端点。
+- HTTP／HTTPS 保留 Host、Origin、代理来源和流量上限检查。
 - 幂等键和 revision。
 - 核心重新验证所有路径。
 - 敏感日志脱敏。
@@ -49,20 +48,19 @@
 可访问该账号的原生业务权限。单应用撤销、同账号恶意代码隔离和通过自报应用名阻挡
 本地请求均超出该入口的保护范围。
 
-MCP 连接仍需按其合同认证并复核当前凭据，失败后终止，不回落到本机所有者。
+MCP 适配器以同账号 IPC 连接 Core。公开工具使用共享且受限的 `mcp:local` 调用身份。
 扩展仍须通过沙箱和权限检查。Node SDK 的本机连接不能暴露给不受信任的 WebView、
 插件、页面脚本或网络调用者。跨账号和伪造端点属于拒绝场景，SDK 传输失败不会把
 已发送写请求自动重放。公开错误仅暴露批准的结构化字段。
 
-## M8 transport observer and tools-list subscriptions (approved A/B)
+## MCP transport and observation boundaries
 
-The protected local reporting role is untrusted telemetry, not an authentication
-shortcut. Core restricts it to report only, derives all public row IDs/times and
-rejects supplied identity/body fields. Core authenticates every correlation through
-a separate actual MCP credential/OAuth connection, consumes a random short-lived
-256-bit ticket once, and stores only the ticket digest in memory. Tickets never
-enter logs, event payloads, persistent idempotency or read projections. An HTTP
-socket has no Principal owner. Report loss/failure does not retry or cancel business.
+STDIO is scoped to the client-launched adapter process. HTTP and HTTPS are available
+to callers in other accounts on the same machine while a loopback listener is running.
+HTTPS uses server certificate validation. All three transports use the shared MCP
+principal for tools, Plan/Apply and idempotent recovery. This principal limits calls
+to the public tool contract. The reporting role can report observations only. Core
+generates public row IDs and timestamps. Failed reports leave work running.
 
 64 reporters / 4096 rows, per-channel cardinality/64-KiB/rate limits and bounded
 adapter binding work bound memory and overhead. Expired/disconnected reports are
@@ -70,13 +68,12 @@ unavailable/incomplete, not an assertion of zero activity. A local user able to
 report can fabricate activity, so all rows retain adapterReported source. Reports
 never grant any permission or establish Plan/Operation ownership.
 
-Tool subscriptions require the current authenticated Core catalogue, including
-OAuth binding, grant revision and provider lifecycle. Pre/post-ack comparison closes
-establishment races; failures terminate rather than publish an empty catalogue.
-Four streams/auth context, 600-second lifetime, one pending invalidation and bounded
-blocked writes prevent notification backlog. Normal HTTP limits and no-session
-authentication remain. Cancelling a protocol stream does not cancel accepted Core
-Operations. No session recovery, automatic business retry or credential logging.
+Tool subscriptions use the current Core catalogue, including extension grants and
+provider lifecycle. The adapter compares the catalogue before and after acknowledgement
+to close establishment races. Four streams per adapter, a 600-second lifetime, one
+pending invalidation and bounded blocked writes limit notification backlog. Accepted
+Core operations continue when a transport stream closes. Callers recover an unknown
+write outcome by explicitly reusing the original idempotency key.
 
 ## M11 文件操作与迁移暂存
 

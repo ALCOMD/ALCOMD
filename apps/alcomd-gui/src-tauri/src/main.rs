@@ -14,7 +14,6 @@ fn main() -> std::io::Result<()> {
             &runtime.join(alcomd_platform::WINDOWS_BOOTSTRAP_EXECUTABLE_NAME),
             [std::ffi::OsStr::new("start-installed-core")],
             Some(&runtime),
-            "ALCOMD_MCP_CLIENT_CREDENTIAL",
         );
     }
     alcomd_gui_lib::run();

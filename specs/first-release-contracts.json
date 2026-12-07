@@ -4,7 +4,7 @@
     "capabilities": [
         "backups.create.v1",
         "backups.restore.v1",
-        "clients.registry.v1",
+        "clients.connections.v1",
         "desktop.actions.v1",
         "events.live.v1",
         "events.replay.v1",
@@ -15,9 +15,7 @@
         "extensions.remote-install.v1",
         "extensions.ui.portable.v1",
         "logs.read.v1",
-        "mcp.clients.v1",
         "mcp.extension-tools.v1",
-        "mcp.oauth.v1",
         "mcp.packages.catalog-plan.v1",
         "mcp.runtime.read.v1",
         "mcp.tools.notifications.v1",
@@ -51,14 +49,9 @@
     "nativeMethods": "rpc/native-sdk-v1.methods.json",
     "serviceMethods": [
         "extensions.mcpTools.call",
-        "mcp.oauth.begin",
-        "mcp.oauth.finish",
-        "mcp.oauth.revoke",
-        "mcp.oauth.token",
         "mcp.packages.plan",
         "mcp.packages.query",
         "mcp.tools.catalog",
-        "mcp.transport.bindRequest",
         "mcp.transport.report",
         "system.hello"
     ],

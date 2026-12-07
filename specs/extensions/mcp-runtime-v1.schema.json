@@ -17,16 +17,6 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "clientId": {
-                    "oneOf": [
-                        {
-                            "$ref": "#/$defs/id"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ]
-                },
                 "limit": {
                     "type": [
                         "integer",
@@ -46,9 +36,6 @@
                 "connectionId": {
                     "$ref": "#/$defs/id"
                 },
-                "clientId": {
-                    "$ref": "#/$defs/id"
-                },
                 "connectedAtMs": {
                     "$ref": "#/$defs/time"
                 },
@@ -60,7 +47,6 @@
             },
             "required": [
                 "connectionId",
-                "clientId",
                 "connectedAtMs",
                 "activeCallCount"
             ]
@@ -73,9 +59,6 @@
                     "$ref": "#/$defs/id"
                 },
                 "connectionId": {
-                    "$ref": "#/$defs/id"
-                },
-                "clientId": {
                     "$ref": "#/$defs/id"
                 },
                 "method": {
@@ -101,7 +84,6 @@
             "required": [
                 "callId",
                 "connectionId",
-                "clientId",
                 "method",
                 "startedAtMs"
             ]

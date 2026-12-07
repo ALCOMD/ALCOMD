@@ -35,7 +35,6 @@ mod portable {
 use portable::exports::alcomd::extension::guest_ui;
 mod background_integration;
 mod host_resources;
-mod mcp_management;
 mod mcp_runtime;
 mod mcp_tools;
 mod mcp_transport;
@@ -188,7 +187,6 @@ async fn run() -> Result<()> {
     let mut linker = Linker::new(&engine);
     ExtensionV1::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
         .map_err(|_| anyhow::anyhow!("link"))?;
-    mcp_management::add_to_linker(&mut linker)?;
     mcp_runtime::add_to_linker(&mut linker)?;
     mcp_transport::add_to_linker(&mut linker)?;
     mcp_tools::add_to_linker(&mut linker)?;

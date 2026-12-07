@@ -357,10 +357,7 @@ pub(super) fn create_package_plan_inner(
     }
     let content_revision = transaction
         .query_row(
-            "SELECT p.content_revision FROM projects p WHERE p.project_id=?1 AND (p.owner_principal_id=?2 OR EXISTS (
-                SELECT 1 FROM mcp_clients c
-                WHERE c.principal_id=?2 AND c.revoked_at_ms IS NULL
-            ))",
+            "SELECT p.content_revision FROM projects p WHERE p.project_id=?1 AND (p.owner_principal_id=?2 OR (?2='mcp:local' AND p.owner_principal_id='builtin:local-owner'))",
             params![draft.project_id.to_string(), owner.as_str()],
             |row| row.get::<_, i64>(0),
         )
@@ -441,7 +438,7 @@ pub(super) fn create_package_plan_inner(
         }),
     )
     .map_err(|error| M4Error::from(error.kind()).with_source(error))?;
-    super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::PlanUninstall,serde_json::json!({"kind":"plan","planId":record.plan_id.to_string(),"projectRevision":record.project_revision.get(),"changeSetFingerprint":alcomd_application::oauth_hex(&record.change_set_fingerprint)})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;
+    super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::PlanUninstall,serde_json::json!({"kind":"plan","planId":record.plan_id.to_string(),"projectRevision":record.project_revision.get(),"changeSetFingerprint":alcomd_application::encode_hex(&record.change_set_fingerprint)})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;
     transaction.commit().map_err(store_error)?;
     Ok(record)
 }
@@ -462,25 +459,6 @@ pub(super) fn accept_package_plan(
     idempotency_key: &IdempotencyKey,
     created_at_ms: u64,
 ) -> Result<ApplyPlanOutcome, M4Error> {
-    accept_package_plan_with_oauth(
-        connection,
-        owner,
-        plan_id,
-        expected_revision,
-        idempotency_key,
-        created_at_ms,
-        None,
-    )
-}
-pub(super) fn accept_package_plan_with_oauth(
-    connection: &mut Connection,
-    owner: &PrincipalId,
-    plan_id: PlanId,
-    expected_revision: Revision,
-    idempotency_key: &IdempotencyKey,
-    created_at_ms: u64,
-    guard: Option<&alcomd_application::OAuthAccessGuard>,
-) -> Result<ApplyPlanOutcome, M4Error> {
     accept_package_plan_inner(
         connection,
         owner,
@@ -488,7 +466,6 @@ pub(super) fn accept_package_plan_with_oauth(
         expected_revision,
         idempotency_key,
         created_at_ms,
-        guard,
         None,
     )
 }
@@ -501,12 +478,8 @@ pub(super) fn accept_package_plan_inner(
     expected_revision: Revision,
     idempotency_key: &IdempotencyKey,
     created_at_ms: u64,
-    guard: Option<&alcomd_application::OAuthAccessGuard>,
     authentication: Option<&alcomd_application::ToolAuthentication>,
 ) -> Result<ApplyPlanOutcome, M4Error> {
-    if guard.is_some() && !owner.as_str().starts_with("mcp:") {
-        return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-    }
     let created_at_ms = sqlite_integer(created_at_ms)?;
     let fingerprint = format!(
         "{{\"expectedRevision\":{},\"planId\":\"{}\",\"version\":1}}",
@@ -545,21 +518,6 @@ pub(super) fn accept_package_plan_inner(
             return Err(denied());
         }
         let plan = load_plan(&transaction, owner, plan_id)?;
-        if let Some(guard) = guard {
-            let now = super::m8_oauth::wall_time().map_err(|_| internal())?;
-            let limited = super::m8_oauth::authenticate(&transaction, guard, now)
-                .map_err(|_| M4Error::new(M4ErrorCode::PermissionDenied))?;
-            if &limited.principal_id != owner {
-                return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-            }
-            let access = alcomd_application::mcp_access(&limited)
-                .map_err(|_| M4Error::new(M4ErrorCode::PermissionDenied))?;
-            for permission in alcomd_application::ToolOperation::ApplyPlan.permissions() {
-                access
-                    .require(*permission)
-                    .map_err(|_| M4Error::new(M4ErrorCode::PermissionDenied))?;
-            }
-        }
         Some(require_mcp_removal_write(&transaction, owner, &plan)?)
     } else {
         None
@@ -704,17 +662,16 @@ fn denied() -> M4Error {
 }
 
 fn require_delegated_access(
-    db: &Connection,
+    _db: &Connection,
     actor: &PrincipalId,
     authentication: &alcomd_application::ToolAuthentication,
     apply: bool,
 ) -> Result<(), M4Error> {
     use alcomd_application::ToolOperation;
-    let client = super::m8_tools::authenticate(db, authentication).map_err(|_| denied())?;
-    if &client.principal_id != actor {
+    let access = authentication.access();
+    if !access.is_mcp_client() || access.principal() != actor {
         return Err(denied());
     }
-    let access = authentication.access(client).map_err(|_| denied())?;
     let operation = if apply {
         ToolOperation::ApplyPlan
     } else {
@@ -774,7 +731,7 @@ pub(super) fn validate_delegated_pins(
                    AND revision=?3 AND package_id=?4 AND version=?5 AND archive_sha256=?6 AND manifest_fingerprint=?7
                    AND 'user-package-identity-v1:' || lower(hex(source_identity_key))=?8)",
                 params![PrincipalId::LOCAL_OWNER, pin.user_package_id.to_string(), sqlite_integer(pin.source_revision)?,
-                    pin.package_id, pin.version, alcomd_application::oauth_hex(&pin.archive_sha256),
+                    pin.package_id, pin.version, alcomd_application::encode_hex(&pin.archive_sha256),
                     pin.manifest_fingerprint.as_slice(), pin.source_identity], |row| row.get(0),
             ).map_err(store_error)?,
         };
@@ -798,8 +755,8 @@ fn require_mcp_removal_write(
         return Err(M4Error::new(M4ErrorCode::PermissionDenied));
     }
     db.query_row(
-        "SELECT p.content_revision FROM projects p JOIN mcp_clients c ON c.principal_id=?1
-         WHERE p.project_id=?2 AND c.revoked_at_ms IS NULL",
+        "SELECT p.content_revision FROM projects p
+         WHERE p.project_id=?2 AND ?1='mcp:local' AND p.owner_principal_id='builtin:local-owner'",
         params![actor.as_str(), plan.project_id.to_string()],
         |r| r.get(0),
     )
@@ -821,7 +778,7 @@ fn accepted_resource_owner(
          JOIN package_filesystem_journal j ON j.operation_id=o.operation_id AND j.step=1 AND j.plan_id=plan.plan_id AND j.project_id=target.project_id AND j.project_identity_key=target.path_identity_key AND j.phase='accepted' AND j.state='completed'
          WHERE o.operation_id=?1 AND o.kind='packages.apply' AND plan.state='applied'
          AND (target.owner_principal_id=o.owner_principal_id OR
-             (EXISTS(SELECT 1 FROM mcp_clients c WHERE c.principal_id=o.owner_principal_id)
+             (o.owner_principal_id='mcp:local'
               AND ((plan.action='remove' AND plan.source_set_json='[]')
                    OR (plan.action IN ('install','upgrade','downgrade','resolve','reinstall','bulk') AND target.owner_principal_id=?2))))",
         params![operation_id.to_string(), PrincipalId::LOCAL_OWNER],|r|Ok((r.get(0)?,r.get(1)?))

@@ -1,13 +1,10 @@
-#[path = "support/mcp_actor.rs"]
-mod mcp_actor;
-
 use std::{fs, path::Path, path::PathBuf, time::Duration};
 
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_platform::{DataConfig, IpcConfig};
 use alcomd_protocol::{
-    McpClientMutationParams, OperationState, ProjectRegisterParams, ProjectSource, ProjectTarget,
-    ProjectTemplateRef, ProjectsApplyCopyParams, ProjectsCreateParams, ProjectsPlanCopyParams,
+    OperationState, ProjectRegisterParams, ProjectSource, ProjectTarget, ProjectTemplateRef,
+    ProjectsApplyCopyParams, ProjectsCreateParams, ProjectsPlanCopyParams,
 };
 use tokio::sync::oneshot;
 
@@ -62,16 +59,10 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         )
         .await
         .expect("configured projects root");
-    let issued = mcp_actor::issue_actor(&mut owner, "first").await;
-    let other = mcp_actor::issue_actor(&mut owner, "second").await;
-    let actor_config = config.clone().with_mcp_credential(issued.credential);
+    let actor_config = config.clone().with_mcp_local();
     let mut actor = AlcomdClient::connect(actor_config.clone())
         .await
         .expect("actor IPC");
-    let mut second = AlcomdClient::connect(config.clone().with_mcp_credential(other.credential))
-        .await
-        .expect("second actor IPC");
-
     let source = external.join("源 工程");
     write_project(&source);
     let register = ProjectRegisterParams {
@@ -227,10 +218,6 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         idempotency_key: "apply-absolute-copy".into(),
     };
     assert!(
-        second.project_apply_copy(apply.clone()).await.is_err(),
-        "plan owner binding"
-    );
-    assert!(
         owner.project_apply_copy(apply.clone()).await.is_err(),
         "the local owner cannot apply another client's plan"
     );
@@ -315,7 +302,6 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     );
     assert!(!target.exists() && !original.join("never created").exists());
 
-    drop(second);
     drop(actor);
     drop(owner);
     stop.send(()).expect("stop");
@@ -330,7 +316,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     )
     .await
     .expect("reopen durable plan");
-    let mut reader = AlcomdClient::connect(actor_config.clone())
+    let mut reconnected = AlcomdClient::connect(actor_config.clone())
         .await
         .expect("second actor connection");
     let mut actor = AlcomdClient::connect(actor_config)
@@ -351,8 +337,8 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         fs::read(external.join("已 复制/Assets/source.bin")).expect("copied content"),
         b"fixture source"
     );
-    let replay = actor
-        .project_apply_copy(apply.clone())
+    let replay = reconnected
+        .project_apply_copy(apply)
         .await
         .expect("apply replay");
     assert!(replay.replayed);
@@ -387,28 +373,6 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     succeeded(&mut actor, &deleted.operation_id).await;
     assert!(!external.join("已 复制").exists());
     assert!(owner.project_get(copied.target_project_id).await.is_err());
-    owner
-        .mcp_client_revoke(McpClientMutationParams {
-            client_id: issued.client_id,
-            expected_revision: issued.revision,
-            idempotency_key: "revoke-copy".into(),
-        })
-        .await
-        .expect("revoke actor");
-    assert_code(
-        reader
-            .project_apply_copy(apply.clone())
-            .await
-            .expect_err("recheck authorization across connections"),
-        "permission_denied",
-    );
-    assert_code(
-        actor
-            .project_apply_copy(apply)
-            .await
-            .expect_err("recheck authorization"),
-        "permission_denied",
-    );
     stop.send(()).expect("stop");
     daemon.await.expect("join").expect("shutdown");
 }

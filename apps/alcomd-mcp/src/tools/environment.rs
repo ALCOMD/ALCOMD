@@ -60,30 +60,6 @@ pub(super) async fn execute(
             result(client.mcp_transport_snapshot(params(fields)?).await),
             "Current MCP transport activity.",
         ),
-        "alcomd_list_ai_clients" => (
-            result(client.mcp_clients_list(params(fields)?).await),
-            "List AI client identities.",
-        ),
-        "alcomd_request_client_change" => (
-            write_result(client.mcp_client_request_create(confirmed(fields)?).await),
-            "Request AI client administration.",
-        ),
-        "alcomd_get_client_change_request" => (
-            result(client.mcp_client_request_get(params(fields)?).await),
-            "Read a client management request.",
-        ),
-        "alcomd_list_client_change_requests" => (
-            result(client.mcp_client_request_list(params(fields)?).await),
-            "List client management requests.",
-        ),
-        "alcomd_list_oauth_registrations" => (
-            result(client.oauth_registrations_list(params(fields)?).await),
-            "List OAuth registrations.",
-        ),
-        "alcomd_get_oauth_request" => (
-            result(client.oauth_request_get(params(fields)?).await),
-            "Read an OAuth authorization request.",
-        ),
         "alcomd_focus_project_unity" => (
             write_result(client.desktop_focus_project_unity(params(fields)?).await),
             "Requested that the project's Unity window come to the front on the Core machine.",
@@ -99,18 +75,6 @@ pub(super) async fn execute(
                     .await,
             ),
             "Requested the Unity download page in the Core machine's browser.",
-        ),
-        "alcomd_list_clients" => (
-            result(client.clients_list(params(fields)?).await),
-            "Installed, discovered and temporarily connected client programs.",
-        ),
-        "alcomd_list_client_instances" => (
-            result(client.client_instances_list(params(fields)?).await),
-            "Client instances and connections.",
-        ),
-        "alcomd_disconnect_client" => (
-            write_result(client.clients_disconnect(confirmed(fields)?).await),
-            "Selected connections disconnected.",
         ),
         "alcomd_list_installed_packages" => (
             result(client.project_inventory(params(fields)?).await),

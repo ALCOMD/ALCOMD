@@ -45,8 +45,6 @@ clipboard.read
 clipboard.write
 external-config.read
 external-config.manage
-mcp.clients.read
-mcp.clients.manage
 mcp.connections.read
 mcp.requests.read
 mcp.subscription-streams.read
@@ -56,9 +54,8 @@ mcp.configuration.manage
 
 ## 规则
 
-M8管理Host桥使用已存在的`mcp.clients.read/manage`，范围为`Global/*`；后者是全部MCP客户端的高风险管理权。
 不向扩展开放签发凭据；扩展`projects.read`使用`Global/*`。每次Host调用同时复查交互Client、
-Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-management-v1.md`。
+Extension及当前lease/UI状态，声明不代表已授予。
 
 - 第一方和第三方扩展使用同一权限名称。
 - 权限按 Principal 授予并可随时撤销。
@@ -198,7 +195,7 @@ Extension及当前lease/UI状态，声明不代表已授予。细节见`mcp-mana
 
 ### MCP tool providers
 
-Enabled extensions publish their validated CLI and MCP declarations. Additional extension grants `repositories.read`, `packages.read`, `packages.manage`, `operations.read`, `operations.cancel` all use Global/*. Tool execution checks its declared operations, current extension grants and lease, and the actual MCP client identity. `projects.read` retains safe project projections. See `../mcp/extension-tools-v1.md`, [State1](../storage/state-v1.md) and the [MCP client contract](../rpc/m8-mcp-clients-v1.md).
+Enabled extensions publish their validated CLI and MCP declarations. Additional extension grants `repositories.read`, `packages.read`, `packages.manage`, `operations.read`, `operations.cancel` all use Global/*. Tool execution checks its declared operations, current extension grants and lease. MCP calls use the shared local MCP principal. `projects.read` retains safe project projections. See `../mcp/extension-tools-v1.md`, [State1](../storage/state-v1.md) and the [direct connection contract](../../docs/exec-plans/direct-connections.md).
 
 
 ## M8 Core observation reads
@@ -207,12 +204,11 @@ Enabled extensions publish their validated CLI and MCP declarations. Additional 
 Core IPC / in-flight Core RPC projection via mcp.runtime.snapshot and the readonly
 observations@1.0.0 Host interface. Extension scopes are exactly Global/* ,
 optional and off by default; both interactive Client and Extension must permit each
-group. These are administrative observation permissions, not external MCP business
-grants or OAuth scopes. They grant no connection termination or Operation control.
+group. These permissions grant bounded read-only observations. Operation control uses its own business permissions.
 
 ## 完整扩展授权目录与安装同意
 
-当前可授予扩展的完整目录为background.run、projects.read、mcp.clients.read、mcp.clients.manage、mcp.connections.read、mcp.requests.read、mcp.subscription-streams.read、repositories.read、packages.read、packages.manage、operations.read、operations.cancel。所有项目均可声明required或optional；required仅决定安装集中确认与后续运行前置，不自动扩大交互Client权限。
+当前可授予扩展的完整目录为background.run、projects.read、mcp.connections.read、mcp.requests.read、mcp.subscription-streams.read、repositories.read、packages.read、packages.manage、operations.read、operations.cancel。所有项目均可声明required或optional；required仅决定安装集中确认与后续运行前置，不自动扩大交互Client权限。
 
 permissions.list返回Core的availablePermissions及当前包声明/实际grants。管理页按必需权限、可选权限、其他权限三类显示；其他权限指当前可授权但未声明的项，三类均允许显式授权；仅限上述目录，扩展只可使用已实现且属于其权限目录的宿主能力。background.run保持Extension/<ExtensionId>，其余保持Global/*，无逐项目授权。安装需extensions.manage；涉及初始required授权另需extensions.permissions.manage。撤销仍使旧lease/UI失效，不因幂等重放或恢复补回授权。
 

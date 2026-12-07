@@ -1,10 +1,12 @@
 # 客户端程序发现与连接管理
 
+现行连接合同见[免登记直连](direct-connections.md)。以下记录历史客户端发现设计。
+
 本分域实现核定的 A1–A4、B1–B3。安装程序用 `alcomd_platform::client_installation::publish/unpublish` 维护独立记录；Core 在握手和查询时得出当前程序、实例与连接。正式安装器按 M12 使用相同格式。已连接的 AI 登记与授权由独立的 `mcp.clients.*` 和 OAuth 用例处理。
 
 ## 安装与连接
 
-- 每份 [安装记录](../../specs/formats/client-installation-v1.schema.json) 位于用户或系统产品目录的 `clients.d/<programId>.json`。安装器在最终可执行文件发布后原子替换记录，卸载时核对同一程序、安装位置与版本。Core 的预检允许安装器在数据库首次创建前登记程序。逐条有界读取，单份损坏通过 `coverageIncomplete` 披露。
+- 每份 历史客户端安装记录 位于用户或系统产品目录的 `clients.d/<programId>.json`。安装器在最终可执行文件发布后原子替换记录，卸载时核对同一程序、安装位置与版本。Core 的预检允许安装器在数据库首次创建前登记程序。逐条有界读取，单份损坏通过 `coverageIncomplete` 披露。
 - Windows 读取真实管道客户端 PID、内核进程创建 FILETIME 和文件标识；Linux 读取 socket peer credential、procfs 进程起始 tick 及已加载映像设备/inode；macOS 读取 socket peer credential、Darwin 进程创建时间和可执行文件标识。无法核实的连接仍然可用，以临时行表示。产品清单派生的官方程序名还须匹配受保护布局；身份标签不影响 RPC 权限。
 - Rust 与 Node 的自报信息用于显示，Core 以系统证据确定连接归属。Node SDK 子进程仅在实际父进程与安装登记匹配时归并到该程序。可验证且无安装登记的本机原生程序首次成功握手时，由 Core 按可执行文件身份保存在 State1，并采用首次声明的名称和稳定的登记 ID。重连根据同一文件身份复用记录，后续自报名称仍在连接详情里显示。无法可靠识别的程序保留实时临时行。程序登记在断开和 Core 重启后保留，连接与实例 ID 属于当前 Core。
 - 三个[原生方法](../../specs/rpc/client-registry-v1.schema.json) 共用 `clients.registry.v1`。分页结果保存有界且短期的快照，可在独立 CLI 进程续页。调用人、查询种类和目标程序绑定到游标。断开指定连接/实例按权威 ID、Core 实例 ID 与幂等键执行。已接受的写操作继续完成。关闭终止订阅并按原连接清理预览、扩展 UI 和各传输观察。后续重新连接生成新连接 ID。
@@ -21,4 +23,4 @@ macOS 使用已锁定的 `libc 0.2.189` 调用 `proc_pidinfo(PROC_PIDTBSDINFO)`�
 
 独立 Rust 客户端通过 Named Pipe 或 Unix socket 启动隔离 Core，覆盖从未启动的 GUI、同名自报、单条连接断开、重放和重新连接。[真实 Core 测试](../../crates/alcomd-testing/tests/m7_official_rpc.rs)
 
-设置 → 客户端提供程序列表与实例/连接详情；CLI 使用 `client list`、`client instances`、`client disconnect`，MCP 对应 `alcomd_list_clients`、`alcomd_list_client_instances`、`alcomd_disconnect_client`。客户端只传显式目标，Core 负责权威列表、身份和断开结果。[GUI 浏览器回归](../../apps/alcomd-gui/tests/browser/native-clients.spec.ts) · [MCP 工具定义](../../specs/mcp/client-registry-v1.schema.json)
+现行 GUI 和 CLI 使用[只读连接合同](direct-connections.md)。

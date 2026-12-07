@@ -10,28 +10,28 @@ mod bindings {
         imports: { default: async }, exports: { default: async },
     });
 }
-use bindings::alcomd::{mcp_management::clients as errors, mcp_transport::observations as wit};
+use bindings::alcomd::mcp_transport::observations as wit;
 pub(super) fn add_to_linker(
     linker: &mut wasmtime::component::Linker<HostState>,
 ) -> anyhow::Result<()> {
     wit::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |s| s)
         .map_err(|_| anyhow::anyhow!("Transport observation interface link failed"))
 }
-fn failure(error: ManagementError) -> errors::ManagementError {
-    errors::ManagementError {
+fn failure(error: ManagementError) -> wit::ManagementError {
+    wit::ManagementError {
         code: match error.code {
-            E::InvalidArgument => errors::ErrorCode::InvalidArgument,
-            E::PermissionDenied => errors::ErrorCode::PermissionDenied,
-            E::ScopeDenied => errors::ErrorCode::ScopeDenied,
-            E::LeaseExpired => errors::ErrorCode::LeaseExpired,
-            E::LeaseRevoked => errors::ErrorCode::LeaseRevoked,
-            E::RevisionConflict => errors::ErrorCode::RevisionConflict,
-            E::IdempotencyConflict => errors::ErrorCode::IdempotencyConflict,
-            E::ResourceLimit => errors::ErrorCode::ResourceLimit,
-            E::Cancelled => errors::ErrorCode::Cancelled,
-            E::Unavailable => errors::ErrorCode::Unavailable,
-            E::WriteOutcomeUnknown => errors::ErrorCode::WriteOutcomeUnknown,
-            E::InternalError => errors::ErrorCode::InternalError,
+            E::InvalidArgument => wit::ErrorCode::InvalidArgument,
+            E::PermissionDenied => wit::ErrorCode::PermissionDenied,
+            E::ScopeDenied => wit::ErrorCode::ScopeDenied,
+            E::LeaseExpired => wit::ErrorCode::LeaseExpired,
+            E::LeaseRevoked => wit::ErrorCode::LeaseRevoked,
+            E::RevisionConflict => wit::ErrorCode::RevisionConflict,
+            E::IdempotencyConflict => wit::ErrorCode::IdempotencyConflict,
+            E::ResourceLimit => wit::ErrorCode::ResourceLimit,
+            E::Cancelled => wit::ErrorCode::Cancelled,
+            E::Unavailable => wit::ErrorCode::Unavailable,
+            E::WriteOutcomeUnknown => wit::ErrorCode::WriteOutcomeUnknown,
+            E::InternalError => wit::ErrorCode::InternalError,
         },
         diagnostic_id: error.diagnostic_id,
     }
@@ -48,15 +48,11 @@ fn availability(value: alcomd_application::McpTransportAvailability) -> wit::Ava
 impl wit::Host for HostState {
     async fn snapshot(
         &mut self,
-        client_id: Option<String>,
         limit: Option<u32>,
-    ) -> Result<wit::TransportSnapshot, errors::ManagementError> {
+    ) -> Result<wit::TransportSnapshot, wit::ManagementError> {
         let response = self
             .protocol
-            .capability(
-                "host-mcp-transport.snapshot",
-                json!({"clientId":client_id,"limit":limit}),
-            )
+            .capability("host-mcp-transport.snapshot", json!({"limit":limit}))
             .map_err(|error| {
                 use super::types::ErrorCode;
                 failure(
@@ -109,7 +105,7 @@ fn project(s: McpTransportSnapshot) -> wit::TransportSnapshot {
                 transport: match o.transport {
                     K::Stdio => wit::TransportKind::Stdio,
                     K::Http => wit::TransportKind::Http,
-                    K::HttpsOauth => wit::TransportKind::HttpsOauth,
+                    K::Https => wit::TransportKind::Https,
                 },
                 last_report_at_ms: o.last_report_at_ms,
                 status: availability(o.status),
@@ -126,6 +122,7 @@ fn project(s: McpTransportSnapshot) -> wit::TransportSnapshot {
                     observer_id: r.observer_id,
                     source: wit::ReportSource::AdapterReported,
                     first_observed_at_ms: r.first_observed_at_ms,
+                    client_name: r.client_name,
                     stage: match r.stage {
                         C::Accepted => wit::ConnectionStage::Accepted,
                         C::Tls => wit::ConnectionStage::Tls,
@@ -147,7 +144,6 @@ fn project(s: McpTransportSnapshot) -> wit::TransportSnapshot {
                     observer_id: r.observer_id,
                     source: wit::ReportSource::AdapterReported,
                     first_observed_at_ms: r.first_observed_at_ms,
-                    client_id: r.client_id,
                     method: match r.method {
                         M::Discover => wit::RequestMethod::Discover,
                         M::ListTools => wit::RequestMethod::ListTools,
@@ -174,7 +170,6 @@ fn project(s: McpTransportSnapshot) -> wit::TransportSnapshot {
                     observer_id: r.observer_id,
                     source: wit::ReportSource::AdapterReported,
                     first_observed_at_ms: r.first_observed_at_ms,
-                    client_id: r.client_id,
                     tools_list_changed: r.tools_list_changed,
                 })
                 .collect(),

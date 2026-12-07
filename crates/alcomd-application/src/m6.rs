@@ -3,8 +3,6 @@ pub const EXTENSION_PERMISSIONS: &[&str] = &[
     "projects.read",
     "projects.manage",
     "repositories.manage",
-    "mcp.clients.read",
-    "mcp.clients.manage",
     "mcp.connections.read",
     "mcp.requests.read",
     "mcp.subscription-streams.read",
@@ -49,8 +47,6 @@ pub const EXTENSION_GLOBAL_PERMISSIONS: &[&str] = &[
     "projects.read",
     "projects.manage",
     "repositories.manage",
-    "mcp.clients.read",
-    "mcp.clients.manage",
     "mcp.connections.read",
     "mcp.requests.read",
     "mcp.subscription-streams.read",
@@ -965,21 +961,6 @@ pub struct M6HostApplication<S: M6Store> {
 }
 
 impl<S: M6Store> M6HostApplication<S> {
-    pub async fn mcp_management(
-        &self,
-        lease: ExtensionInstanceLease,
-        authority: crate::ExtensionUiInvocationAuthority,
-        request: crate::ManagementRequest,
-        now_ms: u64,
-    ) -> Result<crate::ManagementResponse, crate::ManagementError>
-    where
-        S: crate::McpManagementStore,
-    {
-        self.store
-            .mcp_management(lease, authority, request, now_ms)
-            .await
-    }
-
     #[must_use]
     pub fn new(store: S) -> Self {
         Self { store }

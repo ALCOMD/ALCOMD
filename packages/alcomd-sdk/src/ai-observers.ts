@@ -1,5 +1,4 @@
 export type RuntimeParams = {
-    clientId?: RuntimeId | null;
     limit?: number | null;
 };
 
@@ -24,7 +23,6 @@ export type RuntimeCallRows = {
 export type RuntimeCall = {
     callId: RuntimeId;
     connectionId: RuntimeId;
-    clientId: RuntimeId;
     method: "mcp.tools.catalog" | "extensions.mcpTools.call" | "system.status" | "projects.get" | "projects.list" | "state.check" | "operations.get" | "operations.list" | "operations.cancel" | "events.list" | "packages.planRemove" | "packages.applyPlan";
     startedAtMs: RuntimeTime;
 };
@@ -37,7 +35,6 @@ export type RuntimeConnectionRows = {
 
 export type RuntimeConnection = {
     connectionId: RuntimeId;
-    clientId: RuntimeId;
     connectedAtMs: RuntimeTime;
     activeCallCount: number;
 };
@@ -45,7 +42,6 @@ export type RuntimeConnection = {
 export type RuntimeTime = number;
 
 export type TransportQuery = {
-    clientId?: string | null;
     limit?: number | null;
 };
 
@@ -75,11 +71,12 @@ export type TransportConnection = {
     source: "adapterReported";
     firstObservedAtMs: number;
     stage: "accepted" | "tls" | "idle" | "active";
+    clientName?: string;
 };
 
 export type TransportObserver = {
     observerId: string;
-    transport: "stdio" | "http" | "https-oauth";
+    transport: "stdio" | "http" | "https";
     lastReportAtMs: number;
     status: "available" | "stale" | "unavailable";
 };
@@ -98,7 +95,6 @@ export type TransportRequest = {
     firstObservedAtMs: number;
     method: "server/discover" | "tools/list" | "tools/call" | "subscriptions/listen";
     stage: "receiving" | "executing" | "streaming";
-    clientId: string | null;
 };
 
 export type TransportStreamPage = {
@@ -114,5 +110,4 @@ export type TransportStream = {
     source: "adapterReported";
     firstObservedAtMs: number;
     toolsListChanged: true;
-    clientId: string | null;
 };

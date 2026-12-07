@@ -23,38 +23,25 @@ impl Drop for ContextGuard {
 fn current() -> Option<ToolInvocation> {
     INVOCATION.with(|v| v.borrow().clone())
 }
+pub(super) fn wall_time_ms() -> Result<u64, std::time::SystemTimeError> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64)
+}
+
 fn unavailable<T>(_: T) -> E {
     E::Unavailable
 }
-pub(super) fn authenticate(
-    db: &Connection,
-    auth: &ToolAuthentication,
-) -> Result<alcomd_application::McpClient, E> {
-    let now = super::m8_oauth::wall_time().map_err(unavailable)?;
-    match auth {
-        ToolAuthentication::Native(_) => Err(E::PermissionDenied),
-        ToolAuthentication::OAuth(guard) => {
-            super::m8_oauth::authenticate(db, guard, now).map_err(|_| E::PermissionDenied)
-        }
-        ToolAuthentication::Credential(hash) => {
-            let id:String=db.query_row("SELECT c.client_id FROM mcp_clients c JOIN mcp_client_credentials k USING(client_id) WHERE k.token_hash=?1 AND k.revoked_at_ms IS NULL AND c.revoked_at_ms IS NULL",[hash.as_slice()],|r|r.get(0)).optional().map_err(unavailable)?.ok_or(E::PermissionDenied)?;
-            super::m8_mcp::client(db, &id).map_err(|_| E::PermissionDenied)
-        }
+fn entry_access(auth: &ToolAuthentication) -> Result<alcomd_application::AccessContext, E> {
+    let access = auth.access();
+    if access.is_local_owner() || access.is_mcp_client() {
+        Ok(access)
+    } else {
+        Err(E::PermissionDenied)
     }
 }
-fn entry_access(
-    db: &Connection,
-    auth: &ToolAuthentication,
-) -> Result<alcomd_application::AccessContext, E> {
-    match auth {
-        ToolAuthentication::Native(access)
-            if access.principal() == &alcomd_application::PrincipalId::local_owner() =>
-        {
-            Ok(access.clone())
-        }
-        _ => auth.access(authenticate(db, auth)?),
-    }
-}
+
 pub(super) fn snapshot(
     db: &mut Connection,
     auth: &ToolAuthentication,
@@ -63,7 +50,7 @@ pub(super) fn snapshot(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(unavailable)?;
-    let access = entry_access(&tx, auth)?;
+    let access = entry_access(auth)?;
     let mut query=tx.prepare("SELECT e.extension_id,e.principal_id,e.live_package_locator FROM extensions e WHERE e.desired_state='enabled' AND e.quarantine_state='clear' AND EXISTS(SELECT 1 FROM extension_plans p WHERE p.extension_id=e.extension_id AND p.action='install' AND p.state='applied' AND p.package_digest=e.package_digest AND json_array_length(p.requested_interfaces_json, ?1)>0) ORDER BY e.extension_id").map_err(unavailable)?;
     let ids = query
         .query_map(
@@ -104,7 +91,7 @@ pub(super) fn check(
     authority: &ToolInvocation,
     op: Option<ToolOperation>,
 ) -> Result<alcomd_application::AccessContext, E> {
-    let now = super::m8_oauth::wall_time().map_err(unavailable)?;
+    let now = wall_time_ms().map_err(unavailable)?;
     if !authority.is_current(now) {
         return Err(E::Interrupted);
     }
@@ -117,7 +104,7 @@ pub(super) fn check(
     let expiry:i64=db.query_row("SELECT lease_expires_at_ms FROM extension_instances WHERE extension_id=?1 AND instance_id=?2",params![lease.extension_id,lease.instance_id],|r|r.get(0)).map_err(|_|E::PermissionDenied)?;
     lease.expires_at_ms = u64::try_from(expiry).map_err(|_| E::PermissionDenied)?;
     super::m6::validate_lease(db, &lease, now).map_err(|_| E::PermissionDenied)?;
-    let access = entry_access(db, &authority.authentication)?;
+    let access = entry_access(&authority.authentication)?;
     if access.principal() != &authority.principal {
         return Err(E::PermissionDenied);
     }
@@ -190,7 +177,7 @@ pub(super) fn effect(
     if value.len() > 65536 {
         return Err(E::ResourceLimit);
     }
-    let now = super::m8_oauth::wall_time().map_err(unavailable)?;
+    let now = wall_time_ms().map_err(unavailable)?;
     if tx.execute("UPDATE extension_entry_calls SET core_effect_json=?1,updated_at_ms=max(updated_at_ms,?2) WHERE call_id=?3 AND principal_id=?4 AND state='running' AND core_effect_json IS NULL",params![value,i64::try_from(now).map_err(unavailable)?,authority.call_id,authority.principal.as_str()]).map_err(unavailable)?!=1{return Err(E::IdempotencyConflict);}
     Ok(())
 }
@@ -249,13 +236,13 @@ pub(super) fn begin(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(unavailable)?;
-    let access = entry_access(&tx, auth)?;
+    let access = entry_access(auth)?;
     verify_provider(&tx, origin, permissions)?;
     alcomd_application::require_tool_permissions(&access, permissions)?;
     if let Some(saved) = lookup(&tx, &access, request)? {
         return Ok(saved);
     }
-    let now = super::m8_oauth::wall_time().map_err(unavailable)?;
+    let now = wall_time_ms().map_err(unavailable)?;
     let id = alcomd_application::OperationId::new().to_string();
     let effect_kind = serde_json::to_value(effect).map_err(unavailable)?;
     tx.execute(
@@ -323,7 +310,7 @@ impl super::StateStoreHandle {
         self.request_worker(move|db|{
             let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(unavailable)?;
             let state=if interrupted{"interrupted"}else{"finished"};
-            tx.execute("UPDATE extension_entry_calls SET state=?1,updated_at_ms=max(updated_at_ms,?2) WHERE call_id=?3 AND principal_id=?4",params![state,i64::try_from(super::m8_oauth::wall_time().map_err(unavailable)?).map_err(unavailable)?,call_id,principal.as_str()]).map_err(unavailable)?;
+            tx.execute("UPDATE extension_entry_calls SET state=?1,updated_at_ms=max(updated_at_ms,?2) WHERE call_id=?3 AND principal_id=?4",params![state,i64::try_from(wall_time_ms().map_err(unavailable)?).map_err(unavailable)?,call_id,principal.as_str()]).map_err(unavailable)?;
             let value:Option<String>=tx.query_row("SELECT core_effect_json FROM extension_entry_calls WHERE call_id=?1 AND principal_id=?2",params![call_id,principal.as_str()],|r|r.get(0)).map_err(unavailable)?;
             tx.commit().map_err(unavailable)?;value.map(|s|serde_json::from_str(&s).map_err(unavailable)).transpose()
         },||E::Unavailable).await

@@ -8,12 +8,6 @@
     ],
     "capabilityErrorCode": "capability_required",
     "errorProfiles": {
-        "aiClients": [
-            "idempotency_conflict",
-            "permission_denied",
-            "revision_conflict",
-            "store_unavailable"
-        ],
         "backup": [
             "backup_archive_limit_exceeded",
             "backup_integrity_mismatch",
@@ -34,10 +28,8 @@
             "store_unavailable",
             "unity_project_running"
         ],
-        "clientRegistry": [
-            "client_registry_not_found",
-            "client_registry_stale",
-            "idempotency_conflict",
+        "connections": [
+            "client_connections_stale",
             "permission_denied",
             "store_unavailable"
         ],
@@ -384,46 +376,18 @@
                 "backup"
             ]
         },
-        "clients.disconnect": {
-            "kind": "write",
-            "capabilities": [
-                "clients.registry.v1"
-            ],
-            "rustMethod": "clients_disconnect",
-            "requestType": "ClientsDisconnectParams",
-            "resultType": "ClientsDisconnectResult",
-            "requestSchema": "client-registry-v1.schema.json#/$defs/clientsDisconnectParams",
-            "resultSchema": "client-registry-v1.schema.json#/$defs/clientsDisconnectResult",
-            "errorProfiles": [
-                "clientRegistry"
-            ]
-        },
-        "clients.instances.list": {
+        "clients.connections.list": {
             "kind": "read",
             "capabilities": [
-                "clients.registry.v1"
+                "clients.connections.v1"
             ],
-            "rustMethod": "client_instances_list",
-            "requestType": "ClientInstancesListParams",
-            "resultType": "ClientInstancesListResult",
-            "requestSchema": "client-registry-v1.schema.json#/$defs/clientInstancesListParams",
-            "resultSchema": "client-registry-v1.schema.json#/$defs/clientInstancesListResult",
+            "rustMethod": "client_connections_list",
+            "requestType": "ClientConnectionsListParams",
+            "resultType": "ClientConnectionsListResult",
+            "requestSchema": "client-registry-v1.schema.json#/$defs/params",
+            "resultSchema": "client-registry-v1.schema.json#/$defs/result",
             "errorProfiles": [
-                "clientRegistry"
-            ]
-        },
-        "clients.list": {
-            "kind": "read",
-            "capabilities": [
-                "clients.registry.v1"
-            ],
-            "rustMethod": "clients_list",
-            "requestType": "ClientsListParams",
-            "resultType": "ClientsListResult",
-            "requestSchema": "client-registry-v1.schema.json#/$defs/clientsListParams",
-            "resultSchema": "client-registry-v1.schema.json#/$defs/clientsListResult",
-            "errorProfiles": [
-                "clientRegistry"
+                "connections"
             ]
         },
         "desktop.focusProjectUnity": {
@@ -774,188 +738,6 @@
                 "storeRead"
             ]
         },
-        "mcp.clients.create": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_create",
-            "requestType": "McpClientsCreateParams",
-            "resultType": "McpClientRecord",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/createParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/record",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.issueCredential": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_issue_credential",
-            "requestType": "McpClientMutationParams",
-            "resultType": "McpClientCredentialResult",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/mutationParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/credentialResult",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.list": {
-            "kind": "read",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_clients_list",
-            "requestType": "McpClientsListParams",
-            "resultType": "McpClientsListResult",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/listParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/listResult",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.requests.create": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_request_create",
-            "requestType": "McpClientRequestCreateParams",
-            "resultType": "ClientManagementReview",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/requestCreateParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/managementReview",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.requests.decide": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_request_decide",
-            "requestType": "McpClientRequestDecideParams",
-            "resultType": "ClientManagementDecision",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/requestDecideParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/requestDecision",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.requests.get": {
-            "kind": "read",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_request_get",
-            "requestType": "McpClientRequestGetParams",
-            "resultType": "ClientManagementReview",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/requestGetParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/managementReview",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.requests.list": {
-            "kind": "read",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_request_list",
-            "requestType": "McpClientsListParams",
-            "resultType": "ClientRequestPage",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/listParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/requestPage",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.clients.revoke": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.clients.v1"
-            ],
-            "rustMethod": "mcp_client_revoke",
-            "requestType": "McpClientMutationParams",
-            "resultType": "McpClientRecord",
-            "requestSchema": "m8-mcp-clients-v1.schema.json#/$defs/mutationParams",
-            "resultSchema": "m8-mcp-clients-v1.schema.json#/$defs/record",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.oauth.registrations.list": {
-            "kind": "read",
-            "capabilities": [
-                "mcp.oauth.v1"
-            ],
-            "rustMethod": "oauth_registrations_list",
-            "requestType": "McpOAuthPageParams",
-            "resultType": "McpOAuthRegistrationPage",
-            "requestSchema": "m8-mcp-oauth-v1.schema.json#/$defs/PageParams",
-            "resultSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RegistrationPage",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.oauth.registrations.revoke": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.oauth.v1"
-            ],
-            "rustMethod": "oauth_registration_revoke",
-            "requestType": "McpOAuthRegistrationRevokeParams",
-            "resultType": "McpOAuthRegistration",
-            "requestSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RegistrationRevokeParams",
-            "resultSchema": "m8-mcp-oauth-v1.schema.json#/$defs/Registration",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.oauth.registrations.set": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.oauth.v1"
-            ],
-            "rustMethod": "oauth_registration_set",
-            "requestType": "McpOAuthRegistrationSetParams",
-            "resultType": "McpOAuthRegistrationResult",
-            "requestSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RegistrationSetParams",
-            "resultSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RegistrationResult",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.oauth.requests.decide": {
-            "kind": "write",
-            "capabilities": [
-                "mcp.oauth.v1"
-            ],
-            "rustMethod": "oauth_request_decide",
-            "requestType": "McpOAuthRequestDecideParams",
-            "resultType": "McpOAuthRequestDecision",
-            "requestSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RequestDecideParams",
-            "resultSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RequestDecision",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
-        "mcp.oauth.requests.get": {
-            "kind": "read",
-            "capabilities": [
-                "mcp.oauth.v1"
-            ],
-            "rustMethod": "oauth_request_get",
-            "requestType": "McpOAuthRequestGetParams",
-            "resultType": "McpOAuthRequestReview",
-            "requestSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RequestGetParams",
-            "resultSchema": "m8-mcp-oauth-v1.schema.json#/$defs/RequestReview",
-            "errorProfiles": [
-                "aiClients"
-            ]
-        },
         "mcp.runtime.snapshot": {
             "kind": "read",
             "capabilities": [
@@ -967,7 +749,7 @@
             "requestSchema": "m8-mcp-runtime-v1.schema.json#/$defs/params",
             "resultSchema": "m8-mcp-runtime-v1.schema.json#/$defs/snapshot",
             "errorProfiles": [
-                "aiClients"
+                "connections"
             ]
         },
         "mcp.transport.snapshot": {
@@ -981,7 +763,7 @@
             "requestSchema": "m8-mcp-transport-v1.schema.json#/$defs/query",
             "resultSchema": "m8-mcp-transport-v1.schema.json#/$defs/snapshot",
             "errorProfiles": [
-                "aiClients"
+                "connections"
             ]
         },
         "operations.cancel": {

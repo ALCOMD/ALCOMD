@@ -91,7 +91,6 @@ fn relaunch_desktop(installation: &Installation) -> anyhow::Result<()> {
         &runtime.join(WINDOWS_GUI_EXECUTABLE_NAME),
         [],
         Some(runtime),
-        "ALCOMD_MCP_CLIENT_CREDENTIAL",
     )
     .context("could not reopen the installed desktop")
 }

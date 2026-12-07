@@ -116,6 +116,59 @@ pub fn mcp_extension_management_capability(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Copy the definitions reachable from one advertised tool schema so a catalogue
+/// page stays bounded as independently published tools are added.
+pub fn mcp_tool_schema(
+    schema: &serde_json::Value,
+    contract: &serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::Value;
+    fn references(value: &Value, pending: &mut Vec<String>) {
+        match value {
+            Value::Object(object) => {
+                if let Some(path) = object
+                    .get("$ref")
+                    .and_then(Value::as_str)
+                    .and_then(|reference| reference.strip_prefix("#/$defs/"))
+                {
+                    let key = path.split('/').next().unwrap_or_default();
+                    pending.push(key.replace("~1", "/").replace("~0", "~"));
+                }
+                for child in object.values() {
+                    references(child, pending);
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    references(value, pending);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut bound = schema.clone();
+    let embedded = bound
+        .as_object_mut()
+        .and_then(|object| object.remove("$defs"));
+    let definitions = embedded.as_ref().unwrap_or(&contract["$defs"]);
+    let mut selected = serde_json::Map::new();
+    let mut pending = Vec::new();
+    references(&bound, &mut pending);
+    while let Some(key) = pending.pop() {
+        if selected.contains_key(&key) {
+            continue;
+        }
+        if let Some(child) = definitions.get(&key) {
+            references(child, &mut pending);
+            selected.insert(key, child.clone());
+        }
+    }
+    if !selected.is_empty() {
+        bound["$defs"] = Value::Object(selected);
+    }
+    bound
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

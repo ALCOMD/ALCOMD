@@ -19,7 +19,7 @@ impl guest_lifecycle::Guest for Guest {
     }
 }
 fn document() -> ui::UiDocument {
-    let text = match host::snapshot(None, Some(25)) {
+    let text = match host::snapshot(Some(25)) {
         Ok(s) => format!(
             "connections={} requests={} streams={} coverageIncomplete={}",
             s.can_read_connections,
@@ -30,7 +30,7 @@ fn document() -> ui::UiDocument {
         Err(e) => {
             if matches!(
                 e.code,
-                bindings::alcomd::mcp_management::clients::ErrorCode::PermissionDenied
+                host::ErrorCode::PermissionDenied
             ) {
                 "transport_error=permission_denied".into()
             } else {

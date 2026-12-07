@@ -7,14 +7,6 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
-                },
                 "limit": {
                     "type": [
                         "integer",
@@ -39,7 +31,7 @@
                     "enum": [
                         "stdio",
                         "http",
-                        "https-oauth"
+                        "https"
                     ]
                 },
                 "lastReportAtMs": {
@@ -91,6 +83,10 @@
                         "idle",
                         "active"
                     ]
+                },
+                "clientName": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             },
             "required": [
@@ -142,14 +138,6 @@
                         "executing",
                         "streaming"
                     ]
-                },
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
                 }
             },
             "required": [
@@ -159,8 +147,7 @@
                 "source",
                 "firstObservedAtMs",
                 "method",
-                "stage",
-                "clientId"
+                "stage"
             ]
         },
         "stream": {
@@ -192,14 +179,6 @@
                 },
                 "toolsListChanged": {
                     "const": true
-                },
-                "clientId": {
-                    "type": [
-                        "string",
-                        "null"
-                    ],
-                    "format": "uuid",
-                    "maxLength": 36
                 }
             },
             "required": [
@@ -208,8 +187,7 @@
                 "observerId",
                 "source",
                 "firstObservedAtMs",
-                "toolsListChanged",
-                "clientId"
+                "toolsListChanged"
             ]
         },
         "connectionPage": {

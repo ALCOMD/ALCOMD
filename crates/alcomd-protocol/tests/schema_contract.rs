@@ -139,8 +139,8 @@ const SCHEMAS: [(&str, &str); 33] = [
         include_str!("../../../specs/rpc/m7-repository-list.schema.json"),
     ),
     (
-        "m8-mcp-oauth-v1",
-        include_str!("../../../specs/rpc/m8-mcp-oauth-v1.schema.json"),
+        "client-registry-v1",
+        include_str!("../../../specs/rpc/client-registry-v1.schema.json"),
     ),
 ];
 
@@ -295,228 +295,140 @@ fn project_assets_wire_contract_requires_revision_confirmation_and_closed_change
 }
 
 #[test]
-fn native_client_registration_source_is_required_in_both_list_contracts() {
-    for (schema, field) in [
+fn native_connection_list_exposes_only_live_connection_details() {
+    use alcomd_protocol::{
+        CAPABILITY_CLIENTS_CONNECTIONS_V1, ClientConnectionsListParams,
+        ClientConnectionsListResult, METHOD_CLIENT_CONNECTIONS_LIST,
+    };
+    let contract = schema("client-registry-v1");
+    let definitions = &contract["$defs"];
+    for name in ["params", "result", "connection"] {
+        assert_eq!(definitions[name]["additionalProperties"], false);
+    }
+    assert_eq!(definitions["params"]["properties"]["limit"]["minimum"], 1);
+    assert_eq!(definitions["params"]["properties"]["limit"]["maximum"], 128);
+    assert_eq!(
+        definitions["connection"]["required"],
+        json!(["connectionId", "connectedAtMs"])
+    );
+    assert_eq!(
+        definitions["connection"]["properties"]["clientName"]["maxLength"],
+        128
+    );
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/native-sdk-v1.methods.json"
+    ))
+    .expect("native SDK catalog");
+    let entries = catalog["methods"].as_object().expect("public methods");
+    let native_list = &entries[METHOD_CLIENT_CONNECTIONS_LIST];
+    assert_eq!(native_list["kind"], "read");
+    assert_eq!(
+        native_list["capabilities"],
+        json!([CAPABILITY_CLIENTS_CONNECTIONS_V1])
+    );
+    assert_eq!(
+        serde_json::to_value(ClientConnectionsListParams::default()).expect("default read"),
+        json!({})
+    );
+    let result = json!({
+        "coreInstanceId": "00000000-0000-4000-8000-000000000001",
+        "coverageIncomplete": false,
+        "items": [
+            {"connectionId": "00000000-0000-4000-8000-000000000002", "connectedAtMs": 12, "clientName": "GUI"},
+            {"connectionId": "00000000-0000-4000-8000-000000000003", "connectedAtMs": 13}
+        ]
+    });
+    let typed: ClientConnectionsListResult =
+        serde_json::from_value(result.clone()).expect("live connections");
+    assert_eq!(typed.items[0].client_name.as_deref(), Some("GUI"));
+    assert_eq!(typed.items[1].client_name, None);
+    assert_eq!(serde_json::to_value(typed).expect("wire response"), result);
+}
+
+#[test]
+fn hello_adapter_roles_do_not_carry_application_credentials() {
+    use alcomd_protocol::{ConnectionRole, HelloParams};
+    let contract = schema("system-hello.request");
+    let hello = &contract["properties"]["params"]["properties"];
+    assert_eq!(
+        hello["connectionRole"]["enum"],
+        json!(["mcp", "mcp-transport-observer"])
+    );
+    assert_eq!(hello.as_object().expect("hello properties").len(), 4);
+    for (role, wire) in [
+        (ConnectionRole::Mcp, "mcp"),
         (
-            include_str!("../../../specs/rpc/client-registry-v1.schema.json"),
-            "registrationSource",
-        ),
-        (
-            include_str!("../../../specs/mcp/client-registry-v1.schema.json"),
-            "registration_source",
+            ConnectionRole::McpTransportObserver,
+            "mcp-transport-observer",
         ),
     ] {
-        let contract: Value = serde_json::from_str(schema).expect("client registry schema");
-        let program = &contract["$defs"]["program"];
-        assert!(
-            program["required"]
-                .as_array()
-                .expect("required program properties")
-                .contains(&json!(field))
-        );
-        assert_eq!(
-            program["properties"][field]["enum"],
-            json!(["installation", "discovered", "temporary"])
-        );
+        let mut params = json!({
+            "rpcVersion": 1,
+            "client": {"version": "1.0", "instanceId": "test"},
+            "capabilities": []
+        });
+        let native: HelloParams = serde_json::from_value(params.clone()).expect("native hello");
+        assert!(native.connection_role.is_none());
+        assert!(native.client.name.is_empty());
+        native
+            .validate()
+            .expect("unnamed native client can connect");
+        params["connectionRole"] = json!(wire);
+        let adapter: HelloParams = serde_json::from_value(params).expect("adapter hello");
+        assert_eq!(adapter.connection_role, Some(role));
+        adapter.validate().expect("unnamed adapter can connect");
+        let emitted = serde_json::to_value(adapter).expect("adapter wire hello");
+        assert_eq!(emitted.as_object().expect("fields").len(), 4);
     }
-    let mut program = json!({
-        "programKey": "discovered:test",
-        "displayName": "Local client",
-        "kind": "unknown",
-        "installations": [],
-        "activeInstanceCount": 0,
-        "activeConnectionCount": 0
+}
+
+#[test]
+fn mcp_transport_observation_covers_stdio_http_and_https_with_optional_name() {
+    use alcomd_protocol::{McpTransportConnectionInput, McpTransportKind};
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/m8-mcp-transport-v1.schema.json"
+    ))
+    .expect("MCP transport schema");
+    let input = &contract["$defs"]["connectionInput"];
+    assert_eq!(input["required"], json!(["localRef", "stage"]));
+    assert_eq!(input["properties"]["clientName"]["maxLength"], 128);
+    for (kind, field) in [
+        (McpTransportKind::Stdio, "stdio"),
+        (McpTransportKind::Http, "http"),
+        (McpTransportKind::Https, "https"),
+    ] {
+        assert_eq!(serde_json::to_value(kind).expect("transport kind"), field);
+    }
+    let mut wire = json!({
+        "localRef": "00000000-0000-4000-8000-000000000001",
+        "stage": "active"
     });
-    assert!(
-        serde_json::from_value::<alcomd_protocol::ClientProgramSummary>(program.clone()).is_err()
-    );
-    program["registrationSource"] = json!("discovered");
-    let typed: alcomd_protocol::ClientProgramSummary =
-        serde_json::from_value(program.clone()).expect("reads the discovered row");
-    assert_eq!(
-        typed.registration_source,
-        alcomd_protocol::ClientRegistrationSource::Discovered
-    );
-    assert_eq!(
-        serde_json::to_value(typed).expect("writes the discovered row"),
-        program
-    );
-}
-
-#[test]
-fn client_registry_schemas_expose_executable_path_only_in_native_results() {
-    let native: Value = serde_json::from_str(include_str!(
-        "../../../specs/rpc/client-registry-v1.schema.json"
-    ))
-    .expect("native client registry schema");
-    let mcp: Value = serde_json::from_str(include_str!(
-        "../../../specs/mcp/client-registry-v1.schema.json"
-    ))
-    .expect("MCP client registry schema");
-    for contract in [&native, &mcp] {
-        assert_eq!(
-            contract["$defs"]["clientsListResult"]["properties"]["items"]["items"]["$ref"],
-            "#/$defs/program"
-        );
-        assert_eq!(
-            contract["$defs"]["program"]["properties"]["installations"]["items"]["$ref"],
-            "#/$defs/installation"
-        );
-        assert_eq!(
-            contract["$defs"]["installation"]["additionalProperties"],
-            false
-        );
+    for name in [None, Some("Connected assistant")] {
+        if let Some(name) = name {
+            wire["clientName"] = json!(name);
+        }
+        let input: McpTransportConnectionInput =
+            serde_json::from_value(wire.clone()).expect("observable connection");
+        assert_eq!(input.client_name.as_deref(), name);
+        assert_eq!(serde_json::to_value(input).expect("wire row"), wire);
     }
-    let native_installation = &native["$defs"]["installation"];
-    assert_eq!(
-        native_installation["required"],
-        json!(["scope", "productVersion"])
-    );
-    let path = &native_installation["properties"]["executablePath"];
-    assert_eq!(path["type"], "string");
-    assert_eq!(path["minLength"], 1);
-    assert_eq!(path["maxLength"], 4096);
-    assert_eq!(path["not"]["pattern"], r"[\u0000-\u001f\u007f-\u009f]");
-    let mcp_installation = &mcp["$defs"]["installation"];
-    assert_eq!(
-        mcp_installation["required"],
-        json!(["scope", "product_version"])
-    );
-    assert_eq!(
-        mcp_installation["properties"]
-            .as_object()
-            .expect("MCP installation properties")
-            .len(),
-        2
-    );
 }
 
 #[test]
-fn oauth_schema_exposes_only_approved_roles_methods_and_bounded_review() {
-    let contract = schema("m8-mcp-oauth-v1");
-    assert_eq!(
-        contract["x-alcomd-capability"],
-        alcomd_protocol::CAPABILITY_MCP_OAUTH_V1
-    );
-    let methods = contract["x-alcomd-methods"].as_object().expect("methods");
-    let mut names: Vec<_> = methods.keys().map(String::as_str).collect();
-    names.sort();
-    assert_eq!(
-        names,
-        [
-            "mcp.oauth.begin",
-            "mcp.oauth.finish",
-            "mcp.oauth.registrations.list",
-            "mcp.oauth.registrations.revoke",
-            "mcp.oauth.registrations.set",
-            "mcp.oauth.requests.decide",
-            "mcp.oauth.requests.get",
-            "mcp.oauth.revoke",
-            "mcp.oauth.token"
-        ]
-    );
-    let defs = &contract["$defs"];
-    assert_eq!(
-        defs["authentication"]["oneOf"]
-            .as_array()
-            .expect("roles")
-            .len(),
-        3
-    );
-    assert_eq!(
-        schema("system-hello.request")["properties"]["params"]["properties"]["authentication"],
-        json!({
-            "oneOf": [
-                {"$ref": "m8-mcp-oauth-v1.schema.json#/$defs/authentication"},
-                {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["kind", "credential"],
-                    "properties": {
-                        "kind": {"const": "mcp-transport-observer"},
-                        "credential": {"const": ""}
-                    }
-                }
-            ]
-        })
-    );
-    assert_eq!(
-        defs["PageParams"]["properties"]["limit"]["anyOf"][0]["minimum"],
-        1
-    );
-    assert!(
-        defs["RequestDecideParams"]["properties"]
-            .get("grants")
-            .is_none()
-    );
-    assert_eq!(
-        defs["BeginParams"]["properties"]["scopes"]["const"],
-        json!(["mcp"])
-    );
-    for definition in defs
-        .as_object()
-        .expect("definitions")
-        .values()
-        .filter(|d| d["type"] == "object")
-    {
-        assert_eq!(definition["additionalProperties"], false);
-    }
-    assert!(
-        defs["Registration"]["properties"]
-            .get("clientSecret")
-            .is_none()
-    );
-    assert!(
-        defs["RequestReview"]["properties"]
-            .get("browserSecret")
-            .is_none()
-    );
-    assert_eq!(
-        defs["TokenParams"]["properties"]["refreshToken"]["anyOf"][0]["writeOnly"],
-        true
-    );
-}
-
-#[test]
-fn project_cursor_binding_is_optional_nonnullable_and_does_not_change_repository_cursors() {
-    use alcomd_protocol::{ProjectRegistryCursor, ProjectsListParams, RegistryListParams};
-    let legacy = json!({"registeredAtMs":100,"id":"00000000-0000-4000-8000-000000000101"});
-    let unbound: ProjectRegistryCursor =
-        serde_json::from_value(legacy.clone()).expect("legacy project cursor");
-    assert!(unbound.authorization_binding.is_none());
-    assert_eq!(
-        serde_json::to_value(unbound).expect("unchanged legacy wire"),
-        legacy
-    );
-    let mut bound = legacy;
-    bound["authorizationBinding"] = json!("a".repeat(64));
+fn project_cursor_round_trips_the_ordering_tuple() {
+    use alcomd_protocol::{ProjectRegistryCursor, ProjectsListParams};
+    let cursor = json!({"registeredAtMs": 100,"id": "00000000-0000-4000-8000-000000000101"});
     let params: ProjectsListParams =
-        serde_json::from_value(json!({"cursor":bound})).expect("OAuth cursor");
+        serde_json::from_value(json!({"cursor": cursor})).expect("project cursor");
+    let cursor_value: ProjectRegistryCursor = params.cursor.expect("cursor");
     assert_eq!(
-        params.cursor.expect("cursor").authorization_binding,
-        Some("a".repeat(64))
+        serde_json::to_value(cursor_value).expect("wire cursor"),
+        cursor
     );
-    assert!(serde_json::from_value::<RegistryListParams>(json!({"cursor":bound})).is_err());
-    bound["authorizationBinding"] = Value::Null;
-    assert!(serde_json::from_value::<ProjectsListParams>(json!({"cursor":bound})).is_err());
     let contract = schema("m3-project-repository");
-    let defs = &contract["$defs"];
-    assert!(
-        defs["registryCursor"]["properties"]
-            .get("authorizationBinding")
-            .is_none()
-    );
     assert_eq!(
-        defs["projectRegistryCursor"]["properties"]["authorizationBinding"]["maxLength"],
-        64
-    );
-    assert_eq!(
-        defs["projectListParams"]["properties"]["cursor"]["oneOf"][0]["$ref"],
-        "#/$defs/projectRegistryCursor"
-    );
-    assert_eq!(
-        defs["registryListParams"]["properties"]["cursor"]["oneOf"][0]["$ref"],
-        "#/$defs/registryCursor"
+        contract["$defs"]["projectRegistryCursor"]["required"],
+        json!(["registeredAtMs", "id"])
     );
 }
 
@@ -2279,7 +2191,7 @@ fn project_creation_and_template_archives_round_trip() {
     assert!(serde_json::from_value::<ProjectTemplatesSaveParams>(request).is_err());
 
     let hello = HelloParams {
-        authentication: None,
+        connection_role: None,
         rpc_version: RPC_VERSION,
         client: ClientInfo {
             name: "contract-test".to_owned(),
@@ -2388,7 +2300,7 @@ fn m1_examples_match_the_frozen_json_shape() {
         id: "hello-1".to_owned(),
         method: METHOD_SYSTEM_HELLO.to_owned(),
         params: serde_json::to_value(HelloParams {
-            authentication: None,
+            connection_role: None,
             rpc_version: RPC_VERSION,
             client: ClientInfo {
                 name: "alcomd-cli".to_owned(),

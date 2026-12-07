@@ -1,5 +1,5 @@
 //! Core-owned extension tool declarations and invocation authority.
-use crate::{AccessContext, ExtensionInstanceLease, OAuthAccessGuard, Permission, PrincipalId};
+use crate::{AccessContext, ExtensionInstanceLease, Permission, PrincipalId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -363,8 +363,7 @@ impl std::error::Error for ToolError {}
 #[derive(Clone)]
 pub enum ToolAuthentication {
     Native(AccessContext),
-    Credential([u8; 32]),
-    OAuth(OAuthAccessGuard),
+    LocalMcp,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -429,49 +428,28 @@ pub fn require_tool_permissions(
 }
 
 impl ToolAuthentication {
-    pub(crate) async fn authenticate(
-        &self,
-        store: &impl crate::OAuthStore,
-    ) -> Result<AccessContext, ToolError> {
-        let client = match self {
-            Self::Native(access) => return Ok(access.clone()),
-            Self::Credential(hash) => store
-                .mcp_authenticate(*hash)
-                .await
-                .map_err(|_| ToolError::PermissionDenied)?,
-            Self::OAuth(guard) => {
-                let now = crate::m3_time_ms().map_err(|_| ToolError::Unavailable)?;
-                store
-                    .oauth_authenticate(guard.clone(), now)
-                    .await
-                    .map_err(|_| ToolError::PermissionDenied)?
-            }
-        };
-        self.access(client)
-    }
-
-    pub fn access(&self, client: crate::McpClient) -> Result<AccessContext, ToolError> {
-        let access = crate::mcp_access(&client)
-            .map_err(|_| ToolError::PermissionDenied)?
-            .with_actor("MCP".into());
-        Ok(match self {
-            Self::Native(_) => return Err(ToolError::PermissionDenied),
-            Self::Credential(_) => access,
-            Self::OAuth(guard) => access.with_oauth_guard(guard.clone()),
-        })
-    }
-    pub fn binding(&self) -> String {
+    pub fn access(&self) -> AccessContext {
         match self {
-            Self::Native(access) => digest(access.principal().as_str().as_bytes()),
-            Self::Credential(hash) => digest(hash),
-            Self::OAuth(g) => {
-                digest(format!("{}:{}", crate::oauth_hex(&g.token_hash), g.resource).as_bytes())
-            }
+            Self::Native(access) => access.clone(),
+            Self::LocalMcp => AccessContext::local_mcp(),
         }
     }
+
+    pub fn binding(&self) -> String {
+        digest(self.access().principal().as_str().as_bytes())
+    }
 }
+
+pub fn encode_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn tool_cursor_mac(key: &[u8; 32], message: &[u8]) -> String {
-    crate::oauth_hex(&crate::m8_oauth::cursor_hmac(key, message))
+    use hmac::{Hmac, KeyInit, Mac};
+
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("valid HMAC key");
+    mac.update(message);
+    encode_hex(&mac.finalize().into_bytes())
 }
 #[derive(Clone, Debug)]
 pub struct ToolProvider {

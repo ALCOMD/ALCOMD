@@ -158,7 +158,7 @@ fn key_for(
     digest.update(authority.snapshot_revision.to_le_bytes());
     digest.update(action_digest);
     let digest: [u8; 32] = digest.finalize().into();
-    IdempotencyKey::parse(alcomd_application::oauth_hex(&digest))
+    IdempotencyKey::parse(alcomd_application::encode_hex(&digest))
         .map_err(|_| failure("unavailable"))
 }
 

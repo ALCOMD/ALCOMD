@@ -28,7 +28,7 @@ pub(super) async fn dispatch(
     if raw_bytes > 64 * 1024 {
         return super::invalid(request.id);
     }
-    let Ok(authentication) = super::m8_tools_rpc::auth(state, access) else {
+    let Ok(authentication) = super::m8_tools_rpc::auth(access) else {
         return error_action(Some(request.id), rpc::RpcError::permission_denied(), false);
     };
     let id = request.id;
@@ -178,7 +178,6 @@ async fn query(
     let binding = serde_json::to_vec(&json!([
         "mcp.packages.query.v1",
         authentication.binding(),
-        catalog.authorization_revision,
         input.view,
         input.project,
         project_binding,
