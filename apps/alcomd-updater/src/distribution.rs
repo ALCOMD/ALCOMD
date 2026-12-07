@@ -26,9 +26,8 @@ pub const WINDOWS_UPDATE_STAGE_PREFIX: &str = ".update-";
 /// Installation-root sibling used by a verified, inactive Windows bridge.
 const LICENSE: &str = "LICENSE";
 const NOTICES: &str = "THIRD_PARTY_NOTICES.md";
-const DISCORD_PACKAGE: &str = "extensions/discord.alcomdextension";
 const FIXTURE_COMMIT: &str = "0000000000000000000000000000000000000000";
-const DIRECTORIES: &[&str] = &["extensions", "licenses"];
+const DIRECTORIES: &[&str] = &["licenses"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum Target {
@@ -122,13 +121,8 @@ impl WindowsCrtDigests<'_> {
 pub fn prepare_release(
     root: &Path,
     candidate: &Candidate,
-    discord_sha256: &str,
     windows_crt: Option<WindowsCrtDigests<'_>>,
 ) -> anyhow::Result<Vec<u8>> {
-    ensure!(
-        discord_sha256.len() == 64 && discord_sha256.bytes().all(is_lower_hex),
-        "pinned Discord package digest must be a lowercase SHA-256"
-    );
     ensure!(
         (candidate.target == Target::Windows) == windows_crt.is_some(),
         "only Windows releases require pinned SHA-256 values for {WINDOWS_CRT_FILE} and {WINDOWS_CRT_COMPANION_FILE}"
@@ -136,13 +130,7 @@ pub fn prepare_release(
     if let Some(digests) = windows_crt {
         digests.validate()?;
     }
-    prepare(
-        root,
-        candidate,
-        Purpose::Release,
-        Some(discord_sha256),
-        windows_crt,
-    )
+    prepare(root, candidate, Purpose::Release, windows_crt)
 }
 
 /// Verifies a complete runtime against the public trust compiled into the release tooling.
@@ -259,14 +247,13 @@ pub fn verify_fixture(
 
 /// Produces a synthetic manifest. The release verifier rejects this purpose.
 pub fn prepare_fixture(root: &Path, candidate: &Candidate) -> anyhow::Result<Vec<u8>> {
-    prepare(root, candidate, Purpose::Fixture, None, None)
+    prepare(root, candidate, Purpose::Fixture, None)
 }
 
 fn prepare(
     root: &Path,
     candidate: &Candidate,
     purpose: Purpose,
-    discord_sha256: Option<&str>,
     windows_crt: Option<WindowsCrtDigests<'_>>,
 ) -> anyhow::Result<Vec<u8>> {
     candidate.validate(purpose)?;
@@ -293,10 +280,6 @@ fn prepare(
             )?;
         }
         let sha256 = format_digest(&hash_exact(file, size)?);
-        ensure!(
-            path != DISCORD_PACKAGE || discord_sha256.is_none_or(|expected| sha256 == expected),
-            "staged Discord package does not match the pinned digest"
-        );
         let crt_digest = match (path.as_str(), windows_crt) {
             (WINDOWS_CRT_FILE, Some(digests)) => Some(digests.primary),
             (WINDOWS_CRT_COMPANION_FILE, Some(digests)) => Some(digests.companion),
@@ -452,10 +435,7 @@ fn validate_layout(
         executables.insert(format!("{base}{}", target.executable_suffix()));
     }
     ensure!(
-        executables.is_subset(paths)
-            && paths.contains(LICENSE)
-            && paths.contains(NOTICES)
-            && paths.contains(DISCORD_PACKAGE),
+        executables.is_subset(paths) && paths.contains(LICENSE) && paths.contains(NOTICES),
         "missing required product component"
     );
     if target == Target::Windows && purpose == Purpose::Release {
@@ -478,7 +458,7 @@ fn validate_layout(
         }
         ensure!(
             executables.contains(path)
-                || matches!(path.as_str(), LICENSE | NOTICES | DISCORD_PACKAGE)
+                || matches!(path.as_str(), LICENSE | NOTICES)
                 || is_license_path(path),
             "unexpected product payload component"
         );

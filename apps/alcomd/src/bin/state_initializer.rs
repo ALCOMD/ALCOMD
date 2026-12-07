@@ -1,4 +1,4 @@
-//! One-time initialization of current product state, distributed only in bridge assets.
+//! One-time initialization of current product state, shipped with ALCOMD3 3.5.0.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,13 @@ struct Arguments {
 #[derive(Subcommand)]
 enum Command {
     /// Initialize and atomically publish a new account state from an authenticated local request.
-    Initialize(Request),
+    Initialize {
+        #[command(flatten)]
+        request: Request,
+        /// Make a single import attempt without creating a resumable transaction.
+        #[arg(long)]
+        best_effort: bool,
+    },
     /// Reopen and verify the committed state and receipt for the exact same request.
     Verify(Request),
 }
@@ -28,7 +34,16 @@ struct Request {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let result = match Arguments::parse().command {
-        Command::Initialize(request) => alcomd::initialize_state_request(&request.request).await?,
+        Command::Initialize {
+            request,
+            best_effort,
+        } => {
+            if best_effort {
+                alcomd::initialize_state_once(&request.request).await?
+            } else {
+                alcomd::initialize_state_request(&request.request).await?
+            }
+        }
         Command::Verify(request) => alcomd::verify_state_request(&request.request).await?,
     };
     println!("{}", serde_json::to_string(&result)?);

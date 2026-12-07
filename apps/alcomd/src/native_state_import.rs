@@ -14,8 +14,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::native_discord_import::{self, DiscordImportOptions};
-
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_STATE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES: u64 = 256 * 1024 * 1024;
@@ -176,11 +174,7 @@ fn validate_bundle(root: &Path) -> Result<(NativeState, BTreeSet<String>)> {
 
 /// Import a validated native bundle into an exclusively created staging directory.
 /// The bridge manages publication, retry, and disposal of uncommitted stages.
-pub async fn import_native_state(
-    bundle: &Path,
-    destination: &Path,
-    discord: Option<DiscordImportOptions<'_>>,
-) -> Result<serde_json::Value> {
+pub async fn import_native_state(bundle: &Path, destination: &Path) -> Result<serde_json::Value> {
     let (state, _) = validate_bundle(bundle)?;
     let parent = destination
         .parent()
@@ -190,12 +184,15 @@ pub async fn import_native_state(
         destination.is_absolute() && destination.file_name().is_some(),
         "native stage must be a new absolute directory"
     );
-    let explicit_discord = state.discord_configured;
     let counts = state.counts();
     std::fs::create_dir(destination).context("native stage must not already exist")?;
     let (destination, _) = alcomd_platform::resolve_plain_storage_directory(destination)?;
     let data = alcomd_platform::DataConfig::isolated(destination.clone());
     let store = alcomd_store::StateStoreHandle::open(alcomd_platform::state_database_path(&data)?)?;
+    // Core prepares this layout on every boot, even without any installed extension.
+    // Include it before recording the managed state digest for this import.
+    alcomd_extensions::ExtensionEngine::new(store.clone(), destination.join("extensions"))
+        .context("native extension storage initialization failed")?;
     let settings = app::M7OfficialApplication::new(
         Arc::new(alcomd_store::FileConfigStore::new(
             destination.join("config/settings.toml"),
@@ -467,15 +464,6 @@ pub async fn import_native_state(
         .map_err(|_| anyhow::anyhow!("template could not be accepted"))?;
         wait_for_task(&store, &access, accepted.operation_id).await?;
     }
-    native_discord_import::stage(
-        &store,
-        &destination,
-        &state.discord,
-        explicit_discord,
-        discord,
-        now,
-    )
-    .await?;
     drop(templates);
     drop(packages);
     drop(registry);
@@ -513,13 +501,8 @@ fn digest_hex(bytes: &[u8]) -> String {
 }
 
 /// Reopen the staged database and reconcile its current records against a verified bundle.
-pub async fn check_native_state(
-    bundle: &Path,
-    destination: &Path,
-    discord: Option<DiscordImportOptions<'_>>,
-) -> Result<serde_json::Value> {
+pub async fn check_native_state(bundle: &Path, destination: &Path) -> Result<serde_json::Value> {
     let (expected, _) = validate_bundle(bundle)?;
-    let explicit_discord = expected.discord_configured;
     let (_, identity) = alcomd_platform::resolve_plain_storage_directory(destination)?;
     let database = destination.join("state.db");
     let config = destination.join("config/settings.toml");
@@ -826,14 +809,6 @@ pub async fn check_native_state(
             && optional_path_matches(paths.backup_directory, saved.paths.backup_directory),
         "native settings differ"
     );
-    native_discord_import::check(
-        &store,
-        destination,
-        &expected.discord,
-        explicit_discord,
-        discord,
-    )
-    .await?;
     let (_, reopened_identity) = alcomd_platform::resolve_plain_storage_directory(destination)?;
     ensure!(
         identity == reopened_identity,

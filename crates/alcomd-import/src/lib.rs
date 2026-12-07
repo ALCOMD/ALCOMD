@@ -31,8 +31,6 @@ pub struct NativeState {
     pub local_packages: Vec<String>,
     pub templates: Vec<Template>,
     pub settings: Settings,
-    pub discord_configured: bool,
-    pub discord: DiscordPreference,
 }
 
 impl NativeState {
@@ -51,7 +49,6 @@ impl NativeState {
             ("localPackages", self.local_packages.len()),
             ("templates", self.templates.len()),
             ("settings", 1),
-            ("discord", 1),
         ])
     }
 }
@@ -179,16 +176,6 @@ pub enum TemplateSource {
         unity_version: String,
         archive_path: String,
     },
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DiscordPreference {
-    pub enabled: bool,
-    pub project_name: bool,
-    pub unity_version: bool,
-    pub editor_count: bool,
-    pub custom_text: String,
 }
 
 #[cfg(test)]

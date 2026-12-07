@@ -11,9 +11,7 @@
         "repositories",
         "localPackages",
         "templates",
-        "settings",
-        "discordConfigured",
-        "discord"
+        "settings"
     ],
     "properties": {
         "schema": {
@@ -486,38 +484,6 @@
                     ]
                 }
             }
-        },
-        "discord": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-                "enabled",
-                "projectName",
-                "unityVersion",
-                "editorCount",
-                "customText"
-            ],
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "projectName": {
-                    "type": "boolean"
-                },
-                "unityVersion": {
-                    "type": "boolean"
-                },
-                "editorCount": {
-                    "type": "boolean"
-                },
-                "customText": {
-                    "type": "string",
-                    "maxLength": 1024
-                }
-            }
-        },
-        "discordConfigured": {
-            "type": "boolean"
         }
     }
 }

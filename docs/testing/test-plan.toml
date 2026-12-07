@@ -737,7 +737,7 @@ stage = "M12"
 kind = "contract"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "planned"
-description = "验证 3.5.0 独立交接声明与资产的双重验签、用途、来源、频道、时间、反重放、摘要及失败恢复；三平台同源签名实包另行验收。"
+description = "验证 3.5.0 按已识别的安装格式只接受普通 4.0.0 安装资产，核对签名、文件名、字节及配对的产品身份，拒绝错误版本或与本机格式不符的资产。"
 
 evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
@@ -2071,9 +2071,9 @@ evidence = ["docs/exec-plans/M11-v3-migration-and-zip.md", "docs/exec-plans/M12-
 id = "updater.bridge-recovery"
 stage = "M12"
 kind = "fault-injection"
-platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+platforms = ["windows-x86_64"]
 status = "blocked"
-description = "3.5.0 交接程序在每个持久阶段中断后，使用已保留且重新验签的同一资产恢复；核对来源保全、无回执恢复、目标独立资料拒绝覆盖和精确退休。旧 3.4.0 的验收不作为新合同通过证据。"
+description = "Windows 当前用户的 3.5.0 交接程序在持久阶段中断后，复用重新验签的同一普通安装包和保留的配对初始化器恢复。核对来源保全、无回执恢复、目标独立资料拒绝覆盖和精确退役。"
 
 evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
@@ -2175,9 +2175,9 @@ kind = "unit"
 platforms = ["all"]
 status = "implemented"
 
-description = "可移植合同回归覆盖固定系统目标与对象身份、签名产品绑定、管理员授权转义、仅执行摘要匹配的 root 私有副本和拒绝额外操作；保留可写自定义目录。实际 Apple 授权与原子发布未执行。"
+description = "原 v3 交接程序的 macOS 发布测试覆盖固定系统目标与对象身份、签名产品绑定、管理员授权及拒绝额外操作。实际 Apple 授权与原子发布按原生环境可用性验收。"
 
-evidence = ["apps/alcomd-bootstrap/src/product_bridge/macos_publication.rs"]
+evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]
 
 [[test]]
 id = "handoff.macos-retirement-worker-contract"
@@ -2197,6 +2197,6 @@ kind = "migration"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "blocked"
 
-description = "先验收真实 3.4.0 升级 3.5.0，再以同源签名桥接验证 3.5.0 到 v4 的完整资料、凭据、每持久阶段故障恢复、跨账号最后收尾与精确残留对账。当前未签发新候选或运行真实提权/卸载；macOS 原生验收延期。旧候选不替代新合同。"
+description = "分别验收 3.4.0 升级 3.5.0，以及 3.5.0 经相同普通 v4.0.0 安装包的应用内交接。Windows 当前用户复验手动和自动更新、资料核对、精确清理与丢回执恢复。其他安装方式在具备原生环境时确认安装和启动、v3 保留及单次尽力导入。"
 
 evidence = ["docs/exec-plans/M12-v35-handoff-contract.md"]

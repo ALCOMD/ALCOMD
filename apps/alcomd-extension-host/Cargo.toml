@@ -19,14 +19,11 @@ alcomd-application.workspace = true
 alcomd-extensions.workspace = true
 
 [dev-dependencies]
+# Keep the initializer's migration tests enabled in workspace builds.
 alcomd-daemon = { package = "alcomd", path = "../alcomd", features = ["test-kill-gates", "state-initializer"] }
-alcomd-import.workspace = true
-alcomd-updater.workspace = true
 alcomd-client.workspace = true
 alcomd-platform.workspace = true
 alcomd-protocol.workspace = true
-ed25519-dalek.workspace = true
-sha2.workspace = true
 serde.workspace = true
 uuid.workspace = true
 zip.workspace = true

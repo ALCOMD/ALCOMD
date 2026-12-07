@@ -9,7 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-alcomd-extensions.workspace = true
 alcomd-platform.workspace = true
 alcomd-updater.workspace = true
 anyhow.workspace = true

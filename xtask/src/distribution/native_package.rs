@@ -95,18 +95,7 @@ pub(super) fn assemble(
         inputs.variant,
     )?;
 
-    let suffix = match inputs.format {
-        Format::Inno => "windows_x86_64_setup.exe",
-        Format::Msi => "windows_x86_64.msi",
-        Format::Msix => "windows_x86_64.msix",
-        Format::Dmg => "macos_aarch64.dmg",
-        Format::Appimage => "linux_x86_64.AppImage",
-        Format::Deb => "linux_amd64.deb",
-    };
-    let name = format!(
-        "{}_{}_{suffix}",
-        product.product.family_name, candidate.version
-    );
+    let name = asset_name(product, candidate, inputs.format);
     let asset = output.join(&name);
     let mut command = Command::new(external_filesystem_path(&packager).as_ref());
     command.current_dir(external_filesystem_path(&layout).as_ref());
@@ -308,6 +297,21 @@ pub(super) fn windows_packager_version(
         }
         _ => unreachable!("only Windows package tools have version switches"),
     }
+}
+
+fn asset_name(product: &ProductConfig, candidate: &Candidate, format: Format) -> String {
+    let suffix = match format {
+        Format::Inno => "windows_x86_64_setup.exe",
+        Format::Msi => "windows_x86_64.msi",
+        Format::Msix => "windows_x86_64.msix",
+        Format::Dmg => "macos_aarch64.dmg",
+        Format::Appimage => "linux_x86_64.AppImage",
+        Format::Deb => "linux_amd64.deb",
+    };
+    format!(
+        "{}_{}_{suffix}",
+        product.product.family_name, candidate.version
+    )
 }
 
 pub(super) fn measure_asset(asset: &Path, format: Format) -> anyhow::Result<(u64, String)> {

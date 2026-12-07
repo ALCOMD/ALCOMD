@@ -175,7 +175,6 @@ fn authoring(
     fixture: bool,
 ) -> anyhow::Result<String> {
     let mut runtime_components = String::new();
-    let mut extension_components = String::new();
     let mut references = String::new();
     let mut binary_ids = BTreeMap::new();
     let runtime_version = xml(&candidate.version.to_string());
@@ -186,25 +185,16 @@ fn authoring(
     {
         let file_id = format!("RuntimeFile{index}");
         let component_id = format!("RuntimeComponent{index}");
-        let source = format!(
-            "runtime\\{runtime_version}\\{}",
-            xml(&relative.replace('/', "\\"))
-        );
-        let leaf = relative.strip_prefix("extensions/").unwrap_or(relative);
         ensure!(
-            !leaf.is_empty()
-                && leaf
+            !relative.is_empty()
+                && relative
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
             "unsupported MSI runtime path"
         );
-        let destination = if relative.starts_with("extensions/") {
-            &mut extension_components
-        } else {
-            &mut runtime_components
-        };
+        let source = format!("runtime\\{runtime_version}\\{}", xml(relative));
         writeln!(
-            destination,
+            runtime_components,
             r#"                <Component Id="{component_id}" Guid="*" Bitness="always64">
                     <File Id="{file_id}" Source="{source}" KeyPath="yes" />
                 </Component>"#
@@ -281,9 +271,7 @@ fn authoring(
                 </Component>
                 <Directory Id="RuntimeContainer" Name="runtime">
                     <Directory Id="RuntimeVersion" Name="{runtime_version}">
-{runtime_components}                        <Directory Id="RuntimeExtensions" Name="extensions">
-{extension_components}                        </Directory>
-                    </Directory>
+{runtime_components}                    </Directory>
                 </Directory>
                 <Directory Id="StableBin" Name="bin">
 {stable_components}                </Directory>

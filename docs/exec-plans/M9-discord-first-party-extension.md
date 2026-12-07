@@ -58,7 +58,7 @@ macOS 前台采样使用已锁定的 `objc2-app-kit = 0.3.2` 与 `objc2 = 0.6.4`
 3. 按独立授权创建公开仓库。锁定已批准的公开合同版本和摘要，交付锁定依赖的构建、测试、`.alcomdextension` 打包、测试签名、安装和调试步骤。独立检出验证通过后，移除主仓占位 backend 的构建、锁文件和脚本引用。新增生产依赖先记录用途、替代方案和维护风险。
 4. 扩展首版启用后立即尝试连接。Discord 未启动时退避重试，启动、重启或换端点后自动恢复并重新读取当前会话。可用会话发布 Presence，空会话或观测失败清除。相同内容去重。Portable UI 提供连接状态、预览，以及项目名、Unity 版本、编辑器数量和自定义文本设置。默认只展示通用 Unity 编辑状态；详细字段由用户开启，自定义文本上限 128 个 Unicode 字符。预览和发送共用隐私过滤。
 5. 在主仓和独立仓库候选固定后验证并记录 SHA、合同摘要及测试包摘要。通过适用的 Windows、Ubuntu、macOS Hosted CI 和 CodeQL。扩展合同测试覆盖旧组件、授权迁移、并发启停、失效句柄、目标拒绝、I/O 限额、回收及普通第三方包。扩展测试覆盖协议失败和重连、多开选择、隐私设置、预览及清除。Windows 的真实 Unity 与 Discord 闭环是 M9 收尾门槛，须覆盖 GUI 关闭、Discord 晚启动及换端点、项目切换和结束、停用、撤权、卸载和异常退出。Ubuntu 与 macOS 的真实桌面闭环可延期，按平台记录。
-6. M9 收尾更新本 ExecPlan 和 `docs/status.md`。新用户默认安装但禁用沿用 A-019，v3 启用状态迁移归 M11，正式签名、随包装配与发行归 M12。
+6. M9 收尾更新本 ExecPlan 和 `docs/status.md`。现行 A-019 要求 Discord 独立发行，由用户通过标准扩展入口自行安装。产品发行的对应实施见 [M12](M12-full-product-distribution.md#discord-独立分发2026-12-04)。
 
 ## 准备阶段记录
 
@@ -107,4 +107,4 @@ macOS 前台采样使用已锁定的 `objc2-app-kit = 0.3.2` 与 `objc2 = 0.6.4`
 - 主仓 `feca8df3bee266c515a4a8806fe85d955ad0d85c` 的 Windows Server 2025、Ubuntu 22.04 和 macOS 15 arm64 Hosted CI 均通过。三平台均完成整仓检查、CLI 自动启动、二进制和 Tauri 构建、适用平台边界检查，以及各 738 项 Chromium 回归。真实 MCP 综合测试各 21 通过、0 失败，Windows 有 4 项原有忽略，Unix 各 3 项。Rust、Python、JavaScript/TypeScript 和 Actions CodeQL 四项均通过。[Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/44661714414) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/44661714489)
 - 独立扩展 `0ff04bcb094d2929618bec9b62d7e3b74c1477a8` 的 Windows、Ubuntu 和 macOS 构建及 Actions、Rust 和 Python CodeQL 均通过。主仓与独立扩展的签名候选均已验签并与各自远端 `main` 一致。两仓所用的七份 WIT 文件逐字节一致，`background-integration.wit` SHA-256 为 `04d5ffb117c33cf3ca9a71764f4f76127b503b66e6ddae7c5c9980de882c78c0`。实机开发包内容摘要为 `0184f648bdc34612648365541492a3cb590426ebbc09c0efd522595301eb13ff`，归档 SHA-256 为 `60bac5acc95d327516312b2f7808598ca6ffb70d6014a0f1aa1d34ec0ae68520`。[扩展仓库](https://github.com/ALCOMD/alcomd-discord-presence) · [三平台 CI](https://github.com/ALCOMD/alcomd-discord-presence/actions/runs/44638151791) · [Actions CodeQL](https://github.com/ALCOMD/alcomd-discord-presence/actions/runs/44638151294) · [源码 CodeQL](https://github.com/ALCOMD/alcomd-discord-presence/actions/runs/44638151598)
 - Windows 实机的首次完整通过覆盖 GUI 关闭、Discord 晚启动和换端点、Unity 工程切换和结束、停用、撤权、卸载与 Host 异常退出。Discord IPC 回执确认通用展示和清除，本机客户端日志确认停用、撤权和卸载时对应连接关闭。本人资料仅用于观察测试后的状态，未取得断连自动清除的视觉对照。实机后的主仓候选更改限于 MCP 测试夹具与 CI 作业时限。Ubuntu 和 macOS 的真实 Unity 与 Discord 桌面闭环按计划延期。
-- 新用户默认安装但禁用沿用 A-019。v3 启用状态迁移归 M11，正式签名、随包装配和发行归 M12。
+- 当时的 A-019 要求新用户默认安装但禁用。2026-12-04 已修订为独立分发，见 [现行策略](../adr/0013-discord-first-party-extension.md#决策)。

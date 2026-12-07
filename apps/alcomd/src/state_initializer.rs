@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{DiscordImportOptions, check_native_state, import_native_state};
+use super::{check_native_state, import_native_state};
 
 const RECORD_LIMIT: u64 = 64 * 1024;
 const TREE_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
@@ -31,7 +31,6 @@ struct Request {
     product_manifest_sha256: String,
     destination: PathBuf,
     receipt: PathBuf,
-    discord: Option<Discord>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +44,10 @@ enum InstallScope {
 }
 
 impl InstallScope {
+    fn is_full_migration(&self) -> bool {
+        matches!(self, Self::WindowsCurrentUser)
+    }
+
     fn matches_platform(&self) -> bool {
         matches!(
             (std::env::consts::OS, self),
@@ -53,14 +56,6 @@ impl InstallScope {
                 | ("macos", Self::Macos)
         )
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Discord {
-    package: PathBuf,
-    sha256: String,
-    consent_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -142,6 +137,14 @@ fn valid_digest(value: &str) -> bool {
 }
 
 fn checked_request(path: &Path, expected_destination: &Path) -> Result<CheckedRequest> {
+    checked_request_with_parent(path, expected_destination, false)
+}
+
+fn checked_request_with_parent(
+    path: &Path,
+    expected_destination: &Path,
+    prepare_missing_parent: bool,
+) -> Result<CheckedRequest> {
     absolute_plain(path)?;
     let (root, root_identity) = alcomd_platform::resolve_plain_storage_directory(
         path.parent()
@@ -160,6 +163,10 @@ fn checked_request(path: &Path, expected_destination: &Path) -> Result<CheckedRe
             && valid_digest(&request.product_manifest_sha256),
         "invalid initialization request metadata"
     );
+    ensure!(
+        !prepare_missing_parent || !request.install_scope.is_full_migration(),
+        "Windows current-user installation requires resumable initialization"
+    );
     for path in [
         &request.bundle,
         &request.product_runtime,
@@ -170,6 +177,9 @@ fn checked_request(path: &Path, expected_destination: &Path) -> Result<CheckedRe
     }
     let (bundle, _) = alcomd_platform::resolve_plain_storage_directory(&request.bundle)?;
     request.bundle = bundle.clone();
+    if prepare_missing_parent {
+        prepare_account_state_parent(&request.destination, expected_destination)?;
+    }
     request.destination = normalize_child(&request.destination)?;
     request.receipt = normalize_child(&request.receipt)?;
     request.product_runtime =
@@ -205,18 +215,6 @@ fn checked_request(path: &Path, expected_destination: &Path) -> Result<CheckedRe
         digest(&manifest) == request.bundle_manifest_sha256,
         "bundle manifest differs from request"
     );
-    if let Some(discord) = &mut request.discord {
-        absolute_plain(&discord.package)?;
-        discord.package = normalize_child(&discord.package)?;
-        ensure!(
-            discord.package
-                == request
-                    .product_runtime
-                    .join("extensions/discord.alcomdextension")
-                && valid_digest(&discord.sha256),
-            "extension package is not part of the requested product"
-        );
-    }
     Ok(CheckedRequest {
         value: request,
         bytes,
@@ -225,6 +223,43 @@ fn checked_request(path: &Path, expected_destination: &Path) -> Result<CheckedRe
         root_identity,
         parent_identity,
     })
+}
+
+fn prepare_account_state_parent(supplied: &Path, expected: &Path) -> Result<()> {
+    let expected_parent = expected.parent().context("state parent")?;
+    if exists(expected_parent)? {
+        return Ok(());
+    }
+    let parent = normalize_child(expected_parent)?;
+    ensure!(
+        normalize_child(supplied.parent().context("requested state parent")?)? == parent
+            && supplied.file_name() == expected.file_name(),
+        "initialization targets a different account"
+    );
+    let grandparent = parent.parent().context("state grandparent")?;
+    alcomd_platform::validate_state_publication_parent(grandparent)?;
+    let (_, identity) = alcomd_platform::resolve_plain_storage_directory(grandparent)?;
+    match create_private_directory(&parent) {
+        Ok(()) => alcomd_platform::sync_directory(grandparent)?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    ensure!(
+        alcomd_platform::resolve_plain_storage_directory(grandparent)?.1 == identity,
+        "state grandparent changed during preparation"
+    );
+    alcomd_platform::validate_state_publication_parent(&parent)?;
+    Ok(())
+}
+
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    let directory = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+    }
+    directory.create(path)
 }
 
 fn read_bundle_manifest(bundle: &Path) -> Result<Vec<u8>> {
@@ -253,20 +288,7 @@ impl CheckedRequest {
         Ok(())
     }
 
-    fn discord<'a>(&'a self, host_executable: &'a Path) -> Option<DiscordImportOptions<'a>> {
-        self.value
-            .discord
-            .as_ref()
-            .map(|discord| DiscordImportOptions {
-                package: &discord.package,
-                package_sha256: &discord.sha256,
-                host_executable,
-                publish_data_dir: &self.value.destination,
-                consent_digest: discord.consent_digest.as_deref(),
-            })
-    }
-
-    fn verify_product(&self) -> Result<PathBuf> {
+    fn verify_product(&self) -> Result<()> {
         #[cfg(windows)]
         let target = Target::Windows;
         #[cfg(target_os = "linux")]
@@ -282,19 +304,7 @@ impl CheckedRequest {
             format_digest(&runtime.manifest_sha256) == self.value.product_manifest_sha256,
             "product manifest differs from request"
         );
-        if let Some(discord) = &self.value.discord {
-            ensure!(
-                runtime
-                    .file_sha256("extensions/discord.alcomdextension")
-                    .is_some_and(|expected| format_digest(expected) == discord.sha256),
-                "extension package digest differs from product"
-            );
-        }
-        let host = runtime
-            .binary("extension_host")
-            .context("verified product is missing its extension host")?;
-        self.check()?;
-        Ok(self.value.product_runtime.join(host))
+        self.check()
     }
 }
 
@@ -426,17 +436,8 @@ fn tree_digest(root: &Path, publication: bool) -> Result<String> {
     Ok(format_digest(&hash.finalize()))
 }
 
-async fn state_receipt(
-    checked: &CheckedRequest,
-    state: &Path,
-    host_executable: &Path,
-) -> Result<Receipt> {
-    let result = check_native_state(
-        &checked.value.bundle,
-        state,
-        checked.discord(host_executable),
-    )
-    .await?;
+async fn state_receipt(checked: &CheckedRequest, state: &Path) -> Result<Receipt> {
+    let result = check_native_state(&checked.value.bundle, state).await?;
     let (_, identity) = alcomd_platform::resolve_plain_storage_directory(state)?;
     Ok(Receipt {
         schema: 1,
@@ -472,14 +473,93 @@ pub async fn initialize_state_request(path: &Path) -> Result<serde_json::Value> 
     let _instance = DaemonInstance::acquire(&IpcConfig::default())
         .context("close Core before initializing state")?;
     let checked = checked_request(path, &default_destination()?)?;
-    let host_executable = checked.verify_product()?;
-    initialize_checked(&checked, &host_executable).await
+    ensure!(
+        checked.value.install_scope.is_full_migration(),
+        "resumable initialization requires Windows current-user installation"
+    );
+    checked.verify_product()?;
+    initialize_checked(&checked).await
 }
 
-async fn initialize_checked(
-    checked: &CheckedRequest,
-    host_executable: &Path,
-) -> Result<serde_json::Value> {
+/// Attempts one atomic publication without retaining a resumable state transaction.
+pub async fn initialize_state_once(path: &Path) -> Result<serde_json::Value> {
+    initialize_once_with_ipc(path, &IpcConfig::default()).await
+}
+
+async fn initialize_once_with_ipc(path: &Path, ipc: &IpcConfig) -> Result<serde_json::Value> {
+    let _instance = DaemonInstance::acquire(ipc).context("close Core before initializing state")?;
+    let checked = checked_request_with_parent(path, &default_destination()?, true)?;
+    checked.verify_product()?;
+    initialize_once_checked(&checked).await
+}
+
+async fn initialize_once_checked(checked: &CheckedRequest) -> Result<serde_json::Value> {
+    ensure!(
+        !exists(&checked.value.destination)?,
+        "state destination already exists"
+    );
+    ensure!(
+        !exists(&checked.value.receipt)? && !exists(&checked.root.join(INTENT))?,
+        "one-time initialization requires a fresh publication request"
+    );
+    checked.check()?;
+    let attempt = checked
+        .root
+        .join(format!(".import-attempt-{}", Uuid::new_v4()));
+    create_private_directory(&attempt)?;
+    let (_, attempt_identity) = alcomd_platform::resolve_plain_storage_directory(&attempt)?;
+    let stage = attempt.join("state");
+    let result = async {
+        import_native_state(&checked.value.bundle, &stage)
+            .await
+            .context("state population failed")?;
+        let receipt = state_receipt(checked, &stage).await?;
+        let destination = &checked.value.destination;
+        let response = serde_json::to_value(&receipt)?;
+        tree_digest(&stage, true)?;
+        checked.check()?;
+        ensure!(
+            alcomd_platform::resolve_plain_storage_directory(&attempt)?.1 == attempt_identity
+                && alcomd_platform::resolve_plain_storage_directory(&stage)?.1
+                    == receipt.destination_identity,
+            "private import stage changed before publication"
+        );
+        let parent = destination.parent().context("state parent")?;
+        alcomd_platform::publish_path_no_replace(&stage, destination)?;
+        // At this boundary the destination is the fully checked directory. A failure to
+        // flush directory metadata cannot turn it into absent or uncommitted state.
+        let destination_synced = alcomd_platform::sync_directory(parent);
+        let stage_synced = alcomd_platform::sync_directory(&attempt);
+        if destination_synced.is_err() || stage_synced.is_err() {
+            eprintln!("published state directory could not be fully synchronized");
+        } else if record_immutable(checked, &checked.value.receipt, &receipt).is_err() {
+            // The caller also receives the verified receipt on stdout. The terminal
+            // copy is only an aid if that response is lost, never a reason to rerun.
+            eprintln!("committed import receipt could not be recorded");
+        }
+        Ok(response)
+    }
+    .await;
+    // Dispose only this invocation's private stage, including the empty parent after publication.
+    // If either name was replaced, leave it alone. The destination is never a cleanup target.
+    if alcomd_platform::resolve_plain_storage_directory(&checked.root)
+        .is_ok_and(|(_, identity)| identity == checked.root_identity)
+        && alcomd_platform::resolve_plain_storage_directory(&attempt)
+            .is_ok_and(|(_, identity)| identity == attempt_identity)
+    {
+        let cleanup = if result.is_ok() {
+            fs::remove_dir(&attempt)
+        } else {
+            fs::remove_dir_all(&attempt)
+        };
+        if cleanup.is_err() {
+            eprintln!("private import stage could not be removed");
+        }
+    }
+    result
+}
+
+async fn initialize_checked(checked: &CheckedRequest) -> Result<serde_json::Value> {
     let intent_path = checked.root.join(INTENT);
     let intent = if exists(&intent_path)? {
         let intent: Intent = serde_json::from_slice(&read_record(&intent_path)?)?;
@@ -507,14 +587,10 @@ async fn initialize_checked(
         );
         let stage = checked.root.join(format!("initialized-{}", Uuid::new_v4()));
         // Failed attempts are retained in the private transaction root; no unverified tree is deleted.
-        import_native_state(
-            &checked.value.bundle,
-            &stage,
-            checked.discord(host_executable),
-        )
-        .await
-        .context("state population failed")?;
-        let receipt = state_receipt(checked, &stage, host_executable).await?;
+        import_native_state(&checked.value.bundle, &stage)
+            .await
+            .context("state population failed")?;
+        let receipt = state_receipt(checked, &stage).await?;
         checked.check()?;
         let intent = Intent {
             request_sha256: digest(&checked.bytes),
@@ -531,7 +607,7 @@ async fn initialize_checked(
             "staged publication bytes changed"
         );
         ensure!(
-            state_receipt(checked, &intent.stage, host_executable).await? == intent.receipt,
+            state_receipt(checked, &intent.stage).await? == intent.receipt,
             "staged state differs from durable publication intent"
         );
         checked.check()?;
@@ -542,7 +618,7 @@ async fn initialize_checked(
         )?;
     }
     // The directory identity survives the rename and proves that an independent install is never adopted.
-    let receipt = state_receipt(checked, &checked.value.destination, host_executable).await?;
+    let receipt = state_receipt(checked, &checked.value.destination).await?;
     ensure!(
         receipt == intent.receipt,
         "published state does not belong to this initialization"
@@ -562,9 +638,13 @@ pub async fn verify_state_request(path: &Path) -> Result<serde_json::Value> {
     let _instance = DaemonInstance::acquire(&IpcConfig::default())
         .context("close Core before verifying initialized state")?;
     let checked = checked_request(path, &default_destination()?)?;
-    let host_executable = checked.verify_product()?;
+    ensure!(
+        checked.value.install_scope.is_full_migration(),
+        "resumable verification requires Windows current-user installation"
+    );
+    checked.verify_product()?;
     let expected: Receipt = serde_json::from_slice(&read_record(&checked.value.receipt)?)?;
-    let actual = state_receipt(&checked, &checked.value.destination, &host_executable).await?;
+    let actual = state_receipt(&checked, &checked.value.destination).await?;
     ensure!(
         actual == expected,
         "initialized state differs from committed receipt"
@@ -582,7 +662,6 @@ mod tests {
         root: PathBuf,
         request: PathBuf,
         destination: PathBuf,
-        host_executable: PathBuf,
     }
 
     impl Fixture {
@@ -607,8 +686,7 @@ mod tests {
             let state = json!({
                 "schema": 1,
                 "projects": [], "unityInstallations": [], "repositories": [],
-                "localPackages": [], "templates": [], "discordConfigured": false,
-                "discord": {"enabled":false,"projectName":true,"unityVersion":true,"editorCount":true,"customText":""},
+                "localPackages": [], "templates": [],
                 "settings": {"locale":"zh-CN","appearanceMode":"dark","appearanceMotion":"reduced","fullscreen":false,
                     "handleVccLinks":false,"showPrerelease":false,"hideLocalUserPackages":false,
                     "hideOfficialRepository":false,"hideCuratedRepository":false,"backupCompression":"fast","favoriteTemplateIds":[]}
@@ -639,15 +717,10 @@ mod tests {
                     "destination":destination,"receipt":transaction.join("receipt.json")
                 }))?,
             )?;
-            let host_executable = root.join("runtime").join(format!(
-                "alcomd-extension-host{}",
-                std::env::consts::EXE_SUFFIX
-            ));
             Ok(Self {
                 root,
                 request,
                 destination,
-                host_executable,
             })
         }
 
@@ -679,18 +752,13 @@ mod tests {
     async fn initialization_publishes_verified_state_and_retries_exact_receipt() -> Result<()> {
         let fixture = Fixture::new()?;
         let request = checked_request(&fixture.request, &fixture.destination)?;
-        let receipt = initialize_checked(&request, &fixture.host_executable).await?;
+        let receipt = initialize_checked(&request).await?;
         assert_eq!(receipt["phase"], "committed");
         assert_eq!(receipt["sourceRequestSha256"], "1".repeat(64));
+        assert_eq!(receipt, initialize_checked(&request).await?);
         assert_eq!(
             receipt,
-            initialize_checked(&request, &fixture.host_executable).await?
-        );
-        assert_eq!(
-            receipt,
-            serde_json::to_value(
-                state_receipt(&request, &fixture.destination, &fixture.host_executable).await?
-            )?
+            serde_json::to_value(state_receipt(&request, &fixture.destination).await?)?
         );
         fs::create_dir(fixture.destination.join("runtime"))?;
         fs::write(
@@ -701,20 +769,61 @@ mod tests {
             fixture.destination.join("core-installation-v1"),
             b"registration",
         )?;
-        assert_eq!(
-            receipt,
-            initialize_checked(&request, &fixture.host_executable).await?
-        );
+        assert_eq!(receipt, initialize_checked(&request).await?);
         let config = fixture.destination.join("config/settings.toml");
         let original = fs::read_to_string(&config)?;
         fs::write(
             &config,
             original.replace("show_prerelease = false", "show_prerelease = true"),
         )?;
-        assert!(
-            initialize_checked(&request, &fixture.host_executable)
-                .await
-                .is_err()
+        assert!(initialize_checked(&request).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn initialization_without_discord_preserves_receipt_through_extension_startup()
+    -> Result<()> {
+        use std::sync::Arc;
+
+        use alcomd_application::{M6ErrorCode, M6Store, PrincipalId};
+
+        let fixture = Fixture::new()?;
+        let request = checked_request(&fixture.request, &fixture.destination)?;
+        let receipt = initialize_checked(&request).await?;
+        let extensions = fixture.destination.join("extensions");
+        assert_eq!(receipt["records"]["settings"], 1);
+        assert!(receipt["records"].get("discord").is_none());
+        let source_cache = extensions.join("source-cache");
+        let data = DataConfig::isolated(fixture.destination.clone());
+        let store =
+            alcomd_store::StateStoreHandle::open(alcomd_platform::state_database_path(&data)?)?;
+
+        // Run the same extension constructors as ordinary Core against the published state.
+        let engine = alcomd_extensions::ExtensionEngine::new(store.clone(), extensions.clone())?
+            .with_source_fetcher(Arc::new(alcomd_vpm::ExtensionSourceHttp::new(
+                source_cache.clone(),
+                None,
+            )?));
+        let discord = store
+            .get_extension(
+                PrincipalId::local_owner(),
+                "com.vrclearn.alcomd-discord-presence".into(),
+            )
+            .await;
+        assert!(matches!(discord, Err(error) if error.code() == M6ErrorCode::NotInstalled));
+        assert!(!source_cache.try_exists()?);
+        drop(engine);
+        drop(store);
+
+        assert_eq!(
+            receipt,
+            serde_json::to_value(state_receipt(&request, &fixture.destination).await?)?
+        );
+        // Actual additions under the managed layout still change the recorded digest.
+        fs::write(extensions.join("staging/unexpected"), b"not initialized")?;
+        assert_ne!(
+            receipt,
+            serde_json::to_value(state_receipt(&request, &fixture.destination).await?)?
         );
         Ok(())
     }
@@ -724,20 +833,13 @@ mod tests {
     -> Result<()> {
         let fixture = Fixture::new()?;
         let request = checked_request(&fixture.request, &fixture.destination)?;
-        let receipt = initialize_checked(&request, &fixture.host_executable).await?;
+        let receipt = initialize_checked(&request).await?;
         fs::remove_file(&request.value.receipt)?;
-        assert_eq!(
-            initialize_checked(&request, &fixture.host_executable).await?,
-            receipt
-        );
+        assert_eq!(initialize_checked(&request).await?, receipt);
         fs::rename(&fixture.destination, fixture.root.join("original"))?;
         fs::create_dir(&fixture.destination)?;
         fs::write(fixture.destination.join("sentinel"), b"preserved")?;
-        assert!(
-            initialize_checked(&request, &fixture.host_executable)
-                .await
-                .is_err()
-        );
+        assert!(initialize_checked(&request).await.is_err());
         assert_eq!(
             fs::read(fixture.destination.join("sentinel"))?,
             b"preserved"
@@ -752,21 +854,130 @@ mod tests {
         let partial = request.root.join("initialized-interrupted");
         fs::create_dir(&partial)?;
         fs::write(partial.join("evidence"), b"retained")?;
-        initialize_checked(&request, &fixture.host_executable).await?;
+        initialize_checked(&request).await?;
         assert_eq!(fs::read(partial.join("evidence"))?, b"retained");
         let independent = Fixture::new()?;
         fs::create_dir(&independent.destination)?;
         fs::write(independent.destination.join("sentinel"), b"existing")?;
         let request = checked_request(&independent.request, &independent.destination)?;
-        assert!(
-            initialize_checked(&request, &independent.host_executable)
-                .await
-                .is_err()
-        );
+        assert!(initialize_checked(&request).await.is_err());
         assert_eq!(
             fs::read(independent.destination.join("sentinel"))?,
             b"existing"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_time_import_publishes_verified_state_without_leaving_a_resumable_attempt()
+    -> Result<()> {
+        let fixture = Fixture::new()?;
+        let request = checked_request(&fixture.request, &fixture.destination)?;
+        let response = initialize_once_checked(&request).await?;
+        assert_eq!(response["phase"], "committed");
+        assert_eq!(
+            response,
+            serde_json::to_value(state_receipt(&request, &fixture.destination).await?)?
+        );
+        assert!(!exists(&request.root.join(INTENT))?);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&read_record(&request.value.receipt)?)?,
+            response
+        );
+        assert!(fs::read_dir(&request.root)?.all(|entry| {
+            !entry
+                .expect("read transaction entry")
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".import-attempt-")
+        }));
+
+        let independent = Fixture::new()?;
+        fs::create_dir(&independent.destination)?;
+        let sentinel = independent.destination.join("existing");
+        fs::write(&sentinel, b"preserved")?;
+        let request = checked_request(&independent.request, &independent.destination)?;
+        let error = initialize_once_checked(&request)
+            .await
+            .expect_err("existing account state must be preserved");
+        assert_eq!(error.to_string(), "state destination already exists");
+        assert_eq!(fs::read(sentinel)?, b"preserved");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_time_import_discards_its_partial_stage_after_population_fails() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let bundle = fixture
+            .request
+            .parent()
+            .context("fixture transaction")?
+            .join("bundle");
+        let state_path = bundle.join("state.json");
+        let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&state_path)?)?;
+        state["settings"]["locale"] = json!("unsupported");
+        let state_bytes = serde_json::to_vec(&state)?;
+        write_private(&state_path, &state_bytes)?;
+        let manifest_path = bundle.join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+        manifest["files"][0]["size"] = json!(state_bytes.len());
+        manifest["files"][0]["sha256"] = json!(digest(&state_bytes));
+        let manifest_bytes = serde_json::to_vec(&manifest)?;
+        write_private(&manifest_path, &manifest_bytes)?;
+        fixture.change("bundleManifestSha256", json!(digest(&manifest_bytes)))?;
+        let request = checked_request(&fixture.request, &fixture.destination)?;
+        let unrelated = request.root.join("unowned-entry");
+        fs::write(&unrelated, b"keep")?;
+        let error = initialize_once_checked(&request)
+            .await
+            .expect_err("invalid settings must fail before publication");
+        assert!(format!("{error:#}").contains("unsupported locale"));
+        assert!(!exists(&request.value.destination)?);
+        assert!(!exists(&request.root.join(INTENT))?);
+        assert!(!exists(&request.value.receipt)?);
+        assert!(fs::read_dir(&request.root)?.all(|entry| {
+            !entry
+                .expect("read transaction entry")
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".import-attempt-")
+        }));
+        assert_eq!(fs::read(unrelated)?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn one_time_request_prepares_only_the_missing_account_state_parent() -> Result<()> {
+        let fixture = Fixture::new()?;
+        #[cfg(windows)]
+        fixture.change("installScope", json!("windows-all-users"))?;
+        let parent = fixture.root.join("account");
+        let destination = parent.join("data");
+        fixture.change("destination", json!(fixture.root.join("other/data")))?;
+        assert!(checked_request_with_parent(&fixture.request, &destination, true).is_err());
+        assert!(!exists(&parent)?);
+        fixture.change("destination", json!(destination))?;
+        let request = checked_request_with_parent(&fixture.request, &destination, true)?;
+        assert_eq!(request.value.destination, normalize_child(&destination)?);
+        assert!(parent.is_dir());
+        assert!(!exists(&destination)?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_time_import_yields_when_ordinary_core_owns_startup() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let config = IpcConfig::isolated(fixture.root.join("ipc"));
+        let _ordinary = DaemonInstance::acquire(&config)?;
+        let reason = initialize_once_with_ipc(&fixture.request, &config)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            reason.downcast_ref::<alcomd_platform::BindError>(),
+            Some(alcomd_platform::BindError::AlreadyRunning)
+        ));
+        assert!(!exists(&fixture.destination)?);
         Ok(())
     }
 

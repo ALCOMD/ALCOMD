@@ -51,8 +51,7 @@ impl Fixture {
             "unityInstallations": [],
             "repositories": [{"source": {"kind": "remote", "url": "https://example.invalid/vpm.json"},
                 "declaredId": "com.example.fixture", "displayName": "Offline fixture", "hidden": true, "hasCredentials": false}],
-            "localPackages": [], "templates": templates, "discordConfigured": false,
-            "discord": {"enabled": false, "projectName": true, "unityVersion": true, "editorCount": true, "customText": ""},
+            "localPackages": [], "templates": templates,
             "settings": {"locale": "zh-CN", "appearanceMode": "dark", "appearanceMotion": "reduced", "fullscreen": false,
                 "handleVccLinks": true, "showPrerelease": false, "hideLocalUserPackages": false,
                 "hideOfficialRepository": true, "hideCuratedRepository": false, "backupCompression": "fast",
@@ -97,12 +96,12 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
     ]);
     let original = fs::read(bundle.join("state.json")).expect("original transfer");
     let destination = fixture.0.join("native");
-    let receipt = import_native_state(&bundle, &destination, None)
+    let receipt = import_native_state(&bundle, &destination)
         .await
         .expect("import chain");
     assert_eq!(
         receipt,
-        check_native_state(&bundle, &destination, None)
+        check_native_state(&bundle, &destination)
             .await
             .expect("reopen")
     );
@@ -146,7 +145,7 @@ async fn imports_derived_templates_as_independent_archives_regardless_of_bundle_
     fs::write(&stored_archive, corrupted).expect("alter only the saved template archive");
     drop(store);
     assert!(
-        check_native_state(&bundle, &fixture.0.join("native"), None)
+        check_native_state(&bundle, &fixture.0.join("native"))
             .await
             .is_err()
     );
@@ -167,12 +166,12 @@ async fn imports_vrchat_based_user_template_without_seeding_the_vrchat_catalogue
         "dev.example.extra",
     )]);
     let destination = fixture.0.join("native");
-    let receipt = import_native_state(&bundle, &destination, None)
+    let receipt = import_native_state(&bundle, &destination)
         .await
         .expect("materialize legacy base");
     assert_eq!(
         receipt,
-        check_native_state(&bundle, &destination, None)
+        check_native_state(&bundle, &destination)
             .await
             .expect("verify migrated archive")
     );
@@ -234,7 +233,7 @@ async fn rejects_duplicate_or_cyclic_templates_before_creating_a_stage() {
         let original = fs::read(bundle.join("state.json")).expect("source transfer");
         let manifest = fs::read(bundle.join("manifest.json")).expect("source manifest");
         let destination = fixture.0.join("native");
-        let error = import_native_state(&bundle, &destination, None)
+        let error = import_native_state(&bundle, &destination)
             .await
             .expect_err("invalid dependency graph");
         assert!(error.to_string().contains(expected), "{error}");
@@ -261,12 +260,12 @@ async fn restores_into_a_new_state_and_reconciles_after_reopen() {
     let fixture = Fixture::new();
     let bundle = fixture.bundle();
     let destination = fixture.0.join("native state");
-    let imported = import_native_state(&bundle, &destination, None)
+    let imported = import_native_state(&bundle, &destination)
         .await
         .expect("import native state");
     assert_eq!(
         imported,
-        check_native_state(&bundle, &destination, None)
+        check_native_state(&bundle, &destination)
             .await
             .expect("reconcile reopened state")
     );
@@ -287,7 +286,7 @@ async fn restores_into_a_new_state_and_reconciles_after_reopen() {
     assert_eq!(records.projects[0].last_modified_at_ms, Some(6789));
     drop(reopened);
     let without_activity = fixture.bundle_at("unknown-activity", Vec::new(), None);
-    let mismatch = check_native_state(&without_activity, &destination, None)
+    let mismatch = check_native_state(&without_activity, &destination)
         .await
         .expect_err("activity differs");
     assert!(
@@ -296,18 +295,14 @@ async fn restores_into_a_new_state_and_reconciles_after_reopen() {
             .contains("project activity time differs")
     );
     let unknown = fixture.0.join("state without activity");
-    import_native_state(&without_activity, &unknown, None)
+    import_native_state(&without_activity, &unknown)
         .await
         .expect("preserve unknown activity");
-    check_native_state(&without_activity, &unknown, None)
+    check_native_state(&without_activity, &unknown)
         .await
         .expect("reconcile unknown activity");
     assert_eq!(imported["records"]["repositories"], 1);
-    assert!(
-        import_native_state(&bundle, &destination, None)
-            .await
-            .is_err()
-    );
+    assert!(import_native_state(&bundle, &destination).await.is_err());
 }
 
 #[tokio::test]
@@ -316,11 +311,7 @@ async fn rejects_corrupt_bundle_before_creating_a_stage() {
     let bundle = fixture.bundle();
     fs::write(bundle.join("state.json"), b"{}").expect("corrupt the fixture state");
     let destination = fixture.0.join("native state");
-    assert!(
-        import_native_state(&bundle, &destination, None)
-            .await
-            .is_err()
-    );
+    assert!(import_native_state(&bundle, &destination).await.is_err());
     assert!(!destination.exists());
 }
 
@@ -350,7 +341,7 @@ async fn reconciles_imported_repositories_with_no_implicit_repositories() {
     let fixture = Fixture::new();
     let bundle = fixture.bundle();
     let destination = fixture.0.join("native");
-    let imported = import_native_state(&bundle, &destination, None)
+    let imported = import_native_state(&bundle, &destination)
         .await
         .expect("import before ordinary Core startup");
     let store = alcomd_store::StateStoreHandle::open(destination.join("state.db"))
@@ -365,7 +356,7 @@ async fn reconciles_imported_repositories_with_no_implicit_repositories() {
     drop(store);
     assert_eq!(
         imported,
-        check_native_state(&bundle, &destination, None)
+        check_native_state(&bundle, &destination)
             .await
             .expect("reconcile only repositories explicitly in the handoff")
     );
@@ -395,7 +386,7 @@ async fn explicit_official_repository_keeps_its_imported_identity_and_visibility
     )
     .expect("fixture manifest");
     let destination = fixture.0.join("native");
-    let imported = import_native_state(&bundle, &destination, None)
+    let imported = import_native_state(&bundle, &destination)
         .await
         .expect("import explicit official URL");
     let store = alcomd_store::StateStoreHandle::open(destination.join("state.db"))
@@ -440,7 +431,7 @@ async fn explicit_official_repository_keeps_its_imported_identity_and_visibility
     drop(store);
     assert_eq!(
         imported,
-        check_native_state(&bundle, &destination, None)
+        check_native_state(&bundle, &destination)
             .await
             .expect("reconcile explicit official URL after Core startup")
     );
@@ -452,7 +443,7 @@ async fn reconciliation_rejects_extra_missing_and_replaced_user_repositories() {
         let fixture = Fixture::new();
         let bundle = fixture.bundle();
         let destination = fixture.0.join("native");
-        import_native_state(&bundle, &destination, None)
+        import_native_state(&bundle, &destination)
             .await
             .expect("import before catalog drift");
         let store = alcomd_store::StateStoreHandle::open(destination.join("state.db"))
@@ -503,7 +494,7 @@ async fn reconciliation_rejects_extra_missing_and_replaced_user_repositories() {
             }
         }
         drop(store);
-        let error = check_native_state(&bundle, &destination, None)
+        let error = check_native_state(&bundle, &destination)
             .await
             .expect_err("repository catalog drift must be rejected");
         let expected = match drift {

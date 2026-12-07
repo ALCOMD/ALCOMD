@@ -124,11 +124,7 @@ const MEMBERS: &[Member] = &[
             "alcomd-vpm",
         ],
     ),
-    (
-        "xtask",
-        "xtask",
-        &["alcomd-extensions", "alcomd-platform", "alcomd-updater"],
-    ),
+    ("xtask", "xtask", &["alcomd-platform", "alcomd-updater"]),
 ];
 
 #[derive(Deserialize)]

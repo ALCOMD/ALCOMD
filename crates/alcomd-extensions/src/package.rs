@@ -275,25 +275,6 @@ pub fn inspect_extension_package(path: &Path) -> Result<VerifiedExtensionPackage
     inspect_archive(open_archive(path)?, path)
 }
 
-/// Verify the distribution digest over the exact archive bytes used for package inspection.
-pub fn inspect_extension_package_with_archive_digest(
-    path: &Path,
-    expected_archive_sha256: &str,
-) -> Result<VerifiedExtensionPackage, PackageError> {
-    let mut bytes = Vec::new();
-    open_archive(path)?
-        .take(MAX_ARCHIVE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
-    if bytes.is_empty() || bytes.len() as u64 > MAX_ARCHIVE_BYTES {
-        return Err(error(PackageErrorCode::ArchiveLimitExceeded));
-    }
-    if crate::remote::hex(&Sha256::digest(&bytes)) != expected_archive_sha256 {
-        return Err(error(PackageErrorCode::InvalidArchive));
-    }
-    inspect_archive(std::io::Cursor::new(bytes), path)
-}
-
 fn open_archive(path: &Path) -> Result<File, PackageError> {
     let metadata = std::fs::metadata(path).map_err(|cause| {
         error(PackageErrorCode::Io)
@@ -1559,19 +1540,6 @@ mod tests {
         assert_eq!(package.manifest.id, "dev.example.fixture");
         assert_eq!(package.manifest.version, "1.0.0");
         assert_eq!(package.manifest.api, 1);
-        let archive_bytes = std::fs::read(&path).expect("distribution archive bytes");
-        let archive_digest = crate::remote::hex(&Sha256::digest(&archive_bytes));
-        assert_eq!(
-            inspect_extension_package_with_archive_digest(&path, &archive_digest)
-                .expect("verify the distribution digest and extension archive"),
-            package
-        );
-        assert_eq!(
-            inspect_extension_package_with_archive_digest(&path, &"00".repeat(32))
-                .expect_err("the distribution digest must match the archive bytes")
-                .code(),
-            PackageErrorCode::InvalidArchive
-        );
         let extracted = temporary_path("extracted-package");
         let from_directory = extract_extension_package(&path, &extracted).expect("extract package");
         let manifest = std::fs::read(extracted.join(MANIFEST_PATH)).expect("manifest");

@@ -1017,8 +1017,6 @@ def main() -> int:
         "specs/installation/state-input-v1.schema.json",
         "specs/installation/state-initialize-request-v1.schema.json",
         "specs/installation/state-initialize-receipt-v1.schema.json",
-        "specs/installation/product-bridge-request-v1.schema.json",
-        "specs/installation/product-bridge-receipt-v1.schema.json",
     ]:
         load_json(relative)
 

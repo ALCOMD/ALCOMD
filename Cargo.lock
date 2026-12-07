@@ -146,17 +146,13 @@ dependencies = [
  "alcomd-application",
  "alcomd-client",
  "alcomd-extensions",
- "alcomd-import",
  "alcomd-platform",
  "alcomd-protocol",
- "alcomd-updater",
  "anyhow",
  "clap",
- "ed25519-dalek",
  "jsonschema",
  "serde",
  "serde_json",
- "sha2 0.11.0",
  "tokio",
  "uuid",
  "wasmtime",
@@ -7316,7 +7312,6 @@ dependencies = [
 name = "xtask"
 version = "4.0.0-alpha.0"
 dependencies = [
- "alcomd-extensions",
  "alcomd-platform",
  "alcomd-updater",
  "anyhow",

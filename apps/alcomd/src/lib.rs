@@ -97,17 +97,15 @@ mod hub_platform;
 mod idle_shutdown;
 mod logs_rpc;
 #[cfg(feature = "state-initializer")]
-mod native_discord_import;
-#[cfg(feature = "state-initializer")]
 mod native_state_import;
-#[cfg(feature = "state-initializer")]
-pub use native_discord_import::DiscordImportOptions;
 #[cfg(feature = "state-initializer")]
 pub use native_state_import::{check_native_state, import_native_state};
 #[cfg(feature = "state-initializer")]
 mod state_initializer;
 #[cfg(feature = "state-initializer")]
-pub use state_initializer::{initialize_state_request, verify_state_request};
+pub use state_initializer::{
+    initialize_state_once, initialize_state_request, verify_state_request,
+};
 mod external_write_rpc;
 mod m3_rpc;
 mod m4_rpc;

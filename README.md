@@ -106,5 +106,5 @@ vrc-get 不是代码上游。详细边界见 `LICENSE-DECISION.md`；第三方�
 
 - 不包含真实签名私钥、GitHub token 或发布凭据。
 - 普通 v4 的 `alcomd-importer` 支持用户手动选择 v3、ALCOM、VCC 来源；自动替换迁移由 3.5.0 交接程序负责。
-- 3.5.0 交接与 v4 独立桥接尚在实施和验证，当前完成情况以 [项目状态](docs/status.md) 为准。
+- 3.5.0 经普通 v4.0.0 安装包的应用内交接正在实施和验证，进度见 [项目状态](docs/status.md)。
 - M0 固定并校验根 `Cargo.lock`、根 `package-lock.json` 与 Discord 扩展后台 `Cargo.lock`；本地脚本和 CI 的 npm 安装都使用 `npm ci`。

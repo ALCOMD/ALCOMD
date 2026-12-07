@@ -11,7 +11,6 @@ use anyhow::{Context, ensure};
 use clap::ValueEnum;
 
 use super::{ProductConfig, publish_manifest, runtime_binaries};
-use crate::read_json;
 
 pub(super) struct WindowsInputs<'a> {
     pub primary: &'a Path,
@@ -25,8 +24,6 @@ pub(super) fn runtime(
     staging: &Path,
     product: &ProductConfig,
     candidate: &Candidate,
-    extension: &Path,
-    extension_digest: &str,
     windows: Option<WindowsInputs<'_>>,
 ) -> anyhow::Result<()> {
     let triple = native_target(candidate.target)?;
@@ -53,11 +50,6 @@ pub(super) fn runtime(
         .prefix(".alcomd-dist-")
         .tempdir_in(&parent)?;
     let staged = temporary.path();
-    let extensions = staged.join("extensions");
-    fs::create_dir(&extensions)?;
-    let packaged = extensions.join("discord.alcomdextension");
-    copy_component(extension, &packaged)?;
-    verify_discord_package(root, &packaged, extension_digest)?;
     if let Some(crt) = &windows {
         crt.digests.validate()?;
         for (name, source, digest) in [
@@ -107,13 +99,7 @@ pub(super) fn runtime(
         &root.join("THIRD_PARTY_NOTICES.md"),
         &staged.join("THIRD_PARTY_NOTICES.md"),
     )?;
-    alcomd_platform::sync_directory(&extensions)?;
-    let bytes = prepare_release(
-        staged,
-        candidate,
-        extension_digest,
-        windows.map(|crt| crt.digests),
-    )?;
+    let bytes = prepare_release(staged, candidate, windows.map(|crt| crt.digests))?;
     publish_manifest(staged, &bytes)?;
     check_source_commit(root, &candidate.source_commit)?;
     ensure!(
@@ -271,30 +257,6 @@ pub(super) fn run(
         .status()
         .with_context(|| format!("could not start {description}"))?;
     ensure!(status.success(), "{description} failed ({status})");
-    Ok(())
-}
-
-pub(super) fn verify_discord_package(root: &Path, path: &Path, digest: &str) -> anyhow::Result<()> {
-    let expected: alcomd_extensions::ExtensionManifest =
-        read_json(&root.join("extensions/first-party/alcomd-extension-discord/package.json"))
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let package = alcomd_extensions::inspect_extension_package_with_archive_digest(path, digest)?;
-    let actual = package.manifest;
-    ensure!(
-        actual.id == expected.id
-            && actual.version == expected.version
-            && actual.api == expected.api
-            && actual.author == expected.author
-            && actual.license == expected.license
-            && actual.entrypoints == expected.entrypoints
-            && actual.ui == expected.ui
-            && actual.mcp == expected.mcp
-            && actual.cli == expected.cli
-            && actual.interfaces == expected.interfaces
-            && actual.permissions == expected.permissions
-            && actual.local_ipc_targets == expected.local_ipc_targets,
-        "the pinned extension does not match the first-party Discord contract"
-    );
     Ok(())
 }
 

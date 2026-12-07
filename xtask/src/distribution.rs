@@ -19,7 +19,6 @@ mod msi;
 pub(super) mod msix;
 mod native_package;
 mod package;
-mod product_bridge;
 mod webview2;
 
 const FIXTURE_KEY: [u8; 32] = [37; 32];
@@ -28,17 +27,15 @@ const FIXTURE_KEY: [u8; 32] = [37; 32];
 #[command(
     bin_name = "cargo xtask dist",
     about = "Prepare and verify an offline v4 runtime candidate",
-    group(ArgGroup::new("action").args(["build", "prepare", "check", "package_layout", "package", "package_bridge"]).required(true)),
+    group(ArgGroup::new("action").args(["build", "prepare", "check", "package_layout", "package"]).required(true)),
     group(ArgGroup::new("package_action").args(["package_layout", "package"])),
-    group(ArgGroup::new("msix_identity_action").args(["build", "package_layout", "package", "package_bridge"])),
-    group(ArgGroup::new("bridge_action").args(["package_bridge"])),
-    group(ArgGroup::new("bridge_package").args(["package_bridge"]))
+    group(ArgGroup::new("msix_identity_action").args(["build", "package_layout", "package"]))
 )]
 struct Arguments {
     #[arg(long, value_enum)]
     target: Target,
     /// Compile and stage an unsigned runtime from a clean source checkout.
-    #[arg(long, requires_all = ["discord_package", "discord_sha256"], conflicts_with = "fixture")]
+    #[arg(long, conflicts_with = "fixture")]
     build: bool,
     /// Write the exact manifest bytes for external signing.
     #[arg(long, requires = "staging")]
@@ -76,18 +73,6 @@ struct Arguments {
     /// SHA-256 of the exact AppImage outer runtime.
     #[arg(long, requires = "appimage_runtime")]
     appimage_runtime_sha256: Option<String>,
-    /// Assemble a self-contained source-agnostic product bridge.
-    #[arg(long, requires_all = ["staging", "format", "bridge_output", "bridge_installer", "bridge_installer_sha256"], conflicts_with = "fixture")]
-    package_bridge: bool,
-    /// New output directory for the product bridge and its build receipt.
-    #[arg(long, requires = "bridge_action")]
-    bridge_output: Option<PathBuf>,
-    /// Complete ordinary product installer included in the bridge.
-    #[arg(long, requires = "bridge_action")]
-    bridge_installer: Option<PathBuf>,
-    /// Reviewed digest of the complete ordinary installer.
-    #[arg(long, requires = "bridge_action")]
-    bridge_installer_sha256: Option<String>,
     #[arg(long, value_enum, requires = "msix_identity_action")]
     format: Option<package::Format>,
     /// New directory for the layout or for the assembled asset and receipt.
@@ -102,23 +87,17 @@ struct Arguments {
     /// The full source commit supplied by the build pipeline.
     #[arg(long, required_unless_present = "fixture")]
     source_sha: Option<String>,
-    /// Signed first-party extension archive for the staged runtime.
-    #[arg(long, requires = "build")]
-    discord_package: Option<PathBuf>,
-    /// Pinned SHA-256 of the first-party extension archive.
-    #[arg(long, conflicts_with_all = ["fixture", "check", "package_action", "bridge_action"])]
-    discord_sha256: Option<String>,
     /// The x64 vcruntime140.dll from a licensed Visual Studio redistributable directory.
     #[arg(long, requires_all = ["build", "windows_crt_sha256"])]
     windows_crt: Option<PathBuf>,
     /// Pinned SHA-256 of the exact app-local Windows VC runtime DLL.
-    #[arg(long, conflicts_with_all = ["fixture", "check", "package_action", "bridge_action"])]
+    #[arg(long, conflicts_with_all = ["fixture", "check", "package_action"])]
     windows_crt_sha256: Option<String>,
     /// The x64 vcruntime140_1.dll from the same Visual Studio redistributable directory.
     #[arg(long, requires_all = ["build", "windows_crt_companion_sha256"])]
     windows_crt_companion: Option<PathBuf>,
     /// Pinned SHA-256 of the exact app-local Windows VC runtime companion DLL.
-    #[arg(long, conflicts_with_all = ["fixture", "check", "package_action", "bridge_action"])]
+    #[arg(long, conflicts_with_all = ["fixture", "check", "package_action"])]
     windows_crt_companion_sha256: Option<String>,
     /// Microsoft's online Evergreen Bootstrapper for a Windows release Inno layout.
     #[arg(long, requires_all = ["package_action", "webview2_bootstrapper_sha256"], conflicts_with = "fixture")]
@@ -189,24 +168,7 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         (None, None) => None,
         _ => anyhow::bail!("supply both --windows-crt-sha256 and --windows-crt-companion-sha256"),
     };
-    if args.package_bridge {
-        product_bridge::package(
-            root,
-            &std::path::absolute(args.bridge_output.context("bridge output is required")?)?,
-            &product,
-            &candidate,
-            &product_bridge::Inputs {
-                runtime: path,
-                installer: args
-                    .bridge_installer
-                    .context("bridge installer is required")?,
-                installer_sha256: args
-                    .bridge_installer_sha256
-                    .context("bridge installer digest is required")?,
-                format: args.format.context("bridge installer format is required")?,
-            },
-        )?;
-    } else if args.package_layout || args.package {
+    if args.package_layout || args.package {
         let output = std::path::absolute(args.output.context("package output is required")?)?;
         let webview2 = args
             .webview2_bootstrapper
@@ -297,10 +259,6 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             package::export(root, &path, &output, &product, &candidate, format, variant)?;
         }
     } else if args.build {
-        let extension = std::path::absolute(
-            args.discord_package
-                .context("Discord package is required")?,
-        )?;
         let crt_primary = args.windows_crt.map(std::path::absolute).transpose()?;
         let crt_companion = args
             .windows_crt_companion
@@ -322,17 +280,7 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
                 "supply both --windows-crt and --windows-crt-companion and their SHA-256 pins"
             ),
         };
-        build::runtime(
-            root,
-            &path,
-            &product,
-            &candidate,
-            &extension,
-            args.discord_sha256
-                .as_deref()
-                .context("Discord digest is required")?,
-            crt,
-        )?;
+        build::runtime(root, &path, &product, &candidate, crt)?;
     } else if args.fixture {
         let key = SigningKey::from_bytes(&FIXTURE_KEY);
         if args.prepare {
@@ -345,17 +293,8 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             format_digest(&digest.manifest_sha256)
         );
     } else if args.prepare {
-        let digest = args
-            .discord_sha256
-            .as_deref()
-            .context("Discord digest is required for release preparation")?;
         let (staging, identity) = alcomd_platform::resolve_plain_storage_directory(&path)?;
-        let bytes = prepare_release(&staging, &candidate, digest, crt_digests)?;
-        build::verify_discord_package(
-            root,
-            &staging.join("extensions/discord.alcomdextension"),
-            digest,
-        )?;
+        let bytes = prepare_release(&staging, &candidate, crt_digests)?;
         ensure!(
             alcomd_platform::resolve_plain_storage_directory(&staging)?.1 == identity,
             "staging directory changed during manifest preparation"
@@ -417,11 +356,6 @@ fn create_fixture(
     fs::write(
         root.join("THIRD_PARTY_NOTICES.md"),
         b"Synthetic fixture notices",
-    )?;
-    fs::create_dir(root.join("extensions"))?;
-    fs::write(
-        root.join("extensions/discord.alcomdextension"),
-        b"Synthetic fixture package",
     )?;
     let bytes = prepare_fixture(root, candidate)?;
     let signing = SigningKey::from_bytes(&FIXTURE_KEY);
@@ -505,35 +439,6 @@ mod tests {
         };
         create_fixture(root.path(), &product, &candidate)?;
         Ok((root, candidate))
-    }
-
-    #[test]
-    fn product_bridge_packaging_requires_reviewed_installer() -> anyhow::Result<()> {
-        let base = [
-            "dist",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--staging",
-            "runtime",
-            "--source-sha",
-            "source",
-            "--bridge-output",
-            "output",
-            "--package-bridge",
-            "--format",
-            "inno",
-            "--bridge-installer",
-            "setup.exe",
-        ];
-        assert!(Arguments::try_parse_from(base).is_err());
-        assert!(
-            Arguments::try_parse_from(
-                base.into_iter()
-                    .chain(["--bridge-installer-sha256", "digest"])
-            )?
-            .package_bridge
-        );
-        Ok(())
     }
 
     #[test]
@@ -895,9 +800,6 @@ mod tests {
         let (root, mut candidate) = fixture(Target::Windows)?;
         fs::remove_file(root.path().join(MANIFEST_NAME))?;
         fs::remove_file(root.path().join(SIGNATURE_NAME))?;
-        let archive = fs::File::open(root.path().join("extensions/discord.alcomdextension"))?;
-        let size = archive.metadata()?.len();
-        let hash = format_digest(&alcomd_updater::hash_exact(archive, size)?);
         let mut dll = synthetic_executable(Target::Windows);
         dll[87] = 0x20;
         let crt = root.path().join(WINDOWS_CRT_FILE);
@@ -915,14 +817,10 @@ mod tests {
             primary: &crt_hash,
             companion: &companion_hash,
         };
-        assert!(prepare_release(root.path(), &candidate, &hash, Some(pins)).is_err());
+        assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
         candidate.source_commit = "1".repeat(40);
-        let manifest: serde_json::Value = serde_json::from_slice(&prepare_release(
-            root.path(),
-            &candidate,
-            &hash,
-            Some(pins),
-        )?)?;
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&prepare_release(root.path(), &candidate, Some(pins))?)?;
         let files = manifest["files"].as_array().context("release files")?;
         for (name, digest) in [
             (WINDOWS_CRT_FILE, &crt_hash),
@@ -934,7 +832,14 @@ mod tests {
                     .any(|entry| entry["path"] == name && entry["sha256"] == digest.as_str())
             );
         }
-        assert!(prepare_release(root.path(), &candidate, &hash, None).is_err());
+        assert!(prepare_release(root.path(), &candidate, None).is_err());
+        let extensions = root.path().join("extensions");
+        fs::create_dir(&extensions)?;
+        let archive = extensions.join("example.alcomdextension");
+        fs::write(&archive, b"synthetic extension archive")?;
+        assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
+        fs::remove_file(archive)?;
+        fs::remove_dir(extensions)?;
         let wrong_hash = "1".repeat(64);
         for wrong_pins in [
             WindowsCrtDigests {
@@ -946,19 +851,18 @@ mod tests {
                 ..pins
             },
         ] {
-            assert!(prepare_release(root.path(), &candidate, &hash, Some(wrong_pins)).is_err());
+            assert!(prepare_release(root.path(), &candidate, Some(wrong_pins)).is_err());
         }
         fs::write(&companion, dll)?;
         let identical_pins = WindowsCrtDigests {
             companion: &crt_hash,
             ..pins
         };
-        assert!(prepare_release(root.path(), &candidate, &hash, Some(identical_pins)).is_err());
+        assert!(prepare_release(root.path(), &candidate, Some(identical_pins)).is_err());
         fs::write(&companion, companion_dll)?;
-        assert!(prepare_release(root.path(), &candidate, &wrong_hash, Some(pins)).is_err());
         for (path, valid, primary) in [(&crt, dll, true), (&companion, companion_dll, false)] {
             fs::remove_file(path)?;
-            assert!(prepare_release(root.path(), &candidate, &hash, Some(pins)).is_err());
+            assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
 
             let mut wrong_architecture = valid;
             wrong_architecture[68..70].copy_from_slice(&[0x64, 0xaa]);
@@ -979,17 +883,15 @@ mod tests {
                         ..pins
                     }
                 };
-                assert!(
-                    prepare_release(root.path(), &candidate, &hash, Some(malformed_pins)).is_err()
-                );
+                assert!(prepare_release(root.path(), &candidate, Some(malformed_pins)).is_err());
             }
             fs::write(path, valid)?;
         }
         let cli = root.path().join("alcomd-cli.exe");
         fs::write(&cli, synthetic_executable(Target::Linux))?;
-        assert!(prepare_release(root.path(), &candidate, &hash, Some(pins)).is_err());
+        assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
         fs::remove_file(cli)?;
-        assert!(prepare_release(root.path(), &candidate, &hash, Some(pins)).is_err());
+        assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
         Ok(())
     }
 }
