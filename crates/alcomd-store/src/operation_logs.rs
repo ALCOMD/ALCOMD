@@ -501,7 +501,12 @@ pub(super) fn read(
         .map_err(failure)?;
     let actors = {
         let mut statement = transaction
-            .prepare("SELECT DISTINCT actor FROM operation_log_entries WHERE owner=?1 ORDER BY actor COLLATE BINARY LIMIT 257")
+            .prepare(
+                "SELECT actor FROM (
+                    SELECT actor FROM operation_log_entries WHERE owner=?1
+                    GROUP BY actor ORDER BY MAX(sequence) DESC LIMIT 256
+                 ) ORDER BY actor COLLATE BINARY",
+            )
             .map_err(failure)?;
         statement
             .query_map([owner.as_str()], |row| row.get::<_, String>(0))
@@ -509,9 +514,6 @@ pub(super) fn read(
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(failure)?
     };
-    if actors.len() > 256 {
-        return Err(StoreError::new(StoreErrorKind::Unavailable));
-    }
     let forward = query.after_sequence.is_some();
     let sql = if forward {
         "SELECT sequence, entry_id, execution_id, actor, operation_id, occurred_at_ms, action, step, outcome, target_json, details
@@ -819,6 +821,39 @@ mod tests {
             assert!(!next.has_more);
             assert_eq!(next.next_sequence, None);
         }
+    }
+
+    #[tokio::test]
+    async fn actor_choices_remain_bounded_without_hiding_older_matching_logs() {
+        let directory = crate::events_tests::Directory::new();
+        let store = StateStoreHandle::open(directory.database()).expect("isolated store");
+        let owner = PrincipalId::local_owner();
+        let history = (0..=256)
+            .map(|index| fact(&format!("client-{index:03}"), None))
+            .collect();
+        store
+            .append_operation_logs(owner.clone(), history)
+            .await
+            .expect("persist distinct client labels");
+        let page = store
+            .read_operation_logs(
+                owner,
+                OperationLogQuery {
+                    limit: 10,
+                    filter: alcomd_application::LogFilter {
+                        actor: Some("client-000".to_owned()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("read even after more than 256 distinct actors");
+        assert_eq!(page.actors.len(), 256);
+        assert_eq!(page.actors.first().map(String::as_str), Some("client-001"));
+        assert_eq!(page.actors.last().map(String::as_str), Some("client-256"));
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].actor, "client-000");
     }
 
     #[tokio::test]

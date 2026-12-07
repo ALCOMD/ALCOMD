@@ -53,7 +53,7 @@ where
 }
 
 fn core_configuration(config: alcomd_client::ClientConfig) -> alcomd_client::ClientConfig {
-    config.with_client_name("alcomd-mcp").with_mcp_local()
+    config.with_client_name("").with_mcp_local()
 }
 
 async fn serve_stdio_with_client<R, W>(
@@ -104,11 +104,10 @@ enum Lifecycle {
     Http { initializes: bool },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum StdioPhase {
     Pending,
-    AwaitingInitialized,
-    Initialized,
+    AwaitingInitialized(Option<String>),
+    Initialized(Option<String>),
     Discover,
 }
 
@@ -136,16 +135,40 @@ impl ProtocolService {
     fn uses_initialize_lifecycle(&self) -> Result<bool, ErrorData> {
         match &self.lifecycle {
             Lifecycle::Http { initializes } => Ok(*initializes),
-            Lifecycle::Stdio(phase) => match *phase.lock().map_err(|_| lifecycle_unavailable())? {
+            Lifecycle::Stdio(phase) => match &*phase.lock().map_err(|_| lifecycle_unavailable())? {
                 StdioPhase::Pending | StdioPhase::Discover => Ok(false),
-                StdioPhase::AwaitingInitialized => Err(ErrorData::invalid_request(
+                StdioPhase::AwaitingInitialized(_) => Err(ErrorData::invalid_request(
                     "Expected notifications/initialized",
                     None,
                 )),
-                StdioPhase::Initialized => Ok(true),
+                StdioPhase::Initialized(_) => Ok(true),
             },
         }
     }
+
+    fn stdio_client_name(
+        &self,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Option<String>, ErrorData> {
+        let Lifecycle::Stdio(phase) = &self.lifecycle else {
+            return Ok(None);
+        };
+        let phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
+        if let StdioPhase::Initialized(name) = &*phase {
+            return Ok(name.clone());
+        }
+        Ok(context
+            .meta
+            .client_info()
+            .and_then(|info| reported_client_name(&info.name)))
+    }
+
+}
+
+fn reported_client_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control))
+        .then(|| name.to_owned())
 }
 
 impl Service<RoleServer> for ProtocolService {
@@ -160,14 +183,15 @@ impl Service<RoleServer> for ProtocolService {
             };
             let params = request.params;
             let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
-            if *phase != StdioPhase::Pending {
+            if !matches!(*phase, StdioPhase::Pending) {
                 return Err(ErrorData::invalid_request(
                     "MCP lifecycle already selected",
                     None,
                 ));
             }
             let result = initialize_info(&params.protocol_version, self.bound)?;
-            *phase = StdioPhase::AwaitingInitialized;
+            *phase =
+                StdioPhase::AwaitingInitialized(reported_client_name(&params.client_info.name));
             if let Some(connection) = &self.observed_connection {
                 connection.client_name(Some(params.client_info.name));
             }
@@ -254,6 +278,7 @@ impl Service<RoleServer> for ProtocolService {
             if !self.bound {
                 return Err(unsupported_method());
             }
+            let stdio_name = self.stdio_client_name(&context)?;
             // SDK cancellation signals the context; it does not drop this
             // handler automatically. Drop only the protocol exchange. The
             // typed client quarantines an interrupted IPC stream, while Core
@@ -263,6 +288,18 @@ impl Service<RoleServer> for ProtocolService {
                 let Some(core) = guard.as_mut() else {
                     return Ok(ServerResult::CallToolResult(tools::interrupted(false)));
                 };
+                // A discovery stream can carry different names on consecutive requests.
+                // Use an independent IPC handshake for this call's metadata. If a second
+                // connection cannot be opened, the unnamed control connection still works.
+                let mut named_core = None;
+                if let (Some(config), Some(name)) = (&self.configuration, stdio_name.as_deref()) {
+                    named_core = alcomd_client::AlcomdClient::connect(
+                        config.clone().without_daemon_start().with_client_name(name),
+                    )
+                    .await
+                    .ok();
+                }
+                let core = named_core.as_mut().unwrap_or(core);
                 tools::execute(core, request.params, self.events_config.as_ref())
                     .await
                     .map(ServerResult::CallToolResult)
@@ -308,8 +345,8 @@ impl Service<RoleServer> for ProtocolService {
             && let Lifecycle::Stdio(phase) = &self.lifecycle
         {
             let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
-            if *phase == StdioPhase::AwaitingInitialized {
-                *phase = StdioPhase::Initialized;
+            if let StdioPhase::AwaitingInitialized(name) = &mut *phase {
+                *phase = StdioPhase::Initialized(name.take());
             }
         }
         // SDK request cancellation never cancels an accepted Core operation.

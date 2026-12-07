@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{AccessContext, ApplicationError, OperationId, Permission, PrincipalId, StoreError};
 
 pub const LOG_MAX_SAFE_SEQUENCE: u64 = 9_007_199_254_740_991;
+pub const LOG_MAX_ACTOR_BYTES: usize = 64;
 pub const LOG_MAX_ENTRY_BYTES: usize = 512 * 1024;
 pub const LOG_MAX_DETAILS_BYTES: usize = 256 * 1024;
 pub const LOG_MAX_PATH_BYTES: usize = 128 * 1024;
@@ -173,7 +174,7 @@ impl OperationLogEntry {
             && self.entry_id.len() == 36
             && self.execution_id.len() == 36
             && !self.actor.is_empty()
-            && self.actor.len() <= 64
+            && self.actor.len() <= LOG_MAX_ACTOR_BYTES
             && !self.action.is_empty()
             && self.action.len() <= 128
             && !self.step.is_empty()

@@ -115,12 +115,15 @@ test("scrolling automatically reads older history on the same page", async ({ pa
 test("the log page combines Core filters and finds actors and records beyond the loaded window", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/logs&state=ready");
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
-    const records = Array.from({ length: 103 }, (_, index) => fixtureRecord(index + 1, "GUI"));
-    records[0] = { ...fixtureRecord(1, "CLI"), action: "projects.refreshAll", outcome: "failed", details: "Manifest missing" };
-    records[1] = fixtureRecord(2, "MCP");
-    records[100] = { ...fixtureRecord(101, "CLI"), outcome: "failed", details: "Manifest missing" };
-    records[101] = { ...fixtureRecord(102, "CLI"), details: "Manifest validated" };
-    records[102] = { ...fixtureRecord(103, "GUI"), outcome: "failed", details: "Manifest missing" };
+    const gui = "Local IPC · alcomd-gui";
+    const cli = "Local IPC · alcomd-cli";
+    const external = "Local IPC · 第三方客户端";
+    const records = Array.from({ length: 103 }, (_, index) => fixtureRecord(index + 1, gui));
+    records[0] = { ...fixtureRecord(1, cli), action: "projects.refreshAll", outcome: "failed", details: "Manifest missing" };
+    records[1] = fixtureRecord(2, external);
+    records[100] = { ...fixtureRecord(101, cli), outcome: "failed", details: "Manifest missing" };
+    records[101] = { ...fixtureRecord(102, cli), details: "Manifest validated" };
+    records[102] = { ...fixtureRecord(103, gui), outcome: "failed", details: "Manifest missing" };
     await page.evaluate((entries) => window.fixtureLogs.replace(entries), records);
 
     const table = page.getByRole("table", { name: "Logs", exact: true });
@@ -128,8 +131,9 @@ test("the log page combines Core filters and finds actors and records beyond the
     const toolbar = page.getByRole("group", { name: "Log filters" });
     const initiator = toolbar.getByRole("combobox", { name: "Initiator" });
     await initiator.click();
-    await expect(page.getByRole("option", { name: "MCP", exact: true })).toBeVisible();
-    await page.getByRole("option", { name: "MCP", exact: true }).click();
+    await expect(page.getByRole("option", { name: gui, exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: cli, exact: true })).toBeVisible();
+    await page.getByRole("option", { name: external, exact: true }).click();
     await expect(table.getByText("Fixture project 2", { exact: true })).toBeVisible();
     await initiator.click();
     await page.getByRole("option", { name: "All initiators", exact: true }).click();
@@ -137,7 +141,7 @@ test("the log page combines Core filters and finds actors and records beyond the
     await search.fill("MANIFEST");
     await expect(table.locator("tbody tr")).toHaveCount(4);
     await toolbar.getByRole("combobox", { name: "Initiator" }).click();
-    await page.getByRole("option", { name: "CLI", exact: true }).click();
+    await page.getByRole("option", { name: cli, exact: true }).click();
     await expect(table.locator("tbody tr")).toHaveCount(3);
     await toolbar.getByRole("combobox", { name: "Status" }).click();
     await page.getByRole("option", { name: "Failed", exact: true }).click();
@@ -158,5 +162,5 @@ test("the log page combines Core filters and finds actors and records beyond the
     await search.clear();
     await expect(table.getByText("Fixture project 101", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => window.fixtureLogs.reads.at(-1)?.filter))
-        .toEqual({ actor: "CLI", outcome: "failed", type: "write" });
+        .toEqual({ actor: cli, outcome: "failed", type: "write" });
 });

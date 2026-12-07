@@ -319,12 +319,9 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
             .collect::<Vec<_>>(),
         ["inspect_project", "registered"]
     );
-    assert!(
-        first_logs
-            .entries
-            .iter()
-            .all(|entry| entry.actor == "Local IPC" && entry.action == "projects.register")
-    );
+    assert!(first_logs.entries.iter().all(
+        |entry| entry.actor == "Local IPC · alcomd-cli" && entry.action == "projects.register"
+    ));
     assert_eq!(
         first_logs.entries[0].execution_id,
         first_logs.entries[1].execution_id
@@ -376,7 +373,22 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         .await
         .expect("read failed check");
     assert_eq!(failure.entries.len(), 1);
-    assert_eq!(failure.entries[0].actor, "Local IPC");
+    assert_eq!(failure.entries[0].actor, "Local IPC · alcomd-gui");
+    assert_eq!(
+        failure.actors,
+        ["Local IPC · alcomd-cli", "Local IPC · alcomd-gui"]
+    );
+    let cli_logs = log_reader
+        .logs_read(alcomd_protocol::LogsReadParams {
+            filter: Some(alcomd_protocol::LogFilter {
+                actor: Some("Local IPC · alcomd-cli".to_owned()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("filter to the CLI initiator");
+    assert_eq!(cli_logs.entries, first_logs.entries);
     assert_eq!(
         failure.entries[0].outcome,
         alcomd_protocol::LogOutcome::Failed

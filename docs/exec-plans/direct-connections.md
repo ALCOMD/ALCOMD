@@ -5,6 +5,7 @@
 - 软件经同账号原生 IPC 直连 Core。安装定位、启动锁和 5 秒预算继续适用。删除持久程序登记及主动断开，只保留成功握手后的只读连接快照。
 - AI 经 STDIO 或回环 Streamable HTTP／HTTPS 连接 MCP。HTTP 与 HTTPS 不需要请求凭据。监听仅由显式命令启动，限制在 `127.0.0.1`，保留 Host、Origin、代理来源和资源上限检查。HTTPS 只使用正常服务端 TLS。Core 为 MCP 工具使用稳定、共享、受限的 `mcp:local` 调用者。传输报告和客户端名称不参与授权。
 - 保留连接列表与只读 MCP 传输观察。删除原生客户端安装记录与程序登记查询、连接断开，删除 `mcp.clients.*` 身份和申请方法及 `mcp.oauth.*`、配套 CLI、MCP 工具、SDK、WIT 客户端管理和独占权限 `mcp.clients.read`、`mcp.clients.manage`。原生连接及观察合同均在 v1 原位修订。
+- 新操作日志按连接类别和客户端报告的名称区分发起来源。缺少符合日志约束的名称时，记录连接类别。MCP 沿用共享业务身份。无会话的 HTTP／HTTPS 请求使用该请求提供的客户端名称。已写入的日志照原值读取。
 - 从首发 State1 删除 `native_client_registrations`、`mcp_clients`、`mcp_client_requests`、`mcp_client_credentials`、`mcp_oauth_registrations` 和 `mcp_oauth_tokens` 及其专用索引。首发前旧开发库按既有结构校验处理，原件保留。连接只存在于运行时状态中。
 - 保留扩展沙箱、仓库凭据、业务确认、计划归属、幂等恢复和安装签名。回环监听服务启动期间，机器上的其他账号也能访问公开 MCP 工具。服务器证书只验证 HTTPS 端点。
 

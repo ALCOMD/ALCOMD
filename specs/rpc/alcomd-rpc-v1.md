@@ -138,7 +138,7 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
 - 握手完成后再次 hello 返回 `handshake_already_completed`；连接保持可用。
 - capability 是稳定、唯一的 ASCII 字符串集合。客户端最多声明 64 项，每项最多 128 bytes。
 - 服务器只返回双方实际接受且由服务端支持的 capability；未知 capability 安全忽略。
-- `client.name`、`client.version`、`client.instanceId` 仅用于诊断和能力协商，不参与授权。
+- `client.name` 用于活动连接展示和操作日志分类，`client.version` 和 `client.instanceId` 用于诊断和能力协商。三者均不参与授权。
 
 握手请求示例：
 
@@ -178,9 +178,10 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
 
 | 字段 | 最小 | 最大 UTF-8 bytes |
 |---|---:|---:|
-| `client.name` | 1 | 64 |
 | `client.version` | 1 | 64 |
 | `client.instanceId` | 1 | 128 |
+
+`client.name` 可省略。活动连接展示接受去掉首尾空白后最多 128 字节且不含控制字符的名称。操作日志使用下文的来源长度与字符约束。
 
 ## 6. system.status
 
@@ -1112,11 +1113,11 @@ VCC TXT 导入继续使用追加语义。
 - params：可选`beforeSequence`、`afterSequence`互斥，limit默认100、最大200；无位置读最近记录，before向旧、after向新。所有位置为非负JSON安全整数。
 - 可选`filter`将`actor`、`outcome`、`type`和`search`组合为交集，由Core在游标范围内筛选后分页。`type`由Core根据操作与发起入口判定，分类为`read`、`write`、`passive`、`open`或`maintenance`。`search`最长256字符，忽略首尾空白和大小写，匹配已保存的发起入口、操作和步骤标识、状态、Core操作类型、执行 ID、目标名称和路径及详情。GUI本地化标签不参与搜索。
 - result：`entries`始终sequence升序；`highWatermark`为同一数据库读取快照中该owner的最新日志sequence；`hasMore`及有剩余时的`nextSequence`支持内部续读。before的next为本批最小sequence，after的next为最大sequence；无位置按before处理。单条512KiB、帧4MiB，按完整条目编码大小控制批次，不截断或跳过剩余条目。
-- result的`actors`是同一快照内该owner完整日志中出现过的发起入口，按二进制字序排列，独立于当前筛选、游标和分页。最多256项，超过此上限返回读取错误。
+- result 的 `actors` 从同一快照内该 owner 的日志选取最近记录过的 256 个发起来源，按二进制字序排列，独立于当前筛选、游标和分页。精确筛选及搜索仍可检索全部日志。
 - 每行保存稳定`action`/`step`、实际发生时的`outcome`、目标快照、真实必要详情，GUI负责标签本地化。sequence和entryId跨重启保持；不从RPC响应、事件投影或GUI提示生成日志。
 - 包变更、项目复制、项目目录删除、Unity 迁移、扩展安装及扩展卸载计划在提交时，将当次预演的业务细节一并写入 `step: "planned"` 行的 `details`，并将计划 ID 用作该行的 `executionId`。成功生成仓库登记预览时，同类日志行记录预览 ID、仓库声明的 ID 和名称。
 - 计划详情通过 `details` 字符串提供缩进后的 JSON 文本。详情最多 64 KiB UTF-8，超限处显示省略号，客户端应按文本展示。凭据、源 URL、身份令牌和内部校验证据不进入计划详情。路径仍受既有日志目标字段约束。日志内容沿用 `logs.read` 的权限、归属和查询范围。没有保存计划详情的既有行显示原有步骤。
-- `actor`是发起入口（GUI、CLI、MCP、Local API、Core或Local IPC），沿用`system.hello`的客户端名称元数据绑定到连接，不代表权限或自然人身份。任务执行及恢复沿用原发起入口，取消请求记录实际提交入口。
+- `actor` 记录发起来源。原生及 MCP 连接使用 `system.hello` 中的客户端名称生成 `Local IPC · <名称>` 或 `MCP · <名称>`。名称缺失或包含控制字符、路径、URL 或凭据分隔符，或者生成的名称超过 64 字节时，只记录连接类别。Core 自主触发时记录 `Core`。客户端名称只用于日志展示和筛选，任务执行及恢复沿用原发起来源，取消请求记录发出取消的来源。
 - 既有`events.batch.invalidatedScopes`拟增加`operation-log`；由Store提交后的日志水位变化唤醒，共用订阅/ACK/取消和重连，不新增计时轮询或第二条页面通知连接。失效不包含日志正文、不授予读取权限。
 - 页面无用户分页，自动按滚动范围续读；历史仍在Core，展示缓存有界。读取失败按现有错误响应处理，不能返回空成功；Core离线保留已读内容并明确过期/重试。
 
@@ -1127,7 +1128,7 @@ VCC TXT 导入继续使用追加语义。
   "sequence": 4,
   "entryId": "11111111-1111-4111-8111-111111111111",
   "executionId": "22222222-2222-4222-8222-222222222222",
-  "actor": "GUI",
+  "actor": "Local IPC · alcomd-gui",
   "occurredAtMs": 1793937603000,
   "action": "projects.register",
   "step": "read_manifest",

@@ -615,7 +615,7 @@ pub(super) async fn business(
         _ => return Ok(json!({"error":"permission_denied"})),
     };
     let access = match apps.store.tool_check(authority.clone(), Some(op)).await {
-        Ok(v) => v,
+        Ok(access) => access.with_actor(state.actor.clone()),
         Err(e) => return Ok(json!({"error":e})),
     };
     if op == O::ApplyPlan || op == O::OperationCancel {

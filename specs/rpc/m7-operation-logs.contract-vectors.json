@@ -1,11 +1,11 @@
 {
-    "params": {"afterSequence": 9, "limit": 100, "filter": {"search": "access denied", "actor": "CLI", "outcome": "failed", "type": "write"}},
+    "params": {"afterSequence": 9, "limit": 100, "filter": {"search": "access denied", "actor": "Local IPC · alcomd-cli", "outcome": "failed", "type": "write"}},
     "result": {
         "entries": [{
             "sequence": 10,
             "entryId": "11111111-1111-4111-8111-111111111111",
             "executionId": "22222222-2222-4222-8222-222222222222",
-            "actor": "CLI",
+            "actor": "Local IPC · alcomd-cli",
             "occurredAtMs": 1793937603000,
             "action": "projects.register",
             "step": "inspect_project",
@@ -13,7 +13,7 @@
             "target": {"kind": "project", "path": "C:\\Isolated\\项目\\Packages\\vpm-manifest.json"},
             "details": "Failed to read the manifest\ncaused by: access denied (os error 5)"
         }],
-        "actors": ["CLI", "GUI"],
+        "actors": ["Local IPC · alcomd-cli", "Local IPC · alcomd-gui"],
         "highWatermark": 11,
         "hasMore": true,
         "nextSequence": 10

@@ -57,6 +57,8 @@ mod direct_https;
 mod direct_https_tools;
 #[path = "support/initialize_lifecycle.rs"]
 mod initialize_lifecycle;
+#[path = "support/log_actor_transport.rs"]
+mod log_actor_transport;
 
 #[path = "support/subscriptions_transport_flow.rs"]
 mod subscriptions_transport_flow;

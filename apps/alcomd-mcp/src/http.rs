@@ -18,6 +18,7 @@ use rmcp::{
         StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
     },
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -405,7 +406,17 @@ impl State {
         {
             return protocol_rejected(StatusCode::BAD_REQUEST, id, -32020);
         }
-        let config = super::core_configuration(self.config.clone());
+        let mut config = super::core_configuration(self.config.clone());
+        // This Core connection serves only this HTTP request. Never reuse an
+        // earlier initialize name on a stateless transport or a shared TCP link.
+        if method == "tools/call"
+            && let Some(name) = RequestMetaObject::deserialize(&value["params"]["_meta"])
+                .ok()
+                .and_then(|meta| meta.client_info())
+                .and_then(|info| super::reported_client_name(&info.name))
+        {
+            config = config.with_client_name(&name);
+        }
         let mut core =
             match tokio::time::timeout_at(deadline, AlcomdClient::connect(config.clone())).await {
                 Ok(Ok(core)) => core,

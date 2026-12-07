@@ -132,7 +132,7 @@ mod tests {
                     serde_json::from_slice(&bytes).expect("request DTO");
                 request.validate().expect("valid request");
                 let access = app::AccessContext::local_owner().with_actor(state.actor.clone());
-                let action = match request.method.as_str() {
+                let mut action = match request.method.as_str() {
                     rpc::METHOD_SYSTEM_HELLO => crate::dispatch_hello(request, &state),
                     rpc::METHOD_PROJECTS_REGISTER => {
                         app::with_log_caller(
@@ -151,16 +151,8 @@ mod tests {
                     rpc::METHOD_LOGS_READ => dispatch(request, &state, &store, &access).await,
                     method => panic!("unexpected test method: {method}"),
                 };
-                if let Some(capabilities) = action.complete_handshake {
-                    assert!(
-                        action.role.is_none(),
-                        "native-only fixture; MCP tests use the full dispatcher"
-                    );
-                    state.handshake_complete = true;
-                    state.capabilities = capabilities;
-                    state.client_instance_id = action.client_instance_id;
-                    assert!(action.reported.is_some());
-                }
+                state.complete_handshake(&mut action);
+                assert!(!state.is_mcp(), "native-only fixture");
                 write_json_frame(&mut stream, &action.response)
                     .await
                     .expect("write response");
@@ -241,15 +233,15 @@ mod tests {
             let response = exchange(
                 &mut gui,
                 rpc::METHOD_LOGS_READ,
-                json!({"filter": {"search": "不存在的项目", "actor": "Local IPC", "outcome": "failed", "type": "write"}}),
+                json!({"filter": {"search": "不存在的项目", "actor": "Local IPC · alcomd-cli", "outcome": "failed", "type": "write"}}),
             )
             .await;
             let page: rpc::LogsReadResult =
                 serde_json::from_value(response["result"].clone()).expect("typed logs.read result");
             assert_eq!(page.entries.len(), 1);
-            assert_eq!(page.actors, ["Local IPC"]);
+            assert_eq!(page.actors, ["Local IPC · alcomd-cli"]);
             let entry = &page.entries[0];
-            assert_eq!(entry.actor, "Local IPC", "reported client names are display metadata");
+            assert_eq!(entry.actor, "Local IPC · alcomd-cli");
             assert_eq!(entry.step, "inspect_project");
             assert_eq!(entry.outcome, rpc::LogOutcome::Failed);
             assert_eq!(

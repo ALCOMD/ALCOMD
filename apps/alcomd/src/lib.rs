@@ -723,6 +723,18 @@ struct ConnectionState {
 }
 
 impl ConnectionState {
+    fn complete_handshake(&mut self, action: &mut DispatchAction) {
+        let Some(capabilities) = action.complete_handshake.take() else {
+            return;
+        };
+        self.role = action.role;
+        self.handshake_complete = true;
+        self.capabilities = capabilities;
+        self.client_instance_id = action.client_instance_id.take();
+        let source = if self.is_mcp() { "MCP" } else { "Local IPC" };
+        self.actor = connection_log_actor(source, action.reported.as_ref());
+    }
+
     fn is_mcp(&self) -> bool {
         matches!(self.role, Some(ConnectionRole::Mcp))
     }
@@ -730,6 +742,23 @@ impl ConnectionState {
     fn is_transport_observer(&self) -> bool {
         matches!(self.role, Some(ConnectionRole::McpTransportObserver))
     }
+}
+
+fn connection_log_actor(source: &str, reported: Option<&alcomd_protocol::ClientInfo>) -> String {
+    let Some(name) =
+        reported.and_then(|client| alcomd_application::observed_client_name(&client.name))
+    else {
+        return source.to_owned();
+    };
+    // Persist display names only. Values that resemble paths, URLs, or credentials
+    // remain connection observations and are omitted from the durable log label.
+    let actor = format!("{source} · {name}");
+    if actor.len() > alcomd_application::LOG_MAX_ACTOR_BYTES
+        || name.contains(['/', '\\', ':', '=', '@'])
+    {
+        return source.to_owned();
+    }
+    actor
 }
 
 async fn serve_connection(
@@ -766,7 +795,7 @@ async fn serve_connection(
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             let is_tool_call=serde_json::from_slice::<Value>(&payload).is_ok_and(|v|matches!(v["method"].as_str(),Some(alcomd_protocol::METHOD_EXTENSION_MCP_TOOLS_CALL | alcomd_protocol::METHOD_EXTENSIONS_CLI_COMMANDS_INVOKE)));
-            let action=if is_tool_call {
+            let mut action=if is_tool_call {
                 // One in-flight typed RPC per connection. EOF revokes only this
                 // invocation's authority; the detached finalizer preserves accepted work.
                 let mut probe=[0u8;1];
@@ -809,15 +838,7 @@ async fn serve_connection(
                     return Ok(());
                 }
             }
-            if let Some(capabilities) = action.complete_handshake {
-                state.role = action.role;
-                state.handshake_complete = true;
-                state.capabilities = capabilities;
-                state.client_instance_id = action.client_instance_id;
-                if state.is_mcp() {
-                    state.actor = "MCP".to_owned();
-                }
-            }
+            state.complete_handshake(&mut action);
             if action.event_subscription.is_some() {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(5),
@@ -1650,6 +1671,31 @@ async fn write_json_frame(stream: &mut IpcStream, value: &Value) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_actor_distinguishes_names_within_each_source_without_storing_unsafe_labels() {
+        let actor = |source, name: &str| {
+            connection_log_actor(
+                source,
+                Some(&alcomd_protocol::ClientInfo {
+                    name: name.to_owned(),
+                    version: "test".to_owned(),
+                    instance_id: "test".to_owned(),
+                }),
+            )
+        };
+        assert_eq!(actor("Local IPC", " Core "), "Local IPC · Core");
+        assert_eq!(actor("MCP", "客户端"), "MCP · 客户端");
+        for invalid in [
+            "",
+            "C:\\private\\client.exe",
+            "secret=value",
+            "name\nnext",
+            &"项".repeat(32),
+        ] {
+            assert_eq!(actor("Local IPC", invalid), "Local IPC");
+        }
+    }
 
     #[test]
     fn observer_handshake_negotiates_only_reporting_and_never_selects_business_role() {
