@@ -972,7 +972,7 @@ mod tests {
         let _ordinary = DaemonInstance::acquire(&config)?;
         let reason = initialize_once_with_ipc(&fixture.request, &config)
             .await
-            .unwrap_err();
+            .expect_err("ordinary Core holds the startup lock");
         assert!(matches!(
             reason.downcast_ref::<alcomd_platform::BindError>(),
             Some(alcomd_platform::BindError::AlreadyRunning)
