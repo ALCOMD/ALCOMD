@@ -281,8 +281,10 @@ fn extension_templates_with_one_content_id_are_independently_visible_and_frozen(
         transaction.execute(
             "INSERT INTO extensions (extension_id,version,api_major,package_digest,manifest_digest,
              component_digest,principal_id,live_package_locator,desired_state,
-             quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms)
-             VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?1,'fixture',?2,'clear',1,1,1,1,1)",
+             quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms,
+             presentation_json)
+             VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?1,'fixture',?2,'clear',1,1,1,1,1,
+             json_object('displayName','Template provider fixture'))",
             params![id, state],
         ).expect("extension fixture");
         project_templates::publish_extension_templates(

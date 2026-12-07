@@ -652,6 +652,46 @@ fn all_rpc_v1_schemas_are_valid_json_schema_documents() {
 }
 
 #[test]
+fn installed_extension_record_carries_verified_presentation() {
+    let m6 = schema("m6-extension-runtime");
+    let record = &m6["$defs"]["extensionRecord"];
+    assert!(
+        record["required"]
+            .as_array()
+            .expect("required extension fields")
+            .contains(&json!("displayName"))
+    );
+    assert_eq!(
+        record["properties"]["description"]["$ref"],
+        "#/$defs/sourceDescription"
+    );
+    assert_eq!(
+        record["properties"]["localizations"]["$ref"],
+        "#/$defs/sourceLocalizations"
+    );
+
+    let mut value = json!({
+        "extensionId": "dev.example.fixture", "version": "1.0.0", "apiMajor": 1,
+        "displayName": "Example", "description": "An installed extension.",
+        "localizations": {"fr-CA": {"description": "Une extension installée."}},
+        "packageDigest": "a".repeat(64), "desiredState": "installed_disabled",
+        "quarantineState": "clear", "runtimeState": "stopped", "grantRevision": 1,
+        "lifecycleGeneration": 1, "revision": 1
+    });
+    let typed: alcomd_protocol::ExtensionRecord =
+        serde_json::from_value(value.clone()).expect("localized installed extension");
+    assert_eq!(
+        serde_json::to_value(typed).expect("extension record"),
+        value
+    );
+    value
+        .as_object_mut()
+        .expect("extension")
+        .remove("displayName");
+    assert!(serde_json::from_value::<alcomd_protocol::ExtensionRecord>(value).is_err());
+}
+
+#[test]
 fn m6_permissions_read_contract_is_bounded_owner_scoped_and_snapshot_bound() {
     let contract = schema("m6-extension-runtime");
     assert_eq!(

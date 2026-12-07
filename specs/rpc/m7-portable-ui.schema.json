@@ -141,7 +141,7 @@
         "extensionRecord": {
             "type": "object", "additionalProperties": false,
             "required": [
-                "extensionId", "version", "apiMajor", "packageDigest",
+                "extensionId", "version", "apiMajor", "displayName", "packageDigest",
                 "desiredState", "quarantineState", "runtimeState", "grantRevision",
                 "lifecycleGeneration", "revision"
             ],
@@ -149,6 +149,9 @@
                 "extensionId": {"$ref": "#/$defs/extensionId"},
                 "version": {"type": "string", "minLength": 5, "maxLength": 128},
                 "apiMajor": {"const": 1},
+                "displayName": {"$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m6-extension-runtime.json#/$defs/sourceDisplayName"},
+                "description": {"$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m6-extension-runtime.json#/$defs/sourceDescription"},
+                "localizations": {"$ref": "https://alcomd.vrclearn.com/schema/rpc/v1/m6-extension-runtime.json#/$defs/sourceLocalizations"},
                 "packageDigest": {"$ref": "#/$defs/sha256"},
                 "desiredState": {"enum": ["installed_disabled", "enabled", "uninstalling"]},
                 "quarantineState": {"enum": ["clear", "quarantined"]},

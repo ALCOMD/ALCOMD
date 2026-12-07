@@ -1272,7 +1272,23 @@ async fn installed_extension_commands_run_through_the_native_cli() {
         .await
         .expect("installed")
         .extension;
-    successful(run_group_cli(
+    let listed = successful(run_group_cli(runtime.clone(), &["extension", "list"]));
+    let row = listed["extensions"]
+        .as_array()
+        .expect("installed extensions")
+        .iter()
+        .find(|item| item["extensionId"] == id)
+        .expect("installed extension row");
+    let inspected = successful(run_group_cli(runtime.clone(), &["extension", "get", id]));
+    for projection in [row, &inspected["extension"]] {
+        assert_eq!(projection["displayName"], "Disposable tool provider");
+        assert_eq!(projection["description"], "Tools for isolated tests.");
+        assert_eq!(
+            projection["localizations"]["zh-Hant-TW"]["description"],
+            "測試用工具。"
+        );
+    }
+    let enabled = successful(run_group_cli(
         runtime.clone(),
         &[
             "extension",
@@ -1285,6 +1301,7 @@ async fn installed_extension_commands_run_through_the_native_cli() {
             "--yes",
         ],
     ));
+    assert_eq!(enabled["extension"]["localizations"], row["localizations"]);
     let output = run_group_cli(
         runtime.clone(),
         &["extension", "commands", "--extension-id", id],

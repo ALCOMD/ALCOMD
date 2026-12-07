@@ -61,6 +61,11 @@ pub(super) async fn installed_extension_for(
                 source_identity: vec![7; 24],
                 extension_id: "dev.example.live".to_owned(),
                 version: "1.0.0".to_owned(),
+                presentation: alcomd_application::ExtensionPresentation {
+                    display_name: "Live fixture".to_owned(),
+                    description: None,
+                    localizations: Default::default(),
+                },
                 api_major: 1,
                 profile_version: 1,
                 package_digest: [1; 32],

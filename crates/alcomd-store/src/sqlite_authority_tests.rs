@@ -4,7 +4,7 @@ use rusqlite::types::Value;
 const EXTENSION: &str = "dev.alcomd.authority-test";
 fn extension_fixture() -> Connection {
     let db = current_schema_fixture();
-    db.execute("INSERT INTO extensions(extension_id,version,api_major,package_digest,manifest_digest,component_digest,principal_id,live_package_locator,desired_state,quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms) VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),'builtin:local-owner','isolated-fixture','enabled','clear',3,2,5,10,20)",[EXTENSION]).expect("extension");
+    db.execute("INSERT INTO extensions(extension_id,version,api_major,package_digest,manifest_digest,component_digest,principal_id,live_package_locator,desired_state,quarantine_state,grant_revision,lifecycle_generation,revision,installed_at_ms,updated_at_ms,presentation_json) VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),'builtin:local-owner','isolated-fixture','enabled','clear',3,2,5,10,20,json_object('displayName','Authority fixture'))",[EXTENSION]).expect("extension");
     db.execute("INSERT INTO extension_instances VALUES (?1,?2,'extension:dev.alcomd.authority-test',3,2,?3,'running',500,0,10,20)",params![EXTENSION,Uuid::new_v4().to_string(),Uuid::new_v4().to_string()]).expect("instance");
     db.execute(
         "INSERT INTO extension_grants VALUES (?1,'background.run','Extension',?1,'granted',2,12)",
@@ -45,7 +45,7 @@ fn extension_fixture() -> Connection {
 
 fn extension_plan_fixture() -> Connection {
     let db = extension_fixture();
-    db.execute_batch("INSERT INTO extension_plans(plan_id,owner_principal_id,action,state,extension_id,version,api_major,profile_version,source_kind,source_locator,source_identity,package_digest,manifest_digest,component_digest,requested_permissions_json,requested_interfaces_json,data_disposition,plan_fingerprint,created_at_ms,ui_protocol) SELECT '11111111-2222-4333-8444-555555555555',principal_id,'install','unapplied','dev.example.frozen-plan',version,api_major,1,'local_owner_selected','isolated-package',X'01',package_digest,manifest_digest,component_digest,'{\"required\":[],\"optional\":[]}','{\"required\":[],\"optional\":[],\"mcp_tools\":[],\"cli_commands\":[]}','not_applicable',zeroblob(32),20,ui_protocol FROM extensions;").expect("nonempty frozen plan");
+    db.execute_batch("INSERT INTO extension_plans(plan_id,owner_principal_id,action,state,extension_id,version,api_major,profile_version,source_kind,source_locator,source_identity,package_digest,manifest_digest,component_digest,requested_permissions_json,requested_interfaces_json,data_disposition,plan_fingerprint,created_at_ms,ui_protocol,presentation_json) SELECT '11111111-2222-4333-8444-555555555555',principal_id,'install','unapplied','dev.example.frozen-plan',version,api_major,1,'local_owner_selected','isolated-package',X'01',package_digest,manifest_digest,component_digest,'{\"required\":[],\"optional\":[]}','{\"required\":[],\"optional\":[],\"mcp_tools\":[],\"cli_commands\":[]}','not_applicable',zeroblob(32),20,ui_protocol,presentation_json FROM extensions;").expect("nonempty frozen plan");
     db
 }
 
@@ -203,7 +203,7 @@ fn extension_grants_require_explicit_permissions_and_exact_scopes() {
 }
 
 #[test]
-fn extension_plan_freezes_identity_permissions_and_installation_terms() {
+fn extension_plan_freezes_identity_permissions_installation_terms_and_presentation() {
     let db = extension_plan_fixture();
     let before = rows(&db);
     for mutation in [
@@ -213,6 +213,7 @@ fn extension_plan_freezes_identity_permissions_and_installation_terms() {
         "package_digest=randomblob(32)",
         "requested_permissions_json='{}'",
         "installation_terms_json='{}'",
+        "presentation_json=json_object('displayName','Replaced')",
         "owner_principal_id='other-owner'",
         "plan_fingerprint=randomblob(32)",
         "state='applied'",
@@ -225,6 +226,31 @@ fn extension_plan_freezes_identity_permissions_and_installation_terms() {
         );
         assert_eq!(rows(&db), before);
     }
+
+    let operation_id = "22222222-2222-4222-8222-222222222222";
+    db.execute(
+        "INSERT INTO operations(operation_id,kind,state,revision,owner_principal_id,request_json,created_at_ms,updated_at_ms)
+         VALUES (?1,'extensions.install','queued',1,'builtin:local-owner','{}',21,21)",
+        [operation_id],
+    )
+    .expect("fixture install operation");
+    assert!(
+        db.execute(
+            "UPDATE extension_plans SET state='applied',apply_operation_id=?1,
+                    presentation_json=json_object('displayName','Replaced')",
+            [operation_id],
+        )
+        .is_err(),
+        "applying a plan cannot change its frozen presentation"
+    );
+    assert_eq!(
+        db.execute(
+            "UPDATE extension_plans SET state='applied',apply_operation_id=?1",
+            [operation_id],
+        )
+        .expect("apply the unmodified plan"),
+        1
+    );
 }
 
 // Real Store authority/transaction tests. Native SDK/Host execution is verified separately.

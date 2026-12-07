@@ -8,6 +8,10 @@ Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/a
 
 `native_client_registrations` 保存原生客户端的自动登记。`registration_id` 是 Core 首次插入时生成的 UUID，`executable_identity` 是 Core 从操作系统验证的可执行文件身份，按 1 至 128 字节的唯一 BLOB 保存。`display_name` 保存首次成功握手声明的名称，须为 1 至 64 个 UTF-8 字节。按同一文件身份并发或重复登记时，Core 在一个事务中取得同一行并保留首次名称。Core 启动时读回登记。文件路径、运行实例和连接状态不保存在此表中。此首发修订保留 `user_version=1`，缺少该表或约束的数据库无法通过下述当前结构核对。
 
+`extension_plans.presentation_json` 固定已验证扩展清单的展示名称、可选简介和按语言登记的文案。
+安装事务将同一快照写入 `extensions.presentation_json`，使列表和详情在 Core 重启后仍可直接读取。
+两列均为必填的 JSON 对象，最多 32 KiB。恢复安装时复核已提交的快照。
+
 `repositories.presentation_json` 保存 VPM 索引的可选原始简介和按语言标签登记的名称与简介。
 没有展示数据时为 NULL。`repository_package_versions.presentation_json` 继续保存每个软件包版本的展示元数据，
 其中可包含按标签登记的名称与简介。标识、来源优先级和安装资格仍使用各自的字段。

@@ -1,6 +1,7 @@
 import { openLocalExtensionInstall } from "./extension-install-entry";
 import { H4_ADDED, H4_ALPHA } from "./h4-management-client";
 import { expect, test } from "@playwright/test";
+import { createTranslator } from "../../src/i18n";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -14,6 +15,51 @@ test("Extensions expose installed cards and their lifecycle and Open actions", a
     await expect(card.getByRole("switch", { name: "Enabled", exact: true })).not.toBeChecked();
     await card.getByRole("button", { name: "Manage extension", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Extension detail", exact: true })).toBeVisible();
+});
+
+test("Installed extension cards and details localize publisher text while showing the stable ID", async ({ page }) => {
+    for (const { locale, name, description } of [
+        { locale: "en-US", name: "Alpha extension", description: "Original Alpha description" },
+        { locale: "zh-CN", name: "Alpha 扩展", description: "Alpha 扩展简介" }
+    ] as const) {
+        await page.goto(`/browser-harness.html?route=%2Fextensions&state=ready&h4-management=1&extension-localized-display&locale=${locale}`);
+        const t = createTranslator(locale);
+        const card = page.getByRole("article", { name: H4_ALPHA, exact: true });
+        await expect(card.getByRole("heading", { name, exact: true })).toHaveAttribute("lang", "");
+        await expect(card.getByText(description, { exact: true })).toBeVisible();
+        await expect(card.getByText(H4_ALPHA, { exact: true })).toBeVisible();
+        await card.getByRole("button", { name: t("Manage extension"), exact: true }).click();
+        await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+        await expect(page.getByText(description, { exact: true })).toHaveAttribute("lang", "");
+        await expect(page.getByRole("code").filter({ hasText: H4_ALPHA })).toBeVisible();
+        await expect(page.getByRole("button", { name: t("Uninstall extension"), exact: true })).toBeVisible();
+    }
+});
+
+test("Extension management dialogs and Portable UI show localized names with stable IDs", async ({ page }) => {
+    const t = createTranslator("zh-CN");
+    const name = "Alpha 扩展";
+    await page.goto(`/browser-harness.html?route=${encodeURIComponent(`/extensions/${H4_ALPHA}`)}&state=ready&h4-management=1&extension-localized-display&locale=zh-CN`);
+    const dialog = page.locator("md-dialog[open]");
+    await page.getByRole("button", { name: t("Manage permissions"), exact: true }).click();
+    await expect(dialog.getByText(name, { exact: true })).toHaveAttribute("lang", "");
+    await expect(dialog.getByRole("code").filter({ hasText: H4_ALPHA })).toBeVisible();
+    await dialog.getByRole("button", { name: t("Close"), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByRole("button", { name: t("Uninstall extension"), exact: true }).click();
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: t("Create uninstall plan"), exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: t("Review extension uninstall"), exact: true })).toBeVisible();
+    await expect(dialog.getByText(name, { exact: true })).toHaveAttribute("lang", "");
+    await expect(dialog.getByRole("code").filter({ hasText: H4_ALPHA })).toBeVisible();
+    await dialog.getByRole("button", { name: t("Discard plan"), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByRole("button", { name: t("Open Portable UI"), exact: true }).click();
+    await expect(page.locator(".extension-identity").getByText(name, { exact: true })).toHaveAttribute("lang", "");
+    await expect(page.locator(".extension-context").getByRole("code")).toHaveText(H4_ALPHA);
+    await expect(page.locator(".portable-document")).toBeVisible();
 });
 
 test("Extensions open only their declared Portable UI through the card", async ({ page }) => {

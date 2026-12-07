@@ -1766,6 +1766,11 @@ mod tests {
         ExtensionRecord {
             extension_id: "dev.example.fixture".to_owned(),
             version: "1.0.0".to_owned(),
+            presentation: crate::ExtensionPresentation {
+                display_name: "Fixture".to_owned(),
+                description: None,
+                localizations: Default::default(),
+            },
             api_major: 1,
             package_digest: [7; 32],
             desired_state: ExtensionDesiredState::Enabled,

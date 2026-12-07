@@ -18,6 +18,9 @@ export interface ExtensionRecord {
     extensionId: string;
     version: string;
     apiMajor: number;
+    displayName: string;
+    description?: string;
+    localizations?: Record<string, import("./extension-sources.js").ExtensionLocalization>;
     packageDigest: string;
     desiredState: "installed_disabled" | "enabled" | "uninstalling";
     quarantineState: "clear" | "quarantined";

@@ -1,5 +1,6 @@
 use alcomd_application as app;
 use alcomd_protocol as rpc;
+use std::collections::BTreeMap;
 
 use super::{
     AccessContext, ConnectionState, DispatchAction, IdempotencyKey, M6ExtensionApplication,
@@ -52,19 +53,7 @@ pub(super) async fn dispatch(
                                 api_major: v.api_major,
                                 display_name: v.display_name,
                                 description: v.description,
-                                localizations: v
-                                    .localizations
-                                    .into_iter()
-                                    .map(|(locale, fields)| {
-                                        (
-                                            locale,
-                                            rpc::ExtensionLocalization {
-                                                display_name: fields.display_name,
-                                                description: fields.description,
-                                            },
-                                        )
-                                    })
-                                    .collect(),
+                                localizations: localizations(v.localizations),
                             })
                             .collect(),
                         source_fingerprint: value.source_fingerprint,
@@ -111,14 +100,10 @@ pub(super) async fn dispatch(
                 .list(access, cursor, params.limit.unwrap_or(100))
                 .await
             {
-                Ok(page) => success_action(
-                    request.id,
-                    rpc::ExtensionsListResult {
-                        extensions: page.extensions.into_iter().map(record).collect(),
-                        next_cursor: page.next_cursor.map(format_cursor),
-                    },
-                    None,
-                ),
+                Ok(page) => match list_page(page) {
+                    Ok(page) => success_action(request.id, page, None),
+                    Err(error) => extension_error(request.id, error),
+                },
                 Err(error) => extension_error(request.id, error),
             }
         }
@@ -513,11 +498,58 @@ fn format_permissions_cursor(value: app::ExtensionPermissionsCursor) -> String {
     format!("m6p1:{}", hex(&encoded))
 }
 
+// The MCP projection expands camelCase field names. Leave room for those
+// added underscores as well as the cursor and response fields.
+const EXTENSION_LIST_ROW_BYTES: usize = rpc::MAX_MCP_TOOL_DATA_BYTES - 160 * 1024;
+
+fn list_page(page: app::ExtensionPage) -> Result<rpc::ExtensionsListResult, app::M6Error> {
+    let internal = || app::M6Error::new(app::M6ErrorCode::Internal);
+    let mut bytes = 0;
+    let mut extensions: Vec<rpc::ExtensionRecord> = Vec::new();
+    let mut next_cursor = page.next_cursor;
+    for extension in page.extensions.into_iter().map(record) {
+        bytes += serde_json::to_vec(&extension)
+            .map_err(|_| internal())?
+            .len()
+            + 1;
+        if bytes > EXTENSION_LIST_ROW_BYTES {
+            let last = extensions.last().ok_or_else(internal)?;
+            next_cursor = Some(app::ExtensionCursor::new(last.extension_id.clone())?);
+            break;
+        }
+        extensions.push(extension);
+    }
+    Ok(rpc::ExtensionsListResult {
+        extensions,
+        next_cursor: next_cursor.map(format_cursor),
+    })
+}
+
+fn localizations(
+    values: BTreeMap<String, app::ExtensionLocalization>,
+) -> BTreeMap<String, rpc::ExtensionLocalization> {
+    values
+        .into_iter()
+        .map(|(locale, fields)| {
+            (
+                locale,
+                rpc::ExtensionLocalization {
+                    display_name: fields.display_name,
+                    description: fields.description,
+                },
+            )
+        })
+        .collect()
+}
+
 fn record(value: app::ExtensionRecord) -> rpc::ExtensionRecord {
     rpc::ExtensionRecord {
         extension_id: value.extension_id,
         version: value.version,
         api_major: value.api_major,
+        display_name: value.presentation.display_name,
+        description: value.presentation.description,
+        localizations: localizations(value.presentation.localizations),
         package_digest: hex(&value.package_digest),
         desired_state: match value.desired_state {
             app::ExtensionDesiredState::InstalledDisabled => {
@@ -701,6 +733,64 @@ mod tests {
     use app::M6Store;
 
     #[test]
+    fn extension_list_splits_large_localized_pages_without_skipping_records() {
+        let records: Vec<_> = (0..210)
+            .map(|index| app::ExtensionRecord {
+                extension_id: format!("dev.example.extension-{index:03}"),
+                presentation: app::ExtensionPresentation {
+                    display_name: "Fixture".to_owned(),
+                    description: Some("Fixture description".to_owned()),
+                    localizations: (1..=8)
+                        .map(|region| {
+                            (
+                                format!("en-{region:03}"),
+                                app::ExtensionLocalization {
+                                    display_name: None,
+                                    description: Some("a".repeat(1_900)),
+                                },
+                            )
+                        })
+                        .collect(),
+                },
+                version: "1.0.0".to_owned(),
+                api_major: 1,
+                package_digest: [0; 32],
+                desired_state: app::ExtensionDesiredState::InstalledDisabled,
+                quarantine_state: app::ExtensionQuarantineState::Clear,
+                runtime_state: app::ExtensionRuntimeState::Stopped,
+                grant_revision: Revision::INITIAL,
+                lifecycle_generation: Revision::INITIAL,
+                revision: Revision::INITIAL,
+                ui_protocol: None,
+            })
+            .collect();
+        let first = list_page(app::ExtensionPage {
+            extensions: records.clone(),
+            next_cursor: None,
+        })
+        .expect("first extension page");
+        let count = first.extensions.len();
+        assert!((1..records.len()).contains(&count));
+        assert_eq!(first.extensions[0].display_name, "Fixture");
+        assert_eq!(first.extensions[0].localizations.len(), 8);
+        let cursor = parse_cursor(first.next_cursor.clone().expect("continuation"))
+            .expect("stable continuation");
+        assert_eq!(cursor.last_extension_id(), records[count - 1].extension_id);
+        assert!(
+            serde_json::to_vec(&first).expect("wire page").len() < rpc::MAX_MCP_TOOL_DATA_BYTES
+        );
+
+        let last = list_page(app::ExtensionPage {
+            extensions: records[count..].to_vec(),
+            next_cursor: None,
+        })
+        .expect("remaining extensions");
+        assert_eq!(last.extensions[0].extension_id, records[count].extension_id);
+        assert_eq!(count + last.extensions.len(), records.len());
+        assert!(last.next_cursor.is_none());
+    }
+
+    #[test]
     fn extension_cursor_is_versioned_opaque_and_fail_closed() {
         let cursor =
             app::ExtensionCursor::new("dev.example.fixture".to_owned()).expect("extension cursor");
@@ -771,6 +861,11 @@ mod tests {
             source_locator: "C:/fixture/permissions.alcomdextension".to_owned(),
             source_identity: vec![1; 16],
             extension_id: "dev.example.permissions".to_owned(),
+            presentation: app::ExtensionPresentation {
+                display_name: "Permissions fixture".to_owned(),
+                description: None,
+                localizations: BTreeMap::new(),
+            },
             version: "1.0.0".to_owned(),
             api_major: 1,
             profile_version: 1,

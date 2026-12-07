@@ -4,8 +4,8 @@ use std::sync::Arc;
 use alcomd_application::package_archive_limits::MAX_ARCHIVE_BYTES;
 use alcomd_application::{
     ExtensionFilesystemJournalEntry, ExtensionJournalPhase, ExtensionJournalState,
-    ExtensionPackageEvidence, ExtensionPlanRecord, ExtensionSourceKind, ExtensionUiProtocol,
-    M6Error, M6ErrorCode, M6PackageAdapter, M6Store, OperationId,
+    ExtensionPackageEvidence, ExtensionPlanRecord, ExtensionPresentation, ExtensionSourceKind,
+    ExtensionUiProtocol, M6Error, M6ErrorCode, M6PackageAdapter, M6Store, OperationId,
 };
 
 use crate::package::ResourceArchiveReader;
@@ -742,12 +742,14 @@ fn package_evidence(
     )?;
     let cli_commands =
         alcomd_application::ExtensionEntryPreview::from_declarations(None, &package.cli_commands)?;
+    let presentation = installed_presentation(&package);
     Ok(ExtensionPackageEvidence {
         source_kind,
         source_locator,
         source_identity,
         extension_id: package.manifest.id,
         version: package.manifest.version,
+        presentation,
         api_major: package.manifest.api,
         profile_version: 1,
         package_digest: package.package_digest,
@@ -807,6 +809,7 @@ fn verify_plan(
         || evidence.package_digest != package.package_digest
         || evidence.manifest_digest != package.manifest_digest
         || evidence.component_digest != package.component_digest
+        || evidence.presentation != installed_presentation(package)
         || evidence.installation_terms != package.manifest.installation_terms
         || evidence.required_permissions != package.manifest.permissions.required
         || evidence.optional_permissions != package.manifest.permissions.optional
@@ -825,6 +828,14 @@ fn manifest_ui_protocol(package: &VerifiedExtensionPackage) -> Option<ExtensionU
         .ui
         .as_ref()
         .map(|_| ExtensionUiProtocol::PortableV1)
+}
+
+fn installed_presentation(package: &VerifiedExtensionPackage) -> ExtensionPresentation {
+    ExtensionPresentation::from_verified_manifest(
+        &package.manifest.name,
+        package.manifest.description.as_deref(),
+        &package.manifest.localizations,
+    )
 }
 
 fn map_package_error(error: PackageError) -> M6Error {

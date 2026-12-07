@@ -2998,8 +2998,10 @@ mod resource_tests {
             database.execute(
                 "INSERT INTO extensions(extension_id, version, api_major, package_digest, manifest_digest, component_digest,
                     principal_id, live_package_locator, desired_state, quarantine_state,
-                    grant_revision, lifecycle_generation, revision, installed_at_ms, updated_at_ms)
-                 VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,'fixture','installed_disabled','clear',1,1,1,1,1)",
+                    grant_revision, lifecycle_generation, revision, installed_at_ms, updated_at_ms,
+                    presentation_json)
+                 VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,'fixture','installed_disabled','clear',1,1,1,1,1,
+                    json_object('displayName','Provider fixture'))",
                 params![extension, format!("extension:{extension}")],
             ).expect("install provider fixture");
         }

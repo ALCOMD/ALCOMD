@@ -207,6 +207,7 @@ CREATE TABLE extensions (
     component_digest BLOB NOT NULL CHECK (length(component_digest) = 32),
     principal_id TEXT NOT NULL CHECK (length(principal_id) BETWEEN 1 AND 128),
     live_package_locator TEXT NOT NULL CHECK (length(live_package_locator) BETWEEN 1 AND 32768),
+    presentation_json TEXT NOT NULL CHECK (json_valid(presentation_json) AND json_type(presentation_json) = 'object' AND length(CAST(presentation_json AS BLOB)) <= 32768),
     desired_state TEXT NOT NULL CHECK (desired_state IN ('installed_disabled', 'enabled', 'uninstalling')),
     quarantine_state TEXT NOT NULL CHECK (quarantine_state IN ('clear', 'quarantined')),
     grant_revision INTEGER NOT NULL CHECK (grant_revision BETWEEN 1 AND 9223372036854775807),
@@ -902,6 +903,7 @@ CREATE TABLE "extension_plans" (
     ui_protocol TEXT CHECK (ui_protocol IS NULL OR ui_protocol = 'portable-v1'),
     installation_terms_json TEXT CHECK(installation_terms_json IS NULL OR (json_valid(installation_terms_json) AND length(CAST(installation_terms_json AS BLOB)) <= 100000)),
     remote_source_json TEXT CHECK(remote_source_json IS NULL OR (json_valid(remote_source_json) AND length(CAST(remote_source_json AS BLOB)) <= 65536)),
+    presentation_json TEXT NOT NULL CHECK (json_valid(presentation_json) AND json_type(presentation_json) = 'object' AND length(CAST(presentation_json AS BLOB)) <= 32768),
     CHECK ((source_kind='remote_extension_source') = (remote_source_json IS NOT NULL)),
     CHECK (
         (state = 'unapplied' AND apply_operation_id IS NULL)
@@ -1252,6 +1254,7 @@ WHEN NOT (
     AND OLD.component_digest = NEW.component_digest
     AND OLD.remote_source_json IS NEW.remote_source_json
     AND OLD.installation_terms_json IS NEW.installation_terms_json
+    AND OLD.presentation_json = NEW.presentation_json
     AND OLD.requested_permissions_json = NEW.requested_permissions_json
     AND OLD.requested_interfaces_json = NEW.requested_interfaces_json
     AND OLD.data_disposition = NEW.data_disposition AND OLD.plan_fingerprint = NEW.plan_fingerprint

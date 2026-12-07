@@ -75,8 +75,22 @@
     font-size: 12px;
 }
 
-.extension-detail-identity {
+.extension-detail-identity,
+.extension-package-id,
+.extension-description {
     overflow-wrap: anywhere;
+}
+
+.extension-description {
+    white-space: pre-wrap;
+}
+
+.extension-card .extension-description {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    margin: 0;
 }
 
 .extension-permissions {

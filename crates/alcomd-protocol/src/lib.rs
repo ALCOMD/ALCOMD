@@ -3647,6 +3647,11 @@ pub struct ExtensionRecord {
     pub extension_id: String,
     pub version: String,
     pub api_major: u32,
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub localizations: std::collections::BTreeMap<String, ExtensionLocalization>,
     pub package_digest: String,
     pub desired_state: ExtensionDesiredState,
     pub quarantine_state: ExtensionQuarantineState,

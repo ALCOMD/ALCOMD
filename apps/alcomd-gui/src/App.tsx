@@ -2,6 +2,7 @@ import { requestErrorMessage } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
+import { localizedDisplayText } from "./localized-display";
 import type {
     ExtensionRecord,
     ExtensionUiDispatchParams,
@@ -834,9 +835,11 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
 }
 
 function ExtensionIdentity({ extension }: { extension: ExtensionRecord }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
     return (
         <dl className="extension-identity" aria-label={t("Host-verified extension identity")}>
+            {displayName === extension.extensionId ? null : <div><dt>{t("Name")}</dt><dd lang="">{displayName}</dd></div>}
             <div><dt>{t("Version")}</dt><dd>{extension.version}</dd></div>
             <div><dt>{t("Desired state")}</dt><dd>{t(humanize(extension.desiredState))}</dd></div>
             <div><dt>{t("Runtime")}</dt><dd>{t(humanize(extension.runtimeState))}</dd></div>

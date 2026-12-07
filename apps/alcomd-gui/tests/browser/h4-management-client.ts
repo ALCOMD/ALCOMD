@@ -101,7 +101,18 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     window.h4Management = fixture;
 
     function record(extensionId: string): ExtensionRecord {
-        return { extensionId, version: "1.0.0", apiMajor: 1, packageDigest: hash,
+        const display = extensionId === H4_ALPHA && query.has("extension-localized-display")
+            ? {
+                displayName: "Alpha extension",
+                description: "Original Alpha description",
+                localizations: {
+                    "zh-cn": { displayName: "Alpha 扩展" },
+                    "zh-TW": { description: "另一地區簡介" },
+                    "zh-SG": { description: "Alpha 扩展简介" }
+                }
+            }
+            : { displayName: extensionId };
+        return { extensionId, ...display, version: "1.0.0", apiMajor: 1, packageDigest: hash,
             desiredState: "enabled", quarantineState: "clear", runtimeState: "running",
             grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } };
     }

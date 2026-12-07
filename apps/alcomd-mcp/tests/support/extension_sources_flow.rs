@@ -132,7 +132,10 @@ impl HttpsSource {
                                 let _=stream.write_all(b"0\r\n\r\n").await;return;
                             }
                             if path=="/huge-archive" {
-                                let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\nConnection: close\r\n\r\n").await;return;
+                                let size = alcomd_application::package_archive_limits::MAX_ARCHIVE_BYTES + 1;
+                                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+                                let _ = stream.write_all(response.as_bytes()).await;
+                                return;
                             }
                             let bytes=if !matches!(fixture, SourceFixture::Extension) {
                                 match path {
@@ -476,6 +479,17 @@ async fn remote_extension_source_real_https_install_and_refusals() {
         .await
         .expect("installed detail");
     assert_eq!(installed.installation_source, plan.installation_source);
+    assert_eq!(installed.extension.display_name, "Disposable tool provider");
+    assert_eq!(
+        installed.extension.description.as_deref(),
+        Some("Tools for isolated tests.")
+    );
+    assert_eq!(
+        installed.extension.localizations["zh-Hant-TW"]
+            .description
+            .as_deref(),
+        Some("測試用工具。")
+    );
     let permissions = owner
         .extension_permissions_list(ExtensionPermissionsListParams {
             extension_id: ID.into(),
@@ -506,14 +520,25 @@ async fn remote_extension_source_real_https_install_and_refusals() {
     let mut owner = AlcomdClient::connect(core.client.clone())
         .await
         .expect("reconnect");
+    let source_requests = source.requests.lock().await.len();
+    let restored = owner
+        .extension_get(ID.into())
+        .await
+        .expect("persistent detail");
+    assert_eq!(restored.installation_source, plan.installation_source);
     assert_eq!(
-        owner
-            .extension_get(ID.into())
-            .await
-            .expect("persistent origin")
-            .installation_source,
-        plan.installation_source
+        restored.extension.display_name,
+        installed.extension.display_name
     );
+    assert_eq!(
+        restored.extension.description,
+        installed.extension.description
+    );
+    assert_eq!(
+        restored.extension.localizations,
+        installed.extension.localizations
+    );
+    assert_eq!(source.requests.lock().await.len(), source_requests);
     assert!(
         source.headers_clean.load(Ordering::SeqCst),
         "anonymous redirect/archive requests must not carry auth or Referer"

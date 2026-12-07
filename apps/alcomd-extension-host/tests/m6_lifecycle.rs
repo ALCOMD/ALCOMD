@@ -269,6 +269,24 @@ async fn extension_lifecycle_runs_through_real_daemon_and_host() {
     assert_eq!(installed.version, verified.manifest.version);
     assert_eq!(installed.api_major, verified.manifest.api);
     assert_eq!(installed.package_digest, hex(&verified.package_digest));
+    assert_eq!(installed.display_name, verified.manifest.name);
+    assert_eq!(installed.description, verified.manifest.description);
+    assert_eq!(
+        installed.localizations["zh-CN"].display_name.as_deref(),
+        Some("扩展显示名称")
+    );
+    assert_eq!(
+        installed.localizations["zh-SG"].description.as_deref(),
+        Some("扩展简介")
+    );
+    let page = client
+        .extensions_list(alcomd_protocol::ExtensionsListParams {
+            cursor: None,
+            limit: Some(10),
+        })
+        .await
+        .expect("list installed extension");
+    assert_eq!(page.extensions.as_slice(), std::slice::from_ref(&installed));
     let grant = client
         .extension_set_grant(ExtensionGrantParams {
             extension_id: installed.extension_id.clone(),
@@ -297,6 +315,8 @@ async fn extension_lifecycle_runs_through_real_daemon_and_host() {
         .expect("enable real component")
         .extension;
     assert_eq!(enabled.runtime_state, ExtensionRuntimeState::Running);
+    assert_eq!(enabled.display_name, installed.display_name);
+    assert_eq!(enabled.localizations, installed.localizations);
 
     let opened = client
         .extension_ui_open(ExtensionUiOpenParams {
@@ -353,6 +373,8 @@ async fn extension_lifecycle_runs_through_real_daemon_and_host() {
         .expect("disable real component")
         .extension;
     assert_eq!(disabled.runtime_state, ExtensionRuntimeState::Stopped);
+    assert_eq!(disabled.description, installed.description);
+    assert_eq!(disabled.localizations, installed.localizations);
 
     let uninstall = client
         .extension_plan_uninstall(ExtensionPlanUninstallParams {
@@ -1107,11 +1129,17 @@ fn copy_manifest_without_component(source: &Path, target: &Path) {
 }
 
 fn create_background_ui_package(path: &Path) {
+    let mut profile = portable_ui_profile(&["background.run"], &[]);
+    profile["description"] = json!("Original fixture description");
+    profile["localizations"] = json!({
+        "zh-CN": {"displayName": "扩展显示名称"},
+        "zh-SG": {"description": "扩展简介"}
+    });
     create_package_with_profile(
         path,
         include_bytes!("../../../crates/alcomd-testing/fixtures/m7/portable-ui-extension-v1.wasm"),
         "M7 Background Portable UI Fixture",
-        portable_ui_profile(&["background.run"], &[]),
+        profile,
     );
 }
 

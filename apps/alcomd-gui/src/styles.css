@@ -1499,6 +1499,7 @@ code {
 
 .extension-identity dd {
     margin: 0;
+    overflow-wrap: anywhere;
     text-transform: none;
 }
 

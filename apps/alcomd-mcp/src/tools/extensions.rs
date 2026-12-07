@@ -1,6 +1,6 @@
 use super::environment::{confirmed, params, result, write_result};
 use super::{
-    Failure, builtin_definition, failure_with_profile, invalid, ipc_fields, read, success,
+    Failure, builtin_definition, failure_with_profile, invalid, ipc_fields, read, success, write,
 };
 use alcomd_client::{AlcomdClient, ClientError};
 use alcomd_protocol as rpc;
@@ -8,13 +8,17 @@ use rmcp::{
     ErrorData,
     model::{CallToolRequestParams, CallToolResult},
 };
+use serde::Serialize;
 use serde_json::Value;
 
-fn source_result(
-    response: Result<rpc::ExtensionSourcePreview, ClientError>,
+fn declared_result<T: Serialize>(
+    name: &str,
+    response: Result<T, ClientError>,
+    failure: fn(ClientError) -> Failure,
 ) -> Result<Value, Failure> {
-    let value = serde_json::to_value(response.map_err(read)?).map_err(|_| Failure::InvalidCore)?;
-    let schema = builtin_definition("alcomd_inspect_extension_source")
+    let value =
+        serde_json::to_value(response.map_err(failure)?).map_err(|_| Failure::InvalidCore)?;
+    let schema = builtin_definition(name)
         .map_err(|_| Failure::InvalidCore)?
         .and_then(|tool| tool.output_schema)
         .ok_or(Failure::InvalidCore)?;
@@ -30,17 +34,20 @@ pub(super) async fn execute(
         return Err(invalid());
     }
     let fields = ipc_fields(Value::Object(request.arguments.unwrap_or_default()))?;
-    let (response, summary, plan) = match request.name.as_ref() {
+    let name = request.name.as_ref();
+    let (response, summary, plan) = match name {
         "alcomd_list_extensions" => (
-            result(client.extensions_list(params(fields)?).await),
+            declared_result(name, client.extensions_list(params(fields)?).await, read),
             "List installed extensions.",
             false,
         ),
         "alcomd_get_extension" => (
-            result(
+            declared_result(
+                name,
                 client
                     .extension_get(params::<rpc::ExtensionIdParams>(fields)?.extension_id)
                     .await,
+                read,
             ),
             "Get extension details.",
             false,
@@ -51,7 +58,11 @@ pub(super) async fn execute(
             false,
         ),
         "alcomd_inspect_extension_source" => (
-            source_result(client.extension_inspect_source(params(fields)?).await),
+            declared_result(
+                name,
+                client.extension_inspect_source(params(fields)?).await,
+                read,
+            ),
             "Inspect an extension source.",
             false,
         ),
@@ -75,16 +86,22 @@ pub(super) async fn execute(
             false,
         ),
         "alcomd_enable_extension" => (
-            write_result(
+            declared_result(
+                name,
                 client
                     .extension_enable_with_consent(confirmed(fields)?)
                     .await,
+                write,
             ),
             "Enable an extension.",
             false,
         ),
         "alcomd_disable_extension" => (
-            write_result(client.extension_disable(confirmed(fields)?).await),
+            declared_result(
+                name,
+                client.extension_disable(confirmed(fields)?).await,
+                write,
+            ),
             "Disable an extension.",
             false,
         ),
@@ -123,7 +140,7 @@ mod tests {
 
     #[test]
     fn source_result_preserves_locale_keys_and_projects_declared_fields() {
-        let preview = serde_json::from_value(json!({
+        let preview: rpc::ExtensionSourcePreview = serde_json::from_value(json!({
             "url": "https://example.invalid/index.json",
             "extensionId": "dev.example.extension",
             "sourceFingerprint": "a".repeat(64),
@@ -132,7 +149,7 @@ mod tests {
                 "localizations": {"zh-Hant-TW": {"displayName": "Example Plus", "description": "範例擴充功能。"}}
             }]
         })).expect("source preview");
-        let output = match source_result(Ok(preview)) {
+        let output = match declared_result("alcomd_inspect_extension_source", Ok(preview), read) {
             Ok(value) => value,
             Err(_) => panic!("source projection failed"),
         };
@@ -144,5 +161,50 @@ mod tests {
             })
         );
         assert!(output.get("display_name").is_none());
+    }
+
+    #[test]
+    fn installed_extension_results_preserve_the_same_localization_fields() {
+        let record = json!({
+            "extensionId": "dev.example.extension",
+            "version": "1.0.0", "apiMajor": 1, "displayName": "Example",
+            "description": "Extension details.", "packageDigest": "a".repeat(64),
+            "desiredState": "installed_disabled", "quarantineState": "clear",
+            "runtimeState": "stopped", "grantRevision": 1, "lifecycleGeneration": 1,
+            "revision": 1,
+            "localizations": {
+                "zh-Hant-TW": {"displayName": "範例", "description": "範例擴充功能。"},
+                "en-US": {"description": "American English."}
+            }
+        });
+        let expected = json!({
+            "zh-Hant-TW": {"display_name": "範例", "description": "範例擴充功能。"},
+            "en-US": {"description": "American English."}
+        });
+        let page: rpc::ExtensionsListResult = serde_json::from_value(json!({
+            "extensions": [record.clone()], "nextCursor": "m6e1:1234"
+        }))
+        .expect("native extension list");
+        let Ok(list) = declared_result("alcomd_list_extensions", Ok(page), read) else {
+            panic!("extension list MCP projection");
+        };
+        assert_eq!(list["next_cursor"], "m6e1:1234");
+        assert_eq!(list["extensions"][0]["display_name"], "Example");
+        assert_eq!(list["extensions"][0]["localizations"], expected);
+
+        let result: rpc::ExtensionResult =
+            serde_json::from_value(json!({"extension": record})).expect("native extension result");
+        for (name, map_error) in [
+            ("alcomd_get_extension", read as fn(ClientError) -> Failure),
+            ("alcomd_enable_extension", write),
+            ("alcomd_disable_extension", write),
+        ] {
+            let Ok(output) = declared_result(name, Ok(result.clone()), map_error) else {
+                panic!("{name} MCP projection");
+            };
+            assert_eq!(output["extension"]["display_name"], "Example");
+            assert_eq!(output["extension"]["description"], "Extension details.");
+            assert_eq!(output["extension"]["localizations"], expected);
+        }
     }
 }

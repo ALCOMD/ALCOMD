@@ -62,14 +62,15 @@ pub const EXTENSION_GLOBAL_PERMISSIONS: &[&str] = &[
     crate::UNITY_SESSION_PERMISSION,
 ];
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AccessContext, ApplicationError, IdempotencyKey, OperationId, Permission, PlanId, PrincipalId,
-    ResourceKey, ResourceLockCoordinator, Revision,
+    AccessContext, ApplicationError, ExtensionLocalization, IdempotencyKey, OperationId,
+    Permission, PlanId, PrincipalId, ResourceKey, ResourceLockCoordinator, Revision,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -164,6 +165,34 @@ impl ExtensionEntryPreview {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionPresentation {
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, ExtensionLocalization>,
+}
+
+impl ExtensionPresentation {
+    pub fn from_verified_manifest(
+        display_name: &str,
+        description: Option<&str>,
+        localizations: &BTreeMap<String, ExtensionLocalization>,
+    ) -> Self {
+        Self {
+            display_name: display_name.to_owned(),
+            description: description.map(str::to_owned),
+            localizations: if crate::vpm_localization::fits_serialized(localizations) {
+                localizations.clone()
+            } else {
+                BTreeMap::new()
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPackageEvidence {
     pub source_kind: ExtensionSourceKind,
@@ -171,6 +200,7 @@ pub struct ExtensionPackageEvidence {
     pub source_identity: Vec<u8>,
     pub extension_id: String,
     pub version: String,
+    pub presentation: ExtensionPresentation,
     pub api_major: u32,
     pub profile_version: u32,
     pub package_digest: [u8; 32],
@@ -233,6 +263,7 @@ pub fn canonical_extension_repository_url(value: &str) -> Option<String> {
 pub struct ExtensionRecord {
     pub extension_id: String,
     pub version: String,
+    pub presentation: ExtensionPresentation,
     pub api_major: u32,
     pub package_digest: [u8; 32],
     pub desired_state: ExtensionDesiredState,

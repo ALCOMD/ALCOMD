@@ -1099,7 +1099,8 @@ export function ExtensionActivationSummary({ consent }: { consent: ExtensionActi
 }
 
 export function ExtensionActions({ client, extension, activationConsent, onChanged, onAccepted, operationActive = false }: ActionProps & { extension: ExtensionRecord; activationConsent?: ExtensionActivationConsent; onAccepted?(operationId: string): void; operationActive?: boolean }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
     const canManageLifecycle = useCapability(capabilities.extensionsLifecycle);
     const canGrant = useCapability(capabilities.extensionsPermissions);
     const [mode, setMode] = useState<"none" | "permissions" | "uninstall">("none");
@@ -1147,7 +1148,10 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
         {activationConsent !== undefined && (extension.desiredState === "installed_disabled" || quarantined) ? <ExtensionActivationSummary consent={activationConsent} /> : null}
         <div className="action-row"><Button disabled={!canManageLifecycle || (activationConsent !== undefined && !canGrant) || feedback.busy || blocked || (extension.desiredState === "enabled" && !quarantined)} onClick={() => void run("enable")} type="button" variant="tonal">{quarantined ? t("Recover extension") : t("Enable")}</Button><Button disabled={!canManageLifecycle || feedback.busy || blocked || extension.desiredState !== "enabled"} onClick={() => void run("disable")} type="button" variant="tonal">{t("Disable")}</Button><Button disabled={feedback.busy || blocked} onClick={() => open("permissions")} type="button" variant="text">{t("Manage permissions")}</Button><Button className="material-button--danger" disabled={!canManageLifecycle || feedback.busy || blocked} onClick={() => open("uninstall")} type="button" variant="text">{t("Uninstall extension")}</Button></div>
         <MaterialDialog dismissible={!feedback.busy && !permissionsBusy} open={mode !== "none"} onClose={close} title={mode === "permissions" ? t("Extension permissions") : plan === undefined ? t("Uninstall extension") : t("Review extension uninstall")}>
-            <p><strong>{extension.extensionId}</strong></p>
+            <p className="extension-package-id">
+                {displayName === extension.extensionId ? null : <><strong lang="">{displayName}</strong>{" "}</>}
+                <code>{extension.extensionId}</code>
+            </p>
             {mode === "permissions" ? <ExtensionPermissions client={client} extensionId={extension.extensionId} onBusyChange={setPermissionsBusy} onChanged={onChanged} /> : feedback.operationId !== undefined ? <div className="dialog-actions"><DialogCloseButton variant="text">{t("Close")}</DialogCloseButton></div> : plan === undefined ? <>
                 <p>{t("Review the removal before applying it.")}</p>
                 <Checkbox disabled={feedback.busy} checked={deleteData} label={t("Delete extension-owned data during uninstall")} onChange={setDeleteData} />

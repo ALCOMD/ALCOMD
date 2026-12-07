@@ -217,6 +217,18 @@ fn evidence() -> ExtensionPackageEvidence {
         source_identity: vec![7; 24],
         extension_id: "dev.example.fixture".to_owned(),
         version: "1.2.3-alpha.1+fixture".to_owned(),
+        presentation: alcomd_application::ExtensionPresentation {
+            display_name: "Fixture extension".to_owned(),
+            description: Some("Extension description".to_owned()),
+            localizations: [(
+                "zh-CN".to_owned(),
+                alcomd_application::ExtensionLocalization {
+                    display_name: Some("示例扩展".to_owned()),
+                    description: None,
+                },
+            )]
+            .into(),
+        },
         api_major: 1,
         profile_version: 1,
         package_digest: [1; 32],
@@ -1112,6 +1124,7 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
     assert_eq!(plan.evidence.version, package.version);
     assert_eq!(plan.evidence.api_major, 1);
     assert_eq!(plan.evidence.profile_version, 1);
+    assert_eq!(plan.evidence.presentation, package.presentation);
 
     let mut replacement = package.clone();
     replacement.package_digest = [6; 32];
@@ -1179,6 +1192,8 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
         .complete_operation(accepted.operation_id, 15)
         .await
         .expect("complete operation");
+    drop(store);
+    let store = StateStoreHandle::open(path.clone()).expect("reopen committed store");
 
     let installed = store
         .get_extension(owner.clone(), package.extension_id.clone())
@@ -1186,6 +1201,15 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
         .expect("installed extension");
     assert_eq!(installed.version, package.version);
     assert_eq!(installed.package_digest, package.package_digest);
+    assert_eq!(installed.presentation, package.presentation);
+    let listed = store
+        .list_extensions(owner.clone(), None, 1)
+        .await
+        .expect("list committed presentation");
+    assert_eq!(
+        listed.extensions.as_slice(),
+        std::slice::from_ref(&installed)
+    );
 
     let duplicate = store
         .create_install_plan(
@@ -1213,6 +1237,7 @@ async fn plan_authority_round_trips_and_install_recovery_is_idempotent() {
         )
         .await
         .expect("create uninstall plan");
+    assert_eq!(uninstall.evidence.presentation, package.presentation);
     let uninstall = store
         .accept_plan(
             owner.clone(),

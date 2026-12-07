@@ -4,10 +4,10 @@ use alcomd_application::{
     ExtensionFilesystemJournalEntry, ExtensionGrantRecord, ExtensionInstallPlanDraft,
     ExtensionInstanceLease, ExtensionPackageEvidence, ExtensionPage, ExtensionPermissionGrant,
     ExtensionPermissionsCursor, ExtensionPermissionsPage, ExtensionPlanRecord,
-    ExtensionProjectSummary, ExtensionQuarantineState, ExtensionRecord, ExtensionRuntimeState,
-    ExtensionRuntimeTarget, ExtensionSourceKind, ExtensionStartContext, ExtensionUiProtocol,
-    ExtensionUninstallPlanDraft, IdempotencyKey, M6Error, M6ErrorCode, OperationId, PlanId,
-    PrincipalId, Revision,
+    ExtensionPresentation, ExtensionProjectSummary, ExtensionQuarantineState, ExtensionRecord,
+    ExtensionRuntimeState, ExtensionRuntimeTarget, ExtensionSourceKind, ExtensionStartContext,
+    ExtensionUiProtocol, ExtensionUninstallPlanDraft, IdempotencyKey, M6Error, M6ErrorCode,
+    OperationId, PlanId, PrincipalId, Revision,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -64,7 +64,8 @@ pub(super) fn list_extensions(
             "SELECT e.extension_id, e.version, e.api_major, e.package_digest,
                     e.desired_state,
                     e.quarantine_state, COALESCE(i.runtime_state, 'stopped'),
-                    e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol
+                    e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol,
+                    e.presentation_json
              FROM extensions e
              LEFT JOIN extension_instances i ON i.extension_id=e.extension_id
              WHERE e.extension_id>?1 AND (e.principal_id=?3 OR (?4 AND (e.principal_id=?5 OR e.principal_id IN (SELECT principal_id FROM mcp_clients))))
@@ -112,7 +113,8 @@ pub(super) fn get_extension(
             "SELECT e.extension_id, e.version, e.api_major, e.package_digest,
                     e.desired_state,
                     e.quarantine_state, COALESCE(i.runtime_state, 'stopped'),
-                    e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol
+                    e.grant_revision, e.lifecycle_generation, e.revision, e.ui_protocol,
+                    e.presentation_json
              FROM extensions e
              LEFT JOIN extension_instances i ON i.extension_id=e.extension_id
              WHERE e.extension_id=?1",
@@ -487,6 +489,8 @@ fn create_install_plan_on(
         .map(serde_json::to_string)
         .transpose()
         .map_err(|_| internal())?;
+    let presentation =
+        serde_json::to_string(&draft.evidence.presentation).map_err(|_| internal())?;
     reject_tool_namespace_collision(transaction, &draft.evidence)?;
     let current = extension_revision(transaction, owner, &draft.evidence.extension_id)?;
     if transaction
@@ -512,9 +516,10 @@ fn create_install_plan_on(
                 source_kind, source_locator, source_identity, package_digest, manifest_digest,
                 component_digest,
                 requested_permissions_json, requested_interfaces_json, data_disposition,
-                plan_fingerprint, created_at_ms, ui_protocol, installation_terms_json, remote_source_json
+                plan_fingerprint, created_at_ms, ui_protocol, installation_terms_json, remote_source_json,
+                presentation_json
              ) VALUES (?1, ?2, 'install', 'unapplied', ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                       ?10, ?11, ?12, ?13, ?14, ?15, 'not_applicable', ?16, ?17, ?18, ?19, ?20)",
+                       ?10, ?11, ?12, ?13, ?14, ?15, 'not_applicable', ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 plan_id.to_string(),
                 owner.as_str(),
@@ -535,7 +540,8 @@ fn create_install_plan_on(
                 sqlite_integer(now_ms)?,
                 draft.evidence.ui_protocol.map(ExtensionUiProtocol::as_str),
                 terms,
-                remote
+                remote,
+                presentation
             ],
         )
         .map_err(store_error)?;
@@ -625,13 +631,13 @@ pub(super) fn create_uninstall_plan(
                 source_kind, package_digest, manifest_digest, component_digest,
                 requested_permissions_json, requested_interfaces_json,
                 data_disposition, plan_fingerprint, created_at_ms,
-                ui_protocol
+                ui_protocol, presentation_json
              ) SELECT ?1, ?2, 'uninstall', 'unapplied', e.extension_id, e.version,
                       e.api_major, 1, e.revision,
                       'not_applicable', e.package_digest, e.manifest_digest, e.component_digest,
                       installed.requested_permissions_json,
                       installed.requested_interfaces_json,
-                      ?3, ?4, ?5, e.ui_protocol
+                      ?3, ?4, ?5, e.ui_protocol, e.presentation_json
                FROM extensions e JOIN extension_plans installed
                  ON installed.plan_id=(
                     SELECT p.plan_id FROM extension_plans p
@@ -1075,7 +1081,7 @@ pub(super) fn finish_install(
     let existing = transaction
         .query_row(
             "SELECT version, api_major, package_digest, manifest_digest, component_digest,
-                    principal_id, live_package_locator, ui_protocol
+                    principal_id, live_package_locator, ui_protocol, presentation_json
              FROM extensions WHERE extension_id=?1",
             [&p.extension_id],
             |row| {
@@ -1088,6 +1094,7 @@ pub(super) fn finish_install(
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    json_row::<ExtensionPresentation>(row, 8)?,
                 ))
             },
         )
@@ -1102,6 +1109,7 @@ pub(super) fn finish_install(
             || existing.5 != plan.owner.as_str()
             || existing.6 != live_locator
             || existing.7.as_deref() != p.ui_protocol.map(ExtensionUiProtocol::as_str)
+            || existing.8 != p.presentation
         {
             return Err(error(M6ErrorCode::RecoveryRequired));
         }
@@ -1112,9 +1120,10 @@ pub(super) fn finish_install(
                 extension_id, version, api_major, package_digest, manifest_digest,
                 component_digest, principal_id,
                 live_package_locator, desired_state, quarantine_state, grant_revision,
-                lifecycle_generation, revision, ui_protocol, installed_at_ms, updated_at_ms
+                lifecycle_generation, revision, ui_protocol, installed_at_ms, updated_at_ms,
+                presentation_json
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                       ?9, 'clear', 1, 1, 1, ?10, ?11, ?11)",
+                       ?9, 'clear', 1, 1, 1, ?10, ?11, ?11, ?12)",
                 params![
                     p.extension_id,
                     p.version,
@@ -1126,7 +1135,8 @@ pub(super) fn finish_install(
                     live_locator,
                     "installed_disabled",
                     p.ui_protocol.map(ExtensionUiProtocol::as_str),
-                    now
+                    now,
+                    serde_json::to_string(&p.presentation).map_err(|_| internal())?
                 ],
             )
             .map_err(store_error)?;
@@ -2221,7 +2231,8 @@ fn get_plan_on(connection: &Connection, plan_id: PlanId) -> Result<ExtensionPlan
                     COALESCE(source_identity, X''), package_digest, manifest_digest,
                     component_digest,
                     requested_permissions_json, requested_interfaces_json, data_disposition,
-                    plan_fingerprint, apply_operation_id, created_at_ms, ui_protocol, installation_terms_json, remote_source_json
+                    plan_fingerprint, apply_operation_id, created_at_ms, ui_protocol,
+                    installation_terms_json, remote_source_json, presentation_json
              FROM extension_plans WHERE plan_id=?1",
             [plan_id.to_string()],
             load_plan_row,
@@ -2242,6 +2253,7 @@ fn load_plan_row(row: &Row<'_>) -> rusqlite::Result<ExtensionPlanRecord> {
         evidence: ExtensionPackageEvidence {
             extension_id: row.get(4)?,
             version: row.get(5)?,
+            presentation: json_row(row, 24)?,
             api_major: u32::try_from(row.get::<_, i64>(6)?).map_err(|_| invalid_query())?,
             profile_version: u32::try_from(row.get::<_, i64>(7)?).map_err(|_| invalid_query())?,
             source_kind: parse_source_kind(&row.get::<_, String>(9)?)?,
@@ -2282,6 +2294,7 @@ fn load_extension_row(row: &Row<'_>) -> rusqlite::Result<ExtensionRecord> {
     Ok(ExtensionRecord {
         extension_id: row.get(0)?,
         version: row.get(1)?,
+        presentation: json_row(row, 11)?,
         api_major: u32::try_from(row.get::<_, i64>(2)?).map_err(|_| invalid_query())?,
         package_digest: digest(row.get(3)?)?,
         desired_state: parse_desired(&row.get::<_, String>(4)?)?,

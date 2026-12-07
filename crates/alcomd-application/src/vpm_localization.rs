@@ -1,6 +1,7 @@
 //! VPM localizations are optional presentation data carried separately from identity.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,8 +122,24 @@ fn normalize_localizations<T: Serialize>(
     fits_serialized(&result).then_some(result)
 }
 
-fn fits_serialized(value: &impl Serialize) -> bool {
-    serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= MAX_LOCALIZATION_BYTES)
+pub(crate) fn fits_serialized(value: &impl Serialize) -> bool {
+    struct ByteBudget(usize);
+
+    impl Write for ByteBudget {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or(io::ErrorKind::FileTooLarge)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    serde_json::to_writer(ByteBudget(MAX_LOCALIZATION_BYTES), value).is_ok()
 }
 
 fn ascii_letters(subtag: &str, len: usize) -> bool {
@@ -200,6 +217,46 @@ pub fn valid_language_region_tag(tag: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn installed_extension_projection_keeps_verified_originals_when_localizations_exceed_budget() {
+        let localizations = BTreeMap::from([(
+            "zh-CN".to_owned(),
+            crate::ExtensionLocalization {
+                display_name: Some("示例".to_owned()),
+                description: None,
+            },
+        )]);
+        let verified = crate::ExtensionPresentation::from_verified_manifest(
+            "Fixture",
+            Some("Publisher description"),
+            &localizations,
+        );
+        assert_eq!(verified.localizations, localizations);
+
+        let oversized = (100..109)
+            .map(|region| {
+                (
+                    format!("en-{region}"),
+                    crate::ExtensionLocalization {
+                        display_name: None,
+                        description: Some("x".repeat(2048)),
+                    },
+                )
+            })
+            .collect();
+        let projected = crate::ExtensionPresentation::from_verified_manifest(
+            "Fixture",
+            Some("Publisher description"),
+            &oversized,
+        );
+        assert_eq!(projected.display_name, "Fixture");
+        assert_eq!(
+            projected.description.as_deref(),
+            Some("Publisher description")
+        );
+        assert!(projected.localizations.is_empty());
+    }
 
     #[test]
     fn optional_localizations_require_named_fields_and_fit_presentation_bounds() {

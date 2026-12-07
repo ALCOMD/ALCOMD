@@ -162,7 +162,7 @@
         "extensionRecord": {
             "type": "object", "additionalProperties": true,
             "required": [
-                "extensionId", "version", "apiMajor", "packageDigest",
+                "extensionId", "version", "apiMajor", "displayName", "packageDigest",
                 "desiredState", "quarantineState", "runtimeState", "grantRevision",
                 "lifecycleGeneration", "revision"
             ],
@@ -170,6 +170,9 @@
                 "extensionId": {"$ref": "#/$defs/extensionId"},
                 "version": {"type": "string", "minLength": 5, "maxLength": 128},
                 "apiMajor": {"const": 1},
+                "displayName": {"$ref": "#/$defs/sourceDisplayName"},
+                "description": {"$ref": "#/$defs/sourceDescription"},
+                "localizations": {"$ref": "#/$defs/sourceLocalizations"},
                 "packageDigest": {"$ref": "#/$defs/sha256"},
                 "desiredState": {"$ref": "#/$defs/desiredState"},
                 "quarantineState": {"$ref": "#/$defs/quarantineState"},
