@@ -36,12 +36,21 @@ pub(super) fn dispatch(
                     request.params,
                 )
                 .map_err(|_| ManagementError::from(E::InvalidArgument))?;
-                serde_json::to_value(apps.mcp_transport.report(
-                    &state.connection_id,
-                    input,
-                    now,
-                    instant,
-                )?)
+                let transport = crate::client_catalog::mcp_transport(input.transport);
+                let names: Vec<_> = input
+                    .connections
+                    .iter()
+                    .filter_map(|row| row.client_name.clone())
+                    .collect();
+                let result =
+                    apps.mcp_transport
+                        .report(&state.connection_id, input, now, instant)?;
+                apps.client_catalog.observe(
+                    ClientCatalogKind::Ai,
+                    names.iter().map(String::as_str),
+                    Some(transport),
+                );
+                serde_json::to_value(result)
             }
             METHOD_MCP_TRANSPORT_SNAPSHOT if !state.is_transport_observer() => {
                 let input =

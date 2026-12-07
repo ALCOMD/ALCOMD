@@ -26,12 +26,31 @@ enum Command {
     RegisterInstallation {
         #[arg(long)]
         serve: bool,
+        #[arg(long)]
+        verified_official_payload: bool,
     },
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[command(hide = true)]
+    UnregisterOfficialClients,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse();
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if matches!(arguments.command, Some(Command::UnregisterOfficialClients)) {
+        anyhow::ensure!(
+            arguments.runtime_dir.is_none(),
+            "invalid installation endpoint"
+        );
+        let data = arguments
+            .data_dir
+            .map(alcomd_platform::DataConfig::isolated)
+            .unwrap_or_default();
+        // The verified uninstaller already holds the runtime's maintenance lease.
+        // This command only needs the same-account daemon lock to update the catalog.
+        return Ok(alcomd::unregister_official_clients(&data).await?);
+    }
     #[cfg(windows)]
     let _installation = {
         let executable = std::env::current_exe()?;
@@ -57,7 +76,10 @@ async fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            Command::RegisterInstallation { serve } => {
+            Command::RegisterInstallation {
+                serve,
+                verified_official_payload,
+            } => {
                 anyhow::ensure!(
                     arguments.runtime_dir.is_none(),
                     "invalid installation endpoint"
@@ -66,9 +88,16 @@ async fn main() -> anyhow::Result<()> {
                     .data_dir
                     .map(alcomd_platform::DataConfig::isolated)
                     .unwrap_or_default();
-                alcomd::register_installation(data, serve.then(shutdown_signal)).await?;
+                alcomd::register_installation(
+                    data,
+                    serve.then(shutdown_signal),
+                    verified_official_payload,
+                )
+                .await?;
                 return Ok(());
             }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            Command::UnregisterOfficialClients => unreachable!("handled before maintenance lease"),
         }
     }
     let config = arguments

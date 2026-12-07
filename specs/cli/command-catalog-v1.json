@@ -15,7 +15,8 @@
             "name": "client",
             "aliases": [],
             "commands": [
-                {"name": "list", "aliases": []}
+                {"name": "list", "aliases": []},
+                {"name": "declare", "aliases": []}
             ]
         },
         {

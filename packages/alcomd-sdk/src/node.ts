@@ -13,6 +13,8 @@ export interface RequestOptions {
 export interface ConnectOptions extends RequestOptions {
     /** Absolute path to an explicitly trusted helper for development or custom installations. */
     readonly helperPath?: string;
+    /** Self-reported client display name used by Core's client catalog. */
+    readonly clientName?: string;
 }
 
 export interface EventSubscription {
@@ -36,14 +38,18 @@ export interface AlcomdClient {
 
 class NativeClient implements AlcomdClient {
     readonly #helperPath: string | undefined;
+    readonly #clientName: string | undefined;
     readonly #timeout: number;
     readonly #bridge: FramedBridge;
     readonly #subscriptions = new Set<FramedBridge>();
     #closed = false;
 
-    constructor(bridge: FramedBridge, readonly hello: HelloResponse, helperPath: string | undefined, timeout: number) {
+    constructor(
+        bridge: FramedBridge, readonly hello: HelloResponse, options: ConnectOptions, timeout: number
+    ) {
         this.#bridge = bridge;
-        this.#helperPath = helperPath;
+        this.#helperPath = options.helperPath;
+        this.#clientName = options.clientName;
         this.#timeout = timeout;
     }
 
@@ -63,7 +69,7 @@ class NativeClient implements AlcomdClient {
         if (this.#closed) throw new AlcomdSdkError("transport", "The SDK connection is closed.");
         const timeoutMs = requestTimeout(options.timeoutMs, this.#timeout);
         const settings = { ...options, timeoutMs };
-        const { bridge } = await connectBridge(this.#helperPath, settings);
+        const { bridge } = await connectBridge({ ...settings, helperPath: this.#helperPath, clientName: this.#clientName });
         if (this.#closed) {
             bridge.close();
             throw new AlcomdSdkError("transport", "The SDK connection is closed.");
@@ -164,11 +170,11 @@ function eventNotification(value: unknown, ready: EventsSubscribeResult): EventN
     throw new AlcomdSdkError("protocol", "The SDK bridge sent an invalid event notification.");
 }
 
-async function connectBridge(helperPath: string | undefined, options: RequestOptions) {
+async function connectBridge(options: ConnectOptions) {
     if (options.signal?.aborted) throw new AlcomdSdkError("cancelled", "The connection was cancelled.");
-    const bridge = await openBridge(helperPath);
+    const bridge = await openBridge(options.helperPath);
     try {
-        const hello = helloResult(await bridge.exchange("connect", {}, options));
+        const hello = helloResult(await bridge.exchange("connect", { clientName: options.clientName }, options));
         return { bridge, hello };
     } catch (error) {
         bridge.close();
@@ -179,6 +185,6 @@ async function connectBridge(helperPath: string | undefined, options: RequestOpt
 /** Connects as the current operating-system user over the packaged native bridge. */
 export async function connect(options: ConnectOptions = {}): Promise<AlcomdClient> {
     const timeoutMs = requestTimeout(options.timeoutMs);
-    const { bridge, hello } = await connectBridge(options.helperPath, { signal: options.signal, timeoutMs });
-    return new NativeClient(bridge, hello, options.helperPath, timeoutMs);
+    const { bridge, hello } = await connectBridge({ ...options, timeoutMs });
+    return new NativeClient(bridge, hello, options, timeoutMs);
 }

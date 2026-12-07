@@ -1,11 +1,16 @@
 import type * as Observers from "./ai-observers.js";
 import type * as Types from "./index.js";
-import type { ClientConnectionsListParams, ClientConnectionsListResult } from "./client-registry.js";
+import type {
+    ClientCatalogDeclareParams, ClientCatalogDeclareResult, ClientCatalogListParams, ClientCatalogListResult,
+    ClientConnectionsListParams, ClientConnectionsListResult
+} from "./client-registry.js";
 
 /** Execution semantics for supported native RPC methods. */
 export const SDK_METHODS = {
     "backups.create": "write",
     "backups.restore": "write",
+    "clients.catalog.declare": "write",
+    "clients.catalog.list": "read",
     "clients.connections.list": "read",
     "desktop.focusProjectUnity": "write",
     "desktop.openProjectDirectory": "write",
@@ -214,6 +219,8 @@ type NativeRepositoriesListResult = Omit<Types.RepositoriesListResult, "reposito
 export interface NativeRpcMethods {
     "backups.create": { params: BackupCreateParams; result: Types.OperationAccepted };
     "backups.restore": { params: BackupRestoreParams; result: Types.OperationAccepted };
+    "clients.catalog.declare": { params: ClientCatalogDeclareParams; result: ClientCatalogDeclareResult };
+    "clients.catalog.list": { params: ClientCatalogListParams; result: ClientCatalogListResult };
     "clients.connections.list": { params: ClientConnectionsListParams; result: ClientConnectionsListResult };
     "desktop.focusProjectUnity": { params: { projectId: string; expectedRevision: number; idempotencyKey: string }; result: { outcome: "requested" } };
     "desktop.openProjectDirectory": { params: { projectId: string; idempotencyKey: string }; result: { outcome: "requested" } };

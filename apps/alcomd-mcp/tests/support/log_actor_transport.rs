@@ -65,6 +65,95 @@ fn assert_registered(result: &Value) {
     );
 }
 
+fn initialize_only(name: &str) -> Value {
+    json!({"jsonrpc":"2.0", "id":0, "method":"initialize", "params": {
+        "protocolVersion":"2025-06-18", "capabilities":{}, "clientInfo":{"name":name, "version":"1"}
+    }})
+}
+
+real_core_test! {
+async fn client_catalog_keeps_named_handshakes_and_respects_uninstall_declarations() {
+    use alcomd_protocol::{ClientCatalogDeclareParams, ClientCatalogKind, ClientCatalogListParams, ClientCatalogStatus};
+
+    let root = std::env::temp_dir().join(format!("alcomd-client-catalog-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).expect("isolated fixture root");
+    let root = root.canonicalize().expect("canonical fixture root");
+    let data = DataConfig::isolated(root.join("data"));
+    let configuration = CoreConfiguration::new();
+    let (stop_core, stopped) = tokio::sync::oneshot::channel();
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        configuration.ipc.clone(), data.clone(), async { let _ = stopped.await; },
+    ).await.expect("isolated Core");
+
+    let first_connection_only = AlcomdClient::connect(
+        configuration.client.clone().with_client_name("No installer declaration"),
+    ).await.expect("first native connection without an install declaration");
+    drop(first_connection_only);
+
+    let mut app = AlcomdClient::connect(configuration.client.clone().with_client_name("Desktop probe"))
+        .await.expect("application connection");
+    let mut installer = AlcomdClient::connect(configuration.client.clone().with_client_name("Installer probe"))
+        .await.expect("installer connection");
+    assert!(installer.client_catalog_declare(ClientCatalogDeclareParams { installed: true })
+        .await.expect("declare installation").registered);
+    drop(installer);
+    assert!(!app.client_catalog_declare(ClientCatalogDeclareParams { installed: false })
+        .await.expect("declare uninstallation").registered);
+    assert!(app.system_status().await.is_ok());
+    drop(app);
+
+    let (mut read, mut write, stdio) = stdio_pair(&configuration);
+    stdio_write(&mut write, initialize_only("STDIO declaration")).await;
+    assert_eq!(stdio_read(&mut read).await["result"]["protocolVersion"], "2025-06-18");
+    drop(read);
+    write.shutdown().await.expect("close STDIO");
+    stdio.await.expect("join STDIO").expect("stop STDIO");
+
+    let http = HttpFixture::start(&configuration).await;
+    let https = direct_https::HttpsFixture::start(&root, &configuration).await;
+    let plain = reqwest::Client::builder().no_proxy().build().expect("loopback HTTP");
+    for (client, url, name) in [
+        (&plain, &http.url, "HTTP declaration"),
+        (&https.client, &https.server.url, "HTTPS declaration"),
+    ] {
+        let response = client.post(url)
+            .header("Accept", "application/json,text/event-stream")
+            .json(&initialize_only(name)).timeout(Duration::from_secs(10)).send().await
+            .expect("loopback initialization");
+        assert_eq!(response.status(), 200);
+        assert_eq!(http_rpc_result(&response.text().await.expect("initialization result"))["result"]["protocolVersion"], "2025-06-18");
+    }
+    https.finish().await;
+    http.finish().await;
+    stop_core.send(()).expect("stop isolated Core");
+    daemon.await.expect("join Core").expect("Core stopped");
+
+    let (stop_core, stopped) = tokio::sync::oneshot::channel();
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        configuration.ipc.clone(), data, async { let _ = stopped.await; },
+    ).await.expect("restart Core");
+    let mut reader = AlcomdClient::connect(configuration.client.clone().with_client_name(""))
+        .await.expect("native catalogue reader");
+    let native = reader.client_catalog_list(ClientCatalogListParams { kind: Some(ClientCatalogKind::Native) })
+        .await.expect("native catalogue");
+    assert!(native.items.iter().any(|entry| entry.client_name.as_deref() == Some("No installer declaration")
+        && entry.status == ClientCatalogStatus::Offline && entry.connection_count == 0),
+        "a single native handshake must register the client across Core restart");
+    assert!(native.items.iter().any(|entry| entry.client_name.as_deref() == Some("Installer probe")
+        && entry.status == ClientCatalogStatus::Offline && entry.connection_count == 0));
+    assert!(!native.items.iter().any(|entry| entry.client_name.as_deref() == Some("Desktop probe")));
+    let ai = reader.client_catalog_list(ClientCatalogListParams { kind: Some(ClientCatalogKind::Ai) })
+        .await.expect("AI catalogue");
+    for name in ["STDIO declaration", "HTTP declaration", "HTTPS declaration"] {
+        assert!(ai.items.iter().any(|entry| entry.client_name.as_deref() == Some(name)
+            && entry.status == ClientCatalogStatus::Offline && entry.connection_count == 0), "missing declaration: {name}");
+    }
+    drop(reader);
+    stop_core.send(()).expect("stop restarted Core");
+    daemon.await.expect("join restarted Core").expect("Core stopped");
+}
+}
+
 real_core_test! {
 async fn mcp_operation_logs_distinguish_reported_clients_without_reusing_names() {
     let root = std::env::temp_dir().join(format!("alcomd-mcp-log-actors-{}", uuid::Uuid::new_v4()));

@@ -1,0 +1,71 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://alcomd.vrclearn.com/schema/rpc/v1/client-catalog.json",
+    "$defs": {
+        "kind": {"enum": ["native", "ai"]},
+        "transport": {"enum": ["ipc", "stdio", "http", "https"]},
+        "status": {"enum": ["offline", "connecting", "idle", "connected", "active"]},
+        "listParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "kind": {"$ref": "#/$defs/kind"}
+            }
+        },
+        "listResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "items": {"$ref": "#/$defs/entry"}
+                },
+                "coverageIncomplete": {"type": "boolean"}
+            },
+            "required": ["items", "coverageIncomplete"]
+        },
+        "entry": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "kind": {"$ref": "#/$defs/kind"},
+                "clientName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "A declared display name, bounded to 128 UTF-8 bytes by Core."
+                },
+                "transports": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "maxItems": 4,
+                    "items": {"$ref": "#/$defs/transport"}
+                },
+                "status": {"$ref": "#/$defs/status"},
+                "connectionCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                }
+            },
+            "required": ["kind", "transports", "status", "connectionCount"]
+        },
+        "declareParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "installed": {"type": "boolean"}
+            },
+            "required": ["installed"]
+        },
+        "declareResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "registered": {"type": "boolean"}
+            },
+            "required": ["registered"]
+        }
+    }
+}

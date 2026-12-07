@@ -61,7 +61,10 @@ impl Tracker {
         })));
         tokio::spawn(report_loop(
             Arc::downgrade(&tracker.0),
-            config.without_daemon_start().with_transport_observer(),
+            config
+                .without_daemon_start()
+                .with_client_name(env!("CARGO_PKG_NAME"))
+                .with_transport_observer(),
         ));
         tracker
     }

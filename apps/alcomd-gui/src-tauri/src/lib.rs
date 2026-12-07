@@ -7,11 +7,10 @@ use alcomd_protocol::{
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-mod ai_clients;
+mod client_catalog;
 mod desktop_associations;
 mod desktop_links;
 mod events;
-mod native_clients;
 mod picker_location;
 mod portable_cli;
 mod product_updates;
@@ -1852,8 +1851,7 @@ pub fn run() {
             gui_operation_get,
             gui_operation_cancel,
             gui_settings_get,
-            ai_clients::gui_mcp_transport_snapshot,
-            native_clients::gui_client_connections_list,
+            client_catalog::gui_client_catalog_list,
             gui_settings_update,
             events::gui_events_start,
             events::gui_events_ack,

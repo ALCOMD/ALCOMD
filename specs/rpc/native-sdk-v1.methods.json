@@ -28,6 +28,10 @@
             "store_unavailable",
             "unity_project_running"
         ],
+        "clientCatalog": [
+            "permission_denied",
+            "store_unavailable"
+        ],
         "connections": [
             "client_connections_stale",
             "permission_denied",
@@ -374,6 +378,34 @@
             "resultSchema": "state-check.response.schema.json#/properties/result",
             "errorProfiles": [
                 "backup"
+            ]
+        },
+        "clients.catalog.declare": {
+            "kind": "write",
+            "capabilities": [
+                "clients.catalog.v1"
+            ],
+            "rustMethod": "client_catalog_declare",
+            "requestType": "ClientCatalogDeclareParams",
+            "resultType": "ClientCatalogDeclareResult",
+            "requestSchema": "client-catalog-v1.schema.json#/$defs/declareParams",
+            "resultSchema": "client-catalog-v1.schema.json#/$defs/declareResult",
+            "errorProfiles": [
+                "clientCatalog"
+            ]
+        },
+        "clients.catalog.list": {
+            "kind": "read",
+            "capabilities": [
+                "clients.catalog.v1"
+            ],
+            "rustMethod": "client_catalog_list",
+            "requestType": "ClientCatalogListParams",
+            "resultType": "ClientCatalogListResult",
+            "requestSchema": "client-catalog-v1.schema.json#/$defs/listParams",
+            "resultSchema": "client-catalog-v1.schema.json#/$defs/listResult",
+            "errorProfiles": [
+                "clientCatalog"
             ]
         },
         "clients.connections.list": {

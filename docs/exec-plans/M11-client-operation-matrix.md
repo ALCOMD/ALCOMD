@@ -6,12 +6,14 @@
 
 | Core 业务操作 | GUI | CLI | MCP |
 |---|---|---|---|
-| `clients.connections.list` | 已提供 · 设置 → 客户端显示当前原生连接 | 已提供 · client list | 仅本机交互 · 原生连接列表由软件接入端查看 |
+| `clients.connections.list` | 协议专用 · 原生 SDK 的实时连接诊断 | 协议专用 · 原生 SDK 的实时连接诊断 | 仅本机交互 · 原生连接列表由软件接入端查看 |
+| `clients.catalog.list` | 已提供 · 设置 → 客户端按客户端展示连接和离线记录 | 已提供 · client list | 仅本机交互 · 客户端目录由本机软件读取 |
+| `clients.catalog.declare` | 协议专用 · 安装器和卸载器声明自身存在 | 已提供 · client declare 供安装器调用 | 协议专用 · MCP 从实际客户端请求记录来源 |
 | `desktop.focusProjectUnity` | 已提供 · 项目操作聚焦 Core 所在机器上的 Unity 窗口 | 已提供 · desktop focus-project-unity | 已提供 · alcomd_focus_project_unity |
 | `desktop.openProjectDirectory` | 已提供 · 项目操作在 Core 的文件管理器中打开目录 | 已提供 · desktop open-project-directory | 已提供 · alcomd_open_project_directory |
 | `desktop.openUnityHubDownload` | 已提供 · Unity 设置打开固定的 Hub 下载页 | 已提供 · desktop open-unity-hub-download | 已提供 · alcomd_open_unity_hub_download |
-| `mcp.runtime.snapshot` | 已提供 · 客户端设置显示 AI 客户端与 Core 的当前连接 | 已提供 · mcp runtime | 已提供 · alcomd_get_mcp_runtime_snapshot |
-| `mcp.transport.snapshot` | 已提供 · 客户端设置显示 STDIO、HTTP 和 HTTPS 活动 | 已提供 · mcp transport | 已提供 · alcomd_get_mcp_transport_snapshot |
+| `mcp.runtime.snapshot` | 协议专用 · 运行时诊断 | 已提供 · mcp runtime | 已提供 · alcomd_get_mcp_runtime_snapshot |
+| `mcp.transport.snapshot` | 协议专用 · STDIO、HTTP 和 HTTPS 活动诊断 | 已提供 · mcp transport | 已提供 · alcomd_get_mcp_transport_snapshot |
 | `backups.create` | 已提供 · 项目备份对话框选择目的地及覆盖项，确认创建 | 已提供 · backup create | 已提供 · alcomd_create_backup；项目修订、可选目的地和备份选项 |
 | `backups.restore` | 已提供 · 项目列表「恢复备份」选择 ZIP、名称或目的地 | 已提供 · backup restore | 已提供 · alcomd_restore_backup；确认源 ZIP 及恢复目标 |
 | `events.list` | 已提供 · 任务页查看历史事件，按上一页的末序号续读 | 已提供 · events list | 已提供 · alcomd_list_events |

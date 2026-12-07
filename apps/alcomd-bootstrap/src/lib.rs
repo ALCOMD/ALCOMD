@@ -46,7 +46,11 @@ pub fn start_installed_core() -> anyhow::Result<()> {
     let runtime = verify_macos_installation()?;
     Err(
         Command::new(runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME))
-            .args(["register-installation", "--serve"])
+            .args([
+                "register-installation",
+                "--verified-official-payload",
+                "--serve",
+            ])
             .current_dir(runtime)
             .exec(),
     )

@@ -42,11 +42,14 @@ pub fn register_installed_core(
         return Ok(());
     }
 
-    let mut args = Vec::with_capacity(3);
+    let mut args = Vec::with_capacity(4);
     if let Some(data_dir) = data_dir {
         args.extend([OsStr::new("--data-dir"), data_dir.as_os_str()]);
     }
-    args.push(OsStr::new("register-installation"));
+    args.extend([
+        OsStr::new("register-installation"),
+        OsStr::new("--verified-official-payload"),
+    ]);
     super::run_command(&runtime.join(CORE_EXECUTABLE_NAME), &runtime, &args)
         .context("Core installation initialization failed")?;
     ensure!(
@@ -62,10 +65,20 @@ pub fn unregister_installed_core(
     data_dir: Option<&Path>,
 ) -> anyhow::Result<()> {
     let (runtime, verified) = verified_runtime(source_commit)?;
-    let _instance = DaemonInstance::acquire(&IpcConfig::default())
-        .context("stop Core before unregistering it")?;
-    verify_uninstall_program_files(&runtime, &verified, false)?;
-    remove_windows_core_registration(&data_config(data_dir), &runtime)?;
+    {
+        let _instance = DaemonInstance::acquire(&IpcConfig::default())
+            .context("stop Core before unregistering it")?;
+        verify_uninstall_program_files(&runtime, &verified, false)?;
+        remove_windows_core_registration(&data_config(data_dir), &runtime)?;
+    }
+    let mut args = Vec::with_capacity(3);
+    if let Some(data_dir) = data_dir {
+        args.extend([OsStr::new("--data-dir"), data_dir.as_os_str()]);
+    }
+    args.push(OsStr::new("unregister-official-clients"));
+    if super::run_command(&runtime.join(CORE_EXECUTABLE_NAME), &runtime, &args).is_err() {
+        eprintln!("Core could not update the per-user client catalogue during uninstall.");
+    }
     Ok(())
 }
 
@@ -103,7 +116,11 @@ pub fn start_installed_core() -> anyhow::Result<()> {
     check_windows_core_registration(&DataConfig::default(), &runtime)
         .context("installed Core registration did not verify")?;
     let core = runtime.join(CORE_EXECUTABLE_NAME);
-    let arguments = [OsStr::new("register-installation"), OsStr::new("--serve")];
+    let arguments = [
+        OsStr::new("register-installation"),
+        OsStr::new("--verified-official-payload"),
+        OsStr::new("--serve"),
+    ];
     if matches!(managed, Some((WindowsInstallChannel::Msix, _))) {
         start_packaged_core_process(&core, arguments, Some(&runtime))
     } else {

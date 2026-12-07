@@ -251,6 +251,34 @@ impl McpTransportObservations {
             coverage_incomplete: incomplete,
         })
     }
+    /// Reads complete live connection rows for Core's owner-only client catalog.
+    pub fn live_client_connections(
+        &self,
+        now: Instant,
+    ) -> Result<(Vec<(McpTransportKind, McpTransportConnectionRow)>, bool), ManagementError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ManagementError::from(E::Unavailable))?;
+        expire_rows(&mut state, now);
+        let mut connections = Vec::new();
+        let mut incomplete = false;
+        for observer in state.values() {
+            let fresh = now.saturating_duration_since(observer.last) <= Duration::from_secs(2);
+            incomplete |= !fresh || observer.incomplete;
+            if fresh {
+                connections.extend(
+                    observer
+                        .connections
+                        .values()
+                        .cloned()
+                        .map(|row| (observer.kind, row)),
+                );
+            }
+        }
+        Ok((connections, incomplete))
+    }
+
     pub fn snapshot(
         &self,
         query: McpTransportQuery,

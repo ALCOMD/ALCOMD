@@ -87,22 +87,23 @@ test("Settings child routes open directly and follow browser history", async ({ 
     await expect(clients).toHaveAttribute("aria-pressed", "true");
 });
 
-const clientMethods = ["clientConnectionsList", "mcpTransportSnapshot"];
+const clientKinds = ["ai", "native"];
 
 function holdClientReads() {
-    window.clientReadGate = method => new Promise<void>(resolve => {
-        window.addEventListener(`release-${method}`, () => resolve(), { once: true });
+    window.clientReadGate = kind => new Promise<void>(resolve => {
+        window.addEventListener(`release-${kind}`, () => resolve(), { once: true });
     });
 }
 
-function releaseClientReads(methods: string[]) {
+function releaseClientReads(kinds: string[]) {
     delete window.clientReadGate;
-    for (const method of methods) window.dispatchEvent(new Event(`release-${method}`));
+    for (const kind of kinds) window.dispatchEvent(new Event(`release-${kind}`));
 }
 
 function clientReads(page: Page) {
-    return page.evaluate(methods => window.coreEvents.rpcRequests.map(({ method }) => method)
-        .filter(method => methods.includes(method)).sort(), clientMethods);
+    return page.evaluate(() => window.coreEvents.rpcRequests
+        .filter(({ method }) => method === "clientCatalogList")
+        .map(({ args }) => (args[0] as { kind: string }).kind).sort());
 }
 
 function clientTables(page: Page) {
@@ -129,7 +130,7 @@ test("Client tab hover prepares a quick first read that appears with the rows", 
     await page.clock.runFor(49);
     expect(await clientReads(page)).toEqual([]);
     await page.clock.runFor(1);
-    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await expect.poll(() => clientReads(page)).toEqual(clientKinds);
     await expect(page).toHaveURL(/\/settings\/general$/);
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
     await page.evaluate(() => {
@@ -145,19 +146,19 @@ test("Client tab hover prepares a quick first read that appears with the rows", 
     await clients.evaluate((button: HTMLElement) => button.click());
     await page.clock.runFor(50);
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
-    await page.evaluate(releaseClientReads, clientMethods);
+    await page.evaluate(releaseClientReads, clientKinds);
     const { native, ai } = clientTables(page);
     await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
     await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
     expect(await page.evaluate(() => window.clientLoadingShown)).toBe(false);
-    expect(await clientReads(page)).toEqual(clientMethods);
+    expect(await clientReads(page)).toEqual(clientKinds);
     await page.clock.resume();
 });
 
 test("Client tab waits for 99ms and shows its loading sections at the 100ms deadline", async ({ page }) => {
     const clients = await openSettingsWithHeldClients(page);
     await clients.dispatchEvent("pointerdown", { pointerType: "mouse", isPrimary: true, button: 0, composed: true });
-    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await expect.poll(() => clientReads(page)).toEqual(clientKinds);
     await expect(page).toHaveURL(/\/settings\/general$/);
     await clients.evaluate((button: HTMLElement) => button.click());
     await page.clock.runFor(99);
@@ -173,23 +174,23 @@ test("Client tab waits for 99ms and shows its loading sections at the 100ms dead
         await expect(section.getByRole("table")).toHaveCount(0);
     }
     await page.clock.resume();
-    await page.evaluate(() => window.dispatchEvent(new Event("release-clientConnectionsList")));
+    await page.evaluate(() => window.dispatchEvent(new Event("release-native")));
     await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
     await expect(ai.getByRole("progressbar", { name: "Loading" })).toBeVisible();
-    await page.evaluate(releaseClientReads, clientMethods);
+    await page.evaluate(releaseClientReads, clientKinds);
     await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
-    expect(await clientReads(page)).toEqual(clientMethods);
+    expect(await clientReads(page)).toEqual(clientKinds);
 });
 
 test("Leaving the Client tab discards its visit and reentry reads both lists again", async ({ page }) => {
     const clients = await openSettingsWithHeldClients(page);
     await clients.focus();
-    await expect.poll(() => clientReads(page)).toEqual(clientMethods);
+    await expect.poll(() => clientReads(page)).toEqual(clientKinds);
     await clients.evaluate((button: HTMLElement) => button.click());
     await page.clock.runFor(50);
     await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL(/\/settings\/general$/);
-    await page.evaluate(releaseClientReads, clientMethods);
+    await page.evaluate(releaseClientReads, clientKinds);
     await page.clock.runFor(100);
     await expect(page.locator("#settings-projectDirectory")).toBeVisible();
     const { native, ai } = clientTables(page);
@@ -199,7 +200,7 @@ test("Leaving the Client tab discards its visit and reentry reads both lists aga
     await clients.evaluate((button: HTMLElement) => button.click());
     await expect(native.getByRole("cell", { name: /Connected GUI/ })).toBeVisible();
     await expect(ai.getByRole("cell", { name: "Connected assistant" })).toBeVisible();
-    await expect.poll(() => clientReads(page)).toEqual([...clientMethods, ...clientMethods].sort());
+    await expect.poll(() => clientReads(page)).toEqual([...clientKinds, ...clientKinds].sort());
     await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL(/\/settings\/general$/);
     await expect(tables).toHaveCount(0);
@@ -222,7 +223,7 @@ test("Manual client refresh keeps both populated tables visible", async ({ page 
     }
     await expect(gui).toBeVisible();
     await expect(assistant).toBeVisible();
-    await page.evaluate(releaseClientReads, clientMethods);
+    await page.evaluate(releaseClientReads, clientKinds);
     await expect(native.getByRole("button", { name: "Refresh list" })).toBeEnabled();
     await expect(ai.getByRole("button", { name: "Refresh list" })).toBeEnabled();
 });

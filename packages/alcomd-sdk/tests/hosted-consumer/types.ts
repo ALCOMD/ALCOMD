@@ -2,12 +2,13 @@ import { RPC_VERSION, type NativeRpcMethods } from "@alcomd/sdk";
 import { connect, type AlcomdClient } from "@alcomd/sdk/node";
 
 async function useInstalledSdk() {
-    const client: AlcomdClient = await connect();
+    const client: AlcomdClient = await connect({ clientName: "Hosted Node SDK consumer" });
     try {
         const status: NativeRpcMethods["system.status"]["result"] = await client.request("system.status", {});
+        const catalog = await client.request("clients.catalog.list", { kind: "native" });
         const subscription = await client.subscribeEvents();
         subscription.close();
-        return { status, RPC_VERSION };
+        return { status, catalog, RPC_VERSION };
     } finally {
         client.close();
     }

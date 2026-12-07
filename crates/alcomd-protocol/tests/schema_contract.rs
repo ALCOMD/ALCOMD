@@ -9,7 +9,7 @@ use alcomd_protocol::{
     RequestEnvelope, StateCheckParams, SuccessResponse, SystemStatusResult,
 };
 
-const SCHEMAS: [(&str, &str); 33] = [
+const SCHEMAS: [(&str, &str); 34] = [
     (
         "native-sdk-v1",
         include_str!("../../../specs/rpc/native-sdk-v1.schema.json"),
@@ -141,6 +141,10 @@ const SCHEMAS: [(&str, &str); 33] = [
     (
         "client-registry-v1",
         include_str!("../../../specs/rpc/client-registry-v1.schema.json"),
+    ),
+    (
+        "client-catalog-v1",
+        include_str!("../../../specs/rpc/client-catalog-v1.schema.json"),
     ),
 ];
 
@@ -343,6 +347,91 @@ fn native_connection_list_exposes_only_live_connection_details() {
     assert_eq!(typed.items[0].client_name.as_deref(), Some("GUI"));
     assert_eq!(typed.items[1].client_name, None);
     assert_eq!(serde_json::to_value(typed).expect("wire response"), result);
+}
+
+#[test]
+fn client_catalog_groups_display_records_and_declares_the_caller_only() {
+    use alcomd_protocol::{
+        CAPABILITY_CLIENTS_CATALOG_V1, CLIENT_CATALOG_MAX_ENTRIES, CLIENT_CATALOG_MAX_NAME_BYTES,
+        ClientCatalogDeclareParams, ClientCatalogDeclareResult, ClientCatalogKind,
+        ClientCatalogListParams, ClientCatalogListResult, ClientCatalogStatus,
+        METHOD_CLIENT_CATALOG_DECLARE, METHOD_CLIENT_CATALOG_LIST,
+    };
+    let contract = schema("client-catalog-v1");
+    let definitions = &contract["$defs"];
+    assert_eq!(
+        definitions["listResult"]["properties"]["items"]["maxItems"],
+        CLIENT_CATALOG_MAX_ENTRIES
+    );
+    assert_eq!(
+        definitions["entry"]["properties"]["clientName"]["maxLength"],
+        CLIENT_CATALOG_MAX_NAME_BYTES
+    );
+    for name in [
+        "listParams",
+        "listResult",
+        "entry",
+        "declareParams",
+        "declareResult",
+    ] {
+        assert_eq!(definitions[name]["additionalProperties"], false);
+    }
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/native-sdk-v1.methods.json"
+    ))
+    .expect("native SDK catalog");
+    for (method, operation) in [
+        (METHOD_CLIENT_CATALOG_LIST, "read"),
+        (METHOD_CLIENT_CATALOG_DECLARE, "write"),
+    ] {
+        let entry = &catalog["methods"][method];
+        assert_eq!(entry["kind"], operation);
+        assert_eq!(
+            entry["capabilities"],
+            json!([CAPABILITY_CLIENTS_CATALOG_V1])
+        );
+    }
+
+    assert_eq!(
+        serde_json::to_value(ClientCatalogListParams::default()).expect("default catalog read"),
+        json!({})
+    );
+    let params = ClientCatalogListParams {
+        kind: Some(ClientCatalogKind::Ai),
+    };
+    assert_eq!(
+        serde_json::to_value(params).expect("kind filter"),
+        json!({"kind": "ai"})
+    );
+    assert!(serde_json::from_value::<ClientCatalogListParams>(json!({"kind": null})).is_err());
+    let result = json!({
+        "items": [
+            {"kind": "native", "clientName": "Example", "transports": ["ipc"], "status": "offline", "connectionCount": 0},
+            {"kind": "ai", "transports": ["stdio", "http"], "status": "active", "connectionCount": 2}
+        ],
+        "coverageIncomplete": false
+    });
+    let typed: ClientCatalogListResult =
+        serde_json::from_value(result.clone()).expect("grouped client catalog");
+    assert_eq!(typed.items[0].status, ClientCatalogStatus::Offline);
+    assert_eq!(typed.items[1].client_name, None);
+    assert_eq!(serde_json::to_value(typed).expect("wire response"), result);
+
+    let declaration: ClientCatalogDeclareParams =
+        serde_json::from_value(json!({"installed": false})).expect("uninstall declaration");
+    assert!(!declaration.installed);
+    assert!(serde_json::from_value::<ClientCatalogDeclareParams>(json!({})).is_err());
+    assert!(
+        serde_json::from_value::<ClientCatalogDeclareParams>(
+            json!({"installed": true, "clientName": "Another client"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        serde_json::to_value(ClientCatalogDeclareResult { registered: true })
+            .expect("declaration result"),
+        json!({"registered": true})
+    );
 }
 
 #[test]

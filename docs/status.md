@@ -1,8 +1,10 @@
 # 项目状态
 
-最后更新：2026-12-07
+最后更新：2026-12-08
 
 ## 当前阶段
+
+**2026-12-08：客户端目录已按客户端归并并保留离线记录。** 原生应用可由安装器和卸载器声明存在与退出。GUI、CLI 和 SDK 共用 Core 目录，实时连接只用于计算状态。State1 沿用现行结构。断网 Windows Sandbox 验证了原生安装／卸载声明，以及 STDIO、HTTP 和 HTTPS 客户端初始化后跨 Core 重启保留离线记录。正式安装包验收待后续候选。[客户端目录合同](exec-plans/direct-connections.md)
 
 **2026-12-07：免登记直连、只读连接列表和 Codex 接入已进入候选验收。** Windows 原生 SDK 和三种 MCP 传输通过真实 Core 验证。真实 Codex 0.153.4 通过 STDIO 与回环 HTTP 列工具和读取项目。修正包筛选测试的故障注入时序后，Windows 全量 Chromium 805 项通过。正式载荷签发、实包装卸与同 SHA 托管检查按候选回执记录。[实施合同与验收记录](exec-plans/direct-connections.md)
 

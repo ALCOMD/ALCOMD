@@ -1,6 +1,6 @@
 //! Local MCP transports backed by Core's shared MCP business identity.
 
-use std::{borrow::Cow, sync::Mutex};
+use std::{borrow::Cow, sync::Mutex, time::Duration};
 
 use rmcp::{
     ErrorData, RoleServer, Service,
@@ -163,6 +163,18 @@ impl ProtocolService {
             .and_then(|info| reported_client_name(&info.name)))
     }
 
+    async fn declare_stdio_client(&self, name: Option<&str>) {
+        if let (Some(config), Some(name)) = (&self.configuration, name) {
+            // The declaration has no business call and never prevents MCP initialization.
+            let _ = tokio::time::timeout(
+                Duration::from_millis(750),
+                alcomd_client::AlcomdClient::connect(
+                    config.clone().without_daemon_start().with_client_name(name),
+                ),
+            )
+            .await;
+        }
+    }
 }
 
 fn reported_client_name(name: &str) -> Option<String> {
@@ -182,19 +194,23 @@ impl Service<RoleServer> for ProtocolService {
                 return Err(unsupported_method());
             };
             let params = request.params;
-            let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
-            if !matches!(*phase, StdioPhase::Pending) {
-                return Err(ErrorData::invalid_request(
-                    "MCP lifecycle already selected",
-                    None,
-                ));
-            }
-            let result = initialize_info(&params.protocol_version, self.bound)?;
-            *phase =
-                StdioPhase::AwaitingInitialized(reported_client_name(&params.client_info.name));
+            let client_name = reported_client_name(&params.client_info.name);
+            let result = {
+                let mut phase = phase.lock().map_err(|_| lifecycle_unavailable())?;
+                if !matches!(*phase, StdioPhase::Pending) {
+                    return Err(ErrorData::invalid_request(
+                        "MCP lifecycle already selected",
+                        None,
+                    ));
+                }
+                let result = initialize_info(&params.protocol_version, self.bound)?;
+                *phase = StdioPhase::AwaitingInitialized(client_name.clone());
+                result
+            };
             if let Some(connection) = &self.observed_connection {
                 connection.client_name(Some(params.client_info.name));
             }
+            self.declare_stdio_client(client_name.as_deref()).await;
             return Ok(ServerResult::InitializeResult(result));
         }
         let initializes = self.uses_initialize_lifecycle()?;
@@ -261,7 +277,10 @@ impl Service<RoleServer> for ProtocolService {
                 ));
             }
             let permit = self.subscription_limits.acquire()?;
-            let config = self.configuration.clone().ok_or_else(unsupported_method)?;
+            let mut config = self.configuration.clone().ok_or_else(unsupported_method)?;
+            if let Some(name) = self.stdio_client_name(&context)? {
+                config = config.with_client_name(&name);
+            }
             let prepared = tokio::select! {
                 biased;
                 () = context.ct.cancelled() => return Err(ErrorData::internal_error("MCP request cancelled",None)),
@@ -319,6 +338,15 @@ impl Service<RoleServer> for ProtocolService {
         }
         // Discovery checks that its bound Core connection is still current.
         self.ensure_current().await?;
+        if !initializes
+            && matches!(
+                &request,
+                ClientRequest::DiscoverRequest(_) | ClientRequest::ListToolsRequest(_)
+            )
+        {
+            self.declare_stdio_client(self.stdio_client_name(&context)?.as_deref())
+                .await;
+        }
         match request {
             ClientRequest::DiscoverRequest(_) => Ok(ServerResult::DiscoverResult(
                 DiscoverResult::from_server_info(vec![MCP_PROTOCOL_VERSION], self.get_info()),

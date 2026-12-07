@@ -7,7 +7,7 @@ import { AlcomdSdkError, connect, type AlcomdClient } from "@alcomd/sdk/node";
 
 let client: AlcomdClient | undefined;
 try {
-    client = await connect();
+    client = await connect({ clientName: "My Desktop Client" });
     const status = await client.request("system.status", {});
     console.log(status.state);
 } catch (error) {
@@ -22,6 +22,10 @@ try {
 ```
 
 Each command connection runs one request at a time. Use separate connections for concurrent requests. A bridge error after dispatch can report `outcomeUnknown` for a mutation. Reconnect and use the original idempotency key and input when the RPC method supports recovery. The SDK never issues a replacement write or changes its key.
+
+Use `clientName` for the application's display name. The first successful named connection registers the application if its installer did not register it. Core groups connections that report the same name and keeps the catalog entry when the application goes offline. Fetch the catalog with `client.request("clients.catalog.list", {})`.
+
+An installer can call `client.request("clients.catalog.declare", { installed: true })` after connecting with the application's name. Use `installed: false` during uninstall. The result reports the resulting catalog registration. After an interrupted declaration, reconnect with the same name and resubmit the intended state. Installers can also use `alcomd-cli client declare --name "My Desktop Client" --installed true` or pass `false` during uninstall. Use the same name across the installer, uninstaller and application.
 
 `subscribeEvents({ cursor })` opens a separate connection and returns the Core receipt and an async iterable for its notifications. When the receipt requires a resync, load fresh authoritative state before applying notifications. Retain the cursor only after consuming its batch. To recover after a disconnect, open another subscription with that cursor. Close the subscription when the consumer no longer needs it.
 

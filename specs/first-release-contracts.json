@@ -4,6 +4,7 @@
     "capabilities": [
         "backups.create.v1",
         "backups.restore.v1",
+        "clients.catalog.v1",
         "clients.connections.v1",
         "desktop.actions.v1",
         "events.live.v1",

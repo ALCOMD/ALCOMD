@@ -48,11 +48,19 @@ pub async fn run() -> io::Result<()> {
     let Some(request) = read_request(&mut input).await? else {
         return Ok(());
     };
-    if request.method != "connect" || request.params.as_object().is_none_or(|p| !p.is_empty()) {
+    if request.method != "connect" {
         return invalid_request(&mut output, &request.id).await;
     }
+    let Some(params) = request.params.as_object() else {
+        return invalid_request(&mut output, &request.id).await;
+    };
+    let client_name = match params.get("clientName") {
+        None if params.is_empty() => "alcomd-sdk",
+        Some(Value::String(name)) if params.len() == 1 => name,
+        _ => return invalid_request(&mut output, &request.id).await,
+    };
     let mut client = match AlcomdClient::connect(
-        ClientConfig::for_installed_core().with_client_name("alcomd-sdk"),
+        ClientConfig::for_installed_core().with_client_name(client_name),
     )
     .await
     {

@@ -5,6 +5,8 @@ import type {
     CandidateBulkActions,
     CandidateBulkIntent,
     CandidateChoice,
+    ClientCatalogEntry,
+    ClientCatalogKind,
     PackageCandidateEvidence,
     PackageCandidateSummary,
     ExtensionRecord,
@@ -83,8 +85,9 @@ declare global {
         resumePackageProject?: () => void;
         resumePackageBulk?: () => void;
         resumePackagePlan?: () => void;
-        clientReadGate?: (method: "mcpTransportSnapshot" | "clientConnectionsList") => Promise<void>;
+        clientReadGate?: (kind: ClientCatalogKind) => Promise<void>;
         disconnectedClientFixture?: boolean;
+        uninstalledClientFixture?: string;
         clientLoadingShown: boolean;
         settingsWrites: Array<{ expectedRevision: number; revision: number }>;
         settingsRequests: Array<{ expectedRevision: number; update: Parameters<GuiRpcClient["settingsUpdate"]>[1] }>;
@@ -189,7 +192,7 @@ const SUPPORTED_CAPABILITIES = [
     RPC_CAPABILITIES.repositoriesListFiles,
     RPC_CAPABILITIES.repositoriesListImport,
     "state.check.v1",
-    "clients.connections.v1",
+    "clients.catalog.v1",
     "desktop.actions.v1",
     "projects.create.v1",
     "projectTemplates.v1",
@@ -270,37 +273,39 @@ class BrowserUnityWindows implements GuiUnityWindows {
 }
 
 class DeterministicGuiClient implements GuiRpcClient {
-    async mcpTransportSnapshot(): ReturnType<GuiRpcClient["mcpTransportSnapshot"]> {
-        if (window.clientReadGate) await window.clientReadGate("mcpTransportSnapshot");
-        if (query.has("mcpObservationUnavailable")) throw { code: "daemon_unavailable", message: "" };
-        const transports = query.has("allMcpTransports") ? ["stdio", "http", "https"] as const : ["stdio"] as const;
-        const observers = query.has("noMcpConnections") || window.disconnectedClientFixture ? [] :
-            transports.map(transport => ({ observerId: transport, transport, lastReportAtMs: 1, status: "available" as const }));
-        const items = observers.map(({ observerId }, index) => ({
-            connectionId: "mcp-connection-fixture-" + observerId, observerId, source: "adapterReported" as const,
-            firstObservedAtMs: 1, stage: index === 0 ? "active" as const : "idle" as const,
-            ...(index === 0 ? { clientName: "Connected assistant" } : {}),
-        }));
-        const truncated = query.has("mcpObservationTruncated");
-        return { instanceId: "core-fixture", observedAtMs: 1, status: "available", canReadConnections: true, canReadRequests: true,
-            canReadSubscriptionStreams: true, coverageIncomplete: false, observers,
-            connections: { items, totalTracked: items.length + Number(truncated), truncated },
-            requests: { items: [], totalTracked: 0, truncated: false } };
-    }
-    async clientConnectionsList({ cursor }: Parameters<GuiRpcClient["clientConnectionsList"]>[0]): ReturnType<GuiRpcClient["clientConnectionsList"]> {
-        if (window.clientReadGate) await window.clientReadGate("clientConnectionsList");
-        const items = window.disconnectedClientFixture ? [] : [
-            { connectionId: "native-gui", clientName: "Connected GUI", connectedAtMs: 1 },
-            ...(query.has("nativeConnections") ? [
-                { connectionId: "native-gui-2", clientName: "Connected GUI", connectedAtMs: 1 },
-                { connectionId: "native-unnamed", connectedAtMs: 1 },
-            ] : []),
-        ];
-        const base = { coreInstanceId: "core-fixture", coverageIncomplete: false };
-        if (query.has("nativeConnections") && items.length > 0) {
-            return cursor ? { ...base, items: items.slice(1) } : { ...base, items: items.slice(0, 1), nextCursor: "native-next" };
+    async clientCatalogList({ kind }: Parameters<GuiRpcClient["clientCatalogList"]>[0]): ReturnType<GuiRpcClient["clientCatalogList"]> {
+        if (kind !== undefined && window.clientReadGate) await window.clientReadGate(kind);
+        if (kind !== "native" && query.has("aiCatalogUnavailable")) throw { code: "daemon_unavailable", message: "" };
+        const disconnected = window.disconnectedClientFixture === true;
+        const multipleNative = query.has("multipleNativeConnections");
+        const multipleAi = query.has("allMcpTransports");
+        const items: ClientCatalogEntry[] = [];
+        if (kind !== "ai") {
+            items.push(
+                {
+                    kind: "native", clientName: "Connected GUI", transports: ["ipc"],
+                    status: disconnected ? "offline" : "connected", connectionCount: disconnected ? 0 : multipleNative ? 2 : 1,
+                },
+                { kind: "native", clientName: "alcomd-cli", transports: ["ipc"], status: "offline", connectionCount: 0 },
+                { kind: "native", clientName: "alcomd-mcp", transports: ["ipc"], status: "offline", connectionCount: 0 },
+            );
+            if (multipleNative && !disconnected) {
+                items.push({ kind: "native", transports: ["ipc"], status: "connected", connectionCount: 1 });
+            }
         }
-        return { ...base, items };
+        if (kind !== "native") {
+            items.push({
+                kind: "ai", clientName: "Connected assistant", transports: multipleAi ? ["stdio", "http"] : ["stdio"],
+                status: disconnected ? "offline" : "active", connectionCount: disconnected ? 0 : multipleAi ? 2 : 1,
+            });
+            if (multipleAi && !disconnected) {
+                items.push({ kind: "ai", transports: ["http", "https"], status: "idle", connectionCount: 2 });
+            }
+        }
+        return {
+            items: items.filter(entry => entry.clientName === undefined || entry.clientName !== window.uninstalledClientFixture),
+            coverageIncomplete: kind !== "native" && query.has("partialAiCatalog"),
+        };
     }
     readonly unityWindows = query.has("unityWindows") ? (window.unityWindowEvidence = new BrowserUnityWindows()) : undefined;
     async logsRead(params: LogsReadParams): Promise<LogsReadResult> {

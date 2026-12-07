@@ -409,12 +409,17 @@ impl State {
         let mut config = super::core_configuration(self.config.clone());
         // This Core connection serves only this HTTP request. Never reuse an
         // earlier initialize name on a stateless transport or a shared TCP link.
-        if method == "tools/call"
-            && let Some(name) = RequestMetaObject::deserialize(&value["params"]["_meta"])
+        let client_name = if method == "initialize" {
+            InitializeRequestParams::deserialize(&value["params"])
+                .ok()
+                .and_then(|params| super::reported_client_name(&params.client_info.name))
+        } else {
+            RequestMetaObject::deserialize(&value["params"]["_meta"])
                 .ok()
                 .and_then(|meta| meta.client_info())
                 .and_then(|info| super::reported_client_name(&info.name))
-        {
+        };
+        if let Some(name) = client_name {
             config = config.with_client_name(&name);
         }
         let mut core =

@@ -102,4 +102,8 @@ export * from "./extension-sources.js";
 
 export type * from "./core-models.js";
 export { SDK_METHODS, type NativeRpcMethods, type BackupCreateParams, type BackupRestoreParams } from "./sdk-methods.js";
-export type { ClientConnectionSummary, ClientConnectionsListParams, ClientConnectionsListResult } from "./client-registry.js";
+export type {
+    ClientCatalogDeclareParams, ClientCatalogDeclareResult, ClientCatalogEntry, ClientCatalogKind,
+    ClientCatalogListParams, ClientCatalogListResult, ClientCatalogStatus, ClientCatalogTransport,
+    ClientConnectionSummary, ClientConnectionsListParams, ClientConnectionsListResult
+} from "./client-registry.js";

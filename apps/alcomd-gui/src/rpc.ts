@@ -20,8 +20,7 @@ export type NativeFileKind = "backupZip" | "backupZipDestination" | "repositoryM
 type UnityMigrationMode = { inPlace: true; copyOperationId?: never } | { inPlace?: never; copyOperationId: string };
 
 export interface GuiRpcClient {
-    mcpTransportSnapshot(params: NativeRpcMethods["mcp.transport.snapshot"]["params"]): Promise<NativeRpcMethods["mcp.transport.snapshot"]["result"]>;
-    clientConnectionsList(params: NativeRpcMethods["clients.connections.list"]["params"]): Promise<NativeRpcMethods["clients.connections.list"]["result"]>;
+    clientCatalogList(params: NativeRpcMethods["clients.catalog.list"]["params"]): Promise<NativeRpcMethods["clients.catalog.list"]["result"]>;
     readonly unityWindows?: GuiUnityWindows;
     subscribeEvents(request: GuiEventsRequest, receive: (message: GuiEventMessage) => void): Promise<GuiEventSubscription>;
     packageQueryProjectCandidates(params: ProjectCandidateRequest): Promise<ProjectCandidatePage>;
@@ -146,11 +145,8 @@ class TauriGuiRpcClient implements GuiRpcClient {
         }
     }
 
-    mcpTransportSnapshot(params: NativeRpcMethods["mcp.transport.snapshot"]["params"]): Promise<NativeRpcMethods["mcp.transport.snapshot"]["result"]> {
-        return invokeTyped("gui_mcp_transport_snapshot", { params });
-    }
-    clientConnectionsList(params: NativeRpcMethods["clients.connections.list"]["params"]): Promise<NativeRpcMethods["clients.connections.list"]["result"]> {
-        return invokeTyped("gui_client_connections_list", { params });
+    clientCatalogList(params: NativeRpcMethods["clients.catalog.list"]["params"]): Promise<NativeRpcMethods["clients.catalog.list"]["result"]> {
+        return invokeTyped("gui_client_catalog_list", { params });
     }
     selectFile(kind: NativeFileKind, currentPath?: string): Promise<string | undefined> {
         return invokeTyped<string | null>("gui_select_file", { kind, currentPath: currentPath ?? null }).then((path) => path ?? undefined);

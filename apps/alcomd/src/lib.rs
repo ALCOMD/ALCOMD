@@ -86,6 +86,7 @@ pub fn check_installation_data(data: &DataConfig) -> io::Result<()> {
     preflight_data_layout(&alcomd_platform::state_database_location(data)?)
 }
 
+mod client_catalog;
 mod client_registry_rpc;
 mod desktop_rpc;
 mod events_rpc;
@@ -195,6 +196,7 @@ struct Applications {
     #[cfg(feature = "test-kill-gates")]
     desktop_driver: std::sync::OnceLock<Arc<test_support::ObservedDesktop>>,
     client_registry: alcomd_application::ClientRegistry,
+    client_catalog: client_catalog::ClientCatalog,
     locks: Arc<ResourceLockCoordinator>,
     tools_cursor_key: [u8; 32],
     mcp_runtime: alcomd_application::McpRuntimeObservations,
@@ -266,6 +268,7 @@ where
 pub async fn register_installation<F>(
     data: DataConfig,
     serve_until: Option<F>,
+    verified_official_payload: bool,
 ) -> Result<(), BindError>
 where
     F: Future<Output = ()>,
@@ -305,9 +308,31 @@ where
     .await?;
     recover_startup_credentials(&applications).await?;
     publish_registration(&data, &runtime)?;
+    if verified_official_payload {
+        // Bootstrap has already verified the official runtime. A damaged or read-only
+        // display catalog must never prevent product initialization or direct use.
+        let _ = applications.client_catalog.declare_official(true).await;
+    }
     if let Some(shutdown) = serve_until {
         return run_initialized_daemon(listener, applications, shutdown).await;
     }
+    Ok(())
+}
+
+/// Retires only the bundled display declarations during verified product maintenance.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub async fn unregister_official_clients(data: &DataConfig) -> Result<(), BindError> {
+    let _instance = DaemonInstance::acquire(&IpcConfig::default())?;
+    let database = alcomd_platform::state_database_location(data)?;
+    if !database.try_exists()? {
+        return Ok(());
+    }
+    let directory = database
+        .parent()
+        .ok_or_else(|| io::Error::other("state path has no parent"))?;
+    client_catalog::ClientCatalog::open(directory)
+        .declare_official(false)
+        .await?;
     Ok(())
 }
 
@@ -537,6 +562,7 @@ async fn initialize_daemon_with_adapters(
         #[cfg(feature = "test-kill-gates")]
         desktop_driver: std::sync::OnceLock::new(),
         client_registry: alcomd_application::ClientRegistry::default(),
+        client_catalog: client_catalog::ClientCatalog::open(&data_root),
         locks: Arc::clone(&locks),
         tools_cursor_key,
         mcp_runtime: alcomd_application::McpRuntimeObservations::new(),
@@ -697,6 +723,7 @@ where
     while discovery_tasks.join_next().await.is_some() {}
     connections.abort_all();
     while connections.join_next().await.is_some() {}
+    let _ = applications.client_catalog.flush().await;
     applications
         .m6
         .shutdown_runtime()
@@ -854,9 +881,14 @@ async fn serve_connection(
             if let Some(reported) = action.reported {
                 let now = current_time_ms().unwrap_or(0);
                 if state.is_mcp() {
+                    applications.client_catalog.observe(
+                        alcomd_protocol::ClientCatalogKind::Ai, [reported.name.as_str()], None);
                     observed_connection = Some(applications.mcp_runtime.connect(
                         state.connection_id.clone(), now));
-                } else if !state.is_transport_observer() {
+                } else if !state.is_transport_observer() || reported.name == alcomd_platform::PRODUCT_MCP_CLIENT_NAME {
+                    applications.client_catalog.observe(
+                        alcomd_protocol::ClientCatalogKind::Native, [reported.name.as_str()],
+                        Some(alcomd_protocol::ClientCatalogTransport::Ipc));
                     applications.client_registry.connect(
                         state.connection_id.clone(), now, Some(&reported.name));
                 }
@@ -974,7 +1006,7 @@ async fn dispatch_authenticated(
         return m8_transport_rpc::dispatch(request, state, applications, access);
     }
     if request.method.starts_with("clients.") {
-        return client_registry_rpc::dispatch(request, state, applications, access);
+        return client_registry_rpc::dispatch(request, state, applications, access).await;
     }
     if request.method.starts_with("desktop.") {
         return desktop_rpc::dispatch(request, state, applications, access).await;
@@ -1064,6 +1096,7 @@ fn dispatch_hello(request: RequestEnvelope, state: &ConnectionState) -> Dispatch
     let role = hello.connection_role;
     let transport_observer = matches!(role, Some(ConnectionRole::McpTransportObserver));
     let supported = [
+        alcomd_protocol::CAPABILITY_CLIENTS_CATALOG_V1,
         alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1,
         alcomd_protocol::CAPABILITY_DESKTOP_ACTIONS_V1,
         alcomd_protocol::CAPABILITY_MCP_RUNTIME_READ_V1,

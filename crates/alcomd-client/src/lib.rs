@@ -230,6 +230,22 @@ impl AlcomdClient {
             .await
     }
 
+    pub async fn client_catalog_list(
+        &mut self,
+        params: alcomd_protocol::ClientCatalogListParams,
+    ) -> Result<alcomd_protocol::ClientCatalogListResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_CLIENT_CATALOG_LIST, params)
+            .await
+    }
+
+    pub async fn client_catalog_declare(
+        &mut self,
+        params: alcomd_protocol::ClientCatalogDeclareParams,
+    ) -> Result<alcomd_protocol::ClientCatalogDeclareResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_CLIENT_CATALOG_DECLARE, params)
+            .await
+    }
+
     pub async fn desktop_focus_project_unity(
         &mut self,
         params: alcomd_protocol::DesktopFocusProjectUnityParams,
@@ -290,6 +306,7 @@ impl AlcomdClient {
                 alcomd_protocol::CAPABILITY_MCP_TRANSPORT_REPORT_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_TRANSPORT_READ_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_CLIENTS_CATALOG_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_DESKTOP_ACTIONS_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_MCP_RUNTIME_READ_V1.to_owned(),
                 CAPABILITY_STATE_CHECK_V1.to_owned(),

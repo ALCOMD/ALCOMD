@@ -85,6 +85,29 @@ impl ClientRegistry {
         }
     }
 
+    /// The display name supplied at this connection's successful hello.
+    pub fn declared_name(&self, connection_id: &str) -> Option<String> {
+        self.state
+            .lock()
+            .ok()?
+            .connections
+            .get(connection_id)?
+            .client_name
+            .clone()
+    }
+
+    /// Reads the complete live projection without allocating pagination state.
+    pub fn live_snapshot(
+        &self,
+        access: &AccessContext,
+    ) -> Result<Vec<RegistryConnection>, RegistryError> {
+        if !access.is_local_owner() {
+            return Err(RegistryError::Denied);
+        }
+        let state = self.state.lock().map_err(|_| RegistryError::Unavailable)?;
+        Ok(state.connections.values().cloned().collect())
+    }
+
     pub fn list(
         &self,
         access: &AccessContext,

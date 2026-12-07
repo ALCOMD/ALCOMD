@@ -285,13 +285,35 @@ enum DesktopCommand {
 
 #[derive(Debug, Subcommand)]
 enum NativeClientCommand {
-    /// List active native IPC connections.
+    /// List observed and installed clients, including offline clients.
     List {
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<u32>,
+        #[arg(long, value_enum)]
+        kind: Option<ClientKindFilter>,
     },
+    /// Declare a local client's installation state from its installer.
+    Declare {
+        /// Display name declared by the installer or application.
+        #[arg(long)]
+        name: String,
+        /// True at installation and false at uninstallation.
+        #[arg(long, required = true, action = clap::ArgAction::Set)]
+        installed: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ClientKindFilter {
+    Native,
+    Ai,
+}
+
+impl From<ClientKindFilter> for alcomd_protocol::ClientCatalogKind {
+    fn from(kind: ClientKindFilter) -> Self {
+        match kind {
+            ClientKindFilter::Native => Self::Native,
+            ClientKindFilter::Ai => Self::Ai,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -968,8 +990,13 @@ async fn main() -> ExitCode {
         return write_completion(*shell);
     }
 
-    let mut config =
-        alcomd_client::ClientConfig::default().with_client_name(env!("CARGO_PKG_NAME"));
+    let client_name = match &arguments.command {
+        Command::Client {
+            command: NativeClientCommand::Declare { name, .. },
+        } => name,
+        _ => env!("CARGO_PKG_NAME"),
+    };
+    let mut config = alcomd_client::ClientConfig::default().with_client_name(client_name);
     if arguments.no_start_daemon {
         config = config.without_daemon_start();
     }
@@ -1090,13 +1117,19 @@ async fn execute(
             ),
         },
         Command::Client {
-            command: NativeClientCommand::List { cursor, limit },
+            command: NativeClientCommand::List { kind },
         } => serde_json::to_value(
             client
-                .client_connections_list(alcomd_protocol::ClientConnectionsListParams {
-                    cursor,
-                    limit,
+                .client_catalog_list(alcomd_protocol::ClientCatalogListParams {
+                    kind: kind.map(Into::into),
                 })
+                .await?,
+        ),
+        Command::Client {
+            command: NativeClientCommand::Declare { installed, .. },
+        } => serde_json::to_value(
+            client
+                .client_catalog_declare(alcomd_protocol::ClientCatalogDeclareParams { installed })
                 .await?,
         ),
         Command::Mcp {
@@ -2169,9 +2202,10 @@ impl Command {
                 DesktopCommand::OpenProjectDirectory { .. } => "desktop open-project-directory",
                 DesktopCommand::OpenUnityHubDownload { .. } => "desktop open-unity-hub-download",
             },
-            Self::Client {
-                command: NativeClientCommand::List { .. },
-            } => "client list",
+            Self::Client { command } => match command {
+                NativeClientCommand::List { .. } => "client list",
+                NativeClientCommand::Declare { .. } => "client declare",
+            },
             Self::Mcp {
                 command: McpCommand::Runtime { .. },
             } => "mcp runtime",
@@ -3068,6 +3102,24 @@ mod tests {
                 .collect::<BTreeSet<_>>();
             assert_eq!(actual, expected, "{}", group.get_name());
         }
+    }
+
+    #[test]
+    fn installer_client_declaration_requires_an_explicit_state() {
+        let arguments = ["alcomd-cli", "client", "declare", "--name", "My Client"];
+        assert!(Arguments::try_parse_from(arguments).is_err());
+        let parsed =
+            Arguments::try_parse_from(arguments.into_iter().chain(["--installed", "false"]))
+                .expect("explicit uninstall declaration");
+        assert!(matches!(
+            parsed.command,
+            Command::Client {
+                command: NativeClientCommand::Declare {
+                    installed: false,
+                    ..
+                }
+            }
+        ));
     }
 
     #[test]

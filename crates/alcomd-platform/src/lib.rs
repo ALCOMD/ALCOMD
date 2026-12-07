@@ -26,9 +26,10 @@ mod unity_hub_open;
 mod unity_registration;
 
 pub use core_installation::{
-    CORE_EXECUTABLE_NAME, PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE,
-    WINDOWS_PRODUCT_SIDECARS, core_installation_registration, open_owned_installation_record,
-    registered_core_executable, validate_installation_record_parent,
+    CORE_EXECUTABLE_NAME, PRODUCT_CLIENT_NAMES, PRODUCT_MCP_CLIENT_NAME,
+    PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE, WINDOWS_PRODUCT_SIDECARS,
+    core_installation_registration, open_owned_installation_record, registered_core_executable,
+    validate_installation_record_parent,
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{

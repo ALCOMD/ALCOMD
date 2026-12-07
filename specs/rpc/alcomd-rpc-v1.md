@@ -138,7 +138,7 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
 - 握手完成后再次 hello 返回 `handshake_already_completed`；连接保持可用。
 - capability 是稳定、唯一的 ASCII 字符串集合。客户端最多声明 64 项，每项最多 128 bytes。
 - 服务器只返回双方实际接受且由服务端支持的 capability；未知 capability 安全忽略。
-- `client.name` 用于活动连接展示和操作日志分类，`client.version` 和 `client.instanceId` 用于诊断和能力协商。三者均不参与授权。
+- `client.name` 用于客户端目录、活动连接展示和操作日志分类，`client.version` 和 `client.instanceId` 用于诊断和能力协商。三者均不参与授权。
 
 握手请求示例：
 
@@ -1203,6 +1203,10 @@ state or explicitly recovering with the original idempotency key and payload.
 TypeScript rejects numeric values outside its safe integer range while the native
 wire retains its existing integer types.
 
-## 原生只读连接
+## 客户端目录与原生连接
 
 `clients.connections.list` 返回当前原生连接。连接 ID 只用于观察，客户端名称可缺省。关闭连接后从列表移除。[连接 Schema](client-registry-v1.schema.json)
+
+`clients.catalog.list` 使用 `clients.catalog.v1`，供本机所有者查询 Core 记录的客户端目录。可选 `kind` 取 `native` 或 `ai`，缺省时返回两类。每类按声明的显示名称归并，返回传输方式、当前状态和连接数。缺少安装声明时，Core 从首次成功的具名握手补登记。已登记的离线客户端保持在目录中，未命名的活动连接可暂时归并展示。结果最多 4096 条，显示名称最长 128 个 UTF-8 字节。部分结果使用 `coverageIncomplete` 标明。
+
+同一能力提供 `clients.catalog.declare`。本机软件和安装器在原生连接中用 `system.hello` 声明名称，再传入 `installed: true` 或 `installed: false` 报告自身的安装或卸载。重复声明目标状态时语义相同，`registered` 返回声明后目录中的登记状态。卸载声明移除该客户端的展示记录，后续新连接可以再次登记。目录只用于展示，连接仍沿用现有本机 IPC 规则。[目录 Schema](client-catalog-v1.schema.json)

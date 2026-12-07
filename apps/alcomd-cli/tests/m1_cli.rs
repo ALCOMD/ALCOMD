@@ -689,7 +689,7 @@ fn run_confirmation_required_cli(runtime: Option<PathBuf>) -> std::process::Outp
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cli_lists_live_connections_without_persistent_client_records() {
+async fn cli_lists_clients_with_grouped_connections_and_keeps_offline_clients() {
     let _serial = RPC_TEST_LOCK.lock().await;
     let (ipc, config, runtime) = isolated_configuration();
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -698,38 +698,83 @@ async fn cli_lists_live_connections_without_persistent_client_records() {
             .await
             .expect("owned isolated Core");
     wait_until_ready(config.clone()).await;
-    let client =
-        AlcomdClient::connect(config.with_client_name("CLI connection visibility fixture"))
-            .await
-            .expect("native client");
+    let config = config.with_client_name("CLI connection visibility fixture");
+    let client = AlcomdClient::connect(config.clone())
+        .await
+        .expect("native client");
+    let second_client = AlcomdClient::connect(config)
+        .await
+        .expect("second connection from the same client");
 
-    let rows = || {
-        let output = run_group_cli(runtime.clone(), &["client", "list"]);
+    let catalog = || {
+        let output = run_group_cli(runtime.clone(), &["client", "list", "--kind", "native"]);
         assert!(output.status.success(), "{output:?}");
         let document: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("connection list");
+            serde_json::from_slice(&output.stdout).expect("client catalog");
         document["result"]["items"]
             .as_array()
             .expect("native rows")
             .clone()
     };
+    let rows = || {
+        catalog()
+            .into_iter()
+            .filter(|row| row["clientName"] == "CLI connection visibility fixture")
+            .collect::<Vec<_>>()
+    };
     let active = rows();
-    let fixture = active
-        .iter()
-        .find(|row| row["clientName"] == "CLI connection visibility fixture")
-        .expect("connected fixture appears in CLI");
-    let connection_id = fixture["connectionId"].clone();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["kind"], "native");
+    assert_eq!(active[0]["status"], "connected");
+    assert_eq!(active[0]["connectionCount"], 2);
+    assert_eq!(active[0]["transports"], serde_json::json!(["ipc"]));
+    assert!(active[0].get("connectionId").is_none());
     drop(client);
+    drop(second_client);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while rows()
-        .iter()
-        .any(|row| row["connectionId"] == connection_id)
-    {
+    loop {
+        let entries = rows();
+        assert_eq!(
+            entries.len(),
+            1,
+            "disconnected client remains in the catalog"
+        );
+        if entries[0]["status"] == "offline" {
+            assert_eq!(entries[0]["connectionCount"], 0);
+            assert_eq!(entries[0]["transports"], serde_json::json!(["ipc"]));
+            break;
+        }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "closed connection remained visible"
+            "disconnected client did not transition to offline"
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let installed_name = "CLI installer declaration fixture";
+    for (argument, registered) in [("true", true), ("false", false)] {
+        let output = run_group_cli(
+            runtime.clone(),
+            &[
+                "client",
+                "declare",
+                "--name",
+                installed_name,
+                "--installed",
+                argument,
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let document: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("client declaration");
+        assert_eq!(document["command"], "client declare");
+        assert_eq!(document["result"]["registered"], registered);
+        assert_eq!(
+            catalog()
+                .iter()
+                .any(|row| row["clientName"] == installed_name),
+            registered
+        );
     }
 
     let transport = run_group_cli(runtime.clone(), &["mcp", "transport"]);

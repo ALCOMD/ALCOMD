@@ -1,32 +1,15 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GuiRpcClient } from "./rpc";
 
-export type NativeClientsPage = Awaited<ReturnType<GuiRpcClient["clientConnectionsList"]>>;
-export type AiConnectionsSnapshot = Awaited<ReturnType<GuiRpcClient["mcpTransportSnapshot"]>>;
-
-export async function readNativeConnections(client: GuiRpcClient): Promise<NativeClientsPage> {
-    let result = await client.clientConnectionsList({ limit: 100 });
-    const items = [...result.items];
-    const coreInstanceId = result.coreInstanceId;
-    while (result.nextCursor) {
-        result = await client.clientConnectionsList({ cursor: result.nextCursor, limit: 100 });
-        if (result.coreInstanceId !== coreInstanceId) return result;
-        items.push(...result.items);
-    }
-    return { ...result, items };
-}
-
-export function readMcpConnections(client: GuiRpcClient): Promise<AiConnectionsSnapshot> {
-    return client.mcpTransportSnapshot({ limit: 100 });
-}
-
 async function settleRead<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
     return read.then(value => ({ status: "fulfilled", value }), reason => ({ status: "rejected", reason }));
 }
 
-export async function readSettingsClients(client: GuiRpcClient, canReadNative: boolean) {
-    const native = canReadNative ? settleRead(readNativeConnections(client)) : Promise.resolve(undefined);
-    return { native, ai: settleRead(readMcpConnections(client)) };
+export async function readSettingsClients(client: GuiRpcClient, canReadCatalog: boolean) {
+    return {
+        native: canReadCatalog ? settleRead(client.clientCatalogList({ kind: "native" })) : Promise.resolve(undefined),
+        ai: canReadCatalog ? settleRead(client.clientCatalogList({ kind: "ai" })) : Promise.resolve(undefined),
+    };
 }
 
 export type SettingsClientsRead = Awaited<ReturnType<typeof readSettingsClients>>;

@@ -1,6 +1,6 @@
 import { useGuiWrite } from "./gui-write-attempt";
 import { requestErrorMessage } from "./request-errors";
-import type { RpcError } from "@alcomd/sdk";
+import type { ClientCatalogKind, RpcError } from "@alcomd/sdk";
 import { Suspense, use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { StorageDirectoryConflictError, UnityHubConflictError, type SettingsAutosave } from "./settings-autosave";
 
@@ -20,8 +20,7 @@ import { ThemeControls, themePreferences } from "./ThemeControls";
 import { displayPath } from "./display-path";
 import { unityInstallationSourceLabel } from "./unity-installation-source";
 import { UnityDefaultArgumentsSettings } from "./UnityDefaultArgumentsSettings";
-import { NativeClientsSettings } from "./NativeClientsSettings";
-import { AiClientsSettings } from "./AiClientsSettings";
+import { ClientCatalogSettings } from "./ClientCatalogSettings";
 import { backupCompressionOptions } from "./backup-compression";
 import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, useSettingsResetPending } from "./SettingsResetButton";
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
@@ -44,12 +43,12 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
     const { t } = useTranslation();
     const load = useCallback(() => client.settingsGet(), [client]);
     const canReadUnity = useCapability(capabilities.unityRead);
-    const canReadNative = useCapability(capabilities.clientConnections);
+    const canReadCatalog = useCapability(capabilities.clientCatalog);
     const canManageProjects = useCapability(capabilities.projectsRegistry);
     const associations = category === "associations"
         ? primePageRead(read, "settings.associations", () => readSettingsAssociations(client, canReadUnity)) : undefined;
     const clients = category === "clients"
-        ? primePageRead(read, "settings.clients", () => readSettingsClients(client, canReadNative)) : undefined;
+        ? primePageRead(read, "settings.clients", () => readSettingsClients(client, canReadCatalog)) : undefined;
     const [unityGeneration, setUnityGeneration] = useState(0);
     const [projectReset, setProjectReset] = useState(0);
     const [backupReset, setBackupReset] = useState(0);
@@ -118,10 +117,10 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                         settingsWriter={settingsWriter} disabled={saving.saving || saving.failed} />
                     <SettingsEditor category={category} settingsWriter={settingsWriter} snapshot={snapshot} onApplied={onApplied} />
                     <Suspense fallback={<SettingsSection title={t("Native clients")}><Progress label={t("Loading")} /></SettingsSection>}>
-                        {clients && <NativeClientsPanel client={client} initialRead={clients} />}
+                        {clients && <ClientsPanel kind="native" client={client} initialRead={clients} />}
                     </Suspense>
                     <Suspense fallback={<SettingsSection title={t("AI clients")}><Progress label={t("Loading")} /></SettingsSection>}>
-                        {clients && <AiClientsPanel client={client} initialRead={clients} />}
+                        {clients && <ClientsPanel kind="ai" client={client} initialRead={clients} />}
                     </Suspense>
                 </div>
                 );
@@ -131,20 +130,15 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
 }
 
 interface ClientsPanelProps {
+    kind: ClientCatalogKind;
     client: GuiRpcClient;
     initialRead: Promise<PageReadResult<SettingsClientsRead>>;
 }
 
-function NativeClientsPanel({ client, initialRead }: ClientsPanelProps) {
+function ClientsPanel({ kind, client, initialRead }: ClientsPanelProps) {
     const initial = use(initialRead);
-    const result = initial.kind === "ready" ? use(initial.value.native) : { status: "rejected", reason: initial.error } as const;
-    return <NativeClientsSettings client={client} initial={result} />;
-}
-
-function AiClientsPanel({ client, initialRead }: ClientsPanelProps) {
-    const initial = use(initialRead);
-    const result = initial.kind === "ready" ? use(initial.value.ai) : { status: "rejected", reason: initial.error } as const;
-    return <AiClientsSettings client={client} initial={result} />;
+    const result = initial.kind === "ready" ? use(initial.value[kind]) : { status: "rejected", reason: initial.error } as const;
+    return <ClientCatalogSettings kind={kind} client={client} initial={result} />;
 }
 
 function NetworkProxySettings({ hidden, proxy, settingsWriter, disabled }: {
