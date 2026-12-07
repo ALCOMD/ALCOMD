@@ -29,18 +29,6 @@
                 }
             }
         },
-        "desktopFocusedResult": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-                "outcome"
-            ],
-            "properties": {
-                "outcome": {
-                    "const": "focused"
-                }
-            }
-        },
         "desktopOpenProjectDirectoryParams": {
             "type": "object",
             "additionalProperties": false,

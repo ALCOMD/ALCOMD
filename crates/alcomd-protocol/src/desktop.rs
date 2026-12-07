@@ -35,7 +35,6 @@ pub struct DesktopOpenUnityHubDownloadParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DesktopActionOutcome {
-    Focused,
     Requested,
 }
 

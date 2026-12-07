@@ -80,6 +80,20 @@ async fn desktop_dispatch_replays_success_failure_and_uncertain_crash_without_an
                 .expect("isolated desktop fixture");
         }
     }
+    let operations = store
+        .list_operations(access.principal().clone(), None, 10, false)
+        .await
+        .expect("list completed desktop actions");
+    let focus_receipt = operations
+        .operations
+        .iter()
+        .find(|operation| operation.kind == focus.method())
+        .expect("completed Unity activation request");
+    assert_eq!(focus_receipt.state, OperationState::Succeeded);
+    assert_eq!(
+        focus_receipt.result_json.as_deref(),
+        Some(r#"{"outcome":"requested"}"#)
+    );
     assert_eq!(
         desktop
             .calls

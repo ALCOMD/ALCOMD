@@ -587,7 +587,6 @@ fn failure_with_profile(cause: Failure, profile: Option<&str>) -> CallToolResult
                                 | "resource_revision_conflict"
                                 | "unity_hub_download_open_failed"
                                 | "unity_window_not_found"
-                                | "unity_window_focus_rejected"
                                 | "unity_window_focus_failed"
                         )
                 })

@@ -46,8 +46,8 @@
     "x-alcomd-tools": [
         {
             "name": "alcomd_focus_project_unity",
-            "title": "Focus the registered project’s running Unity window",
-            "description": "Focus the registered project’s running Unity window. This acts on the Core machine. Reuse the exact parameters and idempotency key after losing a response.",
+            "title": "Request focus for the registered project’s running Unity window",
+            "description": "Ask the Core machine's window manager to bring the registered project's running Unity window to the front. The outcome reports that the request was made. Reuse the exact parameters and idempotency key after losing a response.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -86,7 +86,7 @@
                         ],
                         "properties": {
                             "outcome": {
-                                "const": "focused"
+                                "const": "requested"
                             }
                         }
                     },

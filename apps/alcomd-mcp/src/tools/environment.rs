@@ -86,7 +86,7 @@ pub(super) async fn execute(
         ),
         "alcomd_focus_project_unity" => (
             write_result(client.desktop_focus_project_unity(params(fields)?).await),
-            "Focused the project's Unity window on the Core machine.",
+            "Requested that the project's Unity window come to the front on the Core machine.",
         ),
         "alcomd_open_project_directory" => (
             write_result(client.desktop_open_project_directory(params(fields)?).await),

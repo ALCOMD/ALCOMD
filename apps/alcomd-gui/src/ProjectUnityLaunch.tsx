@@ -31,23 +31,17 @@ export function useUnityWindowAction(client: GuiRpcClient, project: ProjectSnaps
     const native = canReadProject && canReadUnity && canFocus ? client.unityWindows : undefined;
     const { projectId, revision } = project;
     const state = useUnityWindowState(native, projectId, revision);
-    const [failure, setFailure] = useState<string>();
     const pending = useRef<object | undefined>(undefined);
-    const origin = useRef<HTMLElement | null>(null);
-    useEffect(() => {
-        setFailure(undefined);
-        return () => { pending.current = undefined; };
-    }, [native, projectId, revision]);
+    useEffect(() => () => { pending.current = undefined; }, [native, projectId, revision]);
 
     const focus = async () => {
         if (native === undefined || projectId === undefined || revision === undefined || pending.current !== undefined) return;
-        if (document.activeElement instanceof HTMLElement) origin.current = document.activeElement;
         const request = {};
         pending.current = request;
         try {
             await native.focus(projectId, revision);
-        } catch (error: unknown) {
-            if (pending.current === request) setFailure(normalizeRpcError(error).code);
+        } catch {
+            // The observed window can disappear or become unavailable before the request.
         } finally {
             if (pending.current === request) pending.current = undefined;
         }
@@ -67,17 +61,7 @@ export function useUnityWindowAction(client: GuiRpcClient, project: ProjectSnaps
         widthLabels: native === undefined ? undefined : [open, opening, alreadyOpen, front],
         "aria-busy": state === "opening" || undefined
     };
-    const close = () => {
-        setFailure(undefined);
-        window.requestAnimationFrame(() => { if (origin.current?.isConnected) origin.current.focus(); });
-    };
-    const feedback = failure === undefined ? null : <Dialog open onClose={close} title={t("Could not bring Unity to the front")}>
-        <p>{failure === "unity_window_not_found" ? t("The Unity window for this project is no longer available.")
-            : failure === "unity_window_focus_rejected" ? t("Windows did not allow the Unity window to move to the front.")
-                : t(requestErrorMessage(failure))}</p>
-        <div className="dialog-actions"><DialogCloseButton>{t("Close")}</DialogCloseButton></div>
-    </Dialog>;
-    return { action, feedback, windowIsActive };
+    return { action, windowIsActive };
 }
 
 export function useProjectUnityLaunch({ client, initialOptions, navigate, onLaunchSettled, project }: {
@@ -162,7 +146,6 @@ export function useProjectUnityLaunch({ client, initialOptions, navigate, onLaun
         busy,
         action: desktop.action,
         dialogs: <>
-            {desktop.feedback}
             <Dialog onClose={() => closed("missing")} open={dialog === "missing"} title={t("Unity installation required")}>
                 <p>{t("This project requires Unity {version}. No exact matching Unity installation was found.", { version: options?.projectUnityVersion ?? project.unityVersion })}</p>
                 <div className="dialog-actions">

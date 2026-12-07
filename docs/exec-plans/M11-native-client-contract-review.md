@@ -11,7 +11,7 @@
 | 安装发现 | 产品清单含 GUI、CLI、MCP 及内部组件的不同二进制名称。现有 `core-installation-v1` 仅提供经过校验的 Core 运行目录，供 SDK 寻找可启动的 Core。 | 新增独立的客户端安装记录。daemon、SDK bridge、updater、bootstrap、扩展宿主不因此成为用户设置里的独立客户端。 |
 | 第三方 SDK | Rust 客户端通过系统端点连接；Node SDK 通过随 SDK 分发的 `alcomd-sdk-bridge` 子进程接入。 | bridge 是 IPC 对端，可能服务于不同 GUI。区分实际 GUI、bridge 进程和 IPC 连接。 |
 | MCP 身份与观察 | 已有客户端登记与发证、OAuth 注册与申请、Core 调用观察及 MCP 传输观察。第一方扩展 `com.vrclearn.alcomd.extension.mcp` 用三个公开 WIT 接口实现管理面。 | 原生页面取代随附管理扩展，独立 `alcomd-mcp` 继续提供传输与工具。AI 客户端登记独立于程序安装记录。 |
-| 桌面 | GUI 的 `gui_focus_project_unity` 校验项目修订及 Unity 写入状态，仅 Windows 有聚焦后端；`gui_open_project_directory` 检查 Core 返回的登记根目录；`gui_open_unity_hub_download` 使用固定下载地址。 | GUI、CLI、MCP 请求 Core 所在机器执行相同动作。操作系统实际结果由 Core 返回。 |
+| 桌面 | GUI 的 `gui_focus_project_unity` 校验项目修订及 Unity 写入状态，仅 Windows 有聚焦后端；`gui_open_project_directory` 检查 Core 返回的登记根目录；`gui_open_unity_hub_download` 使用固定下载地址。 | GUI、CLI、MCP 请求 Core 所在机器执行相同动作。Core 返回动作回执，置前的最终结果由操作系统决定。 |
 
 核对入口：[产品清单](../../alcomd.product.toml)、[安装位置](../../crates/alcomd-platform/src/core_installation.rs)、[Unix IPC](../../crates/alcomd-platform/src/unix.rs)、[Windows IPC](../../crates/alcomd-platform/src/windows.rs)、[握手请求](../../specs/rpc/system-hello.request.schema.json)、[Core 连接](../../apps/alcomd/src/lib.rs)、[SDK stdio](../../crates/alcomd-client/src/sdk_stdio.rs)、[Node SDK](../../packages/alcomd-sdk/src/node-runtime.mjs)、[GUI 桌面命令](../../apps/alcomd-gui/src-tauri/src/lib.rs)、[Unity 窗口](../../apps/alcomd-gui/src-tauri/src/unity_windows.rs)。
 
@@ -55,11 +55,11 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 
 ## D．Core 本机桌面动作
 
-提议一个 `desktop.actions.v1`，以下每项返回 `{outcome:"requested"}`；聚焦成功返回 `{outcome:"focused"}`。没有平台实现、无可用桌面、窗口不存在、系统拒绝聚焦、打开失败分别返回稳定的分类错误。GUI 可在调用前显示可用性，CLI、MCP 和 SDK 获得相同实际结果。系统文件选择器留在交互端，三端向 Core 提交同一业务方法所需的路径或资源 ID。
+`desktop.actions.v1` 的三项动作成功时均返回 `{outcome:"requested"}`。对聚焦而言，成功表示已向操作系统发出置前请求，操作系统决定是否切换前台。没有平台实现、无可用桌面、窗口不存在、打开失败返回稳定的分类错误。GUI 可在调用前显示可用性，CLI、MCP 和 SDK 获得同一回执。系统文件选择器留在交互端，三端向 Core 提交同一业务方法所需的路径或资源 ID。
 
 | 审批项与方法 | 必填参数 | 目标与校验 |
 |---|---|---|
-| D1 `desktop.focusProjectUnity` | `projectId,expectedRevision,idempotencyKey` | 按真实 caller 读取项目，检查修订、登记目录及对应运行中的 Unity，再对该目录匹配的窗口请求聚焦。保留 Windows 已有的找不到窗口和系统拒绝结果。 |
+| D1 `desktop.focusProjectUnity` | `projectId,expectedRevision,idempotencyKey` | 按真实 caller 读取项目，检查修订、登记目录及对应运行中的 Unity，再对该目录匹配的窗口请求聚焦。请求发出前仍可返回找不到窗口等错误，GUI 静默处理。 |
 | D2 `desktop.openProjectDirectory` | `projectId,idempotencyKey` | Core 根据真实 caller 可读的已登记项目重新获得并校验根目录，再调用 Core 本机的文件管理器。 |
 | D3 `desktop.openUnityHubDownload` | `idempotencyKey` | 只接受产品固定的官方 Unity 下载网页，使用 Core 本机默认浏览器。已有 `unity.hub.open` 的修订、目标 token、启动或需要下载结果继续独立使用。 |
 
@@ -78,7 +78,7 @@ M11 的隔离测试用相同格式完成安装、更新、卸载和从未连接�
 1. **安装器与独立 SDK。** 在三个系统的隔离安装/用户目录先放置仍未启动的官方三端及第三方 GUI 登记，启动全新 Core 就能查到四个程序。验证多版本/重复目录、损坏项、冲突官方 ID、移动、升级、卸载、重开和真实 M12 安装链。核对本机原生所有者可从 `clients.list` 取得经过 Core 验证的安装路径，路径超出传输限制时仅省略字段，通过 MCP 身份查询时安装项只返回范围和版本。Rust 客户端与 Node 客户端从独立项目经正式 SDK 接入，覆盖真正的 GUI launcher、bridge、普通脚本和未安装开发 GUI；自报同名没有身份效果。
 2. **真实连接生命周期。** 在 Named Pipe 与 Unix socket 上启动十次 CLI、一个多连接 GUI 和一个 MCP 适配器。CLI 单行，十个并发进程在详情分别可见；结束后计数归零。验证半握手、订阅、对自身断开、跨实例 ID、已结束的目标、重连、并发查询和 Core 重启。关闭 GUI 一条连接不影响相邻连接、已受理写入、审计归属或用户进程；断开未安装 GUI 全部连接后临时行消失。核对客户端能原样续传游标。
 3. **真实 AI 认证。** 两个独立 AI 客户端分别以真实凭据或 OAuth 连接，同一适配器程序与两个持久 AI 身份各自可见。申请人从三个前端分别发起等价测试，证明在独立所有者批准之前授权不变；另一个 AI、原有管理方法、伪造 hello、token 离线重试、扩展、传输观察员均不能伪造所有者批准。在隔离 Core 写入层验证拒绝、过期、撤销、同键重放、源修订变化与实际批准只落一次；验证列表、日志、MCP 工具和重放均不泄露一次性秘密。
-4. **桌面。** 三个入口对照实际进入 Core 的方法、目标、修订、key、actor 和结果。CI 使用受控平台驱动记录实际调用次数，覆盖无桌面、非 Windows 聚焦、过期项目、相同/不同 key 和撤销等待。真实桌面上分别验证文件管理器定位、浏览器打开固定地址以及 Unity 窗口被系统接受或拒绝的结果。记录 OS 和桌面环境，后台无图形环境仅计错误路径覆盖。
+4. **桌面。** 三个入口对照实际进入 Core 的方法、目标、修订、key、actor 和结果。CI 使用受控平台驱动记录实际调用次数，覆盖无桌面、非 Windows 聚焦、过期项目、相同/不同 key 和撤销等待。真实桌面上分别验证文件管理器定位、浏览器打开固定地址，以及系统接受或拒绝切换前台时均返回 Unity 置前请求已发出。记录 OS 和桌面环境，后台无图形环境仅计错误路径覆盖。
 5. **原生替换和分发。** 拿掉随附管理扩展再启动官方 GUI，直接管理测试 AI 客户端、审批、撤销并观察 stdio/HTTP；分别用 CLI、MCP 和独立 SDK 复验相同用例。单独装第三方 MCP 工具扩展验证 provider ABI 和授权；核对 SDK 原生目录、Schema、生成绑定、工具清单、命令目录、产品装配及门禁与核定项一一对应。原生直连及独立 AI 审批的理由同步到当前信任模型。
 
 审批边界为 A1–A4、B1–B3、C1–C6、State1 和 D1–D3。扩展整目录与依赖清理须附生成物、测试和引用的逐文件删除清单；具体 SQL、安装平台路径、返回错误码和 SDK 映射须与最终批准方案同步。现行 SDK 目录及操作矩阵仅记录已交付入口。[现行方法目录](../../specs/rpc/native-sdk-v1.methods.json) · [首发操作矩阵](M11-client-operation-matrix.md)

@@ -249,7 +249,7 @@ class BrowserUnityWindows implements GuiUnityWindows {
 
     async focus(projectId: string, revision: number) {
         this.focused.push({ projectId, revision });
-        if (query.has("unityWindowsReject")) throw { code: "unity_window_focus_rejected" };
+        if (query.has("unityWindowDisappears")) throw { code: "unity_window_not_found" };
     }
 
     set(projectId: string, state: UnityWindowState) {

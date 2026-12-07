@@ -140,7 +140,7 @@ fn complete(
         .transpose()?;
     let code = error.as_ref().and_then(serde_json::Value::as_str);
     let count = tx.execute("UPDATE operations SET state=?1, revision=2, error_code=?2, updated_at_ms=?3, completed_at_ms=?3,
-        result_json=CASE WHEN ?2 IS NULL THEN json_object('outcome', CASE kind WHEN 'desktop.focusProjectUnity' THEN 'focused' ELSE 'requested' END) ELSE NULL END
+        result_json=CASE WHEN ?2 IS NULL THEN json_object('outcome', 'requested') ELSE NULL END
         WHERE operation_id=?4 AND owner_principal_id=?5 AND state='running' AND revision=1",
         params![state,code,now,id.to_string(),owner.as_str()]).map_err(unavailable)?;
     if count != 1 {

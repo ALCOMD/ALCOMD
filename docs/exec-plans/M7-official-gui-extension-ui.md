@@ -406,6 +406,8 @@ Bundle/Tauri/Linux desktop ID为`com.vrclearn.alcomd`，声明的Windows AUMID�
 
 打开、启动中和置前三种按钮状态分别使用播放图标、Material 圆形进度和置前图标。按钮按最长文案定宽，图标固定在同一列，文案在预留区域居中。置前请求期间按钮保持可用，同一在途请求合并重复点击。所有者已在本地 GUI 确认三种状态的对齐效果。
 
+2026-12-01 所有者修订置前行为。Core 发出置前请求即完成操作，Windows 决定是否切换前台。窗口消失或请求无法执行时，GUI 静默收尾，可再次点击。本次原位修订 v1 成功回执为 `requested`，移除 Windows 拒绝置前错误。
+
 所有者明确：目的是防止重复打开同一项目，其他 Unity 或无法关联项目的进程不得形成全局启动禁令。本轮据此纠正 M5 行为，不增加再次确认或绕过开关。
 
 2026-11-06 所有者报告打开项目仅出现Hub、v3可以打开。只读核对登记为实际2022.3.22f1 Editor；Editor.log记录程序和-projectPath均为`\\?\`路径，切换到Test-Avatar后立即exit0。许可更新错误后仍有entitlements resolved，不能据此认定许可是根因。[官方启动参数](https://docs.unity3d.com/2022.3/Documentation/Manual/EditorCommandLineArguments.html)使用直接Editor和-projectPath；本次候选仅在执行边界复用已有Hub的DOS/UNC适配，重新解析仍为同一路径时才转换，保留数据库/RPC/锁身份，普通启动和迁移共用。先红后绿，平台53/0、严格Clippy/fmt及自有假Editor真实argv两例通过，覆盖中文/空格/引号及shell字符、不同对象和verbatim语义保留。所有者选择自行实测；尚未证明本次Hub现象的现场因果，也未启动真实Unity、修改真实项目或替换Core171196，不混入并行候选。补丁/结果位于`target/m7-launch-hub-20261106/`，不宣称原生问题已解决。

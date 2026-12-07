@@ -67,16 +67,17 @@ for (const route of ["/projects", "/projects/" + projectId + "/packages"]) {
     });
 }
 
-test("a denied foreground action reports the Windows refusal without launching", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/projects&state=unity-automatic&unityWindows=1&unityWindowsReject=1");
+test("a vanished Unity window leaves no dialog or notification and allows a retry", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/projects&state=unity-automatic&unityWindows=1&unityWindowDisappears=1");
     const controls = page.locator(".project-row-actions").first();
     await expect.poll(() => page.evaluate(() => window.unityWindowEvidence?.reads)).toBe(1);
     await page.evaluate((id) => window.unityWindowEvidence!.set(id, "ready"), projectId);
-    await controls.getByRole("button", { name: "Bring to front", exact: true }).click();
-    const dialog = page.locator("md-dialog[open]");
-    await expect(page.getByRole("dialog", { name: "Could not bring Unity to the front" })).toBeVisible();
-    await expect(dialog.getByText("Windows did not allow the Unity window to move to the front.", { exact: true })).toBeVisible();
+    const front = controls.getByRole("button", { name: "Bring to front", exact: true });
+    await front.click();
+    await expect.poll(() => page.evaluate(() => window.unityWindowEvidence?.focused.length)).toBe(1);
+    await front.click();
+    await expect.poll(() => page.evaluate(() => window.unityWindowEvidence?.focused.length)).toBe(2);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Notifications" })).toBeHidden();
     expect(await page.evaluate(() => window.unityRequests.filter((request) => request.method === "unity.launch"))).toEqual([]);
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(dialog).not.toBeVisible();
 });

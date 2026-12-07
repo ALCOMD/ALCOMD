@@ -59,9 +59,8 @@ pub enum UnityWindowState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnityWindowFocus {
-    Activated,
+    Requested,
     WindowNotFound,
-    Rejected,
 }
 
 /// One desktop message loop and a last-value snapshot. Idle observation makes no queries.
@@ -617,12 +616,10 @@ pub fn focus_unity_window(root: &Path) -> io::Result<UnityWindowFocus> {
         if IsIconic(*window) != 0 {
             ShowWindowAsync(*window, SW_RESTORE);
         }
-        if GetForegroundWindow() == *window || SetForegroundWindow(*window) != 0 {
-            Ok(UnityWindowFocus::Activated)
-        } else {
-            Ok(UnityWindowFocus::Rejected)
-        }
+        // The return value describes the window outcome, independent of issuing the request.
+        let _ = SetForegroundWindow(*window);
     }
+    Ok(UnityWindowFocus::Requested)
 }
 
 pub(super) fn interactive_desktop_available() -> bool {

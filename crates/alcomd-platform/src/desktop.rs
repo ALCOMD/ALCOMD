@@ -13,7 +13,6 @@ pub enum DesktopError {
     DirectoryOpenFailed,
     DownloadOpenFailed,
     WindowNotFound,
-    FocusRejected,
     FocusFailed,
 }
 
@@ -46,9 +45,8 @@ impl DesktopDriver for SystemDesktop {
         {
             interactive_session()?;
             match crate::focus_unity_window(project_root) {
-                Ok(crate::UnityWindowFocus::Activated) => Ok(()),
+                Ok(crate::UnityWindowFocus::Requested) => Ok(()),
                 Ok(crate::UnityWindowFocus::WindowNotFound) => Err(DesktopError::WindowNotFound),
-                Ok(crate::UnityWindowFocus::Rejected) => Err(DesktopError::FocusRejected),
                 Err(_) => Err(DesktopError::FocusFailed),
             }
         }

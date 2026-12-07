@@ -8737,7 +8737,6 @@
                                     "resource_revision_conflict",
                                     "unity_hub_download_open_failed",
                                     "unity_window_focus_failed",
-                                    "unity_window_focus_rejected",
                                     "unity_window_not_found",
                                     "client_registry_stale",
                                     "client_registry_not_found",

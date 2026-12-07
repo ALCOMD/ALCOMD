@@ -54,7 +54,6 @@
             "store_unavailable",
             "unity_hub_download_open_failed",
             "unity_window_focus_failed",
-            "unity_window_focus_rejected",
             "unity_window_not_found"
         ],
         "extension": [
@@ -436,7 +435,7 @@
             "requestType": "DesktopFocusProjectUnityParams",
             "resultType": "DesktopActionResult",
             "requestSchema": "desktop-actions-v1.schema.json#/$defs/desktopFocusProjectUnityParams",
-            "resultSchema": "desktop-actions-v1.schema.json#/$defs/desktopFocusedResult",
+            "resultSchema": "desktop-actions-v1.schema.json#/$defs/desktopRequestedResult",
             "errorProfiles": [
                 "desktop"
             ]

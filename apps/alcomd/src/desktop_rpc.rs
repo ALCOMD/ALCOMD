@@ -113,7 +113,6 @@ fn platform_error(e: os::DesktopError) -> app::DesktopError {
         os::DesktopError::DirectoryOpenFailed => app::DesktopError::ProjectDirectoryOpenFailed,
         os::DesktopError::DownloadOpenFailed => app::DesktopError::UnityHubDownloadOpenFailed,
         os::DesktopError::WindowNotFound => app::DesktopError::UnityWindowNotFound,
-        os::DesktopError::FocusRejected => app::DesktopError::UnityWindowFocusRejected,
         os::DesktopError::FocusFailed => app::DesktopError::UnityWindowFocusFailed,
     }
 }
@@ -168,12 +167,14 @@ pub(super) async fn dispatch(
     let Some((action, key)) = parse(&request.method, request.params) else {
         return error_action(Some(request.id), rpc::RpcError::invalid_request(), false);
     };
-    let outcome = match action {
-        app::DesktopAction::Focus { .. } => rpc::DesktopActionOutcome::Focused,
-        _ => rpc::DesktopActionOutcome::Requested,
-    };
     match app::run_desktop_action(access, &apps.store, apps, action, key).await {
-        Ok(()) => success_action(request.id, rpc::DesktopActionResult { outcome }, None),
+        Ok(()) => success_action(
+            request.id,
+            rpc::DesktopActionResult {
+                outcome: rpc::DesktopActionOutcome::Requested,
+            },
+            None,
+        ),
         Err(error) => {
             let code = serde_json::to_value(error).ok();
             error_action(

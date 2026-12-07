@@ -89,7 +89,7 @@ NDJSON。普通日志不得污染任何 machine stdout。
 项目复制、目录删除和 Unity 迁移使用 `--plan-idempotency-key` 创建计划。直接确认执行时另传 `--idempotency-key`，预演可省略执行键。回执未知时携原参数与原键重试。
 # Core desktop actions
 
-`desktop focus-project-unity <PROJECT_ID> --expected-revision <REVISION> --idempotency-key <KEY>` focuses the project's running Unity editor on the Core machine. `desktop open-project-directory <PROJECT_ID> --idempotency-key <KEY>` opens the registered directory. `desktop open-unity-hub-download --idempotency-key <KEY>` opens the official Unity download page. Reuse the original key and arguments to recover a lost response. Each command reports the system outcome and rejects `--dry-run`.
+`desktop focus-project-unity <PROJECT_ID> --expected-revision <REVISION> --idempotency-key <KEY>` requests activation of the project's running Unity editor on the Core machine. `outcome: "requested"` means Core issued the activation attempt. The operating system decides whether the window moves to the front. `desktop open-project-directory <PROJECT_ID> --idempotency-key <KEY>` opens the registered directory. `desktop open-unity-hub-download --idempotency-key <KEY>` opens the official Unity download page. Reuse the original key and arguments to recover a lost response. All three commands reject `--dry-run`.
 
 
 ## 扩展声明的 CLI 命令

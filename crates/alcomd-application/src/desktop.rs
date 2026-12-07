@@ -57,7 +57,6 @@ pub enum DesktopError {
     ProjectDirectoryOpenFailed,
     UnityHubDownloadOpenFailed,
     UnityWindowNotFound,
-    UnityWindowFocusRejected,
     UnityWindowFocusFailed,
     StoreUnavailable,
 }

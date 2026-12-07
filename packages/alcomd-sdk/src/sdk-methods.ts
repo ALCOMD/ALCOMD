@@ -246,7 +246,7 @@ export interface NativeRpcMethods {
     "clients.disconnect": { params: { expectedCoreInstanceId: string; target: { kind: "connection" | "instance"; id: string }; idempotencyKey: string }; result: { disconnectedConnectionIds: string[] } };
     "clients.instances.list": { params: { programKey: string; cursor?: string; limit?: number }; result: { coreInstanceId: string; items: ClientInstanceSummary[]; nextCursor?: string } };
     "clients.list": { params: { cursor?: string; limit?: number }; result: { coreInstanceId: string; items: ClientProgramSummary[]; nextCursor?: string; coverageIncomplete: boolean } };
-    "desktop.focusProjectUnity": { params: { projectId: string; expectedRevision: number; idempotencyKey: string }; result: { outcome: "focused" } };
+    "desktop.focusProjectUnity": { params: { projectId: string; expectedRevision: number; idempotencyKey: string }; result: { outcome: "requested" } };
     "desktop.openProjectDirectory": { params: { projectId: string; idempotencyKey: string }; result: { outcome: "requested" } };
     "desktop.openUnityHubDownload": { params: { idempotencyKey: string }; result: { outcome: "requested" } };
     "events.list": { params: EventsListParams; result: EventsListResult };
