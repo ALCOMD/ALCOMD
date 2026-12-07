@@ -61,6 +61,7 @@ await build({
         sourcemap: true,
         rollupOptions: {
             input: {
+                application: join(guiRoot, "index.html"),
                 harness: join(guiRoot, "browser-harness.html"),
                 pagedItems: join(guiRoot, "tests/browser/paged-items.html"),
                 utilityWorkspace: join(guiRoot, "tests/browser/utility-workspace.html")

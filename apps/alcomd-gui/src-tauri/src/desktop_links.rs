@@ -178,8 +178,10 @@ pub(crate) fn forward_arguments(app: &AppHandle, mut arguments: Vec<String>) {
 
 fn focus_main(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     let window = app.get_webview_window("main")?;
-    let _ = window.unminimize();
-    let _ = window.set_focus();
+    if window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
     Some(window)
 }
 

@@ -19,6 +19,7 @@ mod repository_links;
 mod rpc_clients;
 mod selective_import;
 mod unity_windows;
+mod window_startup;
 mod window_state;
 
 struct GuiClientState {
@@ -1807,6 +1808,11 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     builder
         .plugin(tauri_plugin_dialog::init())
+        .manage(window_startup::WindowStartup::default())
+        .setup(|app| {
+            window_startup::watch(app.handle().clone());
+            Ok(())
+        })
         .manage(repository_links::VccRegistration::default())
         .manage(GuiClientState::default())
         .manage(events::EventsClient::default())
@@ -1829,6 +1835,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            window_startup::gui_reveal_main_window,
             desktop_links::gui_take_desktop_link,
             desktop_associations::gui_desktop_associations,
             desktop_associations::gui_open_default_apps_settings,
