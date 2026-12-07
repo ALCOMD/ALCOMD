@@ -182,9 +182,11 @@ test("H5 Auto detect read failure does not claim an unknown save or submit a set
     expect(await page.evaluate(() => window.h5Settings.requests.filter((request) => request.method === "unity.installations.refresh"))).toEqual([]);
 });
 
-test("Project package sources load on opening filters and reopening retries every repository page", async ({ page }) => {
+test("Reopening project package filters retries every repository page after a failed read", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "repositories.list", "permission_denied");
+    // The project workspace loads repository names before the filters open, and
+    // opening the filters also retries an earlier failure.
+    await page.evaluate(() => window.h5Settings.setFailure("repositories.list", "permission_denied"));
     await openProject(page);
     await page.getByRole("button", { name: "Filter packages", exact: true }).click();
     const feedback = filters(page).getByRole("alert");
@@ -192,11 +194,17 @@ test("Project package sources load on opening filters and reopening retries ever
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     expect(await changes(page)).toEqual([]);
     await page.keyboard.press("Escape");
+    await expect(filters(page)).toBeHidden();
+    const failedReadCount = await page.evaluate(() => {
+        window.h5Settings.setFailure("repositories.list");
+        return window.h5Settings.requests.filter((request) => request.method === "repositories.list").length;
+    });
+    expect(failedReadCount).toBeGreaterThan(0);
     await page.getByRole("button", { name: "Filter packages", exact: true }).click();
     await expect(feedback).toHaveCount(0);
     await expect(filters(page).getByRole("checkbox", { name: "H5 hidden source", exact: true })).toBeVisible();
     await expect(filters(page).getByRole("checkbox", { name: "H5 visible source", exact: true })).toBeVisible();
-    expect(await page.evaluate(() => window.h5Settings.requests.filter((request) => request.method === "repositories.list").slice(-2).map((request) => request.params))).toEqual([{}, { cursor: H5_REPOSITORY_CURSOR }]);
+    expect(await page.evaluate((count) => window.h5Settings.requests.filter((request) => request.method === "repositories.list").slice(count).map((request) => request.params), failedReadCount)).toEqual([{}, { cursor: H5_REPOSITORY_CURSOR }]);
     expect(await changes(page)).toEqual([]);
     await expect(page.locator("body")).not.toContainText(H5_SETTINGS_SECRET);
 });
