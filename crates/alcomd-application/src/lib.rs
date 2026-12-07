@@ -3,7 +3,7 @@
 //! Transport adapters call this layer rather than inventing business state in
 //! the daemon, CLI, or other entry points.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,6 +62,7 @@ mod project_discovery;
 mod project_refresh_all;
 mod repository_list;
 mod repository_refresh;
+mod vpm_localization;
 
 pub use error_context::*;
 pub use events::*;
@@ -99,6 +100,7 @@ pub use project_discovery::*;
 pub use project_refresh_all::*;
 pub use repository_list::*;
 pub use repository_refresh::*;
+pub use vpm_localization::*;
 
 /// Minimal truthful daemon status for the M1 read-only vertical slice.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -341,6 +343,10 @@ pub struct RepositoryObservation {
     pub source_identity_key: Vec<u8>,
     pub declared_id: Option<String>,
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, RepositoryLocalization>,
     pub declared_url: Option<String>,
     pub issues: Vec<ReadIssue>,
     pub packages: Vec<RepositoryPackageVersion>,
@@ -357,6 +363,8 @@ pub fn same_repository_evidence(
         && left.source_identity_key == right.source_identity_key
         && left.declared_id == right.declared_id
         && left.name == right.name
+        && left.description == right.description
+        && left.localizations == right.localizations
         && left.declared_url == right.declared_url
         && left.issues == right.issues
         && left.packages == right.packages
@@ -369,6 +377,10 @@ pub struct RepositoryMetadata {
     pub source: RepositorySource,
     pub declared_id: Option<String>,
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, RepositoryLocalization>,
     pub declared_url: Option<String>,
     pub issues: Vec<ReadIssue>,
     pub refreshed_at_ms: u64,
@@ -380,6 +392,8 @@ impl From<RepositoryObservation> for RepositoryMetadata {
             source: value.source,
             declared_id: value.declared_id,
             name: value.name,
+            description: value.description,
+            localizations: value.localizations,
             declared_url: value.declared_url,
             issues: value.issues,
             refreshed_at_ms: value.refreshed_at_ms,
@@ -414,7 +428,7 @@ impl From<RepositoryRecord> for RepositoryRefreshReceipt {
 /// Result of a conditional repository read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RepositoryReadOutcome {
-    Fresh(RepositoryObservation),
+    Fresh(Box<RepositoryObservation>),
     NotModified(RepositoryValidators),
 }
 
@@ -2052,7 +2066,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             .inspect_repository_authenticated(source, None, credentials)
             .await?
         {
-            RepositoryReadOutcome::Fresh(observation) => Ok(observation),
+            RepositoryReadOutcome::Fresh(observation) => Ok(*observation),
             RepositoryReadOutcome::NotModified(_) => {
                 Err(M3Error::new(M3ErrorCode::RepositoryUnavailable))
             }
@@ -2351,7 +2365,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         )
         .await?
         {
-            RepositoryReadOutcome::Fresh(value) => value,
+            RepositoryReadOutcome::Fresh(value) => *value,
             RepositoryReadOutcome::NotModified(_) => {
                 return Err(M3Error::new(M3ErrorCode::RepositoryUnavailable));
             }
@@ -2642,13 +2656,13 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                     Some(credentials) => {
                         self.persist_authenticated_repository(
                             access,
-                            value.into(),
+                            (*value).into(),
                             credentials,
                             key,
                         )
                         .await
                     }
-                    None => self.persist_repository(access, value.into(), key).await,
+                    None => self.persist_repository(access, (*value).into(), key).await,
                 };
                 match result {
                     Ok(_) => RepositoryBatchItem::Added,
@@ -2737,7 +2751,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                         access.principal().clone(),
                         id,
                         expected,
-                        observation,
+                        *observation,
                         key,
                         m3_time_ms()?,
                     )

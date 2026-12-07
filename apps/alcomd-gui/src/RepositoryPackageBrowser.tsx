@@ -8,6 +8,7 @@ import { DesktopList, type DesktopListColumn } from "./DesktopList";
 import type { Translate } from "./i18n-types";
 import { useTranslation } from "./i18n";
 import { LoadingState } from "./LoadingState";
+import { localizedDisplayText } from "./localized-display";
 import { Button, Checkbox, RefreshButton, Select } from "./Material";
 import { PagedItems } from "./PagedItems";
 import { normalizeRequestError } from "./request-errors";
@@ -76,7 +77,7 @@ function CatalogContents({ client, items, selectedId, select, pagination, versio
     pagination: { cursor?: PackageCursor; loading: boolean; error?: RpcError; next(): Promise<void> };
     version?: string; setVersion(version: string): void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const heading = useRef<HTMLHeadingElement>(null);
     useLayoutEffect(() => onVisibleCount(items.length), [items.length, onVisibleCount]);
     const toggle = (id: string, name: string, labelHidden = false) => {
@@ -135,26 +136,38 @@ function CatalogContents({ client, items, selectedId, select, pagination, versio
         return () => { active = false; };
     }, [selectedId, focusState]);
     useEffect(() => { if (selectedId !== undefined) heading.current?.focus(); }, [selectedId]);
-    if (versions !== undefined && selectedId !== undefined) return <section className="repository-package-detail">
-        <Button variant="text" type="button" onClick={() => { focusState.returnTo = selectedId; select(undefined); }}>{t("Back to packages")}</Button>
-        <h2 ref={heading} tabIndex={-1}>{versions.find((item) => item.displayName)?.displayName ?? selectedId}</h2>
-        {toggle(selectedId, versions.find((item) => item.displayName)?.displayName ?? selectedId)}
-        {incomplete ? <>
-            <dl className="detail-grid"><div><dt>{t("Package ID")}</dt><dd>{selectedId}</dd></div></dl>
-            {pagination.error ? <Button variant="text" type="button" disabled={pagination.loading} onClick={() => void pagination.next()}>{t("Retry loading more")}</Button> : <LoadingState title={t("Loading versions…")} variant="bar" />}
-        </> : <PackageDetails client={client} versions={versions} version={version} setVersion={setVersion} />}
-    </section>;
+    const selected = versions?.find((item) => item.version === version) ?? versions?.[0];
+    if (versions !== undefined && selectedId !== undefined && selected !== undefined) {
+        const name = localizedDisplayText(selected, "displayName", locale) ?? selectedId;
+        return <section className="repository-package-detail">
+            <Button variant="text" type="button" onClick={() => { focusState.returnTo = selectedId; select(undefined); }}>{t("Back to packages")}</Button>
+            <h2 lang="" ref={heading} tabIndex={-1}>{name}</h2>
+            {toggle(selectedId, name)}
+            {incomplete ? <>
+                <dl className="detail-grid"><div><dt>{t("Package ID")}</dt><dd>{selectedId}</dd></div></dl>
+                {pagination.error ? <Button variant="text" type="button" disabled={pagination.loading} onClick={() => void pagination.next()}>{t("Retry loading more")}</Button> : <LoadingState title={t("Loading versions…")} variant="bar" />}
+            </> : <PackageDetails client={client} versions={versions} selected={selected} setVersion={setVersion} />}
+        </section>;
+    }
     return <DesktopList className="repository-package-list" label={t("Repository packages")} minWidth={320}
-        columns={repositoryPackageColumns(t)} emptyMessage={t("No matching items")} rows={[...groups].map(([id, group]) => ({ key: id, cells: [
-            toggle(id, group.find((item) => item.displayName)?.displayName ?? id, true),
-            <Button className="repository-package-name" ref={(element) => { if (element) focusState.origins.set(id, element); else focusState.origins.delete(id); }}
-                variant="text" type="button" title={group.find((item) => item.displayName)?.displayName ?? id} onClick={() => select(id)}>{group.find((item) => item.displayName)?.displayName ?? id}</Button>
-        ] }))} />;
+        columns={repositoryPackageColumns(t)} emptyMessage={t("No matching items")} rows={[...groups].map(([id, group]) => {
+            let name: string | undefined;
+            for (const item of group) {
+                name = localizedDisplayText(item, "displayName", locale);
+                if (name !== undefined) break;
+            }
+            name ??= id;
+            return { key: id, cells: [
+                toggle(id, name, true),
+                <Button className="repository-package-name" ref={(element) => { if (element) focusState.origins.set(id, element); else focusState.origins.delete(id); }}
+                    variant="text" type="button" title={name} onClick={() => select(id)}><span lang="">{name}</span></Button>
+            ] };
+        })} />;
 }
 
-function PackageDetails({ client, versions, version, setVersion }: { client: GuiRpcClient; versions: RepositoryPackageVersion[]; version?: string; setVersion(version: string): void }) {
-    const { t } = useTranslation();
-    const selected = versions.find((item) => item.version === version) ?? versions[0]!;
+function PackageDetails({ client, versions, selected, setVersion }: { client: GuiRpcClient; versions: RepositoryPackageVersion[]; selected: RepositoryPackageVersion; setVersion(version: string): void }) {
+    const { t, locale } = useTranslation();
+    const description = localizedDisplayText(selected, "description", locale);
     const open = async (url: string | undefined) => {
         if (url === undefined) return;
         try { await client.openPackageLink(url); } catch {}
@@ -167,7 +180,7 @@ function PackageDetails({ client, versions, version, setVersion }: { client: Gui
             <div><dt>{t("Unity")}</dt><dd>{selected.unity ?? t("Unknown")}</dd></div>
             <div><dt>{t("Status")}</dt><dd>{selected.yanked ? t("Yanked") : selected.prerelease ? t("Prerelease") : t("Available")}</dd></div>
         </dl>
-        {selected.description === undefined ? null : <p className="repository-package-description">{selected.description}</p>}
+        {description === undefined ? null : <p className="repository-package-description" lang="">{description}</p>}
         <div className="action-row">
             <Button variant="text" type="button" disabled={selected.links?.documentation === undefined} onClick={() => void open(selected.links?.documentation?.url)}>{t("Documentation")}</Button>
             <Button variant="text" type="button" disabled={selected.links?.changelog === undefined} onClick={() => void open(selected.links?.changelog?.url)}>{t("Changelog")}</Button>

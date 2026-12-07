@@ -199,6 +199,16 @@ export type RepositorySource =
 export type ResourceProvider = { kind: "core" } | { kind: "extension"; extensionId: string };
 export type ResourceOrigin = { kind: "userAdded" } | { kind: "intrinsic"; provider: ResourceProvider };
 
+export interface RepositoryLocalization {
+    name?: string;
+    description?: string;
+}
+
+export interface PackageLocalization {
+    displayName?: string;
+    description?: string;
+}
+
 export interface RepositorySnapshot {
     credentialsConfigured?: boolean;
     origin: ResourceOrigin;
@@ -208,6 +218,8 @@ export interface RepositorySnapshot {
     declaredId?: string;
     name?: string;
     displayName?: string;
+    description?: string;
+    localizations?: Record<string, RepositoryLocalization>;
     declaredUrl?: string;
     issues: ReadIssue[];
     revision?: number;
@@ -232,6 +244,7 @@ export interface RepositoryPackageVersion {
     version: string;
     displayName?: string;
     description?: string;
+    localizations?: Record<string, PackageLocalization>;
     yanked: boolean;
     unity?: string;
     prerelease?: boolean;

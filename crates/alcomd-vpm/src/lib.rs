@@ -12,6 +12,7 @@ mod legacy;
 mod package;
 mod plan;
 mod presentation;
+mod presentation_json;
 mod project_copy;
 mod project_create;
 mod project_delete;
@@ -344,13 +345,13 @@ impl VpmReader {
             .ok_or_else(|| M3Error::new(M3ErrorCode::PathEncodingUnsupported))?
             .to_owned();
         let bytes = read_bounded_file(&path, REPOSITORY_DOCUMENT_LIMIT, false).await?;
-        Ok(RepositoryReadOutcome::Fresh(parse_repository(
+        Ok(RepositoryReadOutcome::Fresh(Box::new(parse_repository(
             &bytes,
             RepositorySource::Local { path: path_text },
             source_identity_key,
             RepositoryValidators::default(),
             refreshed_at_ms,
-        )?))
+        )?)))
     }
 
     pub async fn inspect_remote_repository(
@@ -452,7 +453,7 @@ impl VpmReader {
             auth.check_document(&bytes)?;
         }
         let source_text = normalized.to_string();
-        Ok(RepositoryReadOutcome::Fresh(parse_repository(
+        Ok(RepositoryReadOutcome::Fresh(Box::new(parse_repository(
             &bytes,
             RepositorySource::Remote {
                 url: source_text.clone(),
@@ -460,7 +461,7 @@ impl VpmReader {
             source_text.as_bytes().to_vec(),
             response_validators,
             refreshed_at_ms,
-        )?))
+        )?)))
     }
 }
 
@@ -810,6 +811,21 @@ fn parse_bounded_json(bytes: &[u8], code: M3ErrorCode) -> Result<Value, M3Error>
     Ok(value)
 }
 
+fn parse_bounded_presentation_json(
+    bytes: &[u8],
+    code: M3ErrorCode,
+    scope: presentation_json::Scope,
+) -> Result<presentation_json::PresentationDocument, M3Error> {
+    let document = presentation_json::parse(bytes, scope)
+        .map_err(|error| M3Error::new(code).with_source(error))?;
+    validate_json_value(
+        document.authority.as_ref().unwrap_or(&document.value),
+        0,
+        code,
+    )?;
+    Ok(document)
+}
+
 fn validate_json_value(value: &Value, depth: usize, code: M3ErrorCode) -> Result<(), M3Error> {
     if depth > JSON_DEPTH_LIMIT {
         return Err(M3Error::new(code));
@@ -956,12 +972,23 @@ fn parse_repository(
     validators: RepositoryValidators,
     refreshed_at_ms: u64,
 ) -> Result<RepositoryObservation, M3Error> {
-    let value = parse_bounded_json(bytes, M3ErrorCode::RepositoryDocumentInvalid)?;
-    let object = value
+    let document = parse_bounded_presentation_json(
+        bytes,
+        M3ErrorCode::RepositoryDocumentInvalid,
+        presentation_json::Scope::Repository,
+    )?;
+    let object = document
+        .value
         .as_object()
         .ok_or_else(|| M3Error::new(M3ErrorCode::RepositoryDocumentInvalid))?;
     let declared_id = optional_bounded_string(object, "id", 1_024)?;
     let name = optional_bounded_string(object, "name", 4_096)?;
+    let description = object
+        .get("description")
+        .and_then(alcomd_application::vpm_display_description)
+        .map(str::to_owned);
+    let localizations =
+        alcomd_application::normalize_repository_localizations(object.get("localizations"));
     let declared_url = optional_bounded_string(object, "url", 32_768)?;
     let source_identity = match &source {
         RepositorySource::Local { path } => format!("local:{path}"),
@@ -1010,6 +1037,15 @@ fn parse_repository(
                 if manifest.get("version").and_then(Value::as_str) != Some(version_key) {
                     push_issue(&mut issues, "version_mismatch", "version", &item)?;
                 }
+                let authority_manifest = document
+                    .authority
+                    .as_ref()
+                    .and_then(|raw| raw.get("packages"))
+                    .and_then(|packages| packages.get(package_key))
+                    .and_then(|package| package.get("versions"))
+                    .and_then(|versions| versions.get(version_key))
+                    .and_then(Value::as_object)
+                    .unwrap_or(manifest);
                 rows.push(RepositoryPackageVersion {
                     presentation: alcomd_application::normalize_package_display_metadata(
                         manifest_value,
@@ -1036,7 +1072,7 @@ fn parse_repository(
                     resolver: match package::parse_manifest(
                         package_key,
                         version_key,
-                        manifest,
+                        authority_manifest,
                         &context,
                     ) {
                         Ok(package) => {
@@ -1125,6 +1161,8 @@ fn parse_repository(
         source_identity_key,
         declared_id,
         name,
+        description,
+        localizations,
         declared_url,
         issues,
         packages: rows,
@@ -1309,6 +1347,117 @@ mod tests {
                 .issues
                 .iter()
                 .any(|issue| issue.code == "resolver_metadata_invalid")
+        );
+    }
+
+    #[test]
+    fn repository_and_package_localizations_are_optional_presentation() {
+        let bytes =
+            include_bytes!("../../alcomd-testing/fixtures/m4/repository-resolver-ready.json");
+        let mut document: Value = serde_json::from_slice(bytes).expect("fixture");
+        document["description"] = serde_json::json!("Original description");
+        document["localizations"] = serde_json::json!({
+            "en-US": {"name": "Repository title"},
+            "zh-CN": {"description": "仓库简介"}
+        });
+        document["packages"]["com.example.feature"]["versions"]["2.0.0"]["localizations"] =
+            serde_json::json!({"zh-CN": {"displayName": "软件包名称"}});
+        document["packages"]["com.example.base"]["versions"]["1.2.3"]["localizations"] =
+            serde_json::json!({"zh": {"displayName": "缺少地区"}});
+        let parsed = parse_repository(
+            &serde_json::to_vec(&document).expect("JSON"),
+            RepositorySource::Remote {
+                url: "https://fixtures.invalid/index.json".to_owned(),
+            },
+            vec![1],
+            RepositoryValidators::default(),
+            1,
+        )
+        .expect("repository remains usable");
+        assert_eq!(parsed.description.as_deref(), Some("Original description"));
+        assert_eq!(
+            parsed.localizations["en-US"].name.as_deref(),
+            Some("Repository title")
+        );
+        assert_eq!(
+            parsed.localizations["zh-CN"].description.as_deref(),
+            Some("仓库简介")
+        );
+        let package = |id, version| {
+            parsed
+                .packages
+                .iter()
+                .find(|row| row.package_id == id && row.version == version)
+                .expect("package")
+        };
+        let localized = package("com.example.feature", "2.0.0");
+        assert!(localized.resolver.is_some());
+        assert_eq!(
+            localized
+                .presentation
+                .as_ref()
+                .expect("display metadata")
+                .localizations["zh-CN"]
+                .display_name
+                .as_deref(),
+            Some("软件包名称")
+        );
+        let invalid = package("com.example.base", "1.2.3");
+        assert!(invalid.resolver.is_some());
+        assert!(
+            invalid
+                .presentation
+                .as_ref()
+                .expect("display metadata")
+                .localizations
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn duplicate_localizations_do_not_change_repository_resolver_evidence() {
+        let document = r#"{"packages":{"com.example.tool":{"versions":{"1.0.0":{
+            "name":"com.example.tool",
+            "version":"1.0.0",
+            "url":"https://fixtures.invalid/tool.zip",
+            "localizations":{"en-US":{"displayName":"kept"}}
+        }}}}}"#;
+        let duplicate = document.replace(
+            r#""en-US":{"displayName":"kept"}"#,
+            r#""en-US":{"displayName":"ignored"},"en-US":{"displayName":"kept"}"#,
+        );
+        let parse = |bytes: &[u8]| {
+            parse_repository(
+                bytes,
+                RepositorySource::Remote {
+                    url: "https://fixtures.invalid/index.json".to_owned(),
+                },
+                vec![1],
+                RepositoryValidators::default(),
+                1,
+            )
+            .expect("repository remains usable")
+            .packages
+            .pop()
+            .expect("tool")
+        };
+        let control = parse(document.as_bytes());
+        let duplicate = parse(duplicate.as_bytes());
+        assert!(control.resolver.is_some());
+        assert_eq!(control.resolver, duplicate.resolver);
+        assert!(
+            !control
+                .presentation
+                .expect("display metadata")
+                .localizations
+                .is_empty()
+        );
+        assert!(
+            duplicate
+                .presentation
+                .expect("display metadata")
+                .localizations
+                .is_empty()
         );
     }
 

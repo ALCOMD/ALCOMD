@@ -133,6 +133,34 @@ pub(super) fn from_core(data: Value, schema: &Value) -> Result<Value, ErrorData>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn repository_package_output_converts_fields_without_changing_language_tags() {
+        let catalogue: Value = serde_json::from_str(super::super::operations::CONTRACT)
+            .expect("MCP operations catalogue");
+        let tool = catalogue["x-alcomd-tools"]
+            .as_array()
+            .expect("operations tools")
+            .iter()
+            .find(|item| item["name"] == "alcomd_list_repository_packages")
+            .expect("repository package tool");
+        let data = from_core(
+            json!({"packages": [{"packageId": "com.example.package", "localizations": {
+                "fr-CA": {"displayName": "Exemple"},
+                "zh-Hant-TW": {"description": "說明"}
+            }}]}),
+            &tool["outputSchema"],
+        )
+        .expect("MCP field conversion");
+        assert_eq!(
+            data,
+            json!({"packages": [{"package_id": "com.example.package", "localizations": {
+                "fr-CA": {"display_name": "Exemple"},
+                "zh-Hant-TW": {"description": "說明"}
+            }}]})
+        );
+    }
+
     #[test]
     fn preserves_header_names_and_distinguishes_omitted_null_and_false() {
         let schema = json!({"type":"object","additionalProperties":false,"properties":{

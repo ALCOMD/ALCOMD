@@ -222,7 +222,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
                                     None,
                                 );
                             }
-                            Some(observation)
+                            Some(*observation)
                         }
                         Ok(crate::RepositoryReadOutcome::NotModified(_)) => {
                             return (

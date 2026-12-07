@@ -114,7 +114,7 @@ async fn seed(
         observation.refreshed_at_ms = 1;
     }
     store
-        .register_repository(PrincipalId::local_owner(), observation, key(name), 1)
+        .register_repository(PrincipalId::local_owner(), *observation, key(name), 1)
         .await
         .expect("seed")
         .value

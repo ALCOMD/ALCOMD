@@ -693,6 +693,8 @@ async fn accepted_authenticated_repository_writes_replay_without_network_or_stag
                     source_identity_key: vec![7],
                     declared_id: Some("fixture".into()),
                     name: None,
+                    description: None,
+                    localizations: Default::default(),
                     declared_url: None,
                     issues: vec![],
                     packages: vec![],

@@ -55,7 +55,7 @@ async fn index_document(root: &Path, path: &Path) -> Value {
         .expect("isolated store");
     let owner = PrincipalId::local_owner();
     store
-        .register_repository(owner.clone(), observation, key("repository"), 1)
+        .register_repository(owner.clone(), *observation, key("repository"), 1)
         .await
         .expect("persist metadata");
     let settings = settings();
@@ -259,7 +259,7 @@ impl M3ReadAdapter for ValidatorReader {
             .push(validators.clone());
         Ok(match validators {
             Some(validators) => RepositoryReadOutcome::NotModified(validators),
-            None => RepositoryReadOutcome::Fresh(self.fresh.clone()),
+            None => RepositoryReadOutcome::Fresh(Box::new(self.fresh.clone())),
         })
     }
 }
@@ -289,7 +289,7 @@ async fn partial_indexes_are_reparsed_while_healthy_indexes_keep_conditional_req
         panic!("fresh")
     };
     fresh.validators.etag = Some("unchanged-public-source".into());
-    let mut old = fresh.clone();
+    let mut old = (*fresh).clone();
     for row in &mut old.packages {
         row.resolver = None;
     }
@@ -311,7 +311,7 @@ async fn partial_indexes_are_reparsed_while_healthy_indexes_keep_conditional_req
     let app = M3Application::new(
         store.clone(),
         ValidatorReader {
-            fresh,
+            fresh: *fresh,
             seen: seen.clone(),
         },
     );

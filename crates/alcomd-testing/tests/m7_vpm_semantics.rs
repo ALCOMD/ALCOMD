@@ -1687,7 +1687,7 @@ async fn hidden_unindexed_repository_does_not_block_visible_queries_or_installat
     else {
         panic!("fresh fixture index")
     };
-    let other = stage_unindexed_repository(&f, raw).await;
+    let other = stage_unindexed_repository(&f, *raw).await;
     assert!(!f.summary().await.catalog_complete);
     f.settings(|settings| settings.hidden_repository_ids = vec![other.to_string()])
         .await;
@@ -3102,7 +3102,7 @@ async fn hidden_unindexed_repository_package_does_not_block_visible_queries_or_i
     else {
         panic!("fresh fixture index")
     };
-    let other = stage_unindexed_repository(&f, raw).await;
+    let other = stage_unindexed_repository(&f, *raw).await;
     assert!(!f.summary().await.catalog_complete);
     f.settings(|settings| {
         settings.hidden_repository_packages = vec![ConfigRepositoryPackages {

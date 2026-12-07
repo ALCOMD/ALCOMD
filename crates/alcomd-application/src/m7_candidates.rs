@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 pub const MAX_CANDIDATE_RECORDS: usize = 100_000;
 pub const MAX_CANDIDATE_SOURCES: usize = 4_096;
+const MAX_CANDIDATE_PAGE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -94,6 +95,22 @@ pub enum CandidatePageItems {
         items: Vec<CandidateEvidence>,
     },
 }
+
+impl CandidatePageItems {
+    fn len(&self) -> usize {
+        match self {
+            Self::Summary { items } => items.len(),
+            Self::Versions { items, .. } => items.len(),
+        }
+    }
+
+    fn truncate(&mut self, length: usize) {
+        match self {
+            Self::Summary { items } => items.truncate(length),
+            Self::Versions { items, .. } => items.truncate(length),
+        }
+    }
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCandidatePage {
@@ -107,6 +124,34 @@ pub struct ProjectCandidatePage {
     pub next_cursor: Option<CandidateCursor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bulk: Option<CandidateBulkActions>,
+}
+
+impl ProjectCandidatePage {
+    fn fit(
+        &mut self,
+        offset: usize,
+        total: usize,
+        query_fingerprint: &str,
+        encoded_size: impl Fn(&Self) -> Option<usize>,
+    ) -> Result<(), CandidateQueryError> {
+        loop {
+            let count = self.page.len();
+            let next_offset = offset + count;
+            self.next_cursor = (count > 0 && next_offset < total).then(|| CandidateCursor {
+                snapshot_fingerprint: self.snapshot.fingerprint.clone(),
+                query_fingerprint: query_fingerprint.to_owned(),
+                offset: next_offset,
+            });
+            let size = encoded_size(self).ok_or(CandidateQueryError::LimitExceeded)?;
+            if size <= MAX_CANDIDATE_PAGE_BYTES {
+                return Ok(());
+            }
+            if count <= 1 {
+                return Err(CandidateQueryError::LimitExceeded);
+            }
+            self.page.truncate(count / 2);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -575,12 +620,7 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
         {
             return Err(CandidateQueryError::EvidenceStale);
         }
-        let next_cursor = (offset + limit < total).then(|| CandidateCursor {
-            snapshot_fingerprint: fingerprint.clone(),
-            query_fingerprint,
-            offset: offset + limit,
-        });
-        let page = ProjectCandidatePage {
+        let mut page = ProjectCandidatePage {
             presentation_complete,
             project_id: request.project_id,
             snapshot: CandidateSnapshot {
@@ -591,16 +631,12 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
             show_prerelease: config.settings.packages.show_prerelease,
             catalog_complete,
             page,
-            next_cursor,
+            next_cursor: None,
             bulk,
         };
-        if self
-            .engine
-            .encoded_page_size(&page)
-            .is_none_or(|n| n > 1024 * 1024)
-        {
-            return Err(CandidateQueryError::LimitExceeded);
-        }
+        page.fit(offset, total, &query_fingerprint, |page| {
+            self.engine.encoded_page_size(page)
+        })?;
         if let Some(update) = cache_update {
             *self
                 .summary
@@ -896,6 +932,73 @@ mod tests {
     use super::*;
     use crate::{ConfigSnapshot, ConfigStore, ConfigStoreError};
     use std::sync::Arc;
+
+    #[test]
+    fn oversized_candidate_pages_keep_every_row_reachable_through_the_cursor() {
+        let items: Vec<_> = (1..=5)
+            .map(|major| CandidateEvidence {
+                version: format!("{major}.0.0"),
+                source: PackageSourceSelector::Repository {
+                    repository_id: "repository-a".to_owned(),
+                },
+                source_revision: 1,
+                classification: CandidateClassification::Stable,
+                relation: CandidateRelation::NotInstalled,
+                unity: CandidateUnity::NotRequired,
+                eligibility: CandidateEligibility::Eligible,
+                reasons: vec![],
+                manual_unity_override_allowed: false,
+            })
+            .collect();
+        let mut page = ProjectCandidatePage {
+            presentation_complete: true,
+            project_id: "project".into(),
+            snapshot: CandidateSnapshot {
+                fingerprint: "a".repeat(64),
+                project_revision: 1,
+                config_revision: 1,
+            },
+            show_prerelease: false,
+            catalog_complete: true,
+            page: CandidatePageItems::Versions {
+                package_id: "com.example.test".to_owned(),
+                items: items.clone(),
+            },
+            next_cursor: None,
+            bulk: None,
+        };
+        let encoded_size = |page: &ProjectCandidatePage| {
+            Some((1 + page.page.len()) * MAX_CANDIDATE_PAGE_BYTES / 3)
+        };
+        let mut offset = 0;
+        let mut read = Vec::new();
+        loop {
+            page.fit(offset, items.len(), "test-query", encoded_size)
+                .expect("page fits by reducing its row count");
+            let CandidatePageItems::Versions { items: batch, .. } = &mut page.page else {
+                unreachable!()
+            };
+            read.extend(std::mem::take(batch));
+            let Some(cursor) = &page.next_cursor else {
+                break;
+            };
+            assert_eq!(cursor.offset, read.len());
+            assert_eq!(cursor.query_fingerprint, "test-query");
+            assert_eq!(cursor.snapshot_fingerprint, page.snapshot.fingerprint);
+            offset = cursor.offset;
+            batch.extend_from_slice(&items[offset..]);
+        }
+        assert_eq!(read, items);
+        page.page = CandidatePageItems::Versions {
+            package_id: "com.example.test".to_owned(),
+            items: vec![items[0].clone()],
+        };
+        assert_eq!(
+            page.fit(0, 1, "test-query", |_| Some(MAX_CANDIDATE_PAGE_BYTES + 1)),
+            Err(CandidateQueryError::LimitExceeded)
+        );
+    }
+
     fn request() -> ProjectCandidateRequest {
         ProjectCandidateRequest {
             project_id: "11111111-1111-4111-8111-111111111111".into(),
@@ -1215,6 +1318,7 @@ mod presentation_filter_tests {
         let row = CandidateSummary {
             requested_range: None,
             description: None,
+            localizations: Default::default(),
             installed_yanked: None,
             presentation_state: PresentationState::Unobserved,
             search_terms: vec!["HiddenAlias".into()],

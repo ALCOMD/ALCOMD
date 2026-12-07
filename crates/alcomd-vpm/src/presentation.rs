@@ -52,11 +52,12 @@ pub(crate) async fn inspect(
             result.state = PresentationState::Partial;
             break;
         }
-        let value = match crate::parse_bounded_json(
+        let value = match crate::parse_bounded_presentation_json(
             &bytes,
             alcomd_application::M3ErrorCode::ProjectManifestInvalid,
+            crate::presentation_json::Scope::Manifest,
         ) {
-            Ok(value) => value,
+            Ok(document) => document.value,
             Err(_) => {
                 result.state = PresentationState::Partial;
                 continue;
@@ -116,7 +117,7 @@ mod tests {
         tokio::fs::create_dir_all(&folder)
             .await
             .expect("presentation fixture or query succeeds");
-        let manifest = br#"{"name":"com.example.package","version":"1.0.0","displayName":"Installed title","description":"Installed description","keywords":["needle"],"vrc-get":{"yanked":true},"documentationUrl":"https://example.invalid/docs","changelogUrl":"file:///secret"}"#;
+        let manifest = br#"{"name":"com.example.package","version":"1.0.0","displayName":"Installed title","description":"Installed description","localizations":{"en-GB":{"displayName":"Localised title"}},"keywords":["needle"],"vrc-get":{"yanked":true},"documentationUrl":"https://example.invalid/docs","changelogUrl":"file:///secret"}"#;
         tokio::fs::write(folder.join("package.json"), manifest)
             .await
             .expect("presentation fixture or query succeeds");
@@ -126,6 +127,12 @@ mod tests {
         }];
         let observed = inspect(&root, &locked).await;
         assert_eq!(observed.state, PresentationState::Complete);
+        assert_eq!(
+            observed.packages[0].metadata.localizations["en-GB"]
+                .display_name
+                .as_deref(),
+            Some("Localised title")
+        );
         assert_eq!(
             observed.packages[0].display_name.as_deref(),
             Some("Installed title")

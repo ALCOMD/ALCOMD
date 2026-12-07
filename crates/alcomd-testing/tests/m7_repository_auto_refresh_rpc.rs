@@ -46,7 +46,7 @@ async fn reads_hint_background_refresh_without_waiting_and_existing_events_publi
     let record = store
         .register_repository(
             PrincipalId::local_owner(),
-            observation,
+            *observation,
             IdempotencyKey::parse("seed").expect("key"),
             1,
         )

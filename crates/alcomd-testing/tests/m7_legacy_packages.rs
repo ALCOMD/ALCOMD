@@ -890,7 +890,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     // Simulate a registered source whose first resolver index is still pending.
     let unindexed = fixture
         .store
-        .register_repository(PrincipalId::local_owner(), raw, key("unindexed-source"), 1)
+        .register_repository(PrincipalId::local_owner(), *raw, key("unindexed-source"), 1)
         .await
         .expect("register source fixture")
         .value

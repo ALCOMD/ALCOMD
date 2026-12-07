@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use alcomd_application as app;
 use alcomd_application::{
     IdempotencyKey, M3Error, M3ErrorCode, PackageCursor, PackagePage, PrincipalId, ProjectId,
@@ -1517,6 +1519,15 @@ fn load_repository(
     Ok(record)
 }
 
+#[derive(Default, serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RepositoryPresentation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    localizations: BTreeMap<String, app::RepositoryLocalization>,
+}
+
 fn load_repository_summary(
     connection: &Connection,
     owner: &PrincipalId,
@@ -1539,20 +1550,28 @@ fn load_repository_summary(
         bool,
         Option<String>,
         ResourceOrigin,
+        Option<String>,
     );
     let row: Row = connection.query_row(
         "SELECT source_kind, source_locator, source_identity_key, declared_id, name, declared_url,
                 etag, last_modified, issues_json, revision, registered_at_ms, refreshed_at_ms,
-                resolver_indexed, credential_reference IS NOT NULL, display_name, provider_kind, provider_id
+                resolver_indexed, credential_reference IS NOT NULL, display_name, provider_kind, provider_id,
+                presentation_json
          FROM visible_repositories WHERE owner_principal_id=?1 AND repository_id=?2",
         params![owner.as_str(), id.to_string()],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?,row.get(12)?,row.get(13)?,row.get(14)?,read_resource_origin(row, 15)?)),
+        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?,row.get(12)?,row.get(13)?,row.get(14)?,read_resource_origin(row, 15)?,row.get(17)?)),
     ).optional().map_err(sql_failure)?.ok_or_else(|| M3Error::new(M3ErrorCode::RepositoryNotRegistered))?;
     let source = match row.0.as_str() {
         "local" => RepositorySource::Local { path: row.1 },
         "remote" => RepositorySource::Remote { url: row.1 },
         _ => return Err(internal()),
     };
+    let presentation: RepositoryPresentation = row
+        .16
+        .as_deref()
+        .map(parse_json)
+        .transpose()?
+        .unwrap_or_default();
     Ok(RepositoryRecord {
         repository_id: id,
         origin: row.15,
@@ -1562,6 +1581,8 @@ fn load_repository_summary(
             source_identity_key: row.2,
             declared_id: row.3,
             name: row.4,
+            description: presentation.description,
+            localizations: presentation.localizations,
             declared_url: row.5,
             issues: parse_json(&row.8)?,
             packages: Vec::new(),
@@ -1703,15 +1724,23 @@ fn insert_repository(
             provider: ResourceProvider::Extension { extension_id },
         } => ("intrinsic", Some("extension"), Some(extension_id.as_str())),
     };
+    let presentation = (observation.description.is_some() || !observation.localizations.is_empty())
+        .then(|| {
+            json(&RepositoryPresentation {
+                description: observation.description.clone(),
+                localizations: observation.localizations.clone(),
+            })
+        })
+        .transpose()?;
     transaction
         .execute(
             "INSERT INTO repositories (
             repository_id, owner_principal_id, source_kind, source_locator, source_identity_key,
             declared_id, name, declared_url, etag, last_modified, issues_json, revision,
             registered_at_ms, refreshed_at_ms, updated_at_ms, priority, resolver_indexed, display_name,
-            origin_kind, provider_kind, provider_id, declaration_key
+            origin_kind, provider_kind, provider_id, declaration_key, presentation_json
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                   ?19, ?20, ?21, ?22)",
+                   ?19, ?20, ?21, ?22, ?23)",
             params![
                 id.to_string(),
                 owner.as_str(),
@@ -1735,6 +1764,7 @@ fn insert_repository(
                 provider_kind,
                 provider_id,
                 options.declaration_key,
+                presentation,
             ],
         )
         .map_err(sql_failure)?;
@@ -1780,6 +1810,8 @@ pub(crate) fn stage_extension_repositories(
             source_identity_key: url.as_bytes().to_vec(),
             declared_id: None,
             name: None,
+            description: None,
+            localizations: Default::default(),
             declared_url: None,
             issues: Vec::new(),
             packages: Vec::new(),
@@ -3006,6 +3038,8 @@ mod resource_tests {
                 source_identity_key: url.as_bytes().to_vec(),
                 declared_id: None,
                 name: None,
+                description: None,
+                localizations: Default::default(),
                 declared_url: None,
                 issues: Vec::new(),
                 packages: Vec::new(),

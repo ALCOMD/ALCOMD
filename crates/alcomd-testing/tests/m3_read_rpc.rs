@@ -485,6 +485,16 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         inspected_repository.repository.name.as_deref(),
         Some("Fixture")
     );
+    assert_eq!(
+        inspected_repository.repository.description.as_deref(),
+        Some("Original repository description")
+    );
+    assert_eq!(
+        inspected_repository.repository.localizations["zh-CN"]
+            .name
+            .as_deref(),
+        Some("仓库名称")
+    );
     let registered_repository = client
         .repository_register(
             inspected_repository
@@ -494,6 +504,12 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         )
         .await
         .expect("register repository");
+    assert_eq!(
+        registered_repository.repository.localizations["zh-CN"]
+            .description
+            .as_deref(),
+        Some("仓库简介")
+    );
     let repository_id = registered_repository
         .repository
         .repository_id
@@ -504,6 +520,15 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         .expect("list package identities");
     assert_eq!(packages.packages.len(), 1);
     assert_eq!(packages.packages[0].package_id, "com.example.fixture");
+    let package = &packages.packages[0];
+    assert_eq!(
+        package.localizations["zh-CN"].display_name.as_deref(),
+        Some("软件包名称")
+    );
+    assert_eq!(
+        package.localizations["zh-CN"].description.as_deref(),
+        Some("软件包简介")
+    );
     fs::write(&repository, "{").expect("write malformed repository");
     let failed = client
         .repository_refresh(
@@ -790,7 +815,19 @@ fn create_project(root: &Path) {
 }
 
 fn repository_document() -> &'static str {
-    r#"{"id":"fixture","name":"Fixture","packages":{"com.example.fixture":{"versions":{"1.0.0":{"name":"com.example.fixture","version":"1.0.0","displayName":"Example"}}}}}"#
+    r#"{
+        "id": "fixture",
+        "name": "Fixture",
+        "description": "Original repository description",
+        "localizations": {"zh-CN": {"name": "仓库名称", "description": "仓库简介"}},
+        "packages": {"com.example.fixture": {"versions": {"1.0.0": {
+            "name": "com.example.fixture",
+            "version": "1.0.0",
+            "displayName": "Example",
+            "description": "Original package description",
+            "localizations": {"zh-CN": {"displayName": "软件包名称", "description": "软件包简介"}}
+        }}}}
+    }"#
 }
 
 fn digest_inputs(project: &Path, repository: &Path) -> Vec<Vec<u8>> {

@@ -3,7 +3,7 @@ import type { BackupCreateParams } from "@alcomd/sdk";
 import { requestErrorMessage } from "./request-errors";
 import { useCoreEvents } from "./core-events-ui";
 import { Translated, useTranslation } from "./i18n";
-import type { ExtensionActivationConsent, ExtensionLocalization, ExtensionRecord, ExtensionSourceVersion, RepositoryCredentials, RpcError } from "@alcomd/sdk";
+import type { ExtensionActivationConsent, ExtensionRecord, RepositoryCredentials, RpcError } from "@alcomd/sdk";
 import { queryCandidates } from "./package-candidates";
 import { useUtilityDialogComplete, useUtilityDialogBusy, useUtilityDialogClose, UtilityActionDialog, UtilityDialogCancel } from "./UtilityActionDialog";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -30,6 +30,7 @@ import { capabilities, capabilityUnavailableTitle, useCapability } from "./capab
 import { displayPath, displayChildPath } from "./display-path";
 import { backupCompressionOptions } from "./backup-compression";
 import { isIntrinsicRepository, repositoryDefaultName, repositoryDisplayName } from "./repository-display";
+import { localizedDisplayText } from "./localized-display";
 import type { RepositoryLinkDraft } from "./repository-link";
 import { UnityArgumentsEditor } from "./UnityArgumentsEditor";
 import { ExtensionToolPreview, ExtensionPermissions, ExtensionPermissionRequests, hasPermissionRequests } from "./ExtensionPermissions";
@@ -92,7 +93,7 @@ function RepositoryAuthenticationFields({ draft, onChange, disabled }: {
 }
 
 export function RegisterRepositoryPanel({ client, onChanged, initial }: ActionProps & { initial?: RepositoryLinkDraft }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
 
     const close = useUtilityDialogClose();
     const current = useActionScope(client);
@@ -102,6 +103,7 @@ export function RegisterRepositoryPanel({ client, onChanged, initial }: ActionPr
     const [authentication, setAuthentication] = useState<RepositoryAuthenticationDraft>(() => initial
         ? { headers: initial.headers } : EMPTY_REPOSITORY_AUTH);
     const [preview, setPreview] = useState<RepositorySnapshot & {previewId?: string}>();
+    const description = preview && localizedDisplayText(preview, "description", locale);
     const writeRequest = useGuiWrite(client, preview, authentication);
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
     useUtilityDialogBusy(feedback.busy);
@@ -160,7 +162,8 @@ export function RegisterRepositoryPanel({ client, onChanged, initial }: ActionPr
             {error}
             <div className="dialog-actions"><UtilityDialogCancel disabled={feedback.busy} /><Button disabled={!available || feedback.busy || value.trim().length === 0 || !readyRepositoryHeaders(authentication)} title={capabilityUnavailableTitle(available, capabilities.repositoriesRegistry, t)} type="submit">{t("Review repository")}</Button></div>
         </form> : <>
-            <dl className="dialog-summary"><div><dt>{t("Name")}</dt><dd>{preview.name ?? t("Unnamed repository")}</dd></div><div><dt>{t("Source")}</dt><dd>{preview.source.kind === "remote" ? preview.source.url : displayPath(preview.source.path)}</dd></div></dl>
+            <dl className="dialog-summary"><div><dt>{t("Name")}</dt><dd lang="">{localizedDisplayText(preview, "name", locale) ?? t("Unnamed repository")}</dd></div><div><dt>{t("Source")}</dt><dd>{preview.source.kind === "remote" ? preview.source.url : displayPath(preview.source.path)}</dd></div></dl>
+            {description === undefined ? null : <p lang="">{description}</p>}
             {authentication.headers.length > 0 ? <p>{t("Uses authentication")}</p> : null}
             {preview.issues.length === 0 ? null : <div>{t("This repository has {count} reported issues.", { count: preview.issues.length })}</div>}
             {error}
@@ -170,7 +173,7 @@ export function RegisterRepositoryPanel({ client, onChanged, initial }: ActionPr
 }
 
 export function RepositoryActions({ client, onChanged, repository }: ActionProps & { repository: RepositorySnapshot }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
 
     const current = useActionScope(client);
     const available = useCapability(capabilities.repositoriesRegistry);
@@ -251,7 +254,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
             {nameDraft === undefined ? null : <form onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
                 <TextField disabled={feedback.busy} label={t("Display name")}
                     onInput={(value) => setNameDraft({ ...nameDraft, value })}
-                    placeholder={repositoryDefaultName(repository, t("Repository"))}
+                    placeholder={repositoryDefaultName(repository, locale, t("Repository"))}
                     supportingText={t("Leave blank to use the default name.")} value={nameDraft.value} />
                 <Button disabled={feedback.busy || nameDraft.value === nameDraft.initial} type="submit">{t("Save name")}</Button>
             </form>}
@@ -270,7 +273,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
             </div>
         </MaterialDialog>
         <MaterialDialog open={confirmRemove} title={t("Remove this repository?")} dismissible={!feedback.busy} onClose={() => { setConfirmRemove(false); setFeedback(INITIAL_FEEDBACK); }}>
-            <p><Translated message="Remove {name} from your sources?" values={{ name: <strong>{repositoryDisplayName(repository, t("this repository"))}</strong> }} /></p><p>{t("Packages already installed in projects stay installed.")}</p>
+            <p><Translated message="Remove {name} from your sources?" values={{ name: <strong lang="">{repositoryDisplayName(repository, locale, t("this repository"))}</strong> }} /></p><p>{t("Packages already installed in projects stay installed.")}</p>
             <MutationFeedback client={client} feedback={feedback} />
             <div className="dialog-actions"><DialogCloseButton disabled={feedback.busy} variant="text">{t("Cancel")}</DialogCloseButton><Button className="material-button--danger" disabled={feedback.busy || !available} onClick={() => void remove()} type="button">{t("Remove repository")}</Button></div>
         </MaterialDialog>
@@ -938,24 +941,6 @@ export function OperationActions({ client, operation, onChanged }: ActionProps &
     </ActionSection>;
 }
 
-const extensionLocaleRegion = /^([a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})(-[a-z]{4})?-(?:[a-z]{2}|[0-9]{3})(?=-|$)/;
-
-function extensionDisplayText(record: ExtensionSourceVersion, field: keyof ExtensionLocalization, locale: string) {
-    const requested = locale.toLowerCase();
-    const regionGroup = requested.replace(extensionLocaleRegion, "$1$2-*");
-    let fallback: { tag: string; text: string } | undefined;
-    for (const [audience, values] of Object.entries(record.localizations ?? {})) {
-        const text = values[field];
-        if (text === undefined) continue;
-        const tag = audience.toLowerCase();
-        if (tag === requested) return text;
-        if (tag.replace(extensionLocaleRegion, "$1$2-*") === regionGroup && (fallback === undefined || tag < fallback.tag)) {
-            fallback = { tag, text };
-        }
-    }
-    return fallback?.text ?? record[field];
-}
-
 export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "" }: ActionProps & {
     sourceKind?: "online" | "local";
     initialUrl?: string;
@@ -972,8 +957,8 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const [source, setSource] = useState<import("@alcomd/sdk").ExtensionSourcePreview>();
     const [version, setVersion] = useState("");
     const selectedSourceVersion = source?.versions.find((item) => item.version === version);
-    const displayName = selectedSourceVersion && extensionDisplayText(selectedSourceVersion, "displayName", locale);
-    const description = selectedSourceVersion && extensionDisplayText(selectedSourceVersion, "description", locale);
+    const displayName = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "displayName", locale);
+    const description = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "description", locale);
     const [applying, setApplying] = useState(false);
     const [plan, setPlan] = useState<ExtensionPlan>();
     const [termsAccepted, setTermsAccepted] = useState(false);

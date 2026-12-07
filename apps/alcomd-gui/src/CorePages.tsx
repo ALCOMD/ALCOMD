@@ -93,6 +93,7 @@ import { SplitButton } from "./SplitButton";
 import { RepositoryOrderControl, useRepositoryDrag } from "./RepositoryOrderControl";
 import { RepositoryToolbar } from "./RepositoryListDialog";
 import { isIntrinsicRepository, repositoryDisplayName } from "./repository-display";
+import { localizedDisplayText } from "./localized-display";
 import { useProjectUnityLaunch, type ProjectUnityLaunchAction } from "./ProjectUnityLaunch";
 import { ProjectTemplatesWorkspace } from "./ProjectTemplatesWorkspace";
 import { CreateProjectDialog, RestoreProjectDialog } from "./ProjectCreationDialogs";
@@ -1188,14 +1189,14 @@ function PackageVersionPicker({ client, project, snapshot, source, disabled, can
     const pending = useRef<{ generation: number; read: Promise<void> } | undefined>(undefined);
     const opened = useRef(false);
     const generation = useRef(0);
-    const traversal = useRef<{ pages: number; count: number; cursor?: CandidateCursor; complete: boolean }>({ pages: 0, count: 0, complete: false });
+    const traversal = useRef<{ count: number; cursor?: CandidateCursor; complete: boolean }>({ count: 0, complete: false });
     const anchorRef = useRef<HTMLElement>(null);
     const sourceKey = JSON.stringify(source);
     const installedYanked = row.installedVersion !== undefined && row.evidence?.installedYanked === true;
     const displayedVersion = row.installedVersion === undefined ? t("Not installed") : `${row.installedVersion}${installedYanked ? ` ${t("Yanked")}` : ""}`;
     useEffect(() => {
         generation.current += 1;
-        traversal.current = { pages: 0, count: 0, complete: false };
+        traversal.current = { count: 0, complete: false };
         setItems([]); setError(undefined); setBusy(false);
         return () => { generation.current += 1; opened.current = false; };
     }, [snapshot, sourceKey]);
@@ -1213,14 +1214,14 @@ function PackageVersionPicker({ client, project, snapshot, source, disabled, can
                     const next = traversal.current.cursor;
                     const page = await queryCandidates(client, { projectId, expectedRevision: projectRevision, expectedSnapshot: snapshot, view: { kind: "versions", packageId: row.packageId, ...(source ? { source: source.kind === "repository" ? { kind: "repository" as const, repository_id: source.repositoryId } : { kind: "user_package" as const, user_package_id: source.userPackageId } } : {}) }, limit: 64, ...(next ? { cursor: next } : {}) });
                     if (current !== generation.current) return;
-                    validateVersionPage(page, { projectId, projectRevision, packageId: row.packageId, fingerprint: snapshot, ...traversal.current, offset: next?.offset ?? 0 });
-                    traversal.current = { pages: traversal.current.pages + 1, count: traversal.current.count + page.items.length, cursor: page.nextCursor ?? undefined, complete: page.nextCursor === null };
+                    validateVersionPage(page, { projectId, projectRevision, packageId: row.packageId, fingerprint: snapshot, count: traversal.current.count, offset: next?.offset ?? 0 });
+                    traversal.current = { count: traversal.current.count + page.items.length, cursor: page.nextCursor ?? undefined, complete: page.nextCursor === null };
                     setItems((existing) => next ? [...existing, ...page.items] : page.items);
                 } while (opened.current && !traversal.current.complete);
             } catch (caught) {
                 if (current !== generation.current) return;
                 const code = safeError(t, locale, caught).code;
-                traversal.current = { pages: 0, count: 0, complete: false };
+                traversal.current = { count: 0, complete: false };
                 setItems([]); setError(code);
                 if (code === "package_candidate_evidence_stale") onStale();
             } finally {
@@ -1253,7 +1254,7 @@ function PackageVersionPicker({ client, project, snapshot, source, disabled, can
         discardPrepared={() => {
             generation.current += 1;
             opened.current = false;
-            traversal.current = { pages: 0, count: 0, complete: false };
+            traversal.current = { count: 0, complete: false };
             pending.current = undefined;
             setItems([]); setError(undefined); setBusy(false);
         }}
@@ -1446,7 +1447,7 @@ function RepositoryVisibility({ repository, display, labelHidden }: {
     const id = repository.repositoryId;
     const hidden = display.snapshot?.settings.packages.hiddenRepositoryIds;
     const checked = id !== undefined && hidden !== undefined && !hidden.includes(id);
-    const name = repositoryDisplayName(repository, sourceText(t, locale, repository));
+    const name = repositoryDisplayName(repository, locale, sourceText(t, locale, repository));
     return <Checkbox
         checked={checked}
         disabled={id === undefined || hidden === undefined || display.busy || checked && hidden.length >= 256}
@@ -1460,7 +1461,12 @@ function RepositoryVisibility({ repository, display, labelHidden }: {
     />;
 }
 
-function PackageFilters({ client, settings, onChanged, filter, setFilter, sourceFilter, setSourceFilter, canUseUserPackages }: {
+interface PackageRepositoryInventory {
+    repositories?: RepositorySnapshot[];
+    failed: boolean;
+}
+
+function PackageFilters({ client, settings, onChanged, filter, setFilter, sourceFilter, setSourceFilter, canUseUserPackages, inventory, reloadInventory }: {
     client: GuiRpcClient;
     settings: SettingsGetResult;
     onChanged(): void;
@@ -1469,18 +1475,11 @@ function PackageFilters({ client, settings, onChanged, filter, setFilter, source
     sourceFilter: string;
     setSourceFilter(value: "all" | "local" | "remote" | "user-package"): void;
     canUseUserPackages: boolean;
+    inventory?: PackageRepositoryInventory;
+    reloadInventory(): void;
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
-    const [repositories, setRepositories] = useState<RepositorySnapshot[]>();
-    const [inventoryError, setInventoryError] = useState(false);
-    useEffect(() => {
-        if (!open) return;
-        let active = true;
-        setInventoryError(false); setRepositories(undefined);
-        void listAllRepositories(client).then((items) => { if (active) setRepositories(items); }, () => { if (active) setInventoryError(true); });
-        return () => { active = false; };
-    }, [client, open, settings.revision]);
     const [confirmPrerelease, setConfirmPrerelease] = useState(false);
     const display = usePackageDisplaySettings(client, settings, onChanged, onChanged);
     const { busy, error, save } = display;
@@ -1493,12 +1492,12 @@ function PackageFilters({ client, settings, onChanged, filter, setFilter, source
         <Button onClick={display.reload} type="button" variant="text">{t("Reload filters")}</Button>
     </div>;
     return <>
-        <Button aria-expanded={open} aria-haspopup="dialog" className="package-filter-trigger" onClick={() => setOpen(!open)} ref={anchorRef} type="button" variant="tonal">{t("Filter packages")}</Button>
+        <Button aria-expanded={open} aria-haspopup="dialog" className="package-filter-trigger" onClick={() => { if (!open && inventory?.failed) reloadInventory(); setOpen(!open); }} ref={anchorRef} type="button" variant="tonal">{t("Filter packages")}</Button>
         <FilterPopover anchorRef={anchorRef} label={t("Package filters")} onClose={() => setOpen(false)} open={open}>
             <fieldset disabled={busy} aria-busy={busy}>
                 <legend>{t("Repositories")}</legend>
-                {inventoryError ? <p role="alert">{t("Unable to load repositories")}</p> : repositories === undefined ? <p role="status">{t("Loading…")}</p> : null}
-                {(repositories ?? []).map((repository) => repository.repositoryId === undefined ? null
+                {inventory?.failed ? <p role="alert">{t("Unable to load repositories")}</p> : inventory?.repositories === undefined ? <p role="status">{t("Loading…")}</p> : null}
+                {(inventory?.repositories ?? []).map((repository) => repository.repositoryId === undefined ? null
                     : <RepositoryVisibility display={display} key={repository.repositoryId} repository={repository} />)}
                 {canUseUserPackages ? <Checkbox checked={!snapshot.settings.packages.hideLocalUserPackages} disabled={busy} label={t("Local User Packages")} onChange={(checked) => void save({ hideLocalUserPackages: !checked })} /> : null}
             </fieldset>
@@ -1744,10 +1743,26 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
     const pageRead = useContext(PageReadContext);
 
     const canManageRepositories = useCapability(capabilities.repositoriesRegistry);
+    const canReadRepositories = useCapability(capabilities.repositoriesRead);
     const canPlanPackages = useCapability(capabilities.packagesPlan);
     const canReadInventory = useCapability(capabilities.projectInventory);
     const canUseUserPackages = useCapability(capabilities.packagesUserPackages);
     const canQueryCandidates = useCapability(capabilities.packagesCandidates);
+    const [inventoryRead, setInventoryRead] = useState<{ client: GuiRpcClient; inventory: PackageRepositoryInventory }>();
+    const repositoryInventory = canReadRepositories && inventoryRead?.client === client ? inventoryRead.inventory : undefined;
+    const reloadRepositoryInventory = useCoreInvalidation(`package-repository-inventory:${projectId}`, ["repositories"], async () => {
+        if (!canReadRepositories) return;
+        try {
+            const repositories = await listAllRepositories(client);
+            if (current()) setInventoryRead({ client, inventory: { repositories, failed: false } });
+        } catch {
+            if (current()) setInventoryRead((previous) => ({ client, inventory: { ...(previous?.client === client ? previous.inventory : undefined), failed: true } }));
+        }
+    }, canReadRepositories);
+    const repositoryNames = useMemo(() => new Map((repositoryInventory?.repositories ?? []).flatMap((repository) => {
+        const name = repository.displayName ?? localizedDisplayText(repository, "name", locale);
+        return repository.repositoryId !== undefined && name !== undefined ? [[repository.repositoryId, name] as const] : [];
+    })), [repositoryInventory?.repositories, locale]);
     const [search, setSearch] = useState("");
     const [filter, setFilter] = useState<"all" | NonNullable<CandidateFilter["status"]>>("all");
     const [sourceFilter, setSourceFilter] = useState<"all" | "local" | "remote" | "user-package">("all");
@@ -1815,7 +1830,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
             const initialRead = pageRead?.settled.get("primary");
             const candidateDeadline = candidatesPending && displayedItems === undefined && initialRead?.kind === "ready" && initialRead.value === value
                 ? pageRead?.deferUntil : undefined;
-            const workspaceRows = candidatesPending && displayedItems === undefined ? [] : packageWorkspaceRows(t, project, displayedItems);
+            const workspaceRows = candidatesPending && displayedItems === undefined ? [] : packageWorkspaceRows(t, locale, project, displayedItems, repositoryNames);
             const packageNames = new Map(workspaceRows.map((row) => [row.packageId, row.displayName]));
             const currentEvidence = candidates !== undefined && sourceSelectionKey === JSON.stringify(sourceSelections) && !evidenceInvalid;
             const catalogReady = currentEvidence && !candidatesPending && candidates.catalogComplete && !packageMutationBusy;
@@ -1839,7 +1854,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
             const allStable = allBulk?.updateAllStable;
             const selectedLatest = selectedBulk?.installUpdate;
             const selectedStable = selectedBulk?.installUpdateStable;
-            const rows = candidateFilter === undefined ? workspaceRows : packageWorkspaceRows(t, project, filteredItems ?? []);
+            const rows = candidateFilter === undefined ? workspaceRows : packageWorkspaceRows(t, locale, project, filteredItems ?? [], repositoryNames);
             return (
                 <section className="project-workspace">
                     <PageHeader
@@ -1877,7 +1892,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                                     inventory={canReadInventory && project.projectId !== undefined && project.revision !== undefined
                                         ? { client, projectId: project.projectId, revision: project.revision } : undefined}
                                     onResolve={(origin) => selectAction("resolve", origin)} onReinstallAll={(origin) => selectAction("reinstall-all", origin)} onCustom={setCustomOrigin} />
-                                <PackageFilters canUseUserPackages={canUseUserPackages} client={client} filter={filter} onChanged={refresh} setFilter={setFilter} setSourceFilter={setSourceFilter} settings={settings} sourceFilter={sourceFilter} />
+                                <PackageFilters canUseUserPackages={canUseUserPackages} client={client} filter={filter} inventory={canReadRepositories ? repositoryInventory : { failed: true }} reloadInventory={reloadRepositoryInventory} onChanged={refresh} setFilter={setFilter} setSourceFilter={setSourceFilter} settings={settings} sourceFilter={sourceFilter} />
                             </div>
                          </header>
                         {bulkSelection.length === 0 ? null : (
@@ -1907,6 +1922,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                                 sizing="fixed"
                                 rows={rows.map((row) => {
                                     const evidence = currentEvidence ? row.evidence : undefined;
+                                    const description = evidence && localizedDisplayText(evidence, "description", locale);
                                     const selectRow = (checked: boolean, shiftKey: boolean) => {
                                         const anchor = rows.findIndex((item) => item.packageId === selectionAnchor.current);
                                         const end = rows.findIndex((item) => item.packageId === row.packageId);
@@ -1916,7 +1932,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                                     };
                                     return { key: row.packageId, className: row.installedVersion === undefined ? "package-row--available" : "package-row--installed", cells: [
                                         <Checkbox checked={bulkSelection.includes(row.packageId)} label={t("Select {value0}", { value0: row.displayName })} onChange={selectRow} />,
-                                        <><strong title={evidence?.description}>{row.displayName}</strong><small>{row.packageId}</small></>,
+                                        <><strong lang="" title={description}>{row.displayName}</strong><small>{row.packageId}</small></>,
                                         <PackageVersionPicker client={client} project={project} source={selectedSource(row)} snapshot={candidates?.snapshot.fingerprint} disabled={!canQueryCandidates || !currentEvidence || packageMutationBusy} canPlan={catalogReady && canPlanPackages} onStale={() => setEvidenceInvalid(true)} onSelect={(option, origin) => chooseCandidate(row, option, origin)} row={row} />,
                                         <PackageLatestInfo canPlan={catalogReady && canPlanPackages} evidence={evidence} onSelect={(origin) => selectAction("upgrade", origin, row, candidates?.snapshot.fingerprint)} row={row} />,
                                         row.sourceOptions.length === 0 ? <span>{evidence === undefined ? "—" : t("Unknown source")}</span> : <PackageSourcePicker disabled={!currentEvidence} label={t("Source for {value0}", { value0: row.displayName })} onChange={(key) => setSourceSelections((current) => ({ ...current, [row.packageId]: key }))} options={row.sourceOptions} value={sourceSelections[row.packageId] ?? ""} />,
@@ -1937,7 +1953,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
     );
 }
 
-function packageWorkspaceRows(t: Translate, project: ProjectSnapshot, summaries: PackageCandidateSummary[] | undefined): PackageWorkspaceRow[] {
+function packageWorkspaceRows(t: Translate, locale: string, project: ProjectSnapshot, summaries: PackageCandidateSummary[] | undefined, repositoryNames: ReadonlyMap<string, string>): PackageWorkspaceRow[] {
     const installed = new Map(project.lockedDependencies.map((item) => [item.packageId, item.value]));
     const evidenceById = new Map(summaries?.map((item) => [item.packageId, item]));
     const packageIds = summaries?.map((item) => item.packageId) ?? [...new Set([...installed.keys(), ...project.directDependencies.map((item) => item.packageId)])];
@@ -1945,14 +1961,15 @@ function packageWorkspaceRows(t: Translate, project: ProjectSnapshot, summaries:
         const evidence = evidenceById.get(packageId);
         const installedVersion = evidence === undefined ? installed.get(packageId) : evidence.installed.kind === "locked" ? evidence.installed.version : evidence.installed.kind === "unknown" ? t("Unknown") : undefined;
         const sourceOptions = (evidence?.providers ?? []).map((provider) => {
-            const name = provider.displayName ?? provider.name ?? t(provider.sourceKind === "user-package" ? "Local / User Package" : "Unnamed");
+            const repositoryName = provider.source.kind === "repository" ? repositoryNames.get(provider.source.repository_id) : undefined;
+            const name = repositoryName ?? provider.displayName ?? provider.name ?? t(provider.sourceKind === "user-package" ? "Local / User Package" : "Unnamed");
             const label = provider.origin.kind === "intrinsic" && provider.origin.provider.kind === "extension"
                 ? `${name} (${provider.origin.provider.extensionId})` : name;
             return { key: candidateSourceKey(provider.source), label, selector: candidateSource(provider.source) };
         });
         return {
             ...(evidence ? { evidence } : {}),
-            displayName: evidence?.displayName ?? packageId,
+            displayName: (evidence && localizedDisplayText(evidence, "displayName", locale)) ?? packageId,
             ...(evidence?.links === undefined ? {} : { links: evidence.links }),
             ...(installedVersion === undefined ? {} : { installedVersion }),
             packageId,
@@ -2041,7 +2058,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const movedRepository = repositories[movedIndex];
     return <>
         <span className="visually-hidden" role="status">{movedRepository === undefined ? "" : t("{name} moved to position {position}", {
-            name: repositoryDisplayName(movedRepository, t("Repository")), position: movedIndex + 1
+            name: repositoryDisplayName(movedRepository, locale, t("Repository")), position: movedIndex + 1
         })}</span>
         {orderError === undefined ? null : <p className="repository-order-error" role="alert">{t(orderError.code === "revision_conflict" ? "The repository list changed. Try moving the repository again." : requestErrorMessage(orderError.code))}</p>}
 
@@ -2056,7 +2073,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
             rowGroups={groups.filter((group) => group.repositories.length > 0).map(({ label, repositories, movableIds }) => ({ label: groups[0]!.repositories.length === 0 ? undefined : label, rows: repositories.map((repository) => {
                 const source = sourceText(t, locale, repository);
                 const id = repository.repositoryId;
-                const name = repositoryDisplayName(repository, source);
+                const name = repositoryDisplayName(repository, locale, source);
                 const index = id === undefined ? -1 : movableIds.indexOf(id);
                 const reorderable = canManage && index >= 0 && movableIds.length > 1;
                 const drop = dragging.drop !== undefined && movableIds.includes(dragging.drop.id) ? dragging.drop : undefined;
@@ -2069,7 +2086,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
                     className: reorderable ? "repository-order-movable" + marker : undefined,
                     cells: [
                         <RepositoryVisibility display={display} labelHidden repository={repository} />,
-                        <strong>{name}</strong>,
+                        <strong lang="">{name}</strong>,
                         <><span title={source}>{source}</span>{provider === undefined ? null : <small className="repository-provider" title={provider}>{provider}</small>}</>,
                         <div className="card-actions">
                             <IconButton disabled={repository.repositoryId === undefined} label={t("Browse packages")} onClick={() => setSelectedId(repository.repositoryId)} title={t("Browse packages")} type="button"><Icon asset={packagesIcon} /></IconButton>
@@ -2088,7 +2105,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
             }) }))}
         />}
         {selected === undefined || selectedId === undefined ? null : <RepositoryBrowser key={selectedId} client={client} repository={selected} onChanged={onChanged}
-            dialog={{ title: repositoryDisplayName(selected, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}
+            dialog={{ title: repositoryDisplayName(selected, locale, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}
     </>;
 }
 
@@ -2110,6 +2127,8 @@ function RepositoryBrowser({ client, repository, onChanged, initial, initialDead
     const selectedPackage = useRef<string | undefined>(undefined);
     const visibleCount = useRef(0);
     const repositoryId = repository.repositoryId;
+    const description = localizedDisplayText(repository, "description", locale);
+    const synopsis = description === undefined ? null : <p className="repository-package-description" lang="">{description}</p>;
     const load = useCallback(async () => {
         if (repositoryId === undefined) throw { code: "repository_not_registered" };
         const selected = selectedPackage.current;
@@ -2136,9 +2155,9 @@ function RepositoryBrowser({ client, repository, onChanged, initial, initialDead
                 onVisibleCount={(count) => { visibleCount.current = count; }} onSelect={(id) => { selectedPackage.current = id; }} />
         </>}</ResourcePage>;
     if (dialog) return <Dialog wide open title={dialog.title} headlineActions={refresh} actions={<DialogCloseButton variant="text">{t("Close")}</DialogCloseButton>} onClose={dialog.onClose}>
-        {content}
+        {synopsis}{content}
     </Dialog>;
-    return <><div className="repository-browser-heading"><h2>{t("Packages")}</h2>{refresh}</div>{content}</>;
+    return <>{synopsis}<div className="repository-browser-heading"><h2>{t("Packages")}</h2>{refresh}</div>{content}</>;
 }
 
 function ResourceNavigation({ current, navigate }: { current: ResourceSection; navigate(path: string): void }) {
@@ -2274,7 +2293,7 @@ export function RepositoryDetailPage({ client, navigate, repositoryId }: PagePro
     const load = useCallback(() => client.repositoryGet(repositoryId), [client, repositoryId]);
     return <UtilityWorkspace changes={["repositories"]} title={t("Repository")} back={<BackTo label={t("Repositories")} navigate={navigate} path={resourcePaths.repositories} />} load={load}>{(detail, refresh) => <>
         <dl className="detail-grid">
-            <Detail label={t("Name")} value={repositoryDisplayName(detail.repository, t("Unnamed"))} />
+            <Detail label={t("Name")} value={repositoryDisplayName(detail.repository, locale, t("Unnamed"))} lang="" />
             <Detail label={t("Source")} value={sourceText(t, locale, detail.repository)} />
             <Detail label={t("Revision")} value={String(detail.repository.revision ?? "—")} />
             <Detail label={t("Issues")} value={String(detail.repository.issues.length)} />
@@ -2486,7 +2505,7 @@ export function Page({ actions, children, title }: { actions?: ReactNode; childr
     return <section className="page-surface page-surface--utility" aria-labelledby="route-title"><PageHeader title={title}><div className="page-header-actions">{actions}</div></PageHeader>{children}</section>;
 }
 
-function Detail({ label, value }: { label: string; value: string }) { return <div><dt>{label}</dt><dd>{value}</dd></div>; }
+function Detail({ label, value, lang }: { label: string; value: string; lang?: string }) { return <div><dt>{label}</dt><dd lang={lang}>{value}</dd></div>; }
 
 function UtilityTable({ headers, label, rows }: { headers: string[]; label: string; rows: { key: string; cells: ReactNode[] }[] }) {
     return <DesktopList columns={headers.map((header, index) => ({ key: `${index}-${header}`, header }))} label={label} minWidth={640} rows={rows} />;

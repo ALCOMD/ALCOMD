@@ -87,6 +87,39 @@ test("changing language saves immediately and ordinary navigation needs no disca
     expect(await page.evaluate(() => window.settingsWrites)).toEqual([{ expectedRevision: 7, revision: 8 }]);
 });
 
+test("VPM repository and package display text uses the current language per field", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fresources%2Frepositories&state=package-multiple&versions=1&projectGrid=1&vpm-localized-display");
+    const repository = page.getByRole("table").getByRole("row");
+    await expect(repository.filter({ hasText: "Example packages" })).toBeVisible();
+    await repository.filter({ hasText: "Example packages" }).getByRole("button", { name: "Browse packages", exact: true }).click();
+    const catalog = page.locator("md-dialog[open]");
+    await expect(catalog.getByText("Repository description", { exact: true })).toBeVisible();
+    await expect(catalog.getByRole("button", { name: "Avatar tools", exact: true })).toBeVisible();
+    await catalog.getByRole("button", { name: "Close", exact: true }).click();
+
+    await navigationItem(page, "Settings").click();
+    await chooseLanguage(page, "简体中文");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await navigationItem(page, "资源").click();
+    await expect(repository.filter({ hasText: "My package source" })).toBeVisible();
+    await repository.filter({ hasText: "软件包示例" }).getByRole("button", { name: "浏览软件包", exact: true }).click();
+    await expect(catalog.getByText("软件包示例仓库", { exact: true })).toBeVisible();
+    await catalog.getByRole("button", { name: "虚拟形象工具", exact: true }).click();
+    await expect(catalog.getByRole("heading", { name: "虚拟形象工具", exact: true })).toBeFocused();
+    await expect(catalog.getByText("虚拟形象工具简介", { exact: true })).toBeVisible();
+    await expect(catalog.getByText("com.example.avatar", { exact: true })).toBeVisible();
+    await catalog.getByRole("combobox", { name: "版本", exact: true }).click();
+    await catalog.getByRole("option", { name: "1.1.0", exact: true }).click();
+    await expect(catalog.getByRole("heading", { name: "旧版虚拟形象工具", exact: true })).toBeVisible();
+    await expect(catalog.getByText("Older package description", { exact: true })).toBeVisible();
+    await catalog.getByRole("button", { name: "关闭", exact: true }).click();
+
+    await page.goto("/browser-harness.html?route=%2Fprojects%2F00000000-0000-4000-8000-000000000101%2Fpackages&locale=zh-CN&state=package-multiple&versions=1&vpm-localized-display");
+    const candidate = page.getByRole("row").filter({ hasText: "com.example.avatar" });
+    await expect(candidate.getByText("虚拟形象工具", { exact: true })).toHaveAttribute("title", "虚拟形象工具简介");
+    await expect(candidate).toContainText("软件包示例");
+});
+
 test("English remains the source-language baseline for shell and project creation", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fprojects&projectGrid=1");
     await expect(page.locator("html")).toHaveAttribute("lang", "en-US");

@@ -60,6 +60,9 @@ CREATE TABLE repositories (
         CHECK (etag IS NULL OR length(etag) BETWEEN 1 AND 4096),
     last_modified TEXT
         CHECK (last_modified IS NULL OR length(last_modified) BETWEEN 1 AND 4096),
+    presentation_json TEXT
+        CHECK (presentation_json IS NULL OR
+            (json_valid(presentation_json) AND length(CAST(presentation_json AS BLOB)) <= 1048576)),
     issues_json TEXT NOT NULL
         CHECK (json_valid(issues_json) AND length(issues_json) <= 1048576),
     revision INTEGER NOT NULL

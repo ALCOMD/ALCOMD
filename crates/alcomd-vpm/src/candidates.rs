@@ -183,32 +183,33 @@ pub fn evaluate_candidate_summary(
             };
             let update = update_evidence(&recommended, &installed);
             let stable_update = update_evidence(&project_latest_stable, &installed);
-            let (mut display_name, mut links) = summary_presentation(
-                &rows,
-                locked.get(package_id).copied(),
-                &project_latest,
-                &latest,
-            );
+            let locked_version = locked.get(package_id).copied();
             let local = presentations.get(package_id).copied().filter(|item| {
-                locked
-                    .get(package_id)
-                    .is_some_and(|version| *version == item.version)
+                locked_version.is_some_and(|version| version == item.version)
             });
-            let preferred = locked
-                .get(package_id)
-                .and_then(|version| rows.iter().find(|row| row.entry.version == *version))
-                .or_else(|| {
-                    [&project_latest, &latest]
-                        .into_iter()
-                        .find_map(|choice| match choice {
-                            CandidateChoice::Candidate { candidate } => rows.iter().find(|row| {
-                                row.entry.source == candidate.source
-                                    && row.entry.version == candidate.version
-                            }),
-                            _ => None,
-                        })
-                });
+            let installed_entry = locked_version.and_then(|version| {
+                rows.iter()
+                    .filter(|row| row.entry.version == version)
+                    .min_by(|left, right| display_order(left, right))
+            });
+            let latest_entry = [&project_latest, &latest].into_iter().find_map(|choice| {
+                let CandidateChoice::Candidate { candidate } = choice else {
+                    return None;
+                };
+                rows.iter().find(|row| {
+                    row.entry.source == candidate.source && row.entry.version == candidate.version
+                })
+            });
+            let preferred = installed_entry.or(latest_entry);
+            let (mut display_name, mut links) =
+                summary_presentation(&rows, locked_version, installed_entry, latest_entry);
             let mut description = preferred.and_then(|row| row.entry.description.clone());
+            // Local manifest text and its localizations are a single observation.
+            let localizations = local
+                .map(|item| &item.metadata)
+                .or_else(|| preferred.and_then(|row| row.entry.presentation.as_ref()))
+                .map(|metadata| metadata.localizations.clone())
+                .unwrap_or_default();
             let mut search_terms = Vec::new();
             for row in &rows {
                 if let Some(metadata) = &row.entry.presentation {
@@ -269,6 +270,7 @@ pub fn evaluate_candidate_summary(
                     .find(|item| item.package_id == package_id)
                     .map(|item| item.value.clone()),
                 description,
+                localizations,
                 installed_yanked,
                 presentation_state,
                 search_terms,
@@ -382,22 +384,9 @@ fn prune_display_rows(
 fn summary_presentation(
     rows: &[Observed<'_>],
     locked_version: Option<&str>,
-    project_latest: &CandidateChoice,
-    latest: &CandidateChoice,
+    installed_entry: Option<&Observed<'_>>,
+    latest_entry: Option<&Observed<'_>>,
 ) -> (Option<String>, Option<CandidateLinks>) {
-    let installed_entry = locked_version.and_then(|version| {
-        rows.iter()
-            .filter(|row| row.entry.version == version)
-            .min_by(|left, right| display_order(left, right))
-    });
-    let latest_entry = [project_latest, latest].into_iter().find_map(|choice| {
-        let CandidateChoice::Candidate { candidate } = choice else {
-            return None;
-        };
-        rows.iter().find(|row| {
-            row.entry.source == candidate.source && row.entry.version == candidate.version
-        })
-    });
     let display_name = installed_entry
         .or(latest_entry)
         .and_then(|row| row.entry.display_name.clone())
@@ -1680,6 +1669,41 @@ mod tests {
             yanked: true,
             manifest_sha256: "a".repeat(64),
         }
+    }
+
+    #[test]
+    fn candidate_localizations_follow_the_displayed_version_and_installed_observation() {
+        let mut input = input(&["1.0.0", "2.0.0"], Some("1.0.0"));
+        let localizations = |name: &str| {
+            BTreeMap::from([(
+                "ja-JP".to_owned(),
+                alcomd_application::PackageLocalization {
+                    display_name: Some(name.to_owned()),
+                    description: None,
+                },
+            )])
+        };
+        for entry in &mut input.entries {
+            entry.presentation = Some(alcomd_application::PackageDisplayMetadata {
+                localizations: localizations(&entry.version),
+                ..Default::default()
+            });
+        }
+        let remote = summary(&input);
+        assert_eq!(remote.localizations, localizations("1.0.0"));
+
+        let mut local = local_presentation(PACKAGE);
+        input.installed_presentations.packages.push(local.clone());
+        let installed = summary(&input);
+        assert_eq!(
+            installed.display_name.as_deref(),
+            Some("Installed local title")
+        );
+        assert!(installed.localizations.is_empty());
+        local.metadata.localizations = localizations("local");
+        input.installed_presentations.packages[0] = local;
+        assert_eq!(summary(&input).localizations, localizations("local"));
+        assert_eq!(summary(&input).latest, remote.latest);
     }
 
     #[test]

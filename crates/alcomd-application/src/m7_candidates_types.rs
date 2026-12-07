@@ -1,6 +1,7 @@
 //! Transport-neutral, read-only candidate evidence and its normalized inputs.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::{ConfigPackageSettings, PackageSourceSelector, ProjectObservation};
 
@@ -156,6 +157,8 @@ pub struct CandidateSummary {
     pub requested_range: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, crate::PackageLocalization>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installed_yanked: Option<bool>,
     pub presentation_state: crate::PresentationState,

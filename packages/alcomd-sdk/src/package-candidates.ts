@@ -1,4 +1,4 @@
-import type { ResourceOrigin } from "./core-models.js";
+import type { PackageLocalization, ResourceOrigin } from "./core-models.js";
 
 /** Read-only direct candidate evidence. It never authorizes Apply. */
 export type CandidateSource = { kind: "repository"; repository_id: string } | { kind: "user_package"; user_package_id: string };
@@ -46,6 +46,7 @@ export interface PackageCandidateSummary {
     presentationState: PresentationState;
     packageId: string;
     displayName?: string;
+    localizations?: Record<string, PackageLocalization>;
     links?: { documentation?: string; changelog?: string };
     providers: CandidateProvider[];
     direct: boolean;

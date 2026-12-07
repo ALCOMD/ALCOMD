@@ -1,7 +1,7 @@
 //! Read-only presentation observations. These are not package mutation authority.
 use serde::{Deserialize, Serialize};
 
-use crate::CandidateLinks;
+use crate::{CandidateLinks, PackageLocalization, normalize_package_localizations};
 
 pub const MAX_PRESENTATION_PACKAGES: usize = 4_096;
 pub const MAX_PRESENTATION_BYTES: usize = 16 * 1024 * 1024;
@@ -23,6 +23,8 @@ pub struct PackageDisplayMetadata {
     pub aliases: Vec<String>,
     pub keywords: Vec<String>,
     pub legacy_packages: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, PackageLocalization>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -47,7 +49,7 @@ pub struct ProjectPackagePresentations {
 }
 
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn strings(value: Option<&Value>, package_ids: bool) -> Option<Vec<String>> {
     let Some(value) = value else {
@@ -119,6 +121,7 @@ pub fn normalize_package_display_metadata(manifest: &Value) -> Option<PackageDis
         )?,
         keywords: strings(manifest.get("keywords"), false)?,
         legacy_packages: strings(manifest.get("legacyPackages"), true)?,
+        localizations: normalize_package_localizations(manifest.get("localizations")),
     })
 }
 

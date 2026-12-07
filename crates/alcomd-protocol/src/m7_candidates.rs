@@ -1,5 +1,6 @@
 //! Approved M7 project candidate read DTOs.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Source identity in the candidate query's frozen snake_case wire format.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -151,6 +152,8 @@ pub struct CandidateSummary {
     pub package_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localizations: BTreeMap<String, crate::PackageLocalization>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub links: Option<CandidateLinks>,
     pub providers: Vec<CandidateProvider>,

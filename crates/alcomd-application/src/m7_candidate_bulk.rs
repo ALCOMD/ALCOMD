@@ -264,6 +264,7 @@ mod tests {
             reasons: Vec::new(),
         };
         let mut row = CandidateSummary {
+            localizations: Default::default(),
             package_id: "com.example.transitive".into(),
             requested_range: None,
             description: None,

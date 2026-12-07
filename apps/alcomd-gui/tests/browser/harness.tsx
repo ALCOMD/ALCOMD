@@ -1139,6 +1139,13 @@ class DeterministicGuiClient implements GuiRpcClient {
             await new Promise<void>((resolve) => { window.resumeRepositoryPackages = resolve; });
         }
         window.repositoryPackageRequests.push({ repositoryId, ...(cursor === undefined ? {} : { cursor }) });
+        if (query.has("vpm-localized-display")) {
+            const avatar = { packageId: "com.example.avatar", displayName: "Avatar tools", yanked: false, prerelease: false };
+            return this.value({ packages: [
+                { ...avatar, version: "1.2.3", description: "Avatar package description", localizations: vpmPackageLocalizations },
+                { ...avatar, version: "1.1.0", description: "Older package description", localizations: { "zh-CN": { displayName: "旧版虚拟形象工具" } } }
+            ] });
+        }
         if (query.has("repository-browser-details")) {
             if (cursor && query.has("holdRepositoryDetail") && window.resumeRepositoryDetail === undefined) await new Promise<void>((resolve) => { window.resumeRepositoryDetail = resolve; });
             if (cursor && query.has("repository-browser-next-error") && !this.repositoryDetailFailed) { this.repositoryDetailFailed = true; throw { code: "repository_unavailable" }; }
@@ -1394,7 +1401,8 @@ class DeterministicGuiClient implements GuiRpcClient {
                 ? { documentation: "https://fixture.example/docs" } : undefined;
             const latest: CandidateChoice = query.has("incompatibleLatest") && installed && visibleRemote
                 ? { kind: "candidate", candidate: { ...target, version: "3.0.0", unity: "incompatible", eligibility: "blocked", reasons: ["unity_incompatible"] } } : choice;
-            return { packageId, requestedRange: installed && query.get("transitive") !== "1" ? query.has("freshProjectPackage") ? "^1.2.4" : "^1.2.0" : undefined, presentationState: "complete", description: query.has("presentation") ? "Package description from Core" : undefined, installedYanked: installed && query.has("installedYanked") ? true : undefined, displayName, links, providers, direct: (installed && packageId !== "com.vrchat.base" && query.get("transitive") !== "1") || (packageId === "com.example.remote" && ["missing", "unavailable"].includes(query.get("remoteEvidence") ?? "")), installed: installed ? { kind: "locked", version: query.has("removal-sdk") ? "3.10.6" : query.has("freshProjectPackage") ? "1.2.4" : "1.2.3" } : { kind: "absent" }, latest, latestStable: query.has("incompatibleLatest") ? latest : stableChoice, recommended: this.settings.settings.packages.preferPrerelease || stableChoice.kind === "none" ? choice : stableChoice, projectLatest: choice, projectLatestStable: stableChoice, update: this.settings.settings.packages.preferPrerelease ? update : stableUpdate, stableUpdate };
+            const localized = query.has("vpm-localized-display") && packageId === "com.example.avatar";
+            return { packageId, requestedRange: installed && query.get("transitive") !== "1" ? query.has("freshProjectPackage") ? "^1.2.4" : "^1.2.0" : undefined, presentationState: "complete", description: localized ? "Avatar package description" : query.has("presentation") ? "Package description from Core" : undefined, ...(localized ? { localizations: vpmPackageLocalizations } : {}), installedYanked: installed && query.has("installedYanked") ? true : undefined, displayName, links, providers, direct: (installed && packageId !== "com.vrchat.base" && query.get("transitive") !== "1") || (packageId === "com.example.remote" && ["missing", "unavailable"].includes(query.get("remoteEvidence") ?? "")), installed: installed ? { kind: "locked", version: query.has("removal-sdk") ? "3.10.6" : query.has("freshProjectPackage") ? "1.2.4" : "1.2.3" } : { kind: "absent" }, latest, latestStable: query.has("incompatibleLatest") ? latest : stableChoice, recommended: this.settings.settings.packages.preferPrerelease || stableChoice.kind === "none" ? choice : stableChoice, projectLatest: choice, projectLatestStable: stableChoice, update: this.settings.settings.packages.preferPrerelease ? update : stableUpdate, stableUpdate };
         });
         if (query.has("reverse-candidate-order")) items.reverse();
         if (params.view.bulkPackageIds !== undefined) {
@@ -1983,8 +1991,15 @@ function project(projectId = PROJECT_ID, name = "Sample", favorite = false) {
     const emptyVpm = projectType.startsWith("upm-") || vpmManifest === "missing";
     return { projectId, directoryState, registeredAtMs: 1_690_000_000_000, lastModifiedAtMs: 1_700_000_000_000, favorite, rootPath, displayName, projectType, unityVersion: query.get("project-unity-version") ?? (query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1"), vpmManifest, upmManifest: "valid", directDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "^1.2.0" }], lockedDependencies: emptyVpm ? [] : [{ packageId: "com.example.avatar", value: "1.2.3" }], issues: [], revision: 2, contentRevision: 2 };
 }
-function repository() { return { repositoryId: REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "remote" as const, url: "https://packages.example.invalid/index.json" }, actions: { canRemove: true, canEditAuthentication: true }, declaredId: "example", name: "Example packages", declaredUrl: "https://packages.example.invalid/index.json", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
-function localRepository() { return { repositoryId: LOCAL_REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "local" as const, path: "<private-local-repository>" }, actions: { canRemove: true, canEditAuthentication: false }, declaredId: "local-example", name: "Local packages", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000 }; }
+const vpmRepositoryLocalizations = { "zh-cn": { name: "软件包示例" }, "zh-SG": { description: "软件包示例仓库" } };
+const vpmPackageLocalizations = {
+    "zh-cn": { displayName: "虚拟形象工具" },
+    "zh-TW": { description: "來自 zh-TW 的簡介" },
+    "zh-SG": { description: "虚拟形象工具简介" }
+};
+
+function repository() { return { repositoryId: REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "remote" as const, url: "https://packages.example.invalid/index.json" }, actions: { canRemove: true, canEditAuthentication: true }, declaredId: "example", name: "Example packages", declaredUrl: "https://packages.example.invalid/index.json", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000, ...(query.has("vpm-localized-display") ? { description: "Repository description", localizations: vpmRepositoryLocalizations } : {}) }; }
+function localRepository() { return { repositoryId: LOCAL_REPOSITORY_ID, origin: { kind: "userAdded" as const }, source: { kind: "local" as const, path: "<private-local-repository>" }, actions: { canRemove: true, canEditAuthentication: false }, declaredId: "local-example", name: "Local packages", issues: [], revision: 2, refreshedAtMs: 1_700_000_000_000, ...(query.has("vpm-localized-display") ? { displayName: "My package source", localizations: { "zh-CN": { name: "本地软件包" } } } : {}) }; }
 function userPackage(revision = 1) { return { userPackageId: USER_PACKAGE_ID, sourceRootPath: "<private-user-package>", packageId: "com.example.avatar", version: "1.2.3", displayName: "Local avatar tools", revision, archiveSha256: HASH, createdAtMs: 1_700_000_000_000, updatedAtMs: revision === 1 ? 1_700_000_000_000 : 1_700_000_001_000 }; }
 function installation() { return { installationId: INSTALLATION_ID, executablePath: query.has("windows-paths") ? "\\\\?\\C:\\Program Files\\Unity\\Hub\\Editor\\2022.3.22f1\\Editor\\Unity.exe" : "<private-editor>", filesystemIdentity: "opaque", unityVersion: query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1", architecture: "x86_64", sourceKind: "manual", revision: 2, observedAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000 }; }
 function migrationInstallation() { return { ...installation(), installationId: MIGRATION_INSTALLATION_ID, executablePath: "<private-editor-migration>", filesystemIdentity: "opaque-migration", unityVersion: query.has("unity6") ? "6000.0.67f1" : "2022.3.23f1" }; }

@@ -42,13 +42,14 @@ export async function queryCandidates(client: GuiRpcClient, request: ProjectCand
 }
 export interface CandidateSummarySet { items: PackageCandidateSummary[]; snapshot: CandidateSnapshot; catalogComplete: boolean; presentationComplete: boolean }
 export interface CandidateSummaryPage extends CandidateSummarySet { nextCursor: CandidateCursor | null }
+const candidateItemLimit = 100_000;
 
 export async function readCandidateSummaryPage(client: GuiRpcClient, request: ProjectCandidateRequest): Promise<CandidateSummaryPage> {
     const page = await queryCandidates(client, { ...request, limit: 64 });
     const next = page.nextCursor;
     if (page.view !== "summary" || page.projectId !== request.projectId || page.snapshot.projectRevision !== request.expectedRevision
         || (request.expectedSnapshot !== undefined && page.snapshot.fingerprint !== request.expectedSnapshot)
-        || (next !== null && (next.offset <= (request.cursor?.offset ?? 0) || next.snapshotFingerprint !== page.snapshot.fingerprint))) {
+        || (next !== null && (!Number.isSafeInteger(next.offset) || next.offset <= (request.cursor?.offset ?? 0) || next.snapshotFingerprint !== page.snapshot.fingerprint))) {
         throw { code: "package_candidate_evidence_stale" };
     }
     return page;
@@ -61,9 +62,9 @@ export async function finishCandidateSummary(client: GuiRpcClient, request: Proj
     const items = [...first.items];
     const seenIds = new Set(items.map((item) => item.packageId));
     if (seenIds.size !== items.length) throw { code: "package_candidate_evidence_stale" };
-    for (let pageIndex = 1; cursor !== null; pageIndex += 1) {
+    while (cursor !== null) {
         if (!isCurrent()) return undefined;
-        if (pageIndex >= 1563 || cursor.offset > 100000) throw { code: "package_candidate_limit_exceeded" };
+        if (cursor.offset > candidateItemLimit) throw { code: "package_candidate_limit_exceeded" };
         const page = await readCandidateSummaryPage(client, { ...request, expectedSnapshot: first.snapshot.fingerprint, cursor });
         catalogComplete &&= page.catalogComplete;
         presentationComplete &&= page.presentationComplete;
@@ -72,7 +73,7 @@ export async function finishCandidateSummary(client: GuiRpcClient, request: Proj
             seenIds.add(item.packageId);
             items.push(item);
         }
-        if (items.length > 100000) throw { code: "package_candidate_limit_exceeded" };
+        if (items.length > candidateItemLimit) throw { code: "package_candidate_limit_exceeded" };
         cursor = page.nextCursor;
     }
     return { items, snapshot: first.snapshot, catalogComplete, presentationComplete };
@@ -81,7 +82,7 @@ export function actionableVersion(candidate: PackageCandidateEvidence): boolean 
     return candidate.eligibility === "eligible" && ["not_installed", "newer", "older"].includes(candidate.relation);
 }
 
-export function validateVersionPage(page: ProjectCandidatePage, expected: { projectId: string; projectRevision: number; packageId: string; fingerprint: string; pages: number; count: number; offset: number }): asserts page is Extract<ProjectCandidatePage, { view: "versions" }> {
-    if (expected.pages >= 1563 || expected.count + page.items.length > 100000 || (page.nextCursor?.offset ?? 0) > 100000) throw { code: "package_candidate_limit_exceeded" };
-    if (page.view !== "versions" || page.projectId !== expected.projectId || page.packageId !== expected.packageId || page.snapshot.projectRevision !== expected.projectRevision || page.snapshot.fingerprint !== expected.fingerprint || (page.nextCursor !== null && (page.nextCursor.offset <= expected.offset || page.nextCursor.snapshotFingerprint !== expected.fingerprint))) throw { code: "package_candidate_evidence_stale" };
+export function validateVersionPage(page: ProjectCandidatePage, expected: { projectId: string; projectRevision: number; packageId: string; fingerprint: string; count: number; offset: number }): asserts page is Extract<ProjectCandidatePage, { view: "versions" }> {
+    if (expected.count + page.items.length > candidateItemLimit || (page.nextCursor?.offset ?? 0) > candidateItemLimit) throw { code: "package_candidate_limit_exceeded" };
+    if (page.view !== "versions" || page.projectId !== expected.projectId || page.packageId !== expected.packageId || page.snapshot.projectRevision !== expected.projectRevision || page.snapshot.fingerprint !== expected.fingerprint || (page.nextCursor !== null && (!Number.isSafeInteger(page.nextCursor.offset) || page.nextCursor.offset <= expected.offset || page.nextCursor.snapshotFingerprint !== expected.fingerprint))) throw { code: "package_candidate_evidence_stale" };
 }

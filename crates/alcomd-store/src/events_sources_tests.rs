@@ -427,6 +427,8 @@ fn repository_observation() -> RepositoryObservation {
         source_identity_key: vec![2],
         declared_id: None,
         name: Some("Fixture".to_owned()),
+        description: None,
+        localizations: Default::default(),
         declared_url: None,
         issues: vec![],
         packages: vec![],

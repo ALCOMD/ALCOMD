@@ -416,6 +416,8 @@ fn repository(identity: u8, refreshed_at_ms: u64) -> RepositoryObservation {
         source_identity_key: vec![identity],
         declared_id: Some(format!("repo-{identity}")),
         name: Some("Fixture".to_owned()),
+        description: None,
+        localizations: Default::default(),
         declared_url: None,
         issues: Vec::new(),
         packages: vec![RepositoryPackageVersion {
@@ -830,6 +832,62 @@ async fn repository_refresh_preserves_snapshot_on_error_and_304_is_no_op() {
         .await
         .expect_err("reject duplicate source identity");
     assert_eq!(duplicate.code(), M3ErrorCode::RepositoryAlreadyRegistered);
+}
+
+#[tokio::test]
+async fn repository_presentation_survives_reopen_and_localization_only_refresh() {
+    let directory = TestDirectory::new();
+    let owner = PrincipalId::local_owner();
+    let mut observation = repository(1, 1);
+    observation.description = Some("Original description".into());
+    observation.localizations.insert(
+        "zh-CN".into(),
+        alcomd_application::RepositoryLocalization {
+            name: Some("示例仓库".into()),
+            description: None,
+        },
+    );
+    let store = StateStoreHandle::open(directory.database()).expect("open store");
+    let first = store
+        .register_repository(owner.clone(), observation.clone(), key("register"), 1)
+        .await
+        .expect("register repository")
+        .value;
+    drop(store);
+
+    let store = StateStoreHandle::open(directory.database()).expect("reopen store");
+    let page = store
+        .list_repositories(owner.clone(), None, 1)
+        .await
+        .expect("list repository");
+    let stored = &page.repositories[0].observation;
+    assert_eq!(stored.description, observation.description);
+    assert_eq!(stored.localizations, observation.localizations);
+
+    observation.refreshed_at_ms = 2;
+    observation
+        .localizations
+        .get_mut("zh-CN")
+        .expect("localized name")
+        .description = Some("更新后的简介".into());
+    let refreshed = store
+        .refresh_repository(
+            owner,
+            first.repository_id,
+            first.revision,
+            observation.clone(),
+            key("refresh"),
+            2,
+        )
+        .await
+        .expect("refresh repository")
+        .value;
+    assert_eq!(refreshed.revision.get(), first.revision.get() + 1);
+    assert_eq!(refreshed.observation.description, observation.description);
+    assert_eq!(
+        refreshed.observation.localizations,
+        observation.localizations
+    );
 }
 
 #[tokio::test]

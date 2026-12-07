@@ -470,7 +470,7 @@ fn success(data: Value, summary: String, plan: bool) -> CallToolResult {
     let Ok(bytes) = serde_json::to_vec(&data) else {
         return failure(Failure::InvalidCore);
     };
-    if bytes.len() > 3 * 1024 * 1024 {
+    if bytes.len() > rpc::MAX_MCP_TOOL_DATA_BYTES {
         return error(
             if plan {
                 "plan_too_large"

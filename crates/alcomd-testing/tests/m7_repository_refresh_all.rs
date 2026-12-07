@@ -52,7 +52,10 @@ impl M3ReadAdapter for ControlledReader {
         if url == self.failed {
             return Err(M3Error::new(M3ErrorCode::RepositoryUnavailable));
         }
-        Ok(RepositoryReadOutcome::Fresh(observation(&url, "refreshed")))
+        Ok(RepositoryReadOutcome::Fresh(Box::new(observation(
+            &url,
+            "refreshed",
+        ))))
     }
 }
 
@@ -62,6 +65,8 @@ fn observation(url: &str, name: &str) -> RepositoryObservation {
         source_identity_key: url.as_bytes().to_vec(),
         declared_id: None,
         name: Some(name.into()),
+        description: None,
+        localizations: Default::default(),
         declared_url: None,
         issues: Vec::new(),
         packages: Vec::new(),

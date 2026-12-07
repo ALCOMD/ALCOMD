@@ -3,6 +3,18 @@
     "schema": "m7-package-candidates.proposal.schema.json",
     "shapeCases": [
         {
+            "id": "package-localizations-reject-language-without-region",
+            "definition": "PackageLocalizations",
+            "valid": false,
+            "value": {"fr": {"displayName": "Exemple"}}
+        },
+        {
+            "id": "package-localizations-reject-foreign-fields",
+            "definition": "PackageLocalizations",
+            "valid": false,
+            "value": {"fr-CA": {"name": "Exemple"}}
+        },
+        {
             "id": "summary-request",
             "definition": "Request",
             "valid": true,
@@ -1522,6 +1534,10 @@
                         ],
                         "presentationState": "complete",
                         "description": "Installed package description",
+                        "localizations": {
+                            "fr-CA": {"displayName": "Exemple"},
+                            "fr-FR": {"description": "Description du paquet"}
+                        },
                         "installedYanked": true,
                         "requestedRange": "^1.0.0"
                     }

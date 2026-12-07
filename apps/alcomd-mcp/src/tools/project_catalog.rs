@@ -11,7 +11,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::environment::{confirmed, params, result, write_result};
-use super::{Failure, failure, invalid, ipc_fields, read, safe_numbers, snake, success, write};
+use super::{
+    Failure, builtin_definition, failure, invalid, ipc_fields, read, safe_numbers, snake, success,
+    write,
+};
 
 fn candidate_request(mut fields: Value) -> Result<rpc::ProjectCandidateRequest, ErrorData> {
     // CandidateSource uses snake_case on native IPC as well as on MCP.
@@ -29,6 +32,18 @@ fn candidate_request(mut fields: Value) -> Result<rpc::ProjectCandidateRequest, 
         }
     }
     params(fields)
+}
+
+fn candidate_result(
+    response: Result<rpc::ProjectCandidatePage, ClientError>,
+) -> Result<Value, Failure> {
+    let value = serde_json::to_value(response.map_err(read)?).map_err(|_| Failure::InvalidCore)?;
+    let schema = builtin_definition("alcomd_query_project_candidates")
+        .map_err(|_| Failure::InvalidCore)?
+        .and_then(|tool| tool.output_schema)
+        .ok_or(Failure::InvalidCore)?;
+    super::tool_fields::from_core(value, &Value::Object((*schema).clone()))
+        .map_err(|_| Failure::InvalidCore)
 }
 
 #[derive(Deserialize)]
@@ -205,7 +220,7 @@ pub(super) async fn execute(
             "Unity migration accepted. Check the operation. When upgrading to Unity 6, complete the VRChat SDK wizard in the editor.",
         ),
         "alcomd_query_project_candidates" => (
-            result(
+            candidate_result(
                 client
                     .package_query_project_candidates(candidate_request(fields)?)
                     .await,
@@ -244,4 +259,34 @@ pub(super) async fn execute(
         Ok(value) => success(value, summary.into(), plan),
         Err(error) => failure(error),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_result_preserves_language_tags_in_mcp_output() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../../specs/rpc/m7-package-candidates.contract-vectors.json"
+        ))
+        .expect("candidate contract vectors");
+        let example = vectors["shapeCases"]
+            .as_array()
+            .expect("candidate shape cases")
+            .iter()
+            .find(|case| case["value"]["items"][0]["localizations"].is_object())
+            .expect("localized candidate result");
+        let page = serde_json::from_value(example["value"].clone()).expect("native candidate page");
+        let Ok(converted) = candidate_result(Ok(page)) else {
+            panic!("MCP candidate page");
+        };
+        assert_eq!(
+            converted["items"][0]["localizations"],
+            serde_json::json!({
+                "fr-CA": {"display_name": "Exemple"},
+                "fr-FR": {"description": "Description du paquet"}
+            })
+        );
+    }
 }

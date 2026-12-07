@@ -104,9 +104,16 @@ fn prepare_snapshot(
         version,
         display_name,
         manifest_json,
+        authority_manifest_json,
         dependencies_json,
     } = parse_manifest(&manifest_bytes)?;
-    let manifest_fingerprint = Sha256::digest(manifest_json.as_bytes()).into();
+    let manifest_fingerprint = Sha256::digest(
+        authority_manifest_json
+            .as_deref()
+            .unwrap_or(&manifest_json)
+            .as_bytes(),
+    )
+    .into();
     let content_fingerprint = fingerprint(&entries);
     let archive_path = staging_root.join(format!(
         "user-package-{}-{}.zip.part",
@@ -320,13 +327,15 @@ struct ParsedManifest {
     version: String,
     display_name: Option<String>,
     manifest_json: String,
+    authority_manifest_json: Option<String>,
     dependencies_json: String,
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<ParsedManifest, UserPackageError> {
-    let mut value: Value =
-        serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))
+    let document =
+        crate::presentation_json::parse(bytes, crate::presentation_json::Scope::Manifest)
             .map_err(|cause| error(UserPackageErrorCode::ManifestInvalid).with_source(cause))?;
+    let mut value = document.value;
     let object = value
         .as_object_mut()
         .ok_or_else(|| error(UserPackageErrorCode::ManifestInvalid))?;
@@ -380,7 +389,20 @@ fn parse_manifest(bytes: &[u8]) -> Result<ParsedManifest, UserPackageError> {
     );
     let manifest_json =
         serde_json::to_string(&value).map_err(|cause| internal().with_source(cause))?;
-    if manifest_json.len() > MANIFEST_LIMIT as usize {
+    let authority_manifest_json = document
+        .authority
+        .and_then(|raw| raw.get("localizations").cloned())
+        .map(|raw_localizations| {
+            value["localizations"] = raw_localizations;
+            serde_json::to_string(&value).map_err(|cause| internal().with_source(cause))
+        })
+        .transpose()?;
+    if authority_manifest_json
+        .as_ref()
+        .unwrap_or(&manifest_json)
+        .len()
+        > MANIFEST_LIMIT as usize
+    {
         return Err(error(UserPackageErrorCode::ManifestInvalid));
     }
     let dependencies_json =
@@ -390,6 +412,7 @@ fn parse_manifest(bytes: &[u8]) -> Result<ParsedManifest, UserPackageError> {
         version,
         display_name,
         manifest_json,
+        authority_manifest_json,
         dependencies_json,
     })
 }
@@ -398,7 +421,11 @@ fn parse_manifest(bytes: &[u8]) -> Result<ParsedManifest, UserPackageError> {
 /// The ZIP intentionally retains source bytes, while the registry fingerprint
 /// addresses this normalized manifest (including default dependencies and links).
 pub(crate) fn normalized_manifest_json(bytes: &[u8]) -> Result<String, UserPackageError> {
-    parse_manifest(bytes).map(|manifest| manifest.manifest_json)
+    parse_manifest(bytes).map(|manifest| {
+        manifest
+            .authority_manifest_json
+            .unwrap_or(manifest.manifest_json)
+    })
 }
 
 fn required_string(
@@ -977,6 +1004,37 @@ mod tests {
         let value: Value = serde_json::from_str(&manifest.manifest_json).expect("manifest JSON");
         assert!(value.get("documentationUrl").is_none());
         assert!(value.get("changelogUrl").is_none());
+    }
+
+    #[test]
+    fn loose_package_localizations_are_observed_independently_of_import_authority() {
+        let manifest = |contents: &[u8]| {
+            let package = parse_manifest(contents).expect("optional titles do not block import");
+            assert_eq!(package.package_id, "com.example.local");
+            assert_eq!(package.version, "1.2.3");
+            let json = serde_json::from_str(&package.manifest_json).expect("normalized JSON");
+            alcomd_application::normalize_package_display_metadata(&json)
+                .expect("package presentation")
+                .localizations
+        };
+        let valid = manifest(
+            br#"{"name":"com.example.local","version":"1.2.3","localizations":{"en-GB":{"displayName":"A local title"}}}"#,
+        );
+        assert_eq!(
+            valid["en-GB"].display_name.as_deref(),
+            Some("A local title")
+        );
+        let invalid = manifest(
+            br#"{"name":"com.example.local","version":"1.2.3","localizations":{"en-GB":{"displayName":"A"},"en-GB":{"displayName":"B"}}}"#,
+        );
+        assert!(invalid.is_empty());
+
+        let duplicate = br#"{"name":"com.example.local","version":"1.2.3","localizations":{"en-GB":{"displayName":"A"},"en-GB":{"displayName":"B"}}}"#;
+        let canonical = br#"{"name":"com.example.local","version":"1.2.3","localizations":{"en-GB":{"displayName":"B"}}}"#;
+        assert_eq!(
+            normalized_manifest_json(duplicate).expect("owned archive authority"),
+            normalized_manifest_json(canonical).expect("owned archive authority")
+        );
     }
 
     #[test]

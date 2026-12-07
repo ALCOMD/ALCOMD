@@ -100,7 +100,7 @@ impl Fixture {
         let repository = store
             .register_repository(
                 PrincipalId::local_owner(),
-                observation,
+                *observation,
                 key("repository"),
                 1,
             )

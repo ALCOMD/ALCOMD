@@ -58,6 +58,9 @@ pub const TECHNICAL_NAME: &str = "alcomd";
 /// Maximum UTF-8 JSON payload size for one frame.
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
+/// Maximum encoded data size in a successful MCP tool response.
+pub const MAX_MCP_TOOL_DATA_BYTES: usize = 3 * 1024 * 1024;
+
 /// Maximum request ID length in UTF-8 bytes.
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
 
@@ -1263,6 +1266,24 @@ pub enum RepositorySource {
     Remote { url: String },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryLocalization {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageLocalization {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// Public normalized repository metadata.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1273,6 +1294,10 @@ pub struct RepositorySnapshot {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub localizations: std::collections::BTreeMap<String, RepositoryLocalization>,
     pub declared_url: Option<String>,
     pub issues: Vec<ReadIssue>,
     pub revision: Option<u64>,
@@ -1321,6 +1346,8 @@ pub struct RepositoryPackageVersion {
     pub version: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub localizations: std::collections::BTreeMap<String, PackageLocalization>,
     pub yanked: bool,
     pub unity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

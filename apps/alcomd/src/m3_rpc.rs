@@ -239,19 +239,10 @@ pub(super) async fn dispatch(
                 .list_repositories(access, cursor, params.limit.unwrap_or(100))
                 .await
             {
-                Ok(page) => success_action(
-                    request.id,
-                    rpc::RepositoriesListResult {
-                        order_fingerprint: page.order_fingerprint,
-                        repositories: page
-                            .repositories
-                            .into_iter()
-                            .map(|record| repository_record(access, record))
-                            .collect(),
-                        next_cursor: page.next_cursor.map(repository_cursor_to_rpc),
-                    },
-                    None,
-                ),
+                Ok(page) => match repository_list_page(access, page) {
+                    Ok(page) => success_action(request.id, page, None),
+                    Err(error) => m3_error(request.id, error),
+                },
                 Err(error) => m3_error(request.id, error),
             }
         }
@@ -288,17 +279,10 @@ pub(super) async fn dispatch(
                 .list_repository_packages(access, id, cursor, params.limit.unwrap_or(100))
                 .await
             {
-                Ok(page) => success_action(
-                    request.id,
-                    rpc::RepositoryPackagesResult {
-                        packages: page.packages.into_iter().map(package).collect(),
-                        next_cursor: page.next_cursor.map(|value| rpc::PackageCursor {
-                            package_id: value.package_id,
-                            version: value.version,
-                        }),
-                    },
-                    None,
-                ),
+                Ok(page) => match repository_packages_page(page) {
+                    Ok(page) => success_action(request.id, page, None),
+                    Err(error) => m3_error(request.id, error),
+                },
                 Err(error) => m3_error(request.id, error),
             }
         }
@@ -717,6 +701,85 @@ fn repository_observation(value: app::RepositoryObservation) -> rpc::RepositoryS
     repository_snapshot(None, value.into(), None, false, None)
 }
 
+// Reserve up to 130 added MCP underscores for each of 1,000 package rows, plus
+// the envelope and escaped cursor. Repository rows incur less field-name growth.
+const PAGE_ROW_BYTES: usize = rpc::MAX_MCP_TOOL_DATA_BYTES - 160 * 1024;
+
+fn append_page_row<T: serde::Serialize>(
+    items: &mut Vec<T>,
+    row: T,
+    remaining: &mut usize,
+) -> Result<bool, app::M3Error> {
+    let internal = || app::M3Error::new(app::M3ErrorCode::Internal);
+    let bytes = serde_json::to_vec(&row).map_err(|_| internal())?.len() + 1;
+    if bytes > *remaining {
+        return if items.is_empty() {
+            Err(internal())
+        } else {
+            Ok(false)
+        };
+    }
+    *remaining -= bytes;
+    items.push(row);
+    Ok(true)
+}
+
+fn repository_list_page(
+    access: &app::AccessContext,
+    page: app::RepositoryPage,
+) -> Result<rpc::RepositoriesListResult, app::M3Error> {
+    let mut remaining = PAGE_ROW_BYTES;
+    let mut repositories = Vec::new();
+    let mut previous = None;
+    let mut next_cursor = page.next_cursor;
+    for record in page.repositories {
+        let registered_at_ms = record.registered_at_ms;
+        let id = record.repository_id;
+        if !append_page_row(
+            &mut repositories,
+            repository_record(access, record),
+            &mut remaining,
+        )? {
+            next_cursor = previous.map(|(id, registered_at_ms)| app::RepositoryCursor {
+                registered_at_ms,
+                id,
+                order_fingerprint: page.order_fingerprint.clone(),
+            });
+            break;
+        }
+        previous = Some((id, registered_at_ms));
+    }
+    Ok(rpc::RepositoriesListResult {
+        order_fingerprint: page.order_fingerprint,
+        repositories,
+        next_cursor: next_cursor.map(repository_cursor_to_rpc),
+    })
+}
+
+fn repository_packages_page(
+    page: app::PackagePage,
+) -> Result<rpc::RepositoryPackagesResult, app::M3Error> {
+    let mut remaining = PAGE_ROW_BYTES;
+    let mut packages = Vec::new();
+    let mut next_cursor = page.next_cursor.map(|value| rpc::PackageCursor {
+        package_id: value.package_id,
+        version: value.version,
+    });
+    for value in page.packages {
+        if !append_page_row(&mut packages, package(value), &mut remaining)? {
+            next_cursor = packages.last().map(|item| rpc::PackageCursor {
+                package_id: item.package_id.clone(),
+                version: item.version.clone(),
+            });
+            break;
+        }
+    }
+    Ok(rpc::RepositoryPackagesResult {
+        packages,
+        next_cursor,
+    })
+}
+
 fn repository_record(
     access: &app::AccessContext,
     value: impl Into<app::RepositoryRefreshReceipt>,
@@ -772,6 +835,20 @@ pub(super) fn repository_snapshot(
         declared_id: value.declared_id,
         name: value.name,
         display_name,
+        description: value.description,
+        localizations: value
+            .localizations
+            .into_iter()
+            .map(|(locale, text)| {
+                (
+                    locale,
+                    rpc::RepositoryLocalization {
+                        name: text.name,
+                        description: text.description,
+                    },
+                )
+            })
+            .collect(),
         declared_url: value.declared_url,
         issues: value.issues.into_iter().map(issue).collect(),
         revision,
@@ -789,6 +866,20 @@ fn package(value: app::RepositoryPackageVersion) -> rpc::RepositoryPackageVersio
         version: value.version,
         display_name: value.display_name,
         description: value.description,
+        localizations: value
+            .presentation
+            .into_iter()
+            .flat_map(|presentation| presentation.localizations)
+            .map(|(locale, text)| {
+                (
+                    locale,
+                    rpc::PackageLocalization {
+                        display_name: text.display_name,
+                        description: text.description,
+                    },
+                )
+            })
+            .collect(),
         yanked: value.yanked,
         unity: value.unity,
         prerelease,
@@ -857,6 +948,144 @@ mod tests {
     use app::M3ReadAdapter;
 
     #[test]
+    fn repository_list_page_preserves_the_order_binding_when_split() {
+        let url = format!("https://example.test/{}", "x".repeat(7_000));
+        let records = (0..100)
+            .map(|registered_at_ms| {
+                let repository_id = app::RepositoryId::new();
+                app::RepositoryRecord {
+                    repository_id,
+                    origin: app::ResourceOrigin::UserAdded,
+                    observation: app::RepositoryObservation {
+                        source: app::RepositorySource::Remote { url: url.clone() },
+                        source_identity_key: Vec::new(),
+                        declared_id: None,
+                        name: None,
+                        description: Some("a".repeat(15_000)),
+                        localizations: [(
+                            "ja-JP".to_owned(),
+                            app::RepositoryLocalization {
+                                name: None,
+                                description: Some("b".repeat(15_000)),
+                            },
+                        )]
+                        .into(),
+                        declared_url: Some(url.clone()),
+                        issues: Vec::new(),
+                        packages: Vec::new(),
+                        validators: Default::default(),
+                        refreshed_at_ms: 1,
+                    },
+                    display_name: None,
+                    revision: app::Revision::INITIAL,
+                    registered_at_ms,
+                    credentials_configured: false,
+                    resolver_indexed: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        let fingerprint = app::repository_order_fingerprint(
+            records
+                .iter()
+                .map(|record| record.repository_id.to_string()),
+        );
+        let owner = app::AccessContext::local_owner();
+        let first = repository_list_page(
+            &owner,
+            app::RepositoryPage {
+                order_fingerprint: fingerprint.clone(),
+                repositories: records.clone(),
+                next_cursor: None,
+            },
+        )
+        .expect("bounded localized repository page");
+        let received = first.repositories.len();
+        assert!((1..records.len()).contains(&received));
+        let cursor = first.next_cursor.as_ref().expect("continuation cursor");
+        assert_eq!(cursor.id, records[received - 1].repository_id.to_string());
+        assert_eq!(
+            cursor.registered_at_ms,
+            records[received - 1].registered_at_ms
+        );
+        assert_eq!(cursor.order_fingerprint, fingerprint);
+
+        let second = repository_list_page(
+            &owner,
+            app::RepositoryPage {
+                order_fingerprint: fingerprint,
+                repositories: records[received..].to_vec(),
+                next_cursor: None,
+            },
+        )
+        .expect("remaining localized repositories");
+        assert_eq!(
+            second.repositories[0].repository_id.as_deref(),
+            Some(records[received].repository_id.to_string().as_str())
+        );
+        assert_eq!(received + second.repositories.len(), records.len());
+        assert!(second.next_cursor.is_none());
+    }
+
+    #[test]
+    fn repository_package_page_keeps_localizations_and_resumes_after_the_last_item() {
+        let records = (0..100)
+            .map(|index| app::RepositoryPackageVersion {
+                presentation: Some(app::PackageDisplayMetadata {
+                    localizations: [(
+                        "fr-FR".to_owned(),
+                        app::PackageLocalization {
+                            display_name: None,
+                            description: Some("a".repeat(6_000)),
+                        },
+                    )]
+                    .into(),
+                    ..Default::default()
+                }),
+                package_id: format!("com.example.package-{index:03}"),
+                version: "1.0.0".to_owned(),
+                display_name: None,
+                description: Some("b".repeat(37_000)),
+                yanked: false,
+                unity: None,
+                links: None,
+                resolver: None,
+            })
+            .collect::<Vec<_>>();
+        let first = repository_packages_page(app::PackagePage {
+            packages: records.clone(),
+            next_cursor: None,
+        })
+        .expect("bounded localized package page");
+        let received = first.packages.len();
+        assert!((1..records.len()).contains(&received));
+        let cursor = first.next_cursor.as_ref().expect("continuation cursor");
+        assert_eq!(cursor.package_id, records[received - 1].package_id);
+        assert_eq!(cursor.version, records[received - 1].version);
+        assert_eq!(
+            first.packages[0].localizations["fr-FR"]
+                .description
+                .as_ref()
+                .map(String::len),
+            Some(6_000)
+        );
+        assert!(
+            serde_json::to_vec(&first)
+                .expect("encode package page")
+                .len()
+                < rpc::MAX_MCP_TOOL_DATA_BYTES
+        );
+
+        let second = repository_packages_page(app::PackagePage {
+            packages: records[received..].to_vec(),
+            next_cursor: None,
+        })
+        .expect("remaining localized packages");
+        assert_eq!(second.packages[0].package_id, records[received].package_id);
+        assert_eq!(received + second.packages.len(), records.len());
+        assert!(second.next_cursor.is_none());
+    }
+
+    #[test]
     fn repository_projection_uses_core_identity_source_and_permissions() {
         let owner = app::AccessContext::local_owner();
         let reader = app::AccessContext::new(
@@ -873,7 +1102,16 @@ mod tests {
                 source,
                 source_identity_key: Vec::new(),
                 declared_id: None,
-                name: None,
+                name: Some("Repository".to_owned()),
+                description: Some("Original repository description".to_owned()),
+                localizations: [(
+                    "ja-JP".to_owned(),
+                    app::RepositoryLocalization {
+                        name: Some("レポジトリ".to_owned()),
+                        description: None,
+                    },
+                )]
+                .into(),
                 declared_url: None,
                 issues: Vec::new(),
                 packages: Vec::new(),
@@ -912,6 +1150,12 @@ mod tests {
                 can_remove: false,
                 can_edit_authentication: false
             })
+        );
+        let wire = serde_json::to_value(&intrinsic).expect("repository wire snapshot");
+        assert_eq!(wire["description"], "Original repository description");
+        assert_eq!(
+            wire["localizations"],
+            serde_json::json!({"ja-JP": {"name": "レポジトリ"}})
         );
 
         let custom = app::RepositoryId::new();

@@ -304,7 +304,7 @@ pub async fn import_native_state(
                     .await
                     .map_err(|_| anyhow::anyhow!("local repository could not be verified"))?
                 {
-                    app::RepositoryReadOutcome::Fresh(observation) => observation,
+                    app::RepositoryReadOutcome::Fresh(observation) => *observation,
                     app::RepositoryReadOutcome::NotModified(_) => {
                         bail!("local repository observation missing")
                     }
@@ -319,6 +319,8 @@ pub async fn import_native_state(
                     source: app::RepositorySource::Remote { url },
                     declared_id: repo.declared_id,
                     name: repo.display_name.clone(),
+                    description: None,
+                    localizations: Default::default(),
                     declared_url: None,
                     issues: Vec::new(),
                     packages: Vec::new(),
