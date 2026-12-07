@@ -1,9 +1,8 @@
 use super::*;
 use std::io::Read;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -240,10 +239,10 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
     stop.send(()).expect("stop isolated Core");
     daemon.await.expect("join").expect("Core clean shutdown");
 }
+}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -598,4 +597,5 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
         .await
         .expect("isolated project assets fixture")
         .expect("isolated project assets fixture");
+}
 }

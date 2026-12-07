@@ -26,13 +26,12 @@ async fn start_http_subscription_check(
     (daemon, owner, HttpFixture::start(core).await)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 #[ignore = "uses the real ten-minute subscription lifetime and an isolated Core endpoint"]
 async fn http_subscription_reaches_stream_limit() {
     use rmcp::service::SubscriptionEnd;
     use tokio::time::Instant;
 
-    let _serial = REAL_CORE_LOCK.lock().await;
     let core = CoreConfiguration::new();
     let (daemon, owner, http) = start_http_subscription_check(&core).await;
     let client = sdk(Some(&http.url), &core).await;
@@ -95,6 +94,7 @@ async fn http_subscription_reaches_stream_limit() {
     daemon.abort();
     let _ = daemon.await;
 }
+}
 
 async fn raw_subscription_check_request(
     client: &reqwest::Client,
@@ -149,10 +149,9 @@ async fn wait_subscription_counts(
     .expect("reported stream and connection counts converge");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 #[ignore = "holds real local HTTP resources and uses an isolated Core endpoint"]
 async fn http_subscription_capacity_and_paused_reader_isolate_business() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let core = CoreConfiguration::new();
     let (daemon, mut owner, http) = start_http_subscription_check(&core).await;
     let client = reqwest::Client::builder()
@@ -227,6 +226,7 @@ async fn http_subscription_capacity_and_paused_reader_isolate_business() {
     daemon.abort();
     let _ = daemon.await;
 }
+}
 
 async fn assert_read_tool_success(response: reqwest::Response) {
     assert_eq!(response.status(), 200);
@@ -241,17 +241,18 @@ async fn assert_read_tool_success(response: reqwest::Response) {
     assert!(result["result"]["structuredContent"]["data"].is_object());
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn frozen_sdk_stdio_subscriptions_and_real_transport_observation() {
     flow(false).await;
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+}
+real_core_test! {
 async fn frozen_sdk_http_subscriptions_and_real_transport_observation() {
     flow(true).await;
 }
+}
 
 async fn flow(http: bool) {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-subscription-tests")
         .join(uuid::Uuid::new_v4().to_string());

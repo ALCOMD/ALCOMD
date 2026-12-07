@@ -72,9 +72,8 @@ impl HttpsFixture {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn trusted_https_uses_mcp_tools_without_client_credentials() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -192,4 +191,5 @@ async fn trusted_https_uses_mcp_tools_without_client_credentials() {
     drop(owner);
     stop_core.send(()).expect("stop Core");
     daemon.await.expect("join Core").expect("Core shutdown");
+}
 }

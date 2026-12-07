@@ -19,9 +19,8 @@ impl ClientHandler for InitializeClient {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn standard_initialize_uses_the_same_tools_across_stdio_http_and_https() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -126,9 +125,10 @@ async fn standard_initialize_uses_the_same_tools_across_stdio_http_and_https() {
     stop_core.send(()).expect("stop owned Core");
     daemon.await.expect("join Core").expect("Core shutdown");
 }
+}
 
 #[cfg(windows)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 #[ignore = "requires a reviewed Codex executable and an exclusive Windows Core endpoint"]
 async fn codex_app_server_lists_and_calls_tools_on_stdio_and_http() {
     use std::process::Stdio;
@@ -138,7 +138,6 @@ async fn codex_app_server_lists_and_calls_tools_on_stdio_and_http() {
         std::env::var_os("ALCOMD_TEST_CODEX_EXE").expect("reviewed Codex executable"),
     );
     assert!(executable.is_absolute() && executable.is_file());
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -277,4 +276,5 @@ async fn codex_app_server_lists_and_calls_tools_on_stdio_and_http() {
     http.finish().await;
     stop_core.send(()).expect("stop isolated Core");
     daemon.await.expect("join Core").expect("Core shutdown");
+}
 }

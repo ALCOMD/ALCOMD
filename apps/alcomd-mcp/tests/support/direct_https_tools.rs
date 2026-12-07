@@ -1,9 +1,8 @@
 use super::direct_https::{CERT, HttpsFixture};
 use super::*;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn https_repository_registry_confirmation_and_replay() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-repository-parity-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -468,22 +467,24 @@ async fn https_repository_registry_confirmation_and_replay() {
     drop(owner);
     drop(daemon);
 }
+}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn https_tool_installs_from_an_anonymous_repository() {
     package_catalog_and_https_download(false).await;
 }
+}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn https_tool_installs_from_a_repository_with_download_headers() {
     package_catalog_and_https_download(true).await;
+}
 }
 
 async fn package_catalog_and_https_download(protected: bool) {
     use std::io::{Cursor, Write};
     const PACKAGE: &str = "com.example.m8.https";
 
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-direct-package-tests")
         .join(uuid::Uuid::new_v4().to_string());

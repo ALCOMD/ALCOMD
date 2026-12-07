@@ -1,8 +1,7 @@
 use super::*;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -502,4 +501,5 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     sb.cancel().await.expect("stop SDK B");
     drop(owner);
     drop(daemon);
+}
 }

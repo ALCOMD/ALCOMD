@@ -188,9 +188,8 @@ async fn rejected<T>(result: Result<T, alcomd_client::ClientError>, code: &str) 
         Ok(_) => panic!("unexpected successful request, expected {code}"),
     }
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn remote_extension_source_real_https_install_and_refusals() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-remote-source-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -517,4 +516,5 @@ async fn remote_extension_source_real_https_install_and_refusals() {
     drop(owner);
     stop.send(()).expect("stop owned Core");
     daemon.await.expect("join Core").expect("graceful Core");
+}
 }

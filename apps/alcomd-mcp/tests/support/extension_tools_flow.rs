@@ -70,9 +70,8 @@ async fn permission(owner: &mut AlcomdClient, name: &str, revoke: bool, key: &st
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+real_core_test! {
 async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-extension-provider-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -666,4 +665,5 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
     drop(owner);
     daemon.abort();
     let _ = daemon.await;
+}
 }

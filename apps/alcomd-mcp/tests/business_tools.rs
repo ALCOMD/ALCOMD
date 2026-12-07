@@ -12,7 +12,29 @@ use rmcp::{
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 type Sdk = RunningService<RoleClient, ()>;
-static REAL_CORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static REAL_CORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// The Windows test Core uses the real per-user pipe. Keep its exclusive guard
+// until all runtime tasks and their pipe handles have been dropped, even when
+// an assertion unwinds the test.
+macro_rules! real_core_test {
+    ($(#[$attribute:meta])* async fn $name:ident() $body:block) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            let _endpoint = $crate::REAL_CORE_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()
+                .expect("start isolated Core test runtime");
+            runtime.block_on(async $body);
+        }
+    };
+}
+
 #[path = "support/connection_fixture.rs"]
 mod connection_fixture;
 #[path = "support/extension_tools_flow.rs"]
@@ -743,18 +765,19 @@ async fn terminal(client: &Sdk, trace: &mut Vec<Value>, id: &str) -> Value {
     .expect("business terminal deadline")
 }
 
+real_core_test! {
 /// Bind the real per-user endpoint before any client is created. On Windows the
 /// authorized preservation runner must release the original Core first.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn frozen_sdk_package_removal_real_core_flow() {
     package_removal_flow(false).await;
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+}
+real_core_test! {
 async fn frozen_sdk_http_package_removal_real_core_flow() {
     package_removal_flow(true).await;
 }
+}
 async fn package_removal_flow(http: bool) {
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -1168,21 +1191,22 @@ async fn package_removal_flow(http: bool) {
     );
 }
 
+real_core_test! {
 /// A real Apply is durably accepted before each transport fault is released.
 /// No mocked result, owner substitution, automatic retry or business cancel.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn frozen_sdk_inflight_cancel_and_lost_write_response() {
     transport_risks(false).await;
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+}
+real_core_test! {
 async fn frozen_sdk_http_inflight_cancel_and_lost_write_response() {
     transport_risks(true).await;
+}
 }
 async fn transport_risks(http: bool) {
     use rmcp::model::{ClientRequest, Request};
     use rmcp::service::PeerRequestOptions;
 
-    let _serial = REAL_CORE_LOCK.lock().await;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
