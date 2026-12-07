@@ -28,10 +28,7 @@ fn document() -> ui::UiDocument {
             s.requests.map_or(0, |page| page.total_tracked)
         ),
         Err(e) => {
-            if matches!(
-                e.code,
-                host::ErrorCode::PermissionDenied
-            ) {
+            if matches!(e.code, host::ErrorCode::PermissionDenied) {
                 "runtime_error=permission_denied".into()
             } else {
                 format!("runtime_error={:?}", e.code)

@@ -9,7 +9,7 @@
     "inputs": {
         "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock": "6206d8b4a7f41107a39a690842ef6b6dd4ff06c3266c83cafd298084ffdf50bd",
         "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml": "186a02b1319df7a50f96e72bd1881899b8aecab47d9118a184de80d841c98cab",
-        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/src/lib.rs": "71bbbfbf7fe89583e157e466d6302f8cb41000804d8cf913b4d114d93344868b",
+        "crates/alcomd-testing/fixtures/m8/runtime-guest-source/src/lib.rs": "4211dc5db0d8221f26ba70ec686dfd1af20061f73df9b914cce4746bad08d0c5",
         "rust-toolchain.toml": "8e390d6a0838315f972690f46ef8bae8b7ecc9ee6c1ed70140ef852869c2482e",
         "specs/extensions/wit/mcp-runtime-v1/deps/extension/guest-lifecycle.wit": "78b4e7fb822a560c464d24f6e5ef31901a28ad059202ffe711b89b51281577a1",
         "specs/extensions/wit/mcp-runtime-v1/deps/extension/guest-ui.wit": "82157011b38f03125ba3ff44a253df6c28b5c50b543882ad5f56898bbd5dbd99",
