@@ -631,7 +631,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Root, PrerequisiteError: String;
+  Root, DefaultRoot, PrerequisiteError: String;
   ScopeReserved, PendingUpdate: Boolean;
 begin
   Result := CustomMessage('InstallPathUnsafe');
@@ -655,9 +655,10 @@ begin
     Exit;
   end;
   ScopeReserved := not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode));
-  if not ScopeReserved and (CompareText(Root, ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) <> 0) and
-    not EntryIsMissing(ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) then begin
-    Result := CustomMessage('DefaultRootUnverified');
+  DefaultRoot := ExpandConstant('{autopf}\@INSTALL_DIRECTORY@');
+  if not ScopeReserved and (CompareText(Root, DefaultRoot) <> 0) and
+    not EntryIsMissing(DefaultRoot) and not EmptyInstallRoot(DefaultRoot) then begin
+    Result := FmtMessage(CustomMessage('DefaultRootUnverified'), [DefaultRoot]);
     Exit;
   end;
   if ScopeReserved and not CheckPreparedRoot(Root) then begin
@@ -692,7 +693,7 @@ begin
     end;
   end;
 
-  Result := CustomMessage('DestinationNotEmpty');
+  Result := FmtMessage(CustomMessage('DestinationNotEmpty'), [Root]);
   if not EntryIsMissing(Root) and not EmptyInstallRoot(Root) then begin
     Repairing := PrepareRepair(Root);
     if Repairing then begin
@@ -1643,7 +1644,7 @@ begin
     Exit;
   end;
   if (CurStep = ssInstall) and not Repairing and not EmptyPreparedRoot(ExpandConstant('{app}')) then
-    RaiseException(CustomMessage('DestinationNotEmpty'));
+    RaiseException(FmtMessage(CustomMessage('DestinationNotEmpty'), [ExpandConstant('{app}')]));
   if CurStep <> ssPostInstall then
     Exit;
   if Repairing then begin
@@ -1742,6 +1743,12 @@ begin
   end;
 end;
 
+procedure RemoveEmptyProgramDirectory(Path: String);
+begin
+  if PlainDirectoryChain(Path, False) and RemoveDir(Path) then
+    Log('Removed empty ALCOMD program directory: ' + Path);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Root, Runtime, Manifest, UpdaterCommand, RetirementDigest, ProfileRoot: String;
@@ -1750,6 +1757,7 @@ var
 begin
   Root := ExpandConstant('{app}');
   if CurUninstallStep = usPostUninstall then begin
+    ReleaseProgramLease;
     if EntryIsMissing(Root + '\' + ActiveRuntime) then begin
       if (UninstallScopePlan <> '') and
         RecordMatches(Root + '\' + ScopeDestinationPrepared, UninstallScopePlan) and
@@ -1759,6 +1767,11 @@ begin
       if (RetiredUninstallDigest <> '') and
         PlainFileMatches(Root + '\' + ScopeTransition, RetiredUninstallDigest) then
         DeleteFile(Root + '\' + ScopeTransition);
+      if RecordMatches(UninstallRootGuardPath, '@MANIFEST_DIGEST@' + #10) and
+        RunRootWorker('check', Root) then begin
+        // Remove directories after Inno removes the files, including the last leased manifest.
+@UNINSTALL_DIRECTORIES@
+      end;
       if RecordMatches(UninstallRootGuardPath, '@MANIFEST_DIGEST@' + #10) and
         RunRootWorker('release', Root) then begin
         if not IsAdminInstallMode and

@@ -132,16 +132,16 @@ pub(super) fn export(
             "Type: files; Name: \"{{app}}\\{installed}\"; Check: IsRebuiltRegistration"
         )?;
     }
-    for directory in runtime_directories.iter().rev() {
+    let mut uninstall_directories = String::new();
+    for directory in runtime_directories
+        .iter()
+        .rev()
+        .map(String::as_str)
+        .chain(["bin", "runtime"])
+    {
         writeln!(
-            uninstall_files,
-            "Type: dirifempty; Name: \"{{app}}\\{directory}\"; Check: IsUpdateInstallation"
-        )?;
-    }
-    for directory in ["bin", "runtime"] {
-        writeln!(
-            uninstall_files,
-            "Type: dirifempty; Name: \"{{app}}\\{directory}\"; Check: IsRebuiltRegistration"
+            uninstall_directories,
+            "  RemoveEmptyProgramDirectory(Root + '\\{directory}');"
         )?;
     }
 
@@ -220,6 +220,7 @@ pub(super) fn export(
         )
         .replace("@UPDATE_FILES@", update_files.trim_end())
         .replace("@UNINSTALL_FILES@", uninstall_files.trim_end())
+        .replace("@UNINSTALL_DIRECTORIES@", uninstall_directories.trim_end())
         .replace("@FILES@", files.trim_end());
     publish_file(
         layout,
