@@ -45,9 +45,14 @@ test("restore opens the ZIP picker in the configured backup directory", async ({
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
-    await dialog.getByRole("button", { name: "Select", exact: true }).click();
-    await expect(dialog.getByLabel("Backup", { exact: true })).toHaveValue("C:/Outside/Unity Project.zip");
+    await expect(dialog.getByTitle("C:/Outside/Unity Project.zip")).toBeVisible();
     expect(await requests(page)).toEqual([{ kind: "backupZip", currentPath: "C:\\Fixture\\Backups" }]);
+    await dialog.getByRole("button", { name: "Choose directory", exact: true }).click();
+    await expect(dialog.getByLabel("Parent directory", { exact: true })).toHaveValue("C:\\Fixture\\Avatar");
+    expect(await requests(page)).toEqual([
+        { kind: "backupZip", currentPath: "C:\\Fixture\\Backups" },
+        { kind: "directory", currentPath: "C:\\Fixture" },
+    ]);
 });
 
 test("User Package directory selection uses its current path and cancellation does not enroll it", async ({ page }) => {

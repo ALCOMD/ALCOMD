@@ -118,10 +118,13 @@ test("Projects restores a ZIP outside the default directory and opens the regist
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
-    await dialog.getByRole("button", { name: "Select", exact: true }).click();
-    await expect(dialog.getByLabel("Backup", { exact: true })).toHaveValue("C:/Outside/Unity Project.zip");
+    await expect(dialog.getByTitle("C:/Outside/Unity Project.zip")).toBeVisible();
+    await expect(dialog.getByLabel("Project name", { exact: true })).toHaveValue("Unity Project");
+    await expect(dialog.getByLabel("Parent directory", { exact: true })).toHaveValue("C:\\Fixture");
     await dialog.getByLabel("Project name", { exact: true }).fill("Restored Project");
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.h3Requests.find((request) => request.method === "backups.restore")?.params))
+        .toEqual({ archivePath: "C:/Outside/Unity Project.zip", projectName: "Restored Project", idempotencyKey: expect.any(String) });
 
     await expect(page.getByText("Task completed.", { exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/projects$/);
@@ -139,6 +142,7 @@ test("Create and Restore expose cancellation, missing input, and structured conf
 
     await openHarness(page, "/projects", "empty");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await page.getByLabel("Project name", { exact: true }).fill("");
     await expect(page.locator("md-dialog[open]").getByRole("button", { name: "Restore project", exact: true })).toBeDisabled();
     const restoreDialogBox = await page.getByRole("dialog", { name: "Restore project" }).boundingBox();
     const closeBox = await page.getByRole("button", { name: "Cancel", exact: true }).boundingBox();
@@ -155,7 +159,6 @@ test("Create and Restore expose cancellation, missing input, and structured conf
 
     await openHarness(page, "/projects", "restore-error");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
-    await page.locator("md-dialog[open]").getByRole("button", { name: "Select", exact: true }).click();
     await page.getByLabel("Project name", { exact: true }).fill("Conflict");
     await page.getByRole("button", { name: "Restore project", exact: true }).click();
     await expectRequestError(page.getByRole("alert"), "backup_target_exists");

@@ -105,7 +105,7 @@ test("an unknown restore write reuses the same request and idempotency key", asy
     const dialog = await chooseRestoreZip(page);
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("result of this request is unknown");
-    await expect(dialog.getByLabel("Destination", { exact: true })).toBeDisabled();
+    await expect(dialog.getByLabel("Parent directory", { exact: true })).toBeDisabled();
     await dialog.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(dialog.locator(".operation-follow")).toContainText("running");
     const attempts = await requests(page, "backups.restore");
@@ -227,7 +227,6 @@ async function chooseRestoreZip(page: Page) {
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
-    await dialog.getByRole("button", { name: "Select", exact: true }).click();
     await dialog.getByLabel("Project name", { exact: true }).fill("H3 Restored");
     return dialog;
 }

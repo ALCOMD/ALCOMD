@@ -341,6 +341,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     private listPreviewReads = 0;
     async selectFile(kind: NativeFileKind, currentPath?: string): ReturnType<GuiRpcClient["selectFile"]> {
         window.nativePickerRequests.push({ kind, currentPath });
+        if (kind === "backupZip" && query.has("cancel-backup-picker")) return undefined;
         if (kind === "unityEditor") {
             if (query.get("unity-picker") === "hold") await new Promise<void>((resolve) => window.addEventListener("test-unity-picker-ready", () => resolve(), { once: true }));
             if (query.get("unity-picker") === "cancel") return undefined;

@@ -125,15 +125,15 @@ test("restore formats the Windows destination only for display", async ({ page }
     await page.goto("/browser-harness.html?route=/projects&windows-paths=1");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
     const dialog = page.locator("md-dialog[open]");
-    const archive = dialog.getByLabel("Backup", { exact: true });
-    const destination = dialog.getByLabel("Destination", { exact: true });
-    await archive.fill("C:\\Outside\\Archive.zip");
-    await destination.fill("\\\\?\\C:\\Restores\\New Project");
-    await expect(destination).toHaveValue("\\\\?\\C:\\Restores\\New Project");
-    await archive.focus();
-    await expect(destination).toHaveValue("C:\\Restores\\New Project");
+    const name = dialog.getByLabel("Project name", { exact: true });
+    const destination = dialog.getByLabel("Parent directory", { exact: true });
+    await name.fill("New Project");
+    await destination.fill("\\\\?\\C:\\Restores");
+    await expect(destination).toHaveValue("\\\\?\\C:\\Restores");
+    await name.focus();
+    await expect(destination).toHaveValue("C:\\Restores");
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
     expect(await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.restore"))).toEqual([
-        { method: "backups.restore", params: { archivePath: "C:\\Outside\\Archive.zip", destinationPath: "\\\\?\\C:\\Restores\\New Project", idempotencyKey: expect.any(String) } }
+        { method: "backups.restore", params: { archivePath: "C:/Outside/Unity Project.zip", destinationPath: "\\\\?\\C:\\Restores\\New Project", idempotencyKey: expect.any(String) } }
     ]);
 });

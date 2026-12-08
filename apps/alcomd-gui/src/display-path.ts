@@ -29,6 +29,11 @@ function isOrdinaryComponent(name: string): boolean {
 
 /** Displays an absolute parent and a single leaf as one path. */
 export function displayChildPath(parent: string, leaf: string): string {
-    const separator = parent.startsWith("/") ? "/" : "\\";
-    return displayPath(parent + (parent.endsWith(separator) ? "" : separator) + leaf);
+    return displayPath(childPath(parent, leaf));
+}
+
+/** Combines a parent with an already validated leaf without changing the parent's spelling. */
+export function childPath(parent: string, leaf: string): string {
+    const separator = parent.startsWith("/") || (!parent.includes("\\") && parent.includes("/")) ? "/" : "\\";
+    return parent + (parent.endsWith(separator) ? "" : separator) + leaf;
 }

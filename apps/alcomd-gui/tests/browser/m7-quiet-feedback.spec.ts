@@ -42,16 +42,12 @@ test("create remains editable while its templates are loading", async ({ page })
     await expect(page.getByRole("combobox", { name: "Project template", exact: true })).toBeVisible();
 });
 
-test("restore opens with a file input and accepts an explicit path immediately", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/projects");
+test("cancelling the native ZIP picker leaves the project list unchanged", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/projects&cancel-backup-picker=1");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
-    await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
-    const dialog = page.locator("md-dialog[open]");
-    await expect(dialog.locator(".loading-state-indicator")).toHaveCount(0);
-    const submit = dialog.getByRole("button", { name: "Restore project", exact: true });
-    await expect(submit).toBeDisabled();
-    await dialog.getByRole("textbox", { name: "Backup", exact: true }).fill("C:/Outside/Unity Project.zip");
-    await expect(submit).toBeEnabled();
+    await expect.poll(() => page.evaluate(() => window.nativePickerRequests.map(({ kind }) => kind))).toEqual(["backupZip"]);
+    await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => window.h3Requests)).toEqual([]);
 });
 
 test("a held creation request keeps the action label and dialog bounds stable", async ({ page }) => {

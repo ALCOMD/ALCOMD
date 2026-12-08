@@ -343,7 +343,8 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     const writeRequest = useGuiWrite(client, registerOpen);
     const refreshWrite = useGuiWrite(client);
     const [createOpen, setCreateOpen] = useState(false);
-    const [restoreOpen, setRestoreOpen] = useState(false);
+    const [restoreArchive, setRestoreArchive] = useState<string>();
+    const choosingRestoreArchive = useRef(false);
     const addProjectMenuRef = useRef<HTMLElement>(null);
     const createButtonRef = useRef<HTMLElement>(null);
     const listReadGeneration = useRef(0);
@@ -455,6 +456,21 @@ export function ProjectsPage({ client, navigate }: PageProps) {
         setDescending(nextSort === "added" || nextSort === "modified");
     };
 
+    const chooseRestoreArchive = async () => {
+        if (choosingRestoreArchive.current) return;
+        choosingRestoreArchive.current = true;
+        try {
+            const start = await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
+            if (!current()) return;
+            const archive = await client.selectFile("backupZip", start);
+            if (current() && archive !== undefined) setRestoreArchive(archive);
+        } catch {
+            // The native picker adapter reports selection errors through app notifications.
+        } finally {
+            choosingRestoreArchive.current = false;
+        }
+    };
+
     return <>{(
         <section className="projects-page" ref={root}>
             <PageHeader className="projects-toolbar" title={t(navigationLabels.projects)}>
@@ -467,7 +483,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 </Button>
                 <SplitButton disabled={!canCreate} label={t("Create project")} menuButtonRef={addProjectMenuRef} menuLabel={t("More project creation options")} onClick={() => setCreateOpen(true)} primaryRef={createButtonRef} title={capabilityUnavailableTitle(canCreate, capabilities.projectsCreate, t)}>
                     <MenuItem disabled={!canRegister} label={t("Add existing project")} onClick={() => setRegisterOpen(true)} title={capabilityUnavailableTitle(canRegister, capabilities.projectsRegistry, t)} />
-                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => setRestoreOpen(true)} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
+                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => void chooseRestoreArchive()} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
                 </SplitButton>
             </PageHeader>
             {view === "grid" ? (
@@ -532,16 +548,17 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 }}
                 open={createOpen}
             />
-            {restoreOpen ? <RestoreProjectDialog
+            {restoreArchive !== undefined ? <RestoreProjectDialog
+                archivePath={restoreArchive}
                 client={client}
                 onViewOperation={(operationId) => navigate(`/operations/${operationId}`)}
                 onCompleted={(projectId) => {
 
-                    setRestoreOpen(false);
+                    setRestoreArchive(undefined);
                     void refresh().then(() => navigate(`/projects/${projectId}`));
                 }}
                 onClose={() => {
-                    setRestoreOpen(false);
+                    setRestoreArchive(undefined);
                     window.requestAnimationFrame(() => addProjectMenuRef.current?.focus());
                 }}
                 open

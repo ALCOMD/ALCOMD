@@ -471,7 +471,6 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
 
     await openHarness(page, "/projects");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
-    await page.locator("md-dialog[open]").getByLabel("Backup", { exact: true }).fill("C:\\External\\Project.zip");
     await page.getByLabel("Project name", { exact: true }).fill("Restored");
     await clickDialogAction(page, "Restore project", "Restore project");
     await expect(page.locator(".operation-follow")).toContainText("Restore project");
