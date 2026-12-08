@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 
 use std::io;
+use std::path::PathBuf;
 
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
@@ -63,6 +64,18 @@ pub(crate) fn unity_hub_msix_registered() -> io::Result<bool> {
         ERROR_SUCCESS | ERROR_INSUFFICIENT_BUFFER => Ok(count > 0),
         status => Err(io::Error::from_raw_os_error(status as i32)),
     }
+}
+
+pub(crate) fn unity_hub_msix_install_directory() -> Option<PathBuf> {
+    use crate::windows_store_installation::{package_install_directory, registered_package_names};
+
+    let packages = registered_package_names(HUB_FAMILY).ok()?;
+    let [package] = packages.as_slice() else {
+        return None;
+    };
+    package_install_directory(package)
+        .ok()
+        .filter(|path| path.is_absolute())
 }
 
 pub(crate) fn activate_unity_hub_msix() -> io::Result<()> {

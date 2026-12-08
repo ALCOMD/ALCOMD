@@ -6,7 +6,7 @@ Hub 启动协商 `unity.hub.open.v1`。设置位置证据包含可空 `targetTok
 
 ## 系统查询与验证
 
-- Windows 按当前用户 MSIX 包或 Win32 安装登记发现。macOS 使用 Launch Services 的 Bundle ID 查询。Linux 读取 XDG 应用登记及已安装包的元数据。
+- Windows 按当前用户 MSIX 包或 Win32 安装登记发现。MSIX 每次检测向 Windows 查询当前包安装目录，用于显示，开启 Hub 仍走系统登记的应用标识。目录暂不可用时仍可打开已登记的 Hub。macOS 使用 Launch Services 的 Bundle ID 查询。Linux 读取 XDG 应用登记及已安装包的元数据。
 - Editor 官方清单是首选候选来源，系统查询补齐。Core 校验目标并按原文件身份去重。配置保存、刷新、启动通过既有应用用例分派。
 - 平台沿用锁定的 `windows-sys`、`objc2-foundation`、`serde_json` 与 Tokio。应用标识、限时子进程和结构化清单分别需要这些绑定。固定路径和未版本化 Hub 数据库在自定义部署或升级后可能漏检，因此查询目标由系统登记和官方列表提供。Hub 的 CLI 安装登记仅用于寻找其 CLI，可由已验证的 PATH 候选补齐。
 

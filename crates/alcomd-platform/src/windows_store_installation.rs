@@ -120,6 +120,10 @@ pub fn windows_store_registered_package_names() -> io::Result<Vec<String>> {
     let Some(family) = windows_store_package_family() else {
         return Ok(Vec::new());
     };
+    registered_package_names(family)
+}
+
+pub(crate) fn registered_package_names(family: &str) -> io::Result<Vec<String>> {
     let family = wide_input(family)?;
     let mut count = 0;
     let mut length = 0;
@@ -182,15 +186,10 @@ pub(crate) fn registered_store_runtime() -> io::Result<Option<PathBuf>> {
     let packages = windows_store_registered_package_names()?;
     let package = match packages.as_slice() {
         [] => return Ok(None),
-        [package] => wide_input(package)?,
+        [package] => package,
         _ => return Err(invalid_identity()),
     };
-    let root = string_query(|size, value| {
-        // SAFETY: package is terminated and the output is owned by the query.
-        (unsafe { GetPackagePathByFullName(package.as_ptr(), size, value) }) as u32
-    })?
-    .ok_or_else(invalid_identity)?;
-    let directory = std::fs::read_dir(Path::new(&root).join("runtime"))?;
+    let directory = std::fs::read_dir(package_install_directory(package)?.join("runtime"))?;
     let mut runtime = None;
     for entry in directory {
         let entry = entry?;
@@ -209,6 +208,16 @@ pub(crate) fn registered_store_runtime() -> io::Result<Option<PathBuf>> {
         runtime = Some(crate::resolve_plain_storage_directory(&entry.path())?.0);
     }
     runtime.ok_or_else(invalid_identity).map(Some)
+}
+
+pub(crate) fn package_install_directory(package: &str) -> io::Result<PathBuf> {
+    let package = wide_input(package)?;
+    string_query(|size, value| {
+        // SAFETY: package is terminated and the output is owned by the query.
+        (unsafe { GetPackagePathByFullName(package.as_ptr(), size, value) }) as u32
+    })?
+    .map(PathBuf::from)
+    .ok_or_else(invalid_identity)
 }
 
 /// Activates the package's desktop entry in Core startup mode under the caller's account.

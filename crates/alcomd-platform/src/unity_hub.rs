@@ -82,7 +82,7 @@ pub enum ConfiguredUnityHubStatus {
     Unavailable,
 }
 
-/// Filesystem evidence only: this is not a vendor identity or execution guarantee.
+/// Location evidence: packaged apps may have both a display path and an activation target.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnityHubInspection {
     pub status: UnityHubAvailability,
@@ -194,7 +194,14 @@ fn inspect_registered(
                 }
             }
             #[cfg(windows)]
-            UnityAppTarget::Msix => (None, Some("msix:unity-hub".to_owned())),
+            UnityAppTarget::Msix { install_directory } => (
+                install_directory
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .filter(|value| valid_text(value))
+                    .map(str::to_owned),
+                Some("msix:unity-hub".to_owned()),
+            ),
             #[cfg(target_os = "linux")]
             UnityAppTarget::Flatpak { launcher, user } => {
                 let scope = if user { "user" } else { "system" };
@@ -362,15 +369,23 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn msix_registration_is_available_without_a_display_path() {
-        let value = inspect_registered(None, || Registration {
-            targets: vec![UnityAppTarget::Msix],
-            unavailable: false,
-        });
-        assert_eq!(value.status, UnityHubAvailability::Available);
-        assert_eq!(value.source, UnityHubOrigin::Discovered);
-        assert_eq!(value.path, None);
-        assert_eq!(value.registered_target.as_deref(), Some("msix:unity-hub"));
+    fn msix_display_directory_follows_registration_without_changing_the_activation_target() {
+        for directory in [
+            Some(r"D:\Apps\UnityTechnologies.UnityHub_4.0.2.65535_x64__2vrhnee42bhxm"),
+            Some(r"E:\Apps\UnityTechnologies.UnityHub_4.0.3.65535_x64__2vrhnee42bhxm"),
+            None,
+        ] {
+            let value = inspect_registered(None, || Registration {
+                targets: vec![UnityAppTarget::Msix {
+                    install_directory: directory.map(PathBuf::from),
+                }],
+                unavailable: false,
+            });
+            assert_eq!(value.status, UnityHubAvailability::Available);
+            assert_eq!(value.source, UnityHubOrigin::Discovered);
+            assert_eq!(value.path.as_deref(), directory);
+            assert_eq!(value.registered_target.as_deref(), Some("msix:unity-hub"));
+        }
     }
 
     #[test]

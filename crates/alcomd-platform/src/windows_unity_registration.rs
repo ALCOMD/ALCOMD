@@ -1,5 +1,5 @@
 use super::{Registration, UnityApp, UnityAppTarget};
-use crate::windows_app_identity::unity_hub_msix_registered;
+use crate::windows_app_identity::{unity_hub_msix_install_directory, unity_hub_msix_registered};
 use crate::windows_url_handler::open_read_only;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,9 @@ pub(crate) fn query(app: UnityApp) -> Registration {
     if app == UnityApp::Hub {
         match unity_hub_msix_registered() {
             Ok(true) => {
-                result.targets.push(UnityAppTarget::Msix);
+                result.targets.push(UnityAppTarget::Msix {
+                    install_directory: unity_hub_msix_install_directory(),
+                });
                 return result;
             }
             Ok(false) => {}

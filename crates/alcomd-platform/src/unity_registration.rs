@@ -20,7 +20,9 @@ pub(crate) enum UnityApp {
 pub enum UnityAppTarget {
     Executable(PathBuf),
     #[cfg(windows)]
-    Msix,
+    Msix {
+        install_directory: Option<PathBuf>,
+    },
     #[cfg(target_os = "linux")]
     Flatpak {
         launcher: PathBuf,
