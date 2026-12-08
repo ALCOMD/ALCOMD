@@ -87,20 +87,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alcomd-bootstrap"
-version = "4.0.0-alpha.0"
-dependencies = [
- "alcomd-platform",
- "alcomd-updater",
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "uuid",
-]
-
-[[package]]
 name = "alcomd-cli"
 version = "4.0.0-alpha.0"
 dependencies = [

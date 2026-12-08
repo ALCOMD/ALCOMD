@@ -26,6 +26,7 @@ mod machine_update_io;
 #[path = "windows_security.rs"]
 mod security;
 
+pub(crate) use machine_update_io::start_elevated_windows_uninstaller;
 pub use machine_update_io::{
     WindowsElevatedProcess, WindowsMachineUpdateInput, WindowsMachineUpdateOutput,
     confirm_windows_installation, notify_windows_installation, prepare_windows_machine_update,
@@ -42,8 +43,11 @@ pub(crate) use file_publish::{
 pub(crate) use known_folder::{ComInitializationGuard, program_files_64_directory};
 pub use local_ipc::connect_verified_local_pipe;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
+pub use security::{
+    CoreProcess, spawn_core_process, spawn_packaged_core_process, start_core_process,
+    start_packaged_core_process,
+};
 pub(crate) use security::{create_machine_directory, create_machine_record};
-pub use security::{start_core_process, start_packaged_core_process};
 
 /// Returns the SID from the calling process's Windows account token.
 pub fn windows_current_account_sid() -> io::Result<String> {

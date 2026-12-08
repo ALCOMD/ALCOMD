@@ -544,7 +544,11 @@ fn verify_update_with_key(
     })
 }
 
-fn validate_version(raw: &str, channel: Channel, installed: &Version) -> anyhow::Result<Version> {
+pub(super) fn validate_version(
+    raw: &str,
+    channel: Channel,
+    installed: &Version,
+) -> anyhow::Result<Version> {
     ensure!(
         (5..=80).contains(&raw.len()),
         "invalid product update version length"

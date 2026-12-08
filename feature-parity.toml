@@ -422,7 +422,7 @@ id = "distribution.full-product"
 title = "独立全产品发行流水线"
 source = ["product-plan"]
 user_entry = ["cargo xtask dist --target <target>", "staging manifest", "application-signed package", "update manifest"]
-behavior = "统一构建、收集、验证和打包目标平台所需的 daemon、GUI、CLI、MCP、扩展宿主、bootstrap、updater 与第一方扩展；生成强制应用层签名/摘要，平台代码签名按发布策略可选；不全面禁止 Tauri Bundler，它可构建 GUI 或参与适合的平台打包，但只能作为 xtask 控制的底层工具。"
+behavior = "统一构建、收集、验证和打包目标平台所需的 daemon、GUI、CLI、MCP、扩展宿主、Updater 与第一方扩展；生成强制应用层签名/摘要，平台代码签名按发布策略可选；不全面禁止 Tauri Bundler，它可构建 GUI 或参与适合的平台打包，但只能作为 xtask 控制的底层工具。"
 implementation = "xtask/dist"
 release_class = "release_blocker"
 status = "verified"
@@ -442,14 +442,14 @@ release_class = "release_blocker"
 status = "verified"
 implementation_status = "not_started"
 evidence = ["docs/baselines/windows-installer-options.md", "docs/decisions/accepted.md::A-024", "docs/adr/0015-platform-product-packaging.md"]
-coverage = ["scope", "elevation", "conversion", "protocol/file associations", "bootstrap handoff"]
+coverage = ["scope", "elevation", "conversion", "protocol/file associations", "installation maintenance"]
 tests = ["installer.windows.scope-modes", "installer.windows.scope-conversion", "installer.windows.path-cleanup", "updater.full-product-atomic"]
 
 [[feature]]
 id = "distribution.macos-dmg"
 title = "macOS arm64 全产品 DMG"
 source = ["product-plan"]
-user_entry = ["DMG", "ALCOMD.app", "user-initiated CLI integration", "first-launch bootstrap"]
+user_entry = ["DMG", "ALCOMD.app", "user-initiated CLI integration", "direct first launch"]
 behavior = "ALCOMD.app 包含目标平台完整组件并固定 deployment target 11.0，不增加额外 OS 门槛；当前 Developer ID/notarization 非 blocker，允许未签名未公证发行并验证 Gatekeeper 用户路径；拖入 Applications 不修改 shell 配置。"
 implementation = "distribution/macos"
 release_class = "release_blocker"

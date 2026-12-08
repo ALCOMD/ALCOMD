@@ -25,6 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod events;
 #[doc(hidden)]
 pub mod sdk_stdio;
+pub use alcomd_platform::CoreStartupFailure;
 pub use events::EventSubscription;
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -59,7 +60,7 @@ impl Default for ClientConfig {
 
 impl ClientConfig {
     /// Connects to the current user's Core, starting a verified installation if needed.
-    /// The installed Bootstrap can initialize this account on the first connection.
+    /// The installed Core can initialize this account on the first connection.
     #[must_use]
     pub fn for_installed_core() -> Self {
         Self {
@@ -1447,14 +1448,31 @@ async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientE
     let ipc = config.ipc_config();
     let deadline = Instant::now() + START_TIMEOUT;
     let mut started = false;
+    let mut process = None;
+    let mut exited_unsuccessfully = false;
     #[cfg(windows)]
     let mut startup_guard = None;
     loop {
         match alcomd_platform::connect(&ipc).await {
             Ok(stream) => return Ok(stream),
             Err(error) if is_transient(&error) => {
+                if let Some(child) = process.as_mut()
+                    && let Some(status) =
+                        daemon_exit_code(child).map_err(ClientError::StartDaemon)?
+                {
+                    if let Some(reason) = status.and_then(CoreStartupFailure::from_exit_code) {
+                        return Err(ClientError::StartupRejected(reason));
+                    }
+                    // An unclassified exit can be a concurrent Core winning the bind.
+                    exited_unsuccessfully = status != Some(0);
+                    process = None;
+                }
                 if Instant::now() >= deadline {
-                    return Err(ClientError::StartTimeout);
+                    return Err(if exited_unsuccessfully {
+                        ClientError::DaemonExited
+                    } else {
+                        ClientError::StartTimeout
+                    });
                 }
                 if is_endpoint_absent(&error) && config.start_daemon && !started {
                     #[cfg(windows)]
@@ -1467,7 +1485,7 @@ async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientE
                         // Recheck the endpoint after claiming the right to start Core.
                         continue;
                     }
-                    spawn_daemon(config)?;
+                    process = spawn_daemon(config)?;
                     started = true;
                 }
                 tokio::time::sleep(RETRY_INTERVAL).await;
@@ -1477,18 +1495,37 @@ async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientE
     }
 }
 
-fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
+#[cfg(windows)]
+type DaemonProcess = alcomd_platform::CoreProcess;
+#[cfg(not(windows))]
+type DaemonProcess = std::process::Child;
+
+// The outer option means the process exited. A Unix signal has no exit code.
+fn daemon_exit_code(process: &mut DaemonProcess) -> io::Result<Option<Option<i32>>> {
+    #[cfg(windows)]
+    return process
+        .wait_for_exit(Duration::ZERO)
+        .map(|status| status.map(Some));
+    #[cfg(not(windows))]
+    process
+        .try_wait()
+        .map(|status| status.map(|status| status.code()))
+}
+
+fn spawn_daemon(config: &ClientConfig) -> Result<Option<DaemonProcess>, ClientError> {
     #[cfg(windows)]
     if config.daemon_path.is_none()
         && config.data_directory.is_none()
         && config.runtime_directory.is_none()
         && windows_store_activation_selected().map_err(ClientError::StartDaemon)?
     {
-        return alcomd_platform::windows_activate_store_core().map_err(ClientError::StartDaemon);
+        return alcomd_platform::windows_activate_store_core()
+            .map(|()| None)
+            .map_err(ClientError::StartDaemon);
     }
     let command = daemon_command(config)?;
     #[cfg(windows)]
-    let started = alcomd_platform::start_core_process(
+    let started = alcomd_platform::spawn_core_process(
         std::path::Path::new(command.get_program()),
         command.get_args(),
         command.get_current_dir(),
@@ -1496,9 +1533,9 @@ fn spawn_daemon(config: &ClientConfig) -> Result<(), ClientError> {
     #[cfg(not(windows))]
     let started = {
         let mut command = command;
-        command.spawn().map(drop)
+        command.spawn()
     };
-    started.map_err(ClientError::StartDaemon)
+    started.map(Some).map_err(ClientError::StartDaemon)
 }
 
 #[cfg(windows)]
@@ -1548,12 +1585,12 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
     if !config.require_installation
         && config.data_directory.is_none()
         && config.runtime_directory.is_none()
-        && let Some(bootstrap) = alcomd_platform::macos_installation_bootstrap(
+        && let Some(core) = alcomd_platform::macos_installation_core(
             &std::env::current_exe().map_err(ClientError::StartDaemon)?,
         )
         .map_err(ClientError::StartDaemon)?
     {
-        return installation_daemon_command(&bootstrap);
+        return installation_daemon_command(&core);
     }
     if config.data_directory.is_some() && !config.require_installation {
         // The development data override can live under a shared temporary
@@ -1569,17 +1606,17 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
     #[cfg(windows)]
     if config.data_directory.is_none()
         && config.runtime_directory.is_none()
-        && let Some(bootstrap) =
-            alcomd_platform::windows_msi_core_bootstrap(&data).map_err(ClientError::StartDaemon)?
+        && let Some(core) =
+            alcomd_platform::windows_msi_core_executable(&data).map_err(ClientError::StartDaemon)?
     {
-        return installation_daemon_command(&bootstrap);
+        return installation_daemon_command(&core);
     }
     #[cfg(windows)]
-    let official_bootstrap = if !config.require_installation
+    let official_core = if !config.require_installation
         && config.data_directory.is_none()
         && config.runtime_directory.is_none()
     {
-        alcomd_platform::windows_installation_bootstrap(
+        alcomd_platform::windows_installation_core(
             &std::env::current_exe().map_err(ClientError::StartDaemon)?,
         )
         .map_err(ClientError::StartDaemon)?
@@ -1593,8 +1630,8 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
             Ok(command)
         }
         #[cfg(windows)]
-        Ok(None) | Err(_) if official_bootstrap.is_some() => installation_daemon_command(
-            official_bootstrap
+        Ok(None) | Err(_) if official_core.is_some() => installation_daemon_command(
+            official_core
                 .as_deref()
                 .ok_or(ClientError::DaemonPathUnavailable)?,
         ),
@@ -1605,21 +1642,23 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
                 && config.data_directory.is_none()
                 && config.runtime_directory.is_none() =>
         {
-            let bootstrap = alcomd_platform::windows_retired_machine_installation_bootstrap(&data)
+            let core = alcomd_platform::windows_retired_machine_installation_core(&data)
                 .map_err(ClientError::StartDaemon)?
                 .ok_or(ClientError::StartDaemon(error))?;
-            installation_daemon_command(&bootstrap)
+            installation_daemon_command(&core)
         }
         #[cfg(target_os = "linux")]
         Err(error)
-            if !config.require_installation && error.kind() == io::ErrorKind::InvalidData =>
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+            ) && config.data_directory.is_none()
+                && config.runtime_directory.is_none() =>
         {
-            let entry_point = std::env::current_exe().map_err(ClientError::StartDaemon)?;
-            let bootstrap =
-                alcomd_platform::linux_retired_deb_installation_bootstrap(&entry_point, &data)
-                    .map_err(ClientError::StartDaemon)?
-                    .ok_or(ClientError::StartDaemon(error))?;
-            installation_daemon_command(&bootstrap)
+            let core = alcomd_platform::linux_deb_replacement_core(&data)
+                .map_err(ClientError::StartDaemon)?
+                .ok_or(ClientError::StartDaemon(error))?;
+            installation_daemon_command(&core)
         }
         Err(error) => Err(ClientError::StartDaemon(error)),
     }
@@ -1642,43 +1681,41 @@ fn unregistered_daemon_command(
         Some(command)
     };
     if config.data_directory.is_none() && config.runtime_directory.is_none() {
-        let bootstrap = discover_installation_bootstrap(data).map_err(ClientError::StartDaemon)?;
-        if let Some(bootstrap) = bootstrap {
-            return installation_daemon_command(&bootstrap);
+        let core = discover_installed_core(data).map_err(ClientError::StartDaemon)?;
+        if let Some(core) = core {
+            return installation_daemon_command(&core);
         }
     }
     development.ok_or(ClientError::DaemonPathUnavailable)
 }
 
-fn discover_installation_bootstrap(_data: &DataConfig) -> io::Result<Option<PathBuf>> {
+fn discover_installed_core(_data: &DataConfig) -> io::Result<Option<PathBuf>> {
     #[cfg(windows)]
-    return alcomd_platform::windows_inno_core_bootstrap(_data);
+    return alcomd_platform::windows_inno_core_executable(_data);
     #[cfg(target_os = "linux")]
-    return alcomd_platform::linux_deb_core_bootstrap();
+    return alcomd_platform::linux_deb_core_executable();
     #[cfg(target_os = "macos")]
-    return alcomd_platform::macos_external_core_bootstrap();
+    return alcomd_platform::macos_external_core_executable();
 }
 
 fn default_daemon_command() -> Result<Command, ClientError> {
     #[cfg(target_os = "linux")]
-    use alcomd_platform::linux_installation_bootstrap as installation_bootstrap;
+    use alcomd_platform::linux_installation_core;
     #[cfg(target_os = "linux")]
-    if let Some(bootstrap) =
-        installation_bootstrap(&std::env::current_exe().map_err(ClientError::StartDaemon)?)
+    if let Some(core) =
+        linux_installation_core(&std::env::current_exe().map_err(ClientError::StartDaemon)?)
             .map_err(ClientError::StartDaemon)?
     {
-        return installation_daemon_command(&bootstrap);
+        return installation_daemon_command(&core);
     }
     Ok(Command::new(sibling_daemon_path()?))
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn installation_daemon_command(bootstrap: &std::path::Path) -> Result<Command, ClientError> {
-    let runtime = bootstrap
-        .parent()
-        .ok_or(ClientError::DaemonPathUnavailable)?;
-    let mut command = Command::new(bootstrap);
-    command.arg("start-installed-core").current_dir(runtime);
+fn installation_daemon_command(core: &std::path::Path) -> Result<Command, ClientError> {
+    let runtime = core.parent().ok_or(ClientError::DaemonPathUnavailable)?;
+    let mut command = Command::new(core);
+    command.current_dir(runtime);
     Ok(command)
 }
 
@@ -1733,6 +1770,12 @@ pub enum ClientError {
     /// The daemon did not become reachable within the approved five-second bound.
     #[error("the ALCOMD daemon did not become ready within five seconds")]
     StartTimeout,
+    /// The daemon explicitly rejected startup before accepting requests.
+    #[error("{0}")]
+    StartupRejected(CoreStartupFailure),
+    /// The daemon or its launcher exited with an unclassified failure before opening IPC.
+    #[error("the ALCOMD daemon process exited before it was ready")]
+    DaemonExited,
     /// A bounded read/handshake did not finish; discard the interrupted connection.
     #[error("the ALCOMD read did not finish within its deadline")]
     ReadTimeout,
@@ -1756,12 +1799,15 @@ impl ClientError {
                     | io::ErrorKind::InvalidData
                     | io::ErrorKind::Unsupported
             ),
-            Self::StartTimeout | Self::ReadTimeout => true,
+            Self::StartTimeout | Self::ReadTimeout | Self::DaemonExited => true,
             Self::Remote(error) => matches!(
                 error.code.as_str(),
                 "daemon_unavailable" | "store_unavailable" | "runtime_unavailable"
             ),
-            Self::StartDaemon(_) | Self::DaemonPathUnavailable | Self::InvalidResponse => false,
+            Self::StartDaemon(_)
+            | Self::DaemonPathUnavailable
+            | Self::StartupRejected(_)
+            | Self::InvalidResponse => false,
         }
     }
 }
@@ -1769,6 +1815,17 @@ impl ClientError {
 #[cfg(test)]
 mod connection_reuse_tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn installed_daemon_command_runs_core_directly_in_its_runtime() {
+        let runtime = std::path::Path::new("runtime");
+        let core = runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME);
+        let command = installation_daemon_command(&core).expect("direct installed Core command");
+        assert_eq!(command.get_program(), core.as_os_str());
+        assert_eq!(command.get_current_dir(), Some(runtime));
+        assert_eq!(command.get_args().count(), 0);
+    }
 
     #[test]
     fn development_data_override_uses_sibling_without_reading_installation_registration() {

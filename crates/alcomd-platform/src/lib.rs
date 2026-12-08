@@ -33,35 +33,36 @@ pub use core_installation::{
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
-    LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_GUI_EXECUTABLE_NAME, check_linux_core_registration,
-    check_linux_portable_update_registration, linux_deb_core_bootstrap,
-    linux_installation_bootstrap, linux_installation_runtime, linux_portable_runtime,
-    linux_portable_runtime_for_version, linux_portable_runtime_is_known,
-    linux_portable_update_bootstrap, linux_retired_deb_installation_bootstrap,
-    publish_linux_core_registration, publish_linux_portable_update_registration,
+    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, check_linux_core_registration,
+    check_linux_portable_update_registration, linux_deb_core_executable,
+    linux_deb_replacement_core, linux_installation_core, linux_installation_runtime,
+    linux_portable_runtime, linux_portable_runtime_for_version, linux_portable_runtime_is_known,
+    linux_portable_update_updater, publish_linux_core_registration,
+    publish_linux_portable_update_registration, registered_linux_portable_runtime,
     require_unprivileged_linux_installation,
 };
 #[cfg(target_os = "macos")]
 pub use core_installation::{
-    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_bootstrap,
-    macos_installation_bootstrap, macos_installation_runtime, publish_macos_core_registration,
+    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_executable,
+    macos_installation_core, macos_installation_runtime, publish_macos_core_registration,
 };
 #[cfg(windows)]
 pub use core_installation::{
-    WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, WINDOWS_CLI_EXECUTABLE_NAME,
-    WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
-    WINDOWS_UPDATE_INTENT_RECORD, WindowsInstallationUpdate, WindowsScopeRegistrationTransfer,
-    WindowsScopeTransitionSource, check_windows_core_registration,
+    WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
+    WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
+    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInstallationUpdate,
+    WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
+    check_empty_windows_installation_directory, check_windows_core_registration,
     create_windows_machine_installation_directory, create_windows_machine_installation_record,
     hold_windows_installation, open_windows_machine_installation_record,
     publish_windows_core_registration, release_windows_installation_root,
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
-    windows_current_user_installation_root, windows_inno_core_bootstrap,
-    windows_installation_bootstrap, windows_installation_runtime,
-    windows_machine_installation_root, windows_machine_runtime_bootstrap,
-    windows_managed_installation, windows_msi_core_bootstrap,
-    windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
+    windows_current_user_installation_root, windows_inno_core_executable,
+    windows_installation_core, windows_installation_runtime, windows_installation_updater,
+    windows_machine_installation_root, windows_machine_runtime_updater,
+    windows_managed_installation, windows_msi_core_executable,
+    windows_retired_machine_installation_core, windows_store_core_is_registered,
 };
 #[cfg(windows)]
 pub use core_installation::{
@@ -73,7 +74,7 @@ pub use external_path::external_filesystem_path;
 #[cfg(target_os = "linux")]
 pub use linux_portable_cli::{
     LINUX_CLI_EXECUTABLE_NAME, PORTABLE_CLI_LAUNCHER_NAME, PortableCliEntry, PortableCliEntryState,
-    linux_portable_cli_bootstrap, lock_linux_portable_cli,
+    linux_portable_cli_updater, lock_linux_portable_cli,
 };
 #[cfg(target_os = "linux")]
 pub use linux_portable_origin::{PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin};
@@ -96,7 +97,7 @@ pub use unity_hub::{
     UnityHubPathError, UnityHubPathErrorKind, inspect_unity_hub, normalize_unity_hub_path,
 };
 
-pub use process::{ProcessEvidence, ProcessSnapshot, observe_processes};
+pub use process::{CoreStartupFailure, ProcessEvidence, ProcessSnapshot, observe_processes};
 
 #[cfg(target_os = "macos")]
 /// Process that currently receives keyboard input in the macOS desktop session, when available.
@@ -150,9 +151,11 @@ mod windows_url_handler;
 pub use windows_app_identity::set_current_process_app_user_model_id;
 #[cfg(windows)]
 pub use windows_install_conflicts::{
-    WindowsInstallChannel, WindowsInstallConflict, WindowsMsiInstallation,
-    windows_check_install_conflicts, windows_msi_installs, windows_require_clear_installation,
-    windows_show_install_conflict,
+    WindowsInstallChannel, WindowsInstallConflict, WindowsInstallUiLanguage,
+    WindowsMsiInstallation, windows_check_install_conflicts, windows_inno_installation,
+    windows_msi_installs, windows_require_clear_installation,
+    windows_require_clear_installation_for_ui, windows_require_msi_maintenance,
+    windows_show_install_conflict, windows_show_install_conflict_and_wait,
 };
 #[cfg(windows)]
 pub use windows_unity_window::{
@@ -171,10 +174,10 @@ pub use unix::{
 pub use unix_local_ipc::{UnixIpcIdentity, connect_verified_local_socket};
 #[cfg(windows)]
 pub use windows::{
-    CoreStartupGuard, DaemonInstance, IpcListener, IpcStream, WindowsFileIdentity, connect,
-    connect_verified_local_pipe, endpoint_display, file_identity, file_link_count,
-    local_app_data_directory, start_core_process, start_packaged_core_process, state_database_path,
-    windows_current_account_sid,
+    CoreProcess, CoreStartupGuard, DaemonInstance, IpcListener, IpcStream, WindowsFileIdentity,
+    connect, connect_verified_local_pipe, endpoint_display, file_identity, file_link_count,
+    local_app_data_directory, spawn_core_process, spawn_packaged_core_process, start_core_process,
+    start_packaged_core_process, state_database_path, windows_current_account_sid,
 };
 #[cfg(windows)]
 pub use windows::{

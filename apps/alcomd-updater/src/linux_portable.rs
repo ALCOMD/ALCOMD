@@ -6,18 +6,19 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use alcomd_platform::{
-    CORE_EXECUTABLE_NAME, DataConfig, LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_GUI_EXECUTABLE_NAME,
-    PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin, check_linux_core_registration,
-    linux_portable_runtime, open_plain_file, publish_path_no_replace,
-    resolve_plain_storage_directory, state_database_path, sync_directory,
-};
-use alcomd_updater::{
+use crate::{
     distribution::{
         MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, format_digest,
         verify_installed_release, verify_portable_runtime,
     },
     hash_exact,
+};
+use alcomd_platform::{
+    CORE_EXECUTABLE_NAME, DataConfig, LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
+    PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin, check_linux_core_registration,
+    linux_portable_runtime, open_plain_file, publish_path_no_replace,
+    registered_linux_portable_runtime, resolve_plain_storage_directory, state_database_path,
+    sync_directory,
 };
 use anyhow::{Context, ensure};
 use uuid::Uuid;
@@ -56,6 +57,29 @@ pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
     )?;
 
     let destination = linux_portable_runtime(&data)?;
+    let core_only = arguments
+        .iter()
+        .map(OsString::as_os_str)
+        .eq([OsStr::new("--start-core")]);
+    if let Some(previous) = registered_linux_portable_runtime(&data)?
+        && previous != destination
+    {
+        ensure!(
+            !core_only,
+            "open the new AppImage directly to upgrade the installed release"
+        );
+        if let Some(path) = update::activate_launched_image(
+            &data,
+            &previous,
+            &destination,
+            &runtime,
+            &verified,
+            &image,
+            &origin,
+        )? {
+            return update::relaunch_image(&path, arguments);
+        }
+    }
     check_linux_core_registration(&data, &destination)
         .context("a different installed Core owns this user account")?;
     super::run_command(
@@ -100,23 +124,19 @@ pub fn start_portable(arguments: &[OsString]) -> anyhow::Result<()> {
     let installed = verify_portable_runtime(&destination, &version)?;
     ensure!(
         installed.manifest_sha256 == verified.manifest_sha256,
-        "this version already has a different portable payload"
+        "this version already has a different signed AppImage payload; use a newer release"
     );
     let previous_origin = PortableOrigin::read(&destination)?;
-    if previous_origin != origin {
+    if previous_origin == origin {
+        origin.revalidate()?;
+    } else if previous_origin.revalidate().is_err() {
+        // Rebind a moved image, while identical copies retain the active path.
         rebind_origin(portable_root, &destination, &origin)?;
     }
-    origin.revalidate()?;
-    let mut command = if arguments
-        .iter()
-        .map(OsString::as_os_str)
-        .eq([OsStr::new("--start-core")])
-    {
-        let mut bootstrap = Command::new(destination.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME));
-        bootstrap
-            .arg("start-installed-core")
-            .current_dir(&destination);
-        bootstrap
+    let mut command = if core_only {
+        let mut core = Command::new(destination.join(CORE_EXECUTABLE_NAME));
+        core.current_dir(&destination);
+        core
     } else {
         let mut desktop = Command::new(destination.join(LINUX_GUI_EXECUTABLE_NAME));
         desktop.args(arguments);
@@ -129,8 +149,8 @@ pub(super) fn embedded_runtime(mount: &Path) -> anyhow::Result<PathBuf> {
     let (mount, _) = resolve_plain_storage_directory(mount)?;
     let runtime = runtime_in_image(&mount, env!("CARGO_PKG_VERSION"));
     ensure!(
-        std::env::current_exe()? == runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME),
-        "Bootstrap is outside the mounted product runtime"
+        std::env::current_exe()? == runtime.join(LINUX_UPDATER_EXECUTABLE_NAME),
+        "Updater is outside the mounted product runtime"
     );
     Ok(runtime)
 }

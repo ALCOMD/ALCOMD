@@ -7,7 +7,6 @@ readonly RELEASE_DIRECTORY="target/release"
 readonly EXPECTED_BINARIES=(
     alcomd
     alcomd-api
-    alcomd-bootstrap
     alcomd-cli
     alcomd-extension-host
     alcomd-gui

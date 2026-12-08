@@ -1,21 +1,13 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use alcomd_platform::{
-    BindError, CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig,
-    LINUX_BOOTSTRAP_EXECUTABLE_NAME, PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin,
-    check_linux_core_registration, check_linux_portable_update_registration,
-    linux_filesystem_is_full, linux_portable_runtime, linux_portable_runtime_for_version,
-    open_owned_installation_record, open_plain_file, publish_linux_portable_update_registration,
-    publish_path_no_replace, sync_directory,
-};
-use alcomd_updater::{
+use crate::{
     Channel,
     distribution::{
         Target, VerifiedRuntime, format_digest, verify_installed_release, verify_portable_runtime,
@@ -23,8 +15,16 @@ use alcomd_updater::{
     hash_exact,
     product_update::{
         AcceptedUpdate, MAX_UPDATE_RESPONSE_BYTES, VerifiedUpdate, accept_portable_product_update,
-        record_desktop_update_failure, reverify_interrupted_portable_update,
+        record_desktop_update_failure, reverify_interrupted_portable_update, validate_version,
     },
+};
+use alcomd_platform::{
+    BindError, CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig,
+    LINUX_UPDATER_EXECUTABLE_NAME, PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin,
+    check_linux_core_registration, check_linux_portable_update_registration,
+    linux_filesystem_is_full, linux_portable_runtime, linux_portable_runtime_for_version,
+    open_owned_installation_record, open_plain_file, publish_linux_portable_update_registration,
+    publish_path_no_replace, registered_linux_portable_runtime, sync_directory,
 };
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,183 @@ struct Intent {
     envelope: String,
     acceptance: AcceptedUpdate,
     accepted_at: i64,
+}
+
+/// Selects a signed package that the user deliberately opened. The private
+/// runtime is durable before the registration changes, so retry can reuse it.
+pub(super) fn activate_launched_image(
+    data: &DataConfig,
+    previous: &Path,
+    selected: &Path,
+    source: &Path,
+    verified: &VerifiedRuntime,
+    image: &PortableImage,
+    origin: &PortableOrigin,
+) -> anyhow::Result<Option<PathBuf>> {
+    let previous_version = previous
+        .file_name()
+        .and_then(OsStr::to_str)
+        .context("registered AppImage version is missing")?
+        .parse::<semver::Version>()?;
+    let channel = if previous_version.pre.is_empty() {
+        Channel::Stable
+    } else {
+        Channel::Beta
+    };
+    let version = validate_version(VERSION, channel, &previous_version)
+        .context("the downloaded AppImage cannot upgrade the registered release")?;
+    let _lock = lock_core(true)?;
+    let registered = registered_linux_portable_runtime(data)?;
+    if registered.as_deref() == Some(selected) {
+        let installed = verify_portable_runtime(selected, &version)?;
+        ensure!(
+            installed.manifest_sha256 == verified.manifest_sha256,
+            "this version already has a different signed AppImage payload; use a newer release"
+        );
+        let current = PortableOrigin::read(selected)?;
+        current.revalidate()?;
+        let path = current.image_path().to_path_buf();
+        return Ok((image.path() != path).then_some(path));
+    }
+    ensure!(
+        registered.as_deref() == Some(previous),
+        "AppImage registration changed during upgrade"
+    );
+    let root = selected
+        .parent()
+        .context("portable runtime root is missing")?;
+    ensure!(
+        read_intent(&root.join(INTENT_FILE))?.is_none(),
+        "an AppImage update requires recovery"
+    );
+    verify_portable_runtime(previous, &previous_version)?;
+    let old_origin = PortableOrigin::read(previous)?;
+    super::super::run_command(
+        &source.join(CORE_EXECUTABLE_NAME),
+        source,
+        &[OsStr::new("check-installation-data")],
+    )
+    .context("the next AppImage Core could not read the installed data")?;
+    let prepared = match fs::symlink_metadata(selected) {
+        Ok(_) => {
+            let installed = verify_portable_runtime(selected, &version)?;
+            ensure!(
+                installed.manifest_sha256 == verified.manifest_sha256,
+                "this version already has a different signed AppImage payload; use a newer release"
+            );
+            None
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let stage = RuntimeStage::new(root)?;
+            let runtime = stage.0.join("runtime");
+            private_directory(&runtime)?;
+            copy_runtime(source, &runtime, verified)?;
+            ensure!(
+                verify_installed_release(&runtime, Target::Linux, &version)?.manifest_sha256
+                    == verified.manifest_sha256,
+                "the staged AppImage payload changed"
+            );
+            sync_directory(&runtime)?;
+            sync_directory(&stage.0)?;
+            Some(stage)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    origin.revalidate()?;
+    let active = old_origin.image_path();
+    let relaunch = image.path() != active;
+    let new_origin = select_launched_image(image, origin, &old_origin)?;
+    if let Some(stage) = prepared {
+        let runtime = stage.0.join("runtime");
+        write_origin(&runtime.join(PORTABLE_ORIGIN_FILE), &new_origin)?;
+        verify_portable_runtime(&runtime, &version)?;
+        sync_directory(&runtime)?;
+        publish_path_no_replace(&runtime, selected)?;
+        sync_directory(root)?;
+    } else if PortableOrigin::read(selected)? != new_origin {
+        super::rebind_origin(root, selected, &new_origin)?;
+    }
+    publish_linux_portable_update_registration(data, previous, selected)?;
+    Ok(relaunch.then(|| active.to_path_buf()))
+}
+
+fn select_launched_image(
+    image: &PortableImage,
+    origin: &PortableOrigin,
+    old_origin: &PortableOrigin,
+) -> anyhow::Result<PortableOrigin> {
+    if image.path() != old_origin.image_path() {
+        return replace_with_launched_image(image, origin, old_origin);
+    }
+    // The user already replaced this path, or the upgrade stopped after
+    // the exchange. Complete the registration for the newly verified image.
+    Ok(PortableOrigin::bind(
+        image,
+        origin.image_sha256(),
+        origin.payload_manifest_sha256(),
+    )?)
+}
+
+fn replace_with_launched_image(
+    incoming: &PortableImage,
+    origin: &PortableOrigin,
+    old_origin: &PortableOrigin,
+) -> anyhow::Result<PortableOrigin> {
+    let installed = PortableImage::open_for_update(old_origin.image_path())
+        .context("replace the AppImage at its registered location and open it there")?;
+    if old_origin.revalidate().is_err() {
+        // A previous attempt can have completed the exchange before publishing
+        // the registration. Accept only the exact image verified by this launch.
+        require_digest(&installed, origin.image_sha256()).context(
+            "the registered AppImage changed; open the signed package at the registered location",
+        )?;
+        return Ok(PortableOrigin::bind(
+            &installed,
+            origin.image_sha256(),
+            origin.payload_manifest_sha256(),
+        )?);
+    }
+    require_digest(&installed, old_origin.image_sha256())?;
+    let parent = installed
+        .path()
+        .parent()
+        .context("AppImage parent is missing")?;
+    let mut stage = ImageStage::new(parent, Uuid::new_v4())?;
+    let mut source = incoming.file().try_clone()?;
+    source.rewind()?;
+    let copied = stage.copy_image(
+        source,
+        incoming.size(),
+        origin.image_sha256(),
+        installed.file().metadata()?.permissions(),
+    )?;
+    let candidate = PortableOrigin::bind(
+        &copied,
+        origin.image_sha256(),
+        origin.payload_manifest_sha256(),
+    )?;
+    origin.revalidate()?;
+    old_origin.revalidate()?;
+    // An exchange can succeed even if the subsequent fsync fails. Retain the
+    // previous image at the staged path in that case too.
+    stage.retained = true;
+    if let Err(error) = installed.exchange_for_update(&copied) {
+        if old_origin.revalidate().is_ok() && candidate.revalidate().is_ok() {
+            stage.retained = false;
+        }
+        return Err(error)
+            .context("could not exchange images; reopen the AppImage at its registered location");
+    }
+    let active = PortableImage::open_for_update(installed.path())?;
+    ensure!(
+        candidate.identifies_image(&active),
+        "updated AppImage identity changed"
+    );
+    Ok(PortableOrigin::bind(
+        &active,
+        origin.image_sha256(),
+        origin.payload_manifest_sha256(),
+    )?)
 }
 
 /// Replaces an initialized user's AppImage using a signed product declaration and asset.
@@ -271,8 +448,8 @@ fn lock_core(wait: bool) -> anyhow::Result<DaemonInstance> {
 fn own_installed_runtime(data: &DataConfig) -> anyhow::Result<(PathBuf, VerifiedRuntime)> {
     let runtime = linux_portable_runtime(data)?;
     ensure!(
-        std::env::current_exe()? == runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME),
-        "this Bootstrap does not belong to an installed AppImage"
+        std::env::current_exe()? == runtime.join(LINUX_UPDATER_EXECUTABLE_NAME),
+        "this Updater does not belong to an installed AppImage"
     );
     let verified = verify_portable_runtime(&runtime, &VERSION.parse()?)?;
     Ok((runtime, verified))
@@ -606,9 +783,23 @@ impl ImageStage {
         update: &VerifiedUpdate,
         permissions: fs::Permissions,
     ) -> anyhow::Result<PortableImage> {
-        let path = self.path.join(STAGED_IMAGE);
         let (source, _) = open_plain_file(source)?;
-        let expected_size = update.asset().bytes();
+        self.copy_image(
+            source,
+            update.asset().bytes(),
+            &format_digest(&update.asset().sha256()),
+            permissions,
+        )
+    }
+
+    fn copy_image(
+        &self,
+        source: fs::File,
+        expected_size: u64,
+        expected_digest: &str,
+        permissions: fs::Permissions,
+    ) -> anyhow::Result<PortableImage> {
+        let path = self.path.join(STAGED_IMAGE);
         let mut output = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -628,7 +819,7 @@ impl ImageStage {
                 .context("AppImage staging parent is missing")?,
         )?;
         let image = PortableImage::open_for_update(&path)?;
-        require_digest(&image, &format_digest(&update.asset().sha256()))?;
+        require_digest(&image, expected_digest)?;
         Ok(image)
     }
 }
@@ -639,5 +830,62 @@ impl Drop for ImageStage {
             let _ = fs::remove_file(self.path.join(STAGED_IMAGE));
             let _ = fs::remove_dir(&self.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_exchange_keeps_the_active_path_and_the_downloaded_source() -> anyhow::Result<()> {
+        let directory = RuntimeStage::new(&fs::canonicalize(std::env::temp_dir())?)?;
+        let installed_path = directory.0.join("installed.AppImage");
+        let incoming_path = directory.0.join("downloaded.AppImage");
+        for (path, bytes) in [
+            (&installed_path, b"old image"),
+            (&incoming_path, b"new image"),
+        ] {
+            fs::write(path, bytes)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        let bind = |path: &Path, payload: &str| -> anyhow::Result<_> {
+            let image = PortableImage::open_for_update(path)?;
+            let digest = format_digest(&hash_exact(image.file().try_clone()?, image.size())?);
+            let origin = PortableOrigin::bind(&image, &digest, payload)?;
+            Ok((image, origin))
+        };
+        let (_, installed) = bind(&installed_path, &"a".repeat(64))?;
+        let (incoming, incoming_origin) = bind(&incoming_path, &"b".repeat(64))?;
+
+        let updated = select_launched_image(&incoming, &incoming_origin, &installed)?;
+        assert_eq!(updated.image_path(), installed_path);
+        assert_eq!(fs::read(&installed_path)?, b"new image");
+        assert_eq!(fs::read(&incoming_path)?, b"new image");
+        updated.revalidate()?;
+        incoming_origin.revalidate()?;
+        let backup = fs::read_dir(&directory.0)?
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".alcomd-appimage-")
+            })
+            .context("previous image was not retained")?;
+        assert_eq!(fs::read(backup.path().join(STAGED_IMAGE))?, b"old image");
+        let repeated = select_launched_image(&incoming, &incoming_origin, &installed)?;
+        assert!(repeated == updated);
+
+        // On interruption before registration, explicitly reopening the image
+        // at the registered path recognizes the exchanged bytes without swapping again.
+        let (active, active_origin) = bind(&installed_path, &"b".repeat(64))?;
+        let recovered = select_launched_image(&active, &active_origin, &installed)?;
+        assert!(recovered == updated);
+        assert_eq!(fs::read(&installed_path)?, b"new image");
+        assert_eq!(fs::read(backup.path().join(STAGED_IMAGE))?, b"old image");
+        fs::write(&installed_path, b"unexpected image")?;
+        assert!(select_launched_image(&incoming, &incoming_origin, &installed).is_err());
+        Ok(())
     }
 }

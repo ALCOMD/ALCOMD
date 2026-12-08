@@ -11,7 +11,7 @@ ALCOMD v4 自有内容的版权声明为：`Copyright (C) 2026 VRCLearn`。
 
 该许可统一适用于 ALCOMD v4 自有的：
 
-- 核心、GUI、CLI、MCP、Local API、Bootstrap 与迁移工具；
+- 核心、GUI、CLI、MCP、Local API、Updater 与迁移工具；
 - Rust/TypeScript 组件、SDK、Schema、规范、文档与脚本；
 - 第一方扩展和仓库内示例。
 

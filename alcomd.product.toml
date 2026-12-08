@@ -31,7 +31,6 @@ cli = "alcomd-cli"
 mcp = "alcomd-mcp"
 api = "alcomd-api"
 extension_host = "alcomd-extension-host"
-bootstrap = "alcomd-bootstrap"
 updater = "alcomd-updater"
 importer = "alcomd-importer"
 

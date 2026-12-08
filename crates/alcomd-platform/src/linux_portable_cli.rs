@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use rustix::process::geteuid;
 
 use crate::{
-    DataConfig, LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_GUI_EXECUTABLE_NAME,
+    DataConfig, LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
     check_linux_core_registration, linux_portable_runtime,
 };
 
@@ -142,7 +142,7 @@ pub fn lock_linux_portable_cli(directory: &Path) -> io::Result<OwnedFd> {
 
 /// Resolves a portable CLI integration worker for the initialized AppImage's desktop.
 /// The original image may be absent when removing the optional integration.
-pub fn linux_portable_cli_bootstrap(
+pub fn linux_portable_cli_updater(
     entry_point: &Path,
     data: &DataConfig,
 ) -> io::Result<Option<PathBuf>> {
@@ -153,9 +153,9 @@ pub fn linux_portable_cli_bootstrap(
         return Ok(None);
     }
     crate::core_installation::validate_core_executable(entry_point)?;
-    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
-    crate::core_installation::validate_core_executable(&bootstrap)?;
-    Ok(Some(bootstrap))
+    let updater = runtime.join(LINUX_UPDATER_EXECUTABLE_NAME);
+    crate::core_installation::validate_core_executable(&updater)?;
+    Ok(Some(updater))
 }
 
 #[cfg(test)]

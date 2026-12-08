@@ -5,16 +5,16 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
+use crate::{
+    distribution::{VerifiedRuntime, format_digest, verify_portable_runtime},
+    hash_exact,
+};
 use alcomd_platform::{
-    DataConfig, LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_CLI_EXECUTABLE_NAME,
+    DataConfig, LINUX_CLI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
     PORTABLE_CLI_LAUNCHER_NAME, PortableCliEntry, PortableCliEntryState,
     check_linux_core_registration, linux_portable_runtime, linux_portable_runtime_for_version,
     lock_linux_portable_cli, open_owned_installation_record, publish_path_no_replace,
     registered_core_executable, sync_directory, validate_installation_record_parent,
-};
-use alcomd_updater::{
-    distribution::{VerifiedRuntime, format_digest, verify_portable_runtime},
-    hash_exact,
 };
 use anyhow::{Context, ensure};
 use serde::Serialize;
@@ -22,7 +22,7 @@ use serde::Serialize;
 use super::RuntimeStage;
 
 const LAUNCHER_DIRECTORY: &str = "cli-integration-v1";
-const PROOF: &str = "bootstrap.sha256";
+const PROOF: &str = "updater.sha256";
 const LAUNCHER_LIMIT: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -53,9 +53,9 @@ enum PrivateLauncher {
 pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStatus> {
     let data = DataConfig::default();
     let runtime = linux_portable_runtime(&data)?;
-    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
+    let updater = runtime.join(LINUX_UPDATER_EXECUTABLE_NAME);
     ensure!(
-        std::env::current_exe()? == bootstrap && check_linux_core_registration(&data, &runtime)?,
+        std::env::current_exe()? == updater && check_linux_core_registration(&data, &runtime)?,
         "CLI integration requires this account's installed AppImage"
     );
     let verified = verify_portable_runtime(&runtime, &env!("CARGO_PKG_VERSION").parse()?)?;
@@ -98,7 +98,7 @@ pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStat
                 if state == PrivateLauncher::Incomplete {
                     remove_launcher(&private, state)?;
                 }
-                publish_launcher(root, &private, &bootstrap, &verified)?;
+                publish_launcher(root, &private, &updater, &verified)?;
             }
             if link == PortableCliEntryState::Missing {
                 let entry = PortableCliEntry::open(&launcher, true)?;
@@ -130,7 +130,7 @@ fn active_portable_runtime(data: &DataConfig, runtime: &Path) -> io::Result<bool
     Ok(registered_core_executable(data)?.is_some_and(|core| core.parent() == Some(runtime)))
 }
 
-/// The installed copy of Bootstrap dispatches to the current registered AppImage's CLI.
+/// The installed copy of Updater dispatches to the current registered AppImage's CLI.
 pub fn start_portable_cli_if_selected() -> anyhow::Result<()> {
     let executable = std::env::current_exe()?;
     if executable
@@ -236,11 +236,11 @@ fn inspect_launcher(directory: &Path) -> anyhow::Result<PrivateLauncher> {
 fn publish_launcher(
     root: &Path,
     destination: &Path,
-    bootstrap: &Path,
+    updater: &Path,
     verified: &VerifiedRuntime,
 ) -> anyhow::Result<()> {
     let stage = RuntimeStage::new(root)?;
-    let source = open_owned_installation_record(bootstrap)?;
+    let source = open_owned_installation_record(updater)?;
     let size = source.metadata()?.len();
     ensure!(
         size <= LAUNCHER_LIMIT,
@@ -257,10 +257,10 @@ fn publish_launcher(
         "CLI launcher changed during copy"
     );
     launcher.sync_all()?;
-    verified.verify_copy(LINUX_BOOTSTRAP_EXECUTABLE_NAME, &path)?;
+    verified.verify_copy(LINUX_UPDATER_EXECUTABLE_NAME, &path)?;
     let digest = verified
-        .file_sha256(LINUX_BOOTSTRAP_EXECUTABLE_NAME)
-        .context("signed Bootstrap digest is missing")?;
+        .file_sha256(LINUX_UPDATER_EXECUTABLE_NAME)
+        .context("signed Updater digest is missing")?;
     let mut proof = OpenOptions::new()
         .write(true)
         .create_new(true)

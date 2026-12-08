@@ -5,7 +5,7 @@
 
 ## 背景
 
-ALCOMD 由核心、GUI、CLI、MCP、扩展宿主、bootstrap、updater 等运行时组件组成。只有
+ALCOMD 由核心、GUI、CLI、MCP、扩展宿主、Updater 等运行时组件组成。只有
 `alcomd-gui` 使用 Tauri。把 Tauri GUI bundle 当作完整产品发行物，会遗漏非 GUI 组件，并让
 Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期。
 
@@ -32,9 +32,7 @@ Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期
    未签名、未公证发行，但必须验证并记录真实用户启动路径和系统警告。
 6. Linux x86_64/amd64 同时发布 AppImage 与 DEB，二者都包含各自发行范围要求的完整组件；
    RPM、Flatpak、Snap 不阻塞 4.0.0。
-7. 更新由 `alcomd-updater`、`alcomd-bootstrap` 与经过 ALCOMD 应用层签名/摘要验证的完整
-   产品包共同管理，不采用 Tauri Updater 作为完整产品的权威更新系统。应用层更新真实性
-   不依赖 Windows Authenticode 或 Apple Developer ID。
+7. Inno 和 AppImage 的整产品更新使用 `alcomd-updater` 和经过 ALCOMD 应用层签名校验的完整发行载荷。MSI、MSIX、DMG 和 DEB 使用系统支持的程序替换入口，Core 在接入账号资料前核对适用的发行和安装归属。各格式默认保留用户资料。[六格式安装合同](../exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
 8. 按 2026-12-03 修订，ALCOMD3 3.5.0 是唯一自动迁移入口。其一次性交接程序验签并部署对应格式的普通 4.0.0 安装包，负责旧资料转换、恢复源、事务和获批的旧实例清理。配对 v4 初始化器随 3.5.0 交付。v4 的通用手动导入继续读取 v3、ALCOM、VCC 来源。安装器脚本不得解析 v3 数据库或修改 Unity 项目。
 
 ## 平台 CLI 集成
@@ -48,12 +46,12 @@ Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期
 - Linux AppImage：GUI 提供用户主动启用的集成，可在 `~/.local/bin/alcomd-cli` 创建稳定入口；
   不假设 AppImage 本体位于固定路径。
 
-## Windows 安装与 bootstrap 边界
+## 安装维护与 Core 启动
 
 Inno Setup 负责部署文件、卸载登记、快捷方式、`alcomd://`、文件关联、CLI PATH 入口和调用
-`alcomd-bootstrap`。它不得持有业务迁移逻辑。
+`alcomd-updater`。它不得持有业务迁移逻辑。
 
-普通 `alcomd-bootstrap` 负责 v4 安装和更新期的组件停止、恢复与协调。旧资料转换、
+Updater 负责 v4 安装和更新期的组件停止、恢复与协调。官方和第三方客户端复用产品定位并直接启动 Core，由 Core 核验安装与当前账号的登记。旧资料转换、
 恢复及清理由 3.5.0 交接程序负责，随 3.5.0 交付的初始化器核对并发布现行格式状态。普通 v4 继续提供手动导入。
 当前用户与所有用户安装不得同时存在；安装范围转换必须被显式检测、计划并验证。
 

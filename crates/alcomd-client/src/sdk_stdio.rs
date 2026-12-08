@@ -188,7 +188,10 @@ async fn client_error(
         ClientError::Remote(_) => "remote",
         ClientError::InvalidResponse => "protocol",
         ClientError::StartTimeout | ClientError::ReadTimeout => "timeout",
-        ClientError::StartDaemon(_) | ClientError::DaemonPathUnavailable => "unavailable",
+        ClientError::StartDaemon(_)
+        | ClientError::DaemonPathUnavailable
+        | ClientError::StartupRejected(_)
+        | ClientError::DaemonExited => "unavailable",
         ClientError::Transport(_) => "transport",
     };
     let mut view =

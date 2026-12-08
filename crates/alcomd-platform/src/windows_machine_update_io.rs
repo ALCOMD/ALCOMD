@@ -41,7 +41,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW,
-    SW_HIDE,
+    SW_HIDE, SW_SHOWNORMAL,
 };
 
 use super::security::{create_machine_update_pipe, push_quoted_argument, wide_process_value};
@@ -231,6 +231,22 @@ pub fn start_elevated_windows_program(
     working_directory: &Path,
     arguments: &[&OsStr],
 ) -> io::Result<WindowsElevatedProcess> {
+    start_elevated_windows_program_with_show(program, working_directory, arguments, SW_HIDE)
+}
+
+pub(crate) fn start_elevated_windows_uninstaller(
+    program: &Path,
+    working_directory: &Path,
+) -> io::Result<WindowsElevatedProcess> {
+    start_elevated_windows_program_with_show(program, working_directory, &[], SW_SHOWNORMAL)
+}
+
+fn start_elevated_windows_program_with_show(
+    program: &Path,
+    working_directory: &Path,
+    arguments: &[&OsStr],
+    show: i32,
+) -> io::Result<WindowsElevatedProcess> {
     let executable = wide_process_value(crate::external_filesystem_path(program).as_os_str())?;
     let directory =
         wide_process_value(crate::external_filesystem_path(working_directory).as_os_str())?;
@@ -251,7 +267,7 @@ pub fn start_elevated_windows_program(
         lpFile: executable.as_ptr(),
         lpParameters: parameters.as_ptr(),
         lpDirectory: directory.as_ptr(),
-        nShow: SW_HIDE,
+        nShow: show,
         ..Default::default()
     };
     // SAFETY: this initializes COM on the calling thread with a null reserved pointer.

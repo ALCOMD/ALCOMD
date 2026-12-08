@@ -63,11 +63,6 @@ const MEMBERS: &[Member] = &[
         &["alcomd-application", "alcomd-extensions"],
     ),
     (
-        "apps/alcomd-bootstrap",
-        "alcomd-bootstrap",
-        &["alcomd-platform", "alcomd-updater"],
-    ),
-    (
         "apps/alcomd-updater",
         "alcomd-updater",
         &["alcomd-platform"],
@@ -133,6 +128,12 @@ struct ProductConfig {
     identity: Identity,
     windows_msix: distribution::msix::Identity,
     binaries: Binaries,
+    formats: Formats,
+}
+
+#[derive(Deserialize)]
+struct Formats {
+    template_extension: String,
 }
 
 #[derive(Deserialize)]
@@ -165,7 +166,6 @@ struct Binaries {
     mcp: String,
     api: String,
     extension_host: String,
-    bootstrap: String,
     updater: String,
     importer: String,
 }
@@ -515,11 +515,6 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
             "extension host binary",
             product.binaries.extension_host.as_str(),
             "alcomd-extension-host",
-        ),
-        (
-            "bootstrap binary",
-            product.binaries.bootstrap.as_str(),
-            "alcomd-bootstrap",
         ),
         (
             "updater binary",

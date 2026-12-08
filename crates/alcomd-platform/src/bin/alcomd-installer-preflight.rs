@@ -15,16 +15,29 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(windows)]
 fn run() -> std::io::Result<()> {
-    use alcomd_platform::{WindowsInstallChannel, windows_require_clear_installation};
+    use alcomd_platform::windows_require_msi_maintenance;
 
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let [action, option, channel, flags @ ..] = arguments.as_slice() else {
+    let [
+        action,
+        version_option,
+        version,
+        code_option,
+        product_code,
+        root_option,
+        root,
+        flags @ ..,
+    ] = arguments.as_slice()
+    else {
         return Err(invalid_arguments());
     };
-    if action != "check-install-conflicts" || option != "--channel" {
+    if action != "check-msi-installation"
+        || version_option != "--version"
+        || code_option != "--product-code"
+        || root_option != "--root"
+    {
         return Err(invalid_arguments());
     }
-    let channel: WindowsInstallChannel = channel.to_str().ok_or_else(invalid_arguments)?.parse()?;
     let mut machine = false;
     let mut interactive = false;
     for flag in flags {
@@ -34,14 +47,26 @@ fn run() -> std::io::Result<()> {
             _ => return Err(invalid_arguments()),
         }
     }
-    windows_require_clear_installation(channel, Some(machine), interactive)
+    // The formatted MSI directory ends in a backslash. Setup appends "." so
+    // that the backslash does not escape the closing argument quote.
+    let root = root
+        .to_str()
+        .and_then(|root| root.strip_suffix(r"\."))
+        .ok_or_else(invalid_arguments)?;
+    windows_require_msi_maintenance(
+        machine,
+        version.to_str().ok_or_else(invalid_arguments)?,
+        product_code.to_str().ok_or_else(invalid_arguments)?,
+        std::path::Path::new(root),
+        interactive,
+    )
 }
 
 #[cfg(windows)]
 fn invalid_arguments() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
-        "expected check-install-conflicts --channel CHANNEL [--machine] [--interactive]",
+        "expected check-msi-installation --version VERSION --product-code GUID --root DIR [--machine] [--interactive]",
     )
 }
 

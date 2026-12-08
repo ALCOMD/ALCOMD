@@ -3,11 +3,24 @@ AppId={@APP_ID@
 AppName=@APP_NAME@
 AppVersion=@APP_VERSION@
 AppPublisher=@APP_PUBLISHER@
+AppPublisherURL=@HOMEPAGE_URL@
+AppSupportURL=@HOMEPAGE_URL@
+AppUpdatesURL=@HOMEPAGE_URL@
+SetupIconFile=setup.ico
+LicenseFile=LICENSE
+WizardStyle=modern
+VersionInfoCompany=@APP_PUBLISHER@
+VersionInfoDescription=@APP_NAME@ Setup
+VersionInfoProductName=@APP_NAME@
+VersionInfoProductVersion=@FILE_VERSION@
+VersionInfoProductTextVersion=@APP_VERSION@
+VersionInfoVersion=@FILE_VERSION@
 DefaultDirName={code:DefaultProductRoot}
 DisableDirPage=no
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 UsePreviousAppDir=no
+UsePreviousGroup=no
 UsePreviousPrivileges=no
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -21,13 +34,21 @@ UninstallDisplayIcon={app}\runtime\@APP_VERSION@\@GUI_NAME@.exe
 Uninstallable=not IsRepairInstallation
 OutputBaseFilename=@FAMILY_NAME@_@APP_VERSION@_windows_x86_64_setup
 
+@LANGUAGES@
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Check: OfferDesktopIcon
+
 [Files]
 @FILES@
 Source: "active-runtime-v1"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: IsInitialActivation
 
 [Icons]
-Name: "{app}\start-menu"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: createonlyiffileexists; Check: CreateFreshIcon
-Name: "{tmp}\candidate-start-menu"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: createonlyiffileexists uninsneveruninstall; Check: CreateUpdateIcon
+Name: "{tmp}\candidate-start-menu"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: createonlyiffileexists uninsneveruninstall; Check: CreateStartMenuIcon
+Name: "{tmp}\candidate-desktop"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: createonlyiffileexists uninsneveruninstall; Check: CreateDesktopIcon
+
+[Run]
+Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; WorkingDir: "{app}\runtime\@APP_VERSION@"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunchInstalledGui
 
 [UninstallDelete]
 @UNINSTALL_FILES@
@@ -44,9 +65,12 @@ const
   ScopeDestinationPrepared = 'scope-destination-v1';
   ScopeDestinationCommit = 'scope-destination-commit-v1';
   ShortcutSnapshot = 'previous-start-menu-v1';
+  DesktopSnapshot = 'previous-desktop-v1';
   UpdateInstalled = 'installed-v1';
   PreviousShortcutFile = 'previous-start-menu.lnk';
   CandidateShortcutFile = 'candidate-start-menu.lnk';
+  PreviousDesktopFile = 'previous-desktop.lnk';
+  CandidateDesktopFile = 'candidate-desktop.lnk';
   MissingFile = 2;
   MissingPath = 3;
   LockViolation = 33;
@@ -59,6 +83,7 @@ const
   // These claims live in the reserved root and survive loss of the stock Inno key.
   CliPathReceipt = 'cli-path-owner-v1';
   StartMenuReceipt = 'start-menu-owner-v1';
+  DesktopReceipt = 'desktop-owner-v1';
   ProductProtocolKey = 'Software\Classes\@URI_SCHEME@';
   ProductProtocolOwner = '@FAMILY_NAME@.InstallationRoot';
   ProductProtocolDescription = 'URL:@APP_NAME@ protocol';
@@ -77,10 +102,11 @@ type
 var
   ProgramLease: Integer;
   CommittingUpdate, UpdateEntriesReady, Repairing, RebuildUninstallRegistration: Boolean;
+  OfflineUpdate: Boolean;
   ConvertingScope, ScopeSourceRetired: Boolean;
-  InstallationIncomplete: Boolean;
+  InstallationIncomplete, InstalledCliPathAvailable: Boolean;
   PreviousVersion, PreviousDigest, UpdateJournal, UpdateStage: String;
-  PreviousShortcut, RepairStage: String;
+  PreviousShortcut, PreviousDesktop, RepairStage: String;
   ScopeStage, ScopeSourceRoot, ScopeSourceVersion, ScopeSourceDigest, ScopeUninstaller: String;
   ScopeDestination, ScopeRequester, ScopePlanArguments, ScopePlanDigest: String;
   ScopeDestinationIntent: String;
@@ -316,7 +342,7 @@ function PlainFileMatches(FileName, Digest: String): Boolean;
 
 function RootWorkerMatches(Directory: String): Boolean;
 begin
-  Result := PlainFileMatches(Directory + '\@BOOTSTRAP_FILE@', '@BOOTSTRAP_DIGEST@')@ROOT_WORKER_CHECKS@;
+  Result := PlainFileMatches(Directory + '\@UPDATER_FILE@', '@UPDATER_DIGEST@')@ROOT_WORKER_CHECKS@;
 end;
 
 function RunRootWorker(Action, Root: String): Boolean;
@@ -331,26 +357,29 @@ begin
   Arguments := 'windows-install-root --action ' + Action + ' --root "' + Root + '"';
   if IsAdminInstallMode then
     Arguments := Arguments + ' --machine';
-  Result := Exec(InstallRootWorker + '\@BOOTSTRAP_FILE@', Arguments, InstallRootWorker, SW_HIDE,
+  Result := Exec(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker, SW_HIDE,
     ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
 end;
 
 function PrepareRootWorker: Boolean;
 begin
   if InstallRootWorker = '' then begin
-    ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\@BOOTSTRAP_FILE@');
+    ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\@UPDATER_FILE@');
     ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\*.dll');
     InstallRootWorker := ExpandConstant('{tmp}\') + '{app}\runtime\@APP_VERSION@';
   end;
   Result := RootWorkerMatches(InstallRootWorker);
 end;
 
-function CheckProductChannels(Interactive: Boolean): Boolean;
+var ChannelCheckMessage: String;
+
+function CheckProductChannels(Interactive, OrdinaryInstall: Boolean): Boolean;
 var
   Arguments: String;
   ExitCode: Integer;
 begin
   Result := False;
+  ChannelCheckMessage := CustomMessage('InstallConflict');
   if not PrepareRootWorker then begin
     Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the preflight worker could not be verified.');
     Exit;
@@ -358,10 +387,12 @@ begin
   Arguments := 'check-install-conflicts --channel inno';
   if IsAdminInstallMode then
     Arguments := Arguments + ' --machine';
+  if OrdinaryInstall then
+    Arguments := Arguments + ' --inno-manifest @MANIFEST_DIGEST@';
   if Interactive then
-    Arguments := Arguments + ' --interactive';
+    Arguments := Arguments + ' --interactive --language ' + ActiveLanguage;
   // Ask for uninstall consent as the initiating account before this installer writes anything.
-  if not ExecAsOriginalUser(InstallRootWorker + '\@BOOTSTRAP_FILE@', Arguments, InstallRootWorker,
+  if not ExecAsOriginalUser(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker,
     SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
     Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the original-account preflight could not start.');
     Exit;
@@ -369,6 +400,10 @@ begin
   case ExitCode of
     0: Result := True;
     3: Log('ALCOMD_INSTALL_CONFLICT: remove the incompatible installation first.');
+    4: begin
+      ChannelCheckMessage := CustomMessage('InstallDowngradeBlocked');
+      Log('ALCOMD_DOWNGRADE_BLOCKED: a newer ALCOMD version is installed.');
+    end;
   else
     Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the original-account preflight could not complete.');
   end;
@@ -413,28 +448,20 @@ begin
   if not RootWorkerMatches(Runtime) then
     Exit;
   InstallRootWorker := ExpandConstant('{tmp}');
-  if not FileCopy(Runtime + '\@BOOTSTRAP_FILE@', InstallRootWorker + '\@BOOTSTRAP_FILE@', True) then
+  if not FileCopy(Runtime + '\@UPDATER_FILE@', InstallRootWorker + '\@UPDATER_FILE@', True) then
     Exit;
 @ROOT_WORKER_COPIES@
   Result := RootWorkerMatches(InstallRootWorker);
 end;
 
-function EmptyPreparedRoot(Root: String): Boolean;
-var
-  Entry: TFindRec;
+function EmptyInstallRoot(Root: String): Boolean;
 begin
-  Result := False;
-  if not CheckPreparedRoot(Root) or not FindFirst(AddBackslash(Root) + '*', Entry) then
-    Exit;
-  try
-    repeat
-      if (Entry.Name <> '.') and (Entry.Name <> '..') then
-        Exit;
-    until not FindNext(Entry);
-    Result := True;
-  finally
-    FindClose(Entry);
-  end;
+  Result := PrepareRootWorker and RunRootWorker('check-empty', Root);
+end;
+
+function EmptyPreparedRoot(Root: String): Boolean;
+begin
+  Result := CheckPreparedRoot(Root) and EmptyInstallRoot(Root);
 end;
 
 function ConflictWithLoadedProfile: Boolean;
@@ -461,7 +488,7 @@ begin
     not EntryIsMissing(ExpandConstant('{commonpf}\@INSTALL_DIRECTORY@'));
 end;
 
-function PrepareUpdate(Root: String; var NeedsRestart: Boolean; var PrerequisiteError: String): Boolean;
+function PrepareUpdate(Root: String; var PrerequisiteError: String): Boolean;
   forward;
 
 function PrepareRepair(Root: String): Boolean;
@@ -470,42 +497,174 @@ function PrepareRepair(Root: String): Boolean;
 function ApplyRepair(Root: String): Boolean;
   forward;
 
-function PrepareScopeConversion(Root: String; var NeedsRestart: Boolean): String;
+function PrepareScopeConversion(Root: String): String;
   forward;
 
 function InstallRegistryRoot: Cardinal;
   forward;
 
+function OwnedUninstallRoot(Root: String): Boolean;
+  forward;
+
+function UpdateScopeConflicts: Boolean;
+  forward;
+
+function AcquireProgramLease(Manifest: String): Boolean;
+  forward;
+
+procedure ReleaseProgramLease;
+  forward;
+
+function ProductStagePath(Root, Prefix, Digest: String): String;
+  forward;
+
+function RunOfflineUpdateWorker(Action, Root: String): Boolean;
+var
+  Arguments: String;
+  ExitCode: Integer;
+begin
+  Result := False;
+  if (Root = '') or (Pos('"', Root) <> 0) or (Pos(#13, Root) <> 0) or (Pos(#10, Root) <> 0) or
+    not RootWorkerMatches(InstallRootWorker) or
+    not PlainFileMatches(InstallRootWorker + '\@MANIFEST_NAME@', '@MANIFEST_DIGEST@') then
+    Exit;
+  Arguments := Action + '-offline-windows-update --root "' + Root +
+    '" --staged-runtime "' + InstallRootWorker + '"';
+  if IsAdminInstallMode then begin
+    Arguments := Arguments + ' --machine';
+    Result := Exec(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker, SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  end else
+    Result := ExecAsOriginalUser(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker,
+      SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function ReadOfflineUpdateIntent(Root: String): Boolean;
+var
+  Intent, Version, Digest, Remaining: String;
+  Separator: Integer;
+begin
+  Result := False;
+  if not RecordText(Root + '\' + UpdateIntent, 388, Intent) then
+    Exit;
+  Separator := Pos('|', Intent);
+  if Separator <= 1 then
+    Exit;
+  Version := Copy(Intent, 1, Separator - 1);
+  Remaining := Copy(Intent, Separator + 1, Length(Intent));
+  Separator := Pos('|', Remaining);
+  if Separator <= 1 then
+    Exit;
+  Digest := Copy(Remaining, 1, Separator - 1);
+  if not PlainVersion(Version) or (Version = '@APP_VERSION@') or not LowerDigest(Digest) or
+    (Intent <> Version + '|' + Digest + '|@APP_VERSION@|@MANIFEST_DIGEST@' + #10) then
+    Exit;
+  PreviousVersion := Version;
+  PreviousDigest := Digest;
+  Result := True;
+end;
+
+function PrepareOfflineUpdate(Root: String; Pending: Boolean; var ErrorText: String): Boolean;
+var
+  OldVersion, InstallScope, Confirmation, Receipt, PrerequisiteError: String;
+begin
+  Result := False;
+  ErrorText := CustomMessage('UpdateUnverified');
+  if UpdateScopeConflicts or not EntryIsMissing(Root + '\' + ScopeTransition) then
+    Exit;
+  if not Pending then begin
+    if not OwnedUninstallRoot(Root) or
+      not RegQueryStringValue(InstallRegistryRoot, UninstallKey, 'DisplayVersion', OldVersion) or
+      not PlainVersion(OldVersion) or (OldVersion = '@APP_VERSION@') then
+      Exit;
+    if IsAdminInstallMode then
+      InstallScope := CustomMessage('OfflineUpdateAllUsers')
+    else
+      InstallScope := CustomMessage('OfflineUpdateCurrentUser');
+    Confirmation := FmtMessage(CustomMessage('OfflineUpdateConfirm'), [OldVersion, '@APP_VERSION@', InstallScope]);
+    if not WizardSilent and
+      (SuppressibleMsgBox(Confirmation, mbConfirmation, MB_YESNO, IDNO) <> IDYES) then begin
+      ErrorText := CustomMessage('OfflineUpdateCancelled');
+      Exit;
+    end;
+  end;
+
+  ErrorText := CheckWebView2;
+  if ErrorText <> '' then
+    Exit;
+  ErrorText := CustomMessage('UpdateUnverified');
+  ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\*');
+  if not RunOfflineUpdateWorker('prepare', Root) or not ReadOfflineUpdateIntent(Root) then
+    Exit;
+
+  Receipt := ProductStagePath(Root, '@UPDATE_STAGE_PREFIX@', '@MANIFEST_DIGEST@') +
+    '.transaction\' + UpdateInstalled;
+  if not EntryIsMissing(Receipt) then begin
+    // The installer completed on an earlier run. Finalize the transaction without replaying
+    // its writes, then let Setup follow the ordinary same-payload repair path.
+    Result := RecordMatches(Receipt, '@MANIFEST_DIGEST@' + #10) and
+      RunOfflineUpdateWorker('finish', Root);
+    if Result then begin
+      PreviousVersion := '';
+      PreviousDigest := '';
+    end;
+    Exit;
+  end;
+
+  if not AcquireProgramLease(Root + '\runtime\' + PreviousVersion + '\@MANIFEST_NAME@') then
+    Exit;
+  OfflineUpdate := True;
+  PrerequisiteError := '';
+  if not PrepareUpdate(Root, PrerequisiteError) then begin
+    ReleaseProgramLease;
+    OfflineUpdate := False;
+    if PrerequisiteError <> '' then
+      ErrorText := PrerequisiteError;
+    Exit;
+  end;
+  CommittingUpdate := True;
+  Result := True;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, PrerequisiteError: String;
-  ScopeReserved: Boolean;
+  ScopeReserved, PendingUpdate: Boolean;
 begin
-  Result := 'An incompatible ALCOMD installation was found or could not be ruled out. Check Windows Settings > Apps > Installed apps, then run this installer again.';
-  if not CheckProductChannels(not WizardSilent and not CommittingUpdate) then
-    Exit;
-  Result := 'Use an ALCOMD installation folder on a local fixed drive with a protected parent.';
+  Result := CustomMessage('InstallPathUnsafe');
   Root := RemoveBackslashUnlessRoot(WizardDirValue);
   if not PlainDirectoryChain(ExtractFileDir(Root), True) or (Pos('"', Root) <> 0) then
     Exit;
   if InsideMsiInstallRoot(Root) then begin
-    Result := 'This directory belongs to MSI installations. Choose a different ALCOMD folder.';
+    Result := CustomMessage('InstallPathMsi');
+    Exit;
+  end;
+  // Check dependencies before asking the user to remove an active installation.
+  if not WizardSilent and not CommittingUpdate then begin
+    Result := CheckWebView2;
+    if Result <> '' then
+      Exit;
+  end;
+  PendingUpdate := MatchesReservedRoot(Root) and not EntryIsMissing(Root + '\' + UpdateIntent);
+  if not CheckProductChannels(not WizardSilent and not CommittingUpdate and not PendingUpdate,
+    not CommittingUpdate and not PendingUpdate) then begin
+    Result := ChannelCheckMessage;
     Exit;
   end;
   ScopeReserved := not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode));
   if not ScopeReserved and (CompareText(Root, ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) <> 0) and
     not EntryIsMissing(ExpandConstant('{autopf}\@INSTALL_DIRECTORY@')) then begin
-    Result := 'An existing folder at the default ALCOMD location must be verified before selecting another root.';
+    Result := CustomMessage('DefaultRootUnverified');
     Exit;
   end;
   if ScopeReserved and not CheckPreparedRoot(Root) then begin
-    Result := 'The reserved ALCOMD installation root could not be verified.';
+    Result := CustomMessage('ReservedRootUnverified');
     Exit;
   end;
 
   if CommittingUpdate then begin
-    Result := 'The ALCOMD update could not verify the existing installation or its recovery records.';
-    if ScopeReserved and PrepareUpdate(Root, NeedsRestart, PrerequisiteError) then
+    Result := CustomMessage('UpdateUnverified');
+    if ScopeReserved and PrepareUpdate(Root, PrerequisiteError) then
       Result := ''
     else if PrerequisiteError <> '' then
       Result := PrerequisiteError;
@@ -513,29 +672,42 @@ begin
   end;
   if (IsAdminInstallMode and ConflictWithLoadedProfile) or
     (not IsAdminInstallMode and MachineInstallationPresent) then begin
-    Result := PrepareScopeConversion(Root, NeedsRestart);
+    Result := PrepareScopeConversion(Root);
     Exit;
   end;
 
-  Result := 'The destination already exists or could not be checked. Its contents were kept.';
-  if not EntryIsMissing(Root) and not (ScopeReserved and EmptyPreparedRoot(Root)) then begin
+  if ScopeReserved and (PendingUpdate or
+    (not EntryIsMissing(Root + '\' + ActiveRuntime) and
+      not RecordMatches(Root + '\' + ActiveRuntime, '@APP_VERSION@' + #10))) then begin
+    if not PrepareOfflineUpdate(Root, PendingUpdate, PrerequisiteError) then begin
+      Result := PrerequisiteError;
+      Exit;
+    end;
+    if CommittingUpdate then begin
+      Result := '';
+      Exit;
+    end;
+  end;
+
+  Result := CustomMessage('DestinationNotEmpty');
+  if not EntryIsMissing(Root) and not EmptyInstallRoot(Root) then begin
     Repairing := PrepareRepair(Root);
     if Repairing then begin
-      Result := EnsureWebView2(NeedsRestart);
+      Result := CheckWebView2;
       if (Result = '') and not ApplyRepair(Root) then
-        Result := 'ALCOMD could not restore all missing program files. Retry with the same installer.';
+        Result := CustomMessage('RepairIncomplete');
     end;
     Exit;
   end;
-  Result := 'An existing ALCOMD installation was found or could not be ruled out.';
+  Result := CustomMessage('ExistingInstallation');
   if (not IsAdminInstallMode and MachineInstallationPresent) or
     RegKeyExists(InstallRegistryRoot, UninstallKey) then
     Exit;
   if IsAdminInstallMode and ConflictWithLoadedProfile then
     Exit;
-  Result := EnsureWebView2(NeedsRestart);
+  Result := CheckWebView2;
   if (Result = '') and not ReservePreparedRoot(Root) then
-    Result := 'The ALCOMD installation directory could not be reserved safely.';
+    Result := CustomMessage('ReserveRootFailed');
 end;
 
 function OwnedUninstallRoot(Root: String): Boolean;
@@ -607,7 +779,7 @@ begin
   Root := DefaultProductRoot('');
   if (PreviousVersion <> '') or (PreviousDigest <> '') or UpdateScopeConflicts then
     Exit;
-  if not CheckProductChannels(False) then
+  if not CheckProductChannels(False, False) then
     Exit;
   if (Digest <> '@MANIFEST_DIGEST@') or not CheckPreparedRoot(Root) or not OwnedUninstallRoot(Root) or
     not PlainDirectoryChain(Root, False) then
@@ -646,15 +818,30 @@ begin
   Result := RebuildUninstallRegistration;
 end;
 
-function CreateFreshIcon: Boolean;
+function OfferDesktopIcon: Boolean;
+var
+  Root: String;
 begin
-  Result := not CommittingUpdate and not Repairing and not WizardNoIcons;
+  Root := RemoveBackslashUnlessRoot(WizardDirValue);
+  Result := not CommittingUpdate and not WizardNoIcons and
+    (EntryIsMissing(Root) or EmptyInstallRoot(Root) or
+      (MatchesReservedRoot(Root) and RecordMatches(Root + '\' + ActiveRuntime, '@APP_VERSION@' + #10)));
 end;
 
-function CreateUpdateIcon: Boolean;
+function CreateStartMenuIcon: Boolean;
 begin
-  Result := CommittingUpdate and LowerDigest(PreviousShortcut) and
-    EntryIsMissing(UpdateJournal + '\' + CandidateShortcutFile);
+  if CommittingUpdate then
+    Result := LowerDigest(PreviousShortcut) and EntryIsMissing(UpdateJournal + '\' + CandidateShortcutFile)
+  else
+    Result := not WizardNoIcons;
+end;
+
+function CreateDesktopIcon: Boolean;
+begin
+  if CommittingUpdate then
+    Result := LowerDigest(PreviousDesktop) and EntryIsMissing(UpdateJournal + '\' + CandidateDesktopFile)
+  else
+    Result := not WizardNoIcons and WizardIsTaskSelected('desktopicon');
 end;
 
 function ReadPath(var Path: String; var ValueType: Cardinal): Boolean;
@@ -869,9 +1056,24 @@ begin
   Result := ReadDigest(FileName, Observed) and (Observed = Digest);
 end;
 
+function CanLaunchInstalledGui: Boolean;
+var
+  Root: String;
+begin
+  Root := ExpandConstant('{app}');
+  Result := not CommittingUpdate and not ConvertingScope and not InstallationIncomplete and
+    OwnedUninstallRoot(Root) and RecordMatches(Root + '\' + ActiveRuntime, '@APP_VERSION@' + #10) and
+    PlainFileMatches(Root + '\runtime\@APP_VERSION@\@GUI_NAME@.exe', '@GUI_DIGEST@');
+end;
+
 function StartMenuEntry: String;
 begin
-  Result := ExpandConstant('{autoprograms}\@APP_NAME@.lnk');
+  Result := ExpandConstant('{autoprograms}\@FAMILY_NAME@.lnk');
+end;
+
+function DesktopEntry: String;
+begin
+  Result := ExpandConstant('{autodesktop}\@FAMILY_NAME@.lnk');
 end;
 
 function PublishCopy(Source, Destination, Digest, Previous, Scratch: String): Boolean;
@@ -906,7 +1108,7 @@ begin
   end;
 end;
 
-function ReadStartMenuReceipt(Path, Destination: String; var Digest: String): Boolean;
+function ReadShortcutReceipt(Path, Destination: String; var Digest: String): Boolean;
 var
   Claim: String;
 begin
@@ -917,59 +1119,56 @@ begin
   Result := LowerDigest(Digest);
 end;
 
-function SnapshotStartMenu(Root: String): Boolean;
+function SnapshotShortcut(Receipt, Shortcut, Snapshot, PreviousFile: String; var Previous: String): Boolean;
 var
-  Shortcut, Digest: String;
+  Digest: String;
 begin
   Result := False;
-  PreviousShortcut := 'none';
-  Shortcut := StartMenuEntry;
-  if ReadStartMenuReceipt(Root + '\' + StartMenuReceipt, Shortcut, Digest) and
+  Previous := 'none';
+  if ReadShortcutReceipt(Receipt, Shortcut, Digest) and
     PlainDirectoryChain(ExtractFileDir(Shortcut), False) and PlainFileMatches(Shortcut, Digest) then begin
-    if not PublishCopy(Shortcut, UpdateJournal + '\' + PreviousShortcutFile, Digest, '', UpdateJournal) then
+    if not PublishCopy(Shortcut, UpdateJournal + '\' + PreviousFile, Digest, '', UpdateJournal) then
       Exit;
-    PreviousShortcut := Digest;
+    Previous := Digest;
   end;
-  Result := PublishRecord(UpdateJournal + '\' + ShortcutSnapshot, PreviousShortcut + #10);
+  Result := PublishRecord(UpdateJournal + '\' + Snapshot, Previous + #10);
 end;
 
-function ReadShortcutSnapshot: Boolean;
+function ReadShortcutSnapshot(Snapshot, PreviousFile: String; var Previous: String): Boolean;
 var
   Content: String;
 begin
   Result := False;
-  if not RecordText(UpdateJournal + '\' + ShortcutSnapshot, 65, Content) then
+  if not RecordText(UpdateJournal + '\' + Snapshot, 65, Content) then
     Exit;
   if Content[Length(Content)] <> #10 then
     Exit;
-  PreviousShortcut := Copy(Content, 1, Length(Content) - 1);
-  Result := (PreviousShortcut = 'none') or (LowerDigest(PreviousShortcut) and
-    PlainFileMatches(UpdateJournal + '\' + PreviousShortcutFile, PreviousShortcut));
+  Previous := Copy(Content, 1, Length(Content) - 1);
+  Result := (Previous = 'none') or (LowerDigest(Previous) and
+    PlainFileMatches(UpdateJournal + '\' + PreviousFile, Previous));
 end;
 
-function UpdateStartMenuEntry: Boolean;
+function UpdateShortcut(Destination, Receipt, CandidateFile, Previous: String): Boolean;
 var
-  Candidate, Destination, Digest, Extracted, Receipt, PreviousClaim: String;
+  Candidate, Digest, Extracted, PreviousClaim: String;
 begin
   Result := True;
-  if PreviousShortcut = 'none' then
+  if Previous = 'none' then
     Exit;
-  Destination := StartMenuEntry;
   if not PlainDirectoryChain(ExtractFileDir(Destination), False) then
     Exit;
-  Receipt := ExpandConstant('{app}\') + StartMenuReceipt;
-  PreviousClaim := PreviousShortcut + '|' + Destination;
-  Candidate := UpdateJournal + '\' + CandidateShortcutFile;
+  PreviousClaim := Previous + '|' + Destination;
+  Candidate := UpdateJournal + '\' + CandidateFile;
   if EntryIsMissing(Candidate) then begin
     // Inno produces this link with the permanent AUMID. Keep its exact bytes for retries.
-    Extracted := ExpandConstant('{tmp}\') + CandidateShortcutFile;
+    Extracted := ExpandConstant('{tmp}\') + CandidateFile;
     Result := ReadDigest(Extracted, Digest) and PublishCopy(Extracted, Candidate, Digest, '', UpdateJournal);
   end else
     Result := ReadDigest(Candidate, Digest);
   if not Result then
     Exit;
-  if ShellReceiptMatches(Receipt, PreviousClaim) and PlainFileMatches(Destination, PreviousShortcut) then begin
-    Result := PublishCopy(Candidate, Destination, Digest, PreviousShortcut, ExtractFileDir(Destination));
+  if ShellReceiptMatches(Receipt, PreviousClaim) and PlainFileMatches(Destination, Previous) then begin
+    Result := PublishCopy(Candidate, Destination, Digest, Previous, ExtractFileDir(Destination));
     if not Result then
       Exit;
   end;
@@ -993,7 +1192,7 @@ begin
   Range.OffsetHigh := 1;
   Range.EventHandle := 0;
   try
-    // FAIL_IMMEDIATELY without EXCLUSIVE: only the Bootstrap maintenance lease blocks this probe.
+    // FAIL_IMMEDIATELY without EXCLUSIVE: only the Updater maintenance lease blocks this probe.
     if not TryLockLease(Handle, 1, 0, 1, 0, Range) then
       Result := DLLGetLastError = LockViolation;
   finally
@@ -1138,7 +1337,7 @@ begin
     PublishCopy(UpdateStage + '\' + Name, Root + '\bin\' + Name, Candidate, Prior, UpdateJournal);
 end;
 
-function PrepareUpdate(Root: String; var NeedsRestart: Boolean; var PrerequisiteError: String): Boolean;
+function PrepareUpdate(Root: String; var PrerequisiteError: String): Boolean;
 var
   OldRuntime, NewRuntime, CandidateRuntime, Manifest, Intent: String;
   Resuming: Boolean;
@@ -1164,17 +1363,24 @@ begin
   OldRuntime := Root + '\runtime\' + PreviousVersion;
   Manifest := OldRuntime + '\@MANIFEST_NAME@';
   if not PlainDirectoryChain(OldRuntime, False) or not PlainFileMatches(Manifest, PreviousDigest) or
-    not UpdateLeaseIsHeld(Manifest) or not UpdateRegistryMatches(Root, Resuming) or
+    (not OfflineUpdate and not UpdateLeaseIsHeld(Manifest)) or not UpdateRegistryMatches(Root, Resuming) or
     not StableBinOwned(Root, OldRuntime, '@CLI_FILE@') or
     not StableBinOwned(Root, OldRuntime, '@CRT_FILE@') then
     Exit;
-  PrerequisiteError := EnsureWebView2(NeedsRestart);
+  PrerequisiteError := CheckWebView2;
   if PrerequisiteError <> '' then
     Exit;
-  if Resuming then begin
-    if not ReadShortcutSnapshot then
+  if EntryIsMissing(UpdateJournal + '\' + DesktopSnapshot) then begin
+    if Resuming or not SnapshotShortcut(Root + '\' + DesktopReceipt, DesktopEntry,
+      DesktopSnapshot, PreviousDesktopFile, PreviousDesktop) then
       Exit;
-  end else if not SnapshotStartMenu(Root) then
+  end else if not ReadShortcutSnapshot(DesktopSnapshot, PreviousDesktopFile, PreviousDesktop) then
+    Exit;
+  if Resuming then begin
+    if not ReadShortcutSnapshot(ShortcutSnapshot, PreviousShortcutFile, PreviousShortcut) then
+      Exit;
+  end else if not SnapshotShortcut(Root + '\' + StartMenuReceipt, StartMenuEntry,
+    ShortcutSnapshot, PreviousShortcutFile, PreviousShortcut) then
     Exit;
 
   // All copy work lives in the transaction until a complete, signed runtime can be renamed.
@@ -1194,9 +1400,6 @@ begin
   end;
   Result := PublishStableBin(Root, OldRuntime, '@CLI_FILE@') and PublishStableBin(Root, OldRuntime, '@CRT_FILE@');
 end;
-
-function AcquireProgramLease(Manifest: String): Boolean;
-  forward;
 
 function RepairFilesMatch(Root: String; Complete: Boolean): Boolean;
 var
@@ -1288,55 +1491,78 @@ begin
   end;
 end;
 
-procedure PublishStartMenuEntry;
+function PublishShortcut(Source, Destination, Receipt: String): Boolean;
 var
-  Source, Destination, Digest, Claim, Receipt: String;
+  Digest, Claim, Parent, Previous, PreviousDigest: String;
 begin
-  if WizardNoIcons then
+  Result := False;
+  Parent := ExtractFileDir(Destination);
+  if not PlainDirectoryChain(Parent, False) then
     Exit;
-  Source := ExpandConstant('{app}\start-menu.lnk');
-  Receipt := ExpandConstant('{app}\') + StartMenuReceipt;
-  Destination := StartMenuEntry;
-  if not PlainDirectoryChain(ExtractFileDir(Destination), False) or
-    (GetAttributes(Destination) <> InvalidFileAttributes) or
-    not MissingEntry(DLLGetLastError) then
+  Previous := '';
+  if not EntryIsMissing(Receipt) then begin
+    if not ReadShortcutReceipt(Receipt, Destination, PreviousDigest) then
+      Exit;
+    Previous := PreviousDigest + '|' + Destination;
+  end;
+  if not EntryIsMissing(Destination) then begin
+    Result := (Previous <> '') and PlainFileMatches(Destination, PreviousDigest);
     Exit;
+  end;
   if not ReadDigest(Source, Digest) then begin
-    Log('Could not read the staged Start menu shortcut.');
+    Log('Could not read the staged shortcut: ' + Source);
     Exit;
   end;
   Claim := Digest + '|' + Destination;
-  if not EntryIsMissing(Receipt) or not WriteShellReceipt(Receipt, Claim, '') then
+  if not WriteShellReceipt(Receipt, Claim, Previous) then
     Exit;
-  // RenameFile leaves an existing destination intact.
-  if not RenameFile(Source, Destination) then begin
-    Log('Could not publish the Start menu shortcut.');
-    if not ClearShellReceipt(Receipt, Claim) then
-      Log('Could not clear the Start menu ownership receipt.');
+  Result := PublishCopy(Source, Destination, Digest, '', Parent);
+  if not Result then begin
+    Log('Could not publish the shortcut: ' + Destination);
+    if Previous = '' then begin
+      if not ClearShellReceipt(Receipt, Claim) then
+        Log('Could not clear the shortcut ownership receipt: ' + Receipt);
+    end else if not WriteShellReceipt(Receipt, Previous, Claim) then
+      Log('Could not restore the shortcut ownership receipt: ' + Receipt);
   end;
 end;
 
-function RemoveOwnedStartMenuEntry: Boolean;
+procedure PublishInstallationShortcuts;
 var
-  Destination, Receipt, Digest: String;
+  Root, Temporary: String;
+begin
+  if WizardNoIcons then
+    Exit;
+  Root := ExpandConstant('{app}\');
+  Temporary := ExpandConstant('{tmp}\');
+  if not PublishShortcut(Temporary + CandidateShortcutFile, StartMenuEntry, Root + StartMenuReceipt) then
+    SuppressibleMsgBox(CustomMessage('StartMenuShortcutFailed'), mbInformation, MB_OK, IDOK);
+  if WizardIsTaskSelected('desktopicon') and
+    not PublishShortcut(Temporary + CandidateDesktopFile, DesktopEntry, Root + DesktopReceipt) then
+    SuppressibleMsgBox(CustomMessage('DesktopShortcutFailed'), mbInformation, MB_OK, IDOK);
+end;
+
+function RemoveOwnedShortcut(Destination, Receipt: String): Boolean;
+var
+  Digest: String;
 begin
   Result := True;
-  Destination := StartMenuEntry;
-  Receipt := ExpandConstant('{app}\') + StartMenuReceipt;
-  if not ReadStartMenuReceipt(Receipt, Destination, Digest) then
+  if not ReadShortcutReceipt(Receipt, Destination, Digest) then
     Exit;
   if PlainDirectoryChain(ExtractFileDir(Destination), False) and PlainFileMatches(Destination, Digest) then
     if not DeleteFile(Destination) then begin
       Result := False;
-      Log('Could not remove the ALCOMD-owned Start menu shortcut.');
+      Log('Could not remove the ALCOMD-owned shortcut: ' + Destination);
       Exit;
     end;
   Result := ClearShellReceipt(Receipt, Digest + '|' + Destination);
   if not Result then
-    Log('Could not clear the Start menu ownership receipt.');
+    Log('Could not clear the shortcut ownership receipt: ' + Receipt);
 end;
 
 @SCOPE_CODE@
+
+@UNINSTALL_DATA_CODE@
 
 procedure ReportIncompleteInstallation(MessageText: String);
 begin
@@ -1353,21 +1579,52 @@ begin
     Result := IncompleteInstallation;
 end;
 
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> wpFinished then
+    Exit;
+  if OfflineUpdate and UpdateEntriesReady then
+    WizardForm.FinishedLabel.Caption := CustomMessage('OfflineUpdateFinish')
+  else if InstallationIncomplete then
+    WizardForm.FinishedLabel.Caption := CustomMessage('InstallationNotCompleted')
+  else if InstalledCliPathAvailable then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      CustomMessage('CliPathRefresh');
+end;
+
+procedure ReleaseProgramLease;
+begin
+  if (ProgramLease <> 0) and (ProgramLease <> -1) then
+    CloseKernelHandle(ProgramLease);
+  ProgramLease := 0;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Root: String;
 begin
   if CommittingUpdate then begin
     if CurStep = ssPostInstall then begin
       InstallationIncomplete := True;
-      UpdateEntriesReady := OwnedUninstallRoot(ExpandConstant('{app}')) and
-        UpdateStartMenuEntry and PublishProductProtocol(PreviousVersion, False) and SyncUninstallRegistration;
+      Root := ExpandConstant('{app}');
+      UpdateEntriesReady := OwnedUninstallRoot(Root) and
+        UpdateShortcut(StartMenuEntry, Root + '\' + StartMenuReceipt, CandidateShortcutFile, PreviousShortcut) and
+        UpdateShortcut(DesktopEntry, Root + '\' + DesktopReceipt, CandidateDesktopFile, PreviousDesktop) and
+        PublishProductProtocol(PreviousVersion, False) and SyncUninstallRegistration;
       if not UpdateEntriesReady then
-        ReportIncompleteInstallation('ALCOMD could not finish publishing its update entries.');
+        ReportIncompleteInstallation(CustomMessage('UpdateEntriesFailed'));
     end else if CurStep = ssDone then begin
       if UpdateEntriesReady then begin
-        if PublishRecord(UpdateJournal + '\' + UpdateInstalled, '@MANIFEST_DIGEST@' + #10) then
-          InstallationIncomplete := False
-        else
-          ReportIncompleteInstallation('ALCOMD could not persist the update completion receipt.');
+        if not PublishRecord(UpdateJournal + '\' + UpdateInstalled, '@MANIFEST_DIGEST@' + #10) then
+          ReportIncompleteInstallation(CustomMessage('UpdateReceiptFailed'))
+        else if OfflineUpdate then begin
+          ReleaseProgramLease;
+          if RunOfflineUpdateWorker('finish', ExpandConstant('{app}')) then
+            InstallationIncomplete := False
+          else
+            ReportIncompleteInstallation(CustomMessage('OfflineUpdateIncomplete'));
+        end else
+          InstallationIncomplete := False;
       end;
     end;
     Exit;
@@ -1378,34 +1635,42 @@ begin
       if FinishScopeConversion then
         InstallationIncomplete := False
       else
-        ReportIncompleteInstallation('Could not finish Windows scope conversion. Retry with the same installer.');
+        ReportIncompleteInstallation(CustomMessage('ScopeIncomplete'));
     end;
     Exit;
   end;
+  if (CurStep = ssInstall) and not Repairing and not EmptyPreparedRoot(ExpandConstant('{app}')) then
+    RaiseException(CustomMessage('DestinationNotEmpty'));
   if CurStep <> ssPostInstall then
     Exit;
   if Repairing then begin
     if not RepairFilesMatch(ExpandConstant('{app}'), True) or
       (RebuildUninstallRegistration and (not OwnedUninstallRoot(ExpandConstant('{app}')) or
         not SyncUninstallRegistration)) then
-      ReportIncompleteInstallation('ALCOMD could not verify the repaired program files.')
+      ReportIncompleteInstallation(CustomMessage('RepairUnverified'))
     else if not PublishProductProtocol('', False) then
-      ReportIncompleteInstallation('ALCOMD could not repair its link protocol.');
+      ReportIncompleteInstallation(CustomMessage('RepairProtocolFailed'))
+    else begin
+      PublishInstallationShortcuts;
+      // The GUI selected on the completion page needs to start Core.
+      ReleaseProgramLease;
+    end;
     Exit;
   end;
   if not OwnedUninstallRoot(ExpandConstant('{app}')) or
     not RecordMatches(ExpandConstant('{app}\') + ActiveRuntime, '@APP_VERSION@' + #10) then begin
-    ReportIncompleteInstallation('ALCOMD could not establish the active installation version.');
+    ReportIncompleteInstallation(CustomMessage('ActiveInstallationFailed'));
     Exit;
   end;
-  if not InstallCliPath then begin
+  InstalledCliPathAvailable := InstallCliPath;
+  if not InstalledCliPathAvailable then begin
     Log('ALCOMD CLI PATH integration failed. The existing PATH was preserved.');
-    SuppressibleMsgBox('ALCOMD was installed, but its CLI could not be added to PATH.',
+    SuppressibleMsgBox(CustomMessage('CliPathInstallFailed'),
       mbInformation, MB_OK, IDOK);
   end;
-  PublishStartMenuEntry;
+  PublishInstallationShortcuts;
   if not PublishProductProtocol('', False) then
-    ReportIncompleteInstallation('ALCOMD could not register its link protocol. Retry with the same installer.');
+    ReportIncompleteInstallation(CustomMessage('InstallProtocolFailed'));
 end;
 
 function AcquireProgramLease(Manifest: String): Boolean;
@@ -1433,7 +1698,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Root, Runtime, Manifest, BootstrapCommand, RetirementDigest, ProfileRoot: String;
+  Root, Runtime, Manifest, UpdaterCommand, RetirementDigest, ProfileRoot: String;
   ExitCode: Integer;
   Retired, Verified: Boolean;
 begin
@@ -1459,6 +1724,9 @@ begin
       end else
         Log('The ALCOMD installation locator was kept for recovery.');
     end;
+    if LocalDataCleanupReady and EntryIsMissing(Root + '\' + ActiveRuntime) and
+      not RegKeyExists(InstallRegistryRoot, UninstallKey) then
+      FinishLocalDataCleanup;
     Exit;
   end;
   if CurUninstallStep <> usUninstall then
@@ -1482,13 +1750,13 @@ begin
     not Verified or
     not PlainFileMatches(Manifest, '@MANIFEST_DIGEST@') then begin
     Log('Could not confirm installed ALCOMD program ownership. No files were removed.');
-    SuppressibleMsgBox('The installed ALCOMD files could not be verified.',
+    SuppressibleMsgBox(CustomMessage('UninstallFilesUnverified'),
       mbError, MB_OK, IDOK);
     Abort;
   end;
   if not AcquireProgramLease(Manifest) then begin
     Log('Could not lock the installed ALCOMD runtime. No files were removed.');
-    SuppressibleMsgBox('Close ALCOMD in all signed-in accounts and try uninstalling again.',
+    SuppressibleMsgBox(CustomMessage('UninstallCloseApplications'),
       mbError, MB_OK, IDOK);
     Abort;
   end;
@@ -1504,23 +1772,23 @@ begin
       Abort;
     end;
   if Retired then begin
-    BootstrapCommand := 'verify-retired-windows-scope-uninstall --approved-plan ' + RetirementDigest;
+    UpdaterCommand := 'verify-retired-windows-scope-uninstall --approved-plan ' + RetirementDigest;
     if IsAdminInstallMode then
-      BootstrapCommand := BootstrapCommand + ' --machine';
+      UpdaterCommand := UpdaterCommand + ' --machine';
   end else if IsAdminInstallMode then
-    BootstrapCommand := 'verify-installed-uninstall'
+    UpdaterCommand := 'verify-installed-uninstall'
   else
-    BootstrapCommand := 'unregister-installed-core';
+    UpdaterCommand := 'unregister-installed-core';
   Verified := False;
-  if PlainFileMatches(Runtime + '\@BOOTSTRAP_FILE@', '@BOOTSTRAP_DIGEST@') and
+  if PlainFileMatches(Runtime + '\@UPDATER_FILE@', '@UPDATER_DIGEST@') and
     PlainFileMatches(Runtime + '\@CRT_FILE@', '@CRT_DIGEST@') then
-    if Exec(Runtime + '\@BOOTSTRAP_FILE@',
-      BootstrapCommand + ' --source-sha @SOURCE_SHA@', Runtime, SW_HIDE,
+    if Exec(Runtime + '\@UPDATER_FILE@',
+      UpdaterCommand + ' --source-sha @SOURCE_SHA@', Runtime, SW_HIDE,
       ewWaitUntilTerminated, ExitCode) then
       Verified := ExitCode = 0;
   if not Verified then begin
     Log('Could not verify all ALCOMD program files or update the owned registration. The installation was kept.');
-    SuppressibleMsgBox('The installed ALCOMD files or registration could not be verified.',
+    SuppressibleMsgBox(CustomMessage('UninstallRegistrationUnverified'),
       mbError, MB_OK, IDOK);
     Abort;
   end;
@@ -1532,12 +1800,14 @@ begin
     Abort;
   if not RemoveOwnedCliPath then begin
     Log('Could not remove the ALCOMD-owned CLI PATH entry.');
-    SuppressibleMsgBox('The ALCOMD CLI entry could not be removed from PATH.',
+    SuppressibleMsgBox(CustomMessage('UninstallCliPathFailed'),
       mbInformation, MB_OK, IDOK);
     if Retired then
       Abort;
   end;
-  if not RemoveOwnedStartMenuEntry and Retired then
+  if not RemoveOwnedShortcut(StartMenuEntry, Root + '\' + StartMenuReceipt) and Retired then
+    Abort;
+  if not RemoveOwnedShortcut(DesktopEntry, Root + '\' + DesktopReceipt) and Retired then
     Abort;
   if not RemoveOwnedProductProtocol(Root, Retired) then begin
     Log('Could not remove the ALCOMD-owned link protocol.');
@@ -1552,12 +1822,7 @@ begin
     Log('Could not remove the ALCOMD active-runtime record.');
     Abort;
   end;
-end;
-
-procedure ReleaseProgramLease;
-begin
-  if (ProgramLease <> 0) and (ProgramLease <> -1) then
-    CloseKernelHandle(ProgramLease);
+  LocalDataCleanupReady := RemoveLocalData and not IsAdminInstallMode and not Retired;
 end;
 
 procedure DeinitializeSetup;

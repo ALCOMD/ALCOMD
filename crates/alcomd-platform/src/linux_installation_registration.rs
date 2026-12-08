@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{DataConfig, PortableImage, PortableOrigin};
 
-pub const LINUX_BOOTSTRAP_EXECUTABLE_NAME: &str = env!("ALCOMD_BOOTSTRAP_NAME");
+pub const LINUX_UPDATER_EXECUTABLE_NAME: &str = env!("ALCOMD_UPDATER_NAME");
 pub const LINUX_GUI_EXECUTABLE_NAME: &str = env!("ALCOMD_GUI_NAME");
 
 fn package_runtime() -> PathBuf {
@@ -50,9 +50,16 @@ fn retired_deb_runtime_is_absent(runtime: &Path) -> io::Result<bool> {
     let Some(version) = runtime_version(runtime, &parent) else {
         return Ok(false);
     };
-    let directory = crate::unix::open_system_directory_chain(&parent)?;
-    // A missing executable alone does not establish that dpkg removed the runtime.
-    runtime_version_is_absent(&directory, version)
+    match crate::unix::open_system_directory_chain(&parent) {
+        Ok(directory) => {
+            // A missing executable alone does not establish that dpkg removed the runtime.
+            runtime_version_is_absent(&directory, version)
+        }
+        // dpkg may remove the whole parent. The checked traversal refuses links and unsafe
+        // directories, so ENOENT means an entry below a trusted system directory is absent.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn require_system_executable(path: &Path) -> io::Result<()> {
@@ -154,28 +161,31 @@ pub fn linux_installation_runtime(executable: &Path, config: &DataConfig) -> io:
     Ok(runtime.to_path_buf())
 }
 
-/// Finds Bootstrap from the protected CLI or GUI installed by the Linux system package.
-pub fn linux_installation_bootstrap(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+/// Finds Core for a protected Linux package or initialized AppImage entry point.
+pub fn linux_installation_core(entry_point: &Path) -> io::Result<Option<PathBuf>> {
     let data = DataConfig::default();
     let package = package_runtime();
-    let runtime = if is_deb_entry_point(entry_point, &package) {
+    let runtime = if is_deb_entry_point(entry_point, &package)
+        || entry_point == package.join(CORE_EXECUTABLE_NAME)
+    {
         require_system_executable(entry_point)?;
         package
     } else if let Ok(portable) = linux_portable_runtime(&data)
-        && entry_point == portable.join(LINUX_GUI_EXECUTABLE_NAME)
+        && (entry_point == portable.join(LINUX_GUI_EXECUTABLE_NAME)
+            || entry_point == portable.join(CORE_EXECUTABLE_NAME))
     {
         validate_core_executable(entry_point)?;
         portable
     } else {
         return Ok(None);
     };
-    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
-    linux_installation_runtime(&bootstrap, &data)?;
-    Ok(Some(bootstrap))
+    let core = runtime.join(CORE_EXECUTABLE_NAME);
+    linux_installation_runtime(&core, &data)?;
+    Ok(Some(core))
 }
 
 /// Finds the update worker for an initialized AppImage's installed GUI, excluding system packages.
-pub fn linux_portable_update_bootstrap(
+pub fn linux_portable_update_updater(
     entry_point: &Path,
     config: &DataConfig,
 ) -> io::Result<Option<PathBuf>> {
@@ -188,10 +198,10 @@ pub fn linux_portable_update_bootstrap(
     let origin = PortableOrigin::read(&runtime)?;
     origin.revalidate()?;
     validate_core_executable(entry_point)?;
-    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
-    validate_core_executable(&bootstrap)?;
+    let updater = runtime.join(LINUX_UPDATER_EXECUTABLE_NAME);
+    validate_core_executable(&updater)?;
     match PortableImage::open_for_update(origin.image_path()) {
-        Ok(_) => Ok(Some(bootstrap)),
+        Ok(_) => Ok(Some(updater)),
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(None),
         Err(error) => Err(error),
     }
@@ -202,8 +212,8 @@ fn is_deb_entry_point(entry_point: &Path, runtime: &Path) -> bool {
         || entry_point == runtime.join(LINUX_GUI_EXECUTABLE_NAME)
 }
 
-/// Locates the system package's active Bootstrap without prior account initialization.
-pub fn linux_deb_core_bootstrap() -> io::Result<Option<PathBuf>> {
+/// Locates the system package's active Core without prior account initialization.
+pub fn linux_deb_core_executable() -> io::Result<Option<PathBuf>> {
     let cli = Path::new("/usr/bin").join(env!("ALCOMD_CLI_NAME"));
     match require_system_executable(&cli) {
         Ok(()) => {}
@@ -222,11 +232,10 @@ pub fn linux_deb_core_bootstrap() -> io::Result<Option<PathBuf>> {
     }
     let gui = deb_desktop_executable(&metadata)?;
     let runtime = gui.parent().ok_or_else(invalid_registration)?;
-    let bootstrap = runtime.join(LINUX_BOOTSTRAP_EXECUTABLE_NAME);
+    let core = runtime.join(CORE_EXECUTABLE_NAME);
     require_system_executable(&gui)?;
-    require_system_executable(&bootstrap)?;
-    require_system_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
-    Ok(Some(bootstrap))
+    require_system_executable(&core)?;
+    Ok(Some(core))
 }
 
 fn deb_desktop_executable(metadata: &str) -> io::Result<PathBuf> {
@@ -250,27 +259,28 @@ fn deb_desktop_executable(metadata: &str) -> io::Result<PathBuf> {
     Ok(expected)
 }
 
-/// Finds the current DEB Bootstrap when an official entry sees a removed DEB registration.
-pub fn linux_retired_deb_installation_bootstrap(
-    entry_point: &Path,
-    config: &DataConfig,
-) -> io::Result<Option<PathBuf>> {
-    let package = package_runtime();
-    if !is_deb_entry_point(entry_point, &package)
-        || !matches!(
-            inspect_registration(config, &package)?,
-            RegistrationState::RetiredDeb { .. }
-        )
+/// Finds the current verified DEB after the previously registered installation retired.
+pub fn linux_deb_replacement_core(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+    let registration = core_installation_registration(config)?;
+    let file = match open_registration(&registration) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let registered = read_runtime_directory(&file)?;
+    if !retired_deb_runtime_is_absent(&registered)?
+        && !retired_portable_image_is_absent(config, &registered)?
     {
         return Ok(None);
     }
-    linux_installation_bootstrap(entry_point)
+    validate_installation_record_parent(&registration)?;
+    linux_deb_core_executable()
 }
 
 enum RegistrationState {
     Missing,
     Current,
-    RetiredDeb { file: File, runtime: PathBuf },
+    Retired { file: File, runtime: PathBuf },
 }
 
 fn inspect_registration(config: &DataConfig, runtime: &Path) -> io::Result<RegistrationState> {
@@ -282,9 +292,9 @@ fn inspect_registration(config: &DataConfig, runtime: &Path) -> io::Result<Regis
                 validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
                 return Ok(RegistrationState::Current);
             }
-            if runtime == package_runtime() && retired_deb_runtime_is_absent(&registered)? {
+            if can_replace_retired_runtime(config, runtime, &registered)? {
                 validate_installation_record_parent(&registration)?;
-                return Ok(RegistrationState::RetiredDeb {
+                return Ok(RegistrationState::Retired {
                     file,
                     runtime: registered,
                 });
@@ -294,9 +304,45 @@ fn inspect_registration(config: &DataConfig, runtime: &Path) -> io::Result<Regis
                 "Core registration belongs to another installed runtime",
             ))
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(RegistrationState::Missing),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            require_deb_retired_for_portable(config, runtime)?;
+            Ok(RegistrationState::Missing)
+        }
         Err(error) => Err(error),
     }
+}
+
+fn retired_portable_image_is_absent(config: &DataConfig, runtime: &Path) -> io::Result<bool> {
+    if runtime_version(runtime, &portable_runtime_parent(config)?).is_none() {
+        return Ok(false);
+    }
+    validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
+    PortableOrigin::read(runtime)?.owned_image_is_absent()
+}
+
+fn can_replace_retired_runtime(
+    config: &DataConfig,
+    target: &Path,
+    prior: &Path,
+) -> io::Result<bool> {
+    if retired_deb_runtime_is_absent(prior)? {
+        require_deb_retired_for_portable(config, target)?;
+        return Ok(true);
+    }
+    if target == package_runtime() {
+        return retired_portable_image_is_absent(config, prior);
+    }
+    Ok(false)
+}
+
+fn require_deb_retired_for_portable(config: &DataConfig, runtime: &Path) -> io::Result<()> {
+    if is_portable_runtime_path(config, runtime)? && linux_deb_core_executable()?.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "remove the installed DEB using your package manager before starting AppImage",
+        ));
+    }
+    Ok(())
 }
 
 /// Checks whether this runtime already owns the registration before Core initializes.
@@ -307,6 +353,25 @@ pub fn check_linux_core_registration(config: &DataConfig, runtime: &Path) -> io:
     ))
 }
 
+/// Reads the portable registration for an explicitly launched AppImage. The previous
+/// image can already have been replaced, so only its retained runtime is located here.
+pub fn registered_linux_portable_runtime(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+    let registration = core_installation_registration(config)?;
+    let file = match open_registration(&registration) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let runtime = read_runtime_directory(&file)?;
+    if !is_portable_runtime_path(config, &runtime)? {
+        return Ok(None);
+    }
+    runtime_version(&runtime, &portable_runtime_parent(config)?)
+        .ok_or_else(invalid_registration)?;
+    validate_core_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
+    Ok(Some(runtime))
+}
+
 /// Publishes the checked runtime after Core initializes under its instance lock.
 pub fn publish_linux_core_registration(config: &DataConfig, runtime: &Path) -> io::Result<()> {
     linux_installation_runtime(&runtime.join(CORE_EXECUTABLE_NAME), config)?;
@@ -315,7 +380,7 @@ pub fn publish_linux_core_registration(config: &DataConfig, runtime: &Path) -> i
         return Ok(());
     }
     let previous = match state {
-        RegistrationState::RetiredDeb { file, runtime } => Some((file, runtime)),
+        RegistrationState::Retired { file, runtime } => Some((file, runtime)),
         _ => None,
     };
     publish_registration(config, runtime, previous)
@@ -358,7 +423,7 @@ pub fn check_linux_portable_update_registration(
     portable_update_registration(config, previous, selected).map(|(_, runtime)| runtime == selected)
 }
 
-/// Activates a fully verified portable runtime while Bootstrap holds the Core instance lock.
+/// Activates a fully verified portable runtime while Updater holds the Core instance lock.
 pub fn publish_linux_portable_update_registration(
     config: &DataConfig,
     previous: &Path,
@@ -386,7 +451,10 @@ fn publish_registration(
     let registration = core_installation_registration(config)?;
     write_unix_registration(config, runtime, |directory, name| {
         if let Some((previous, previous_runtime)) = previous {
-            if runtime == package_runtime() && !retired_deb_runtime_is_absent(&previous_runtime)? {
+            if (runtime == package_runtime()
+                || runtime_version(&previous_runtime, &package_runtime_root()).is_some())
+                && !can_replace_retired_runtime(config, runtime, &previous_runtime)?
+            {
                 return Err(invalid_registration());
             }
             require_same_unix_registration(
@@ -398,6 +466,7 @@ fn publish_registration(
             )?;
             Ok(RenameFlags::empty())
         } else {
+            require_deb_retired_for_portable(config, runtime)?;
             Ok(RenameFlags::NOREPLACE)
         }
     })

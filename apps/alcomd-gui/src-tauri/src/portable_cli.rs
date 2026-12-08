@@ -48,8 +48,8 @@ fn run(action: Action) -> Result<Status, &'static str> {
 
     let entry = std::env::current_exe().map_err(|_| UNAVAILABLE)?;
     let data = alcomd_platform::DataConfig::default();
-    let Some(bootstrap) =
-        alcomd_platform::linux_portable_cli_bootstrap(&entry, &data).map_err(|_| UNAVAILABLE)?
+    let Some(updater) =
+        alcomd_platform::linux_portable_cli_updater(&entry, &data).map_err(|_| UNAVAILABLE)?
     else {
         return Ok(Status::Unsupported);
     };
@@ -58,7 +58,7 @@ fn run(action: Action) -> Result<Status, &'static str> {
         Action::Enable => "enable",
         Action::Remove => "remove",
     };
-    let result = Command::new(bootstrap)
+    let result = Command::new(updater)
         .args(["portable-cli", action])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

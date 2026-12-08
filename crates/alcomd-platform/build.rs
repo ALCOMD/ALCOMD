@@ -12,7 +12,7 @@ fn main() {
     let mut gui = None;
     let mut cli = None;
     let mut mcp = None;
-    let mut bootstrap = None;
+    let mut updater = None;
     let mut inno_app_id = None;
     let mut msi_upgrade_code = None;
     let mut msix_package_family = None;
@@ -32,7 +32,7 @@ fn main() {
             ("[binaries]", "gui") => &mut gui,
             ("[binaries]", "cli") => &mut cli,
             ("[binaries]", "mcp") => &mut mcp,
-            ("[binaries]", "bootstrap") => &mut bootstrap,
+            ("[binaries]", "updater") => &mut updater,
             ("[identity]", "windows_app_id") => &mut inno_app_id,
             ("[identity]", "windows_msi_upgrade_code") => &mut msi_upgrade_code,
             ("[windows_msix]", "packageFamilyName") => &mut msix_package_family,
@@ -82,7 +82,7 @@ fn main() {
         ("GUI_NAME", gui),
         ("CLI_NAME", cli),
         ("MCP_NAME", mcp),
-        ("BOOTSTRAP_NAME", bootstrap),
+        ("UPDATER_NAME", updater),
         ("WINDOWS_APP_ID", inno_app_id),
         ("MSI_UPGRADE_CODE", msi_upgrade_code),
     ] {

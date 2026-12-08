@@ -9,23 +9,48 @@ use alcomd_updater::distribution::{
 };
 use anyhow::{Context, ensure};
 
-use super::{
-    ProductConfig, publish_file,
-    webview2::{BOOTSTRAPPER_NAME, STANDALONE_NAME, StagedDigests},
-};
+use super::{ProductConfig, publish_file};
 
 pub(super) fn export(
     layout: &Path,
     product: &ProductConfig,
     candidate: &Candidate,
     verified: &VerifiedRuntime,
-    webview2: &StagedDigests,
 ) -> anyhow::Result<()> {
     ensure!(
         candidate.target == Target::Windows,
         "Inno requires a Windows runtime"
     );
     let version = candidate.version.to_string();
+    let blank_template = include_str!("../../../specs/templates/blank-archive-sha256.txt").trim();
+    let template_extension = &product.formats.template_extension;
+    ensure!(
+        blank_template.len() == 64
+            && blank_template
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && !template_extension.is_empty()
+            && template_extension
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric()),
+        "invalid Inno built-in template identity"
+    );
+    let ver = &candidate.version;
+    ensure!(
+        [ver.major, ver.minor, ver.patch]
+            .iter()
+            .all(|&part| u16::try_from(part).is_ok()),
+        "Inno version information requires 16-bit numeric components"
+    );
+    let file_version = format!("{}.{}.{}.0", ver.major, ver.minor, ver.patch);
+    let homepage = &product.product.homepage_url;
+    ensure!(
+        homepage.starts_with("https://")
+            && homepage
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/".contains(&byte)),
+        "invalid Inno product homepage"
+    );
     let scheme = &product.identity.uri_scheme;
     ensure!(
         scheme
@@ -39,9 +64,10 @@ pub(super) fn export(
     );
     for value in [
         &product.product.family_name,
+        &product.identity.data_directory,
         &product.identity.install_directory,
         &product.identity.windows_aumid,
-        &product.binaries.bootstrap,
+        &product.binaries.updater,
         &product.binaries.cli,
         &product.binaries.gui,
         &version,
@@ -73,16 +99,6 @@ pub(super) fn export(
     );
 
     let mut files = String::new();
-    writeln!(
-        files,
-        "Source: \"webview2\\{BOOTSTRAPPER_NAME}\"; Flags: dontcopy noencryption"
-    )?;
-    if webview2.standalone.is_some() {
-        writeln!(
-            files,
-            "Source: \"webview2\\{STANDALONE_NAME}\"; Flags: dontcopy noencryption"
-        )?;
-    }
     let mut update_files = String::new();
     let mut uninstall_files = String::new();
     let mut runtime_directories = BTreeSet::new();
@@ -129,12 +145,12 @@ pub(super) fn export(
         )?;
     }
 
-    let bootstrap = format!("{}.exe", product.binaries.bootstrap);
+    let updater = format!("{}.exe", product.binaries.updater);
     let cli = format!("{}.exe", product.binaries.cli);
     let gui = format!("{}.exe", product.binaries.gui);
-    let bootstrap_digest = verified
-        .file_sha256(&bootstrap)
-        .context("Bootstrap missing from verified Inno runtime")?;
+    let updater_digest = verified
+        .file_sha256(&updater)
+        .context("Updater missing from verified Inno runtime")?;
     let gui_digest = verified
         .file_sha256(&gui)
         .context("GUI missing from verified Inno runtime")?;
@@ -156,36 +172,41 @@ pub(super) fn export(
             )?;
         }
     }
-    let webview2_code = include_str!("inno-webview2.iss")
-        .replace("@WEBVIEW2_BOOTSTRAPPER_NAME@", BOOTSTRAPPER_NAME)
-        .replace("@WEBVIEW2_BOOTSTRAPPER_DIGEST@", &webview2.bootstrapper)
-        .replace("@WEBVIEW2_STANDALONE_NAME@", STANDALONE_NAME)
-        .replace(
-            "@WEBVIEW2_STANDALONE_DIGEST@",
-            webview2.standalone.as_deref().unwrap_or(""),
-        );
     let script = include_str!("inno.iss")
+        .replace("@LANGUAGES@", include_str!("inno-languages.iss").trim_end())
         .replace("@SCOPE_CODE@", include_str!("inno-scope.iss").trim_end())
         .replace(
             "@PROTOCOL_CODE@",
             include_str!("inno-protocol.iss").trim_end(),
         )
-        .replace("@WEBVIEW2_CODE@", webview2_code.trim_end())
+        .replace(
+            "@WEBVIEW2_CODE@",
+            include_str!("inno-webview2.iss").trim_end(),
+        )
+        .replace(
+            "@UNINSTALL_DATA_CODE@",
+            include_str!("inno-uninstall-data.iss").trim_end(),
+        )
         .replace("@ROOT_WORKER_CHECKS@", &root_worker_checks)
         .replace("@ROOT_WORKER_COPIES@", root_worker_copies.trim_end())
         .replace("@APP_ID@", app_id)
         .replace("@APP_NAME@", &product.product.display_name)
         .replace("@APP_AUMID@", &product.identity.windows_aumid)
         .replace("@APP_PUBLISHER@", &product.product.publisher_name)
+        .replace("@HOMEPAGE_URL@", homepage)
         .replace("@URI_SCHEME@", scheme)
         .replace("@GUI_DIGEST@", &format_digest(gui_digest))
         .replace("@APP_VERSION@", &version)
+        .replace("@FILE_VERSION@", &file_version)
         .replace("@FAMILY_NAME@", &product.product.family_name)
+        .replace("@DATA_DIRECTORY@", &product.identity.data_directory)
+        .replace("@TEMPLATE_EXTENSION@", template_extension)
+        .replace("@BLANK_TEMPLATE_DIGEST@", blank_template)
         .replace("@INSTALL_DIRECTORY@", &product.identity.install_directory)
         .replace("@GUI_NAME@", &product.binaries.gui)
         .replace("@CLI_FILE@", &cli)
-        .replace("@BOOTSTRAP_FILE@", &bootstrap)
-        .replace("@BOOTSTRAP_DIGEST@", &format_digest(bootstrap_digest))
+        .replace("@UPDATER_FILE@", &updater)
+        .replace("@UPDATER_DIGEST@", &format_digest(updater_digest))
         .replace("@CRT_FILE@", WINDOWS_CRT_FILE)
         .replace("@CRT_DIGEST@", &format_digest(crt_digest))
         .replace("@SOURCE_SHA@", &candidate.source_commit)
@@ -204,7 +225,18 @@ pub(super) fn export(
         "active-runtime-v1",
         format!("{version}\n").as_bytes(),
     )?;
-    publish_file(layout, "alcomd.iss", script.as_bytes())
+    publish_file(layout, "LICENSE", include_bytes!("../../../LICENSE"))?;
+    publish_file(
+        layout,
+        "ChineseSimplified.isl",
+        include_bytes!("inno-translations/ChineseSimplified.isl"),
+    )?;
+    publish_file(
+        layout,
+        "setup.ico",
+        include_bytes!("../../../apps/alcomd-gui/src-tauri/icons/icon.ico"),
+    )?;
+    publish_file(layout, "alcomd.iss", format!("\u{feff}{script}").as_bytes())
 }
 
 fn plain_segment(value: &str) -> bool {

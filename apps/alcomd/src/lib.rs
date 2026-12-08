@@ -309,7 +309,7 @@ where
     recover_startup_credentials(&applications).await?;
     publish_registration(&data, &runtime)?;
     if verified_official_payload {
-        // Bootstrap has already verified the official runtime. A damaged or read-only
+        // The official runtime has already been verified. A damaged or read-only
         // display catalog must never prevent product initialization or direct use.
         let _ = applications.client_catalog.declare_official(true).await;
     }
@@ -382,11 +382,7 @@ async fn initialize_daemon_with_adapters(
         .to_path_buf();
     let cache_root = data_root.join("package-cache");
     let settings_path = data_root.join("config").join("settings.toml");
-    let store = StateStoreHandle::open(database).map_err(|error| {
-        BindError::Io(io::Error::other(format!(
-            "state store failed closed: {error}"
-        )))
-    })?;
+    let store = StateStoreHandle::open(database).map_err(io::Error::other)?;
     let m2 = M2Application::new(store.clone());
     m2.recover()
         .await
@@ -400,7 +396,7 @@ async fn initialize_daemon_with_adapters(
     official_gui
         .initialize_settings()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Config initialization failed")))?;
+        .map_err(|_| io::Error::other(alcomd_platform::CoreStartupFailure::StoreUnavailable))?;
     #[cfg(not(feature = "test-kill-gates"))]
     let vpm_reader: Option<alcomd_vpm::VpmReader> = None;
     let reader = vpm_reader

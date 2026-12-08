@@ -2,20 +2,21 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use alcomd_platform::{
-    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, WindowsInstallChannel,
-    check_windows_core_registration, open_windows_machine_installation_record,
-    remove_windows_core_registration, resolve_plain_storage_directory, start_core_process,
-    start_packaged_core_process, windows_installation_runtime, windows_machine_installation_root,
-    windows_managed_installation, windows_process_is_elevated,
-};
-use alcomd_updater::distribution::{
+use crate::distribution::{
     Candidate, Target, VerifiedRuntime, verify_installed_release, verify_release,
+};
+use alcomd_platform::{
+    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, check_windows_core_registration,
+    open_windows_machine_installation_record, remove_windows_core_registration,
+    resolve_plain_storage_directory, windows_installation_core, windows_installation_runtime,
+    windows_machine_installation_root, windows_managed_installation, windows_process_is_elevated,
 };
 use anyhow::{Context, ensure};
 
+mod preflight;
 mod scope;
 mod update;
+pub use preflight::preflight_inno_installation;
 pub use scope::{
     ScopeDestinationAction, ScopeSourceAction, WindowsInstallScope, WindowsScopePlanArguments,
     complete_windows_scope_account, coordinate_windows_scope_destination,
@@ -24,8 +25,9 @@ pub use scope::{
     windows_scope_plan_fingerprint,
 };
 pub use update::{
-    apply_installed_update, apply_machine_update_worker, resume_installed_update,
-    resume_machine_update_worker, stage_installed_update, with_windows_desktop_restart,
+    apply_installed_update, apply_machine_update_worker, finish_offline_windows_update,
+    prepare_offline_windows_update, resume_installed_update, resume_machine_update_worker,
+    stage_installed_update, with_windows_desktop_restart,
 };
 
 /// Verifies the installed signed payload and lets the current user's Core initialize its state.
@@ -97,17 +99,22 @@ pub fn verify_installed_machine_uninstall(source_commit: String) -> anyhow::Resu
     verify_uninstall_program_files(&runtime, &verified, true)
 }
 
-/// Starts and registers Core for the current user after verifying the installed runtime.
-pub fn start_installed_core() -> anyhow::Result<()> {
-    let executable = std::env::current_exe()?;
-    let runtime = windows_installation_runtime(&executable)?;
+/// Verifies the signature and installation state before Core registers or serves.
+pub fn verify_core_installation(executable: &Path) -> anyhow::Result<bool> {
+    let managed = windows_managed_installation(executable)?;
+    let runtime = if managed.is_some() {
+        windows_installation_runtime(executable)?
+    } else if let Some(core) = windows_installation_core(executable)? {
+        windows_installation_runtime(&core)?
+    } else {
+        return Ok(false);
+    };
     let verified = verify_installed_release(
         &runtime,
         Target::Windows,
         &env!("CARGO_PKG_VERSION").parse()?,
     )
     .context("Windows installed product payload did not verify")?;
-    let managed = windows_managed_installation(&executable)?;
     if let Some((channel, machine)) = managed {
         alcomd_platform::windows_require_clear_installation(channel, machine, false)?;
     } else {
@@ -115,18 +122,7 @@ pub fn start_installed_core() -> anyhow::Result<()> {
     }
     check_windows_core_registration(&DataConfig::default(), &runtime)
         .context("installed Core registration did not verify")?;
-    let core = runtime.join(CORE_EXECUTABLE_NAME);
-    let arguments = [
-        OsStr::new("register-installation"),
-        OsStr::new("--verified-official-payload"),
-        OsStr::new("--serve"),
-    ];
-    if matches!(managed, Some((WindowsInstallChannel::Msix, _))) {
-        start_packaged_core_process(&core, arguments, Some(&runtime))
-    } else {
-        start_core_process(&core, arguments, Some(&runtime))
-    }
-    .context("installed Core could not start")
+    Ok(true)
 }
 
 fn verified_runtime(source_commit: String) -> anyhow::Result<(PathBuf, VerifiedRuntime)> {
@@ -156,7 +152,7 @@ fn verify_uninstall_program_files(
         update::check_machine_runtime(runtime, verified)?;
         for name in [
             alcomd_platform::WINDOWS_CLI_EXECUTABLE_NAME,
-            alcomd_updater::distribution::WINDOWS_CRT_FILE,
+            crate::distribution::WINDOWS_CRT_FILE,
         ] {
             open_windows_machine_installation_record(&root.join("bin").join(name))?;
         }

@@ -16,7 +16,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use super::file_link_count;
 use super::security::{
     current_user_sid_string, is_fixed_drive, package_appdata_capability_sid,
-    validate_installation_dacl,
+    validate_installation_dacl, validate_msi_directory_inheritance,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -51,6 +51,26 @@ impl InstallationTrust {
 
     pub(crate) fn validate_parent(self, path: &Path) -> io::Result<()> {
         validate_parent(path, self.user_sid()?.as_deref())
+    }
+
+    /// Checks the directory and the ACL that Windows Installer may propagate
+    /// when creating runtime files and directories below it.
+    pub(crate) fn validate_msi_directory(self, directory: &Path) -> io::Result<()> {
+        self.validate_parent(&directory.join(crate::WINDOWS_ACTIVE_RUNTIME_RECORD))?;
+        let file = OpenOptions::new()
+            .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(directory)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(untrusted());
+        }
+        validate_msi_directory_inheritance(
+            file.as_raw_handle().cast(),
+            self.user_sid()?.as_deref(),
+            MODIFY_ACCESS,
+        )
     }
 }
 
@@ -196,7 +216,7 @@ fn check_directory(
     )
 }
 
-fn local_drive_root(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn local_drive_root(path: &Path) -> io::Result<PathBuf> {
     let mut components = path.components();
     let prefix = match components.next() {
         Some(Component::Prefix(prefix))

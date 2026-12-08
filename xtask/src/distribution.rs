@@ -19,7 +19,6 @@ mod msi;
 pub(super) mod msix;
 mod native_package;
 mod package;
-mod webview2;
 
 const FIXTURE_KEY: [u8; 32] = [37; 32];
 
@@ -99,18 +98,6 @@ struct Arguments {
     /// Pinned SHA-256 of the exact app-local Windows VC runtime companion DLL.
     #[arg(long, conflicts_with_all = ["fixture", "check", "package_action"])]
     windows_crt_companion_sha256: Option<String>,
-    /// Microsoft's online Evergreen Bootstrapper for a Windows release Inno layout.
-    #[arg(long, requires_all = ["package_action", "webview2_bootstrapper_sha256"], conflicts_with = "fixture")]
-    webview2_bootstrapper: Option<PathBuf>,
-    /// Pinned SHA-256 of the exact WebView2 Bootstrapper.
-    #[arg(long, requires = "webview2_bootstrapper")]
-    webview2_bootstrapper_sha256: Option<String>,
-    /// Microsoft's x64 Evergreen Standalone installer for offline deployment.
-    #[arg(long, requires_all = ["webview2_bootstrapper", "webview2_standalone_sha256"])]
-    webview2_standalone: Option<PathBuf>,
-    /// Pinned SHA-256 of the exact x64 WebView2 Standalone installer.
-    #[arg(long, requires = "webview2_standalone")]
-    webview2_standalone_sha256: Option<String>,
 }
 
 pub fn run(root: &Path) -> anyhow::Result<()> {
@@ -170,16 +157,6 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
     };
     if args.package_layout || args.package {
         let output = std::path::absolute(args.output.context("package output is required")?)?;
-        let webview2 = args
-            .webview2_bootstrapper
-            .zip(args.webview2_bootstrapper_sha256)
-            .map(|(path, sha256)| webview2::Inputs {
-                bootstrapper: webview2::PinnedInstaller { path, sha256 },
-                standalone: args
-                    .webview2_standalone
-                    .zip(args.webview2_standalone_sha256)
-                    .map(|(path, sha256)| webview2::PinnedInstaller { path, sha256 }),
-            });
         let format = args.format.context("package format is required")?;
         ensure!(
             args.msi_preflight.is_none() || format == package::Format::Msi,
@@ -188,10 +165,6 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         ensure!(
             !args.msi_accept_wix_eula || format == package::Format::Msi,
             "WiX EULA acceptance is only valid for MSI assembly"
-        );
-        ensure!(
-            webview2.is_none() || format == package::Format::Inno,
-            "pinned WebView2 installers are only valid for Inno packaging"
         );
         let msi_preflight = match (args.msi_preflight, args.msi_preflight_sha256) {
             (Some(path), Some(sha256)) => Some(native_package::PinnedFile {
@@ -232,7 +205,6 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             },
             _ if args.fixture => package::Variant::Fixture,
             _ => package::Variant::Release {
-                webview2: webview2.as_ref(),
                 identity: reviewed_msix,
             },
         };
@@ -324,7 +296,7 @@ fn publish_file(staging: &Path, name: &str, bytes: &[u8]) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn runtime_binaries(product: &ProductConfig) -> [&str; 8] {
+fn runtime_binaries(product: &ProductConfig) -> [&str; 7] {
     let binaries = &product.binaries;
     [
         &binaries.daemon,
@@ -332,7 +304,6 @@ fn runtime_binaries(product: &ProductConfig) -> [&str; 8] {
         &binaries.cli,
         &binaries.mcp,
         &binaries.extension_host,
-        &binaries.bootstrap,
         &binaries.updater,
         &binaries.importer,
     ]
@@ -471,9 +442,26 @@ mod tests {
             "Id=\"OperatingSystemBuild\" Root=\"HKLM\" Bitness=\"always64\" Type=\"raw\""
         ));
         assert!(source.contains("Name=\"CurrentBuildNumber\""));
+        assert!(source.contains("Dialog=\"RepairInstalled\" Before=\"SelectScope\""));
+        assert!(source.contains("Property=\"REINSTALLMODE\" Value=\"amus\""));
+        assert!(source.contains("Property=\"REINSTALL\" Value=\"ALL\""));
         assert!(source.contains("Value=\"[ALCOMDROOT]\""));
-        assert!(source.contains("check-install-conflicts --channel msi --machine --interactive"));
-        assert!(source.contains("check-install-conflicts --channel msi"));
+        for flags in [
+            " --interactive",
+            " --machine --interactive",
+            "",
+            " --machine",
+        ] {
+            assert!(source.contains(&format!(
+                "check-msi-installation --version &quot;[ProductVersion]&quot; --product-code &quot;[ProductCode]&quot; --root &quot;[ALCOMDROOT].&quot;{flags}\""
+            )));
+        }
+        assert!(source.contains("Dialog=\"SelectInstallDirectory\" After=\"CostFinalize\""));
+        assert!(source.contains("Event=\"SetTargetPath\" Value=\"ALCOMDROOT\""));
+        assert!(source.contains("Event=\"SpawnDialog\" Value=\"BrowseInstallDirectory\""));
+        assert!(source.contains("Name=\"InstallRoot\" Type=\"string\" Value=\"[ALCOMDROOT]\""));
+        assert!(source.contains("Value=\"[ALCOMD_USER_MSI_ROOT]\""));
+        assert!(source.contains("Value=\"[ALCOMD_MACHINE_MSI_ROOT]\""));
         assert!(
             source.contains("Id=\"MSIINSTALLPERUSER\"")
                 || source.contains("Property=\"MSIINSTALLPERUSER\"")

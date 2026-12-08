@@ -2,17 +2,17 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::distribution::{
+    MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, format_digest, verify_installed_release,
+};
 use alcomd_platform::{
     CORE_EXECUTABLE_NAME, DataConfig, WINDOWS_ACTIVE_RUNTIME_RECORD,
-    WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, WINDOWS_SCOPE_TRANSITION_RECORD,
+    WINDOWS_SCOPE_TRANSITION_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME,
     WindowsScopeRegistrationTransfer, WindowsScopeTransitionDestination,
     WindowsScopeTransitionSource, open_owned_installation_record, open_plain_file,
     open_windows_machine_installation_record, resolve_plain_storage_directory,
     start_elevated_windows_program, windows_current_account_sid, windows_machine_installation_root,
-    windows_machine_runtime_bootstrap, windows_process_is_elevated,
-};
-use alcomd_updater::distribution::{
-    MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, format_digest, verify_installed_release,
+    windows_machine_runtime_updater, windows_process_is_elevated,
 };
 use anyhow::{Context, ensure};
 use clap::{Args, ValueEnum};
@@ -90,7 +90,7 @@ impl WindowsScopePlanArguments {
     }
 }
 
-/// Routes an ordinary user's request only to the verified machine Bootstrap.
+/// Routes an ordinary user's request only to the verified machine Updater.
 pub fn request_windows_machine_scope_source(
     action: ScopeSourceAction,
     source_version: &str,
@@ -113,7 +113,7 @@ pub fn request_windows_machine_scope_source(
     let verified = verify_installed_release(&runtime, Target::Windows, &version)
         .context("the installed machine scope did not verify")?;
     check_machine_runtime(&runtime, &verified)?;
-    let bootstrap = windows_machine_runtime_bootstrap(&runtime)?;
+    let updater = windows_machine_runtime_updater(&runtime)?;
     let requester = windows_current_account_sid()?;
     let action = action
         .to_possible_value()
@@ -139,7 +139,7 @@ pub fn request_windows_machine_scope_source(
     .collect();
     arguments.push(staged.into_os_string());
     let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
-    start_elevated_windows_program(&bootstrap, &runtime, &arguments)?
+    start_elevated_windows_program(&updater, &runtime, &arguments)?
         .wait()
         .context("the protected machine scope did not finish the requested action")
 }
@@ -349,9 +349,9 @@ pub fn remove_retired_windows_scope(
     let destination_cli = destination_root
         .join("bin")
         .join(alcomd_platform::WINDOWS_CLI_EXECUTABLE_NAME);
-    let destination_bootstrap = alcomd_platform::windows_installation_bootstrap(&destination_cli)?
+    let destination_updater = alcomd_platform::windows_installation_updater(&destination_cli)?
         .context("the Windows conversion destination is not active")?;
-    let destination = destination_bootstrap
+    let destination = destination_updater
         .parent()
         .context("the Windows destination runtime is missing")?;
     let installed = verify_installed_release(
@@ -523,8 +523,8 @@ pub fn coordinate_windows_scope_source(
     if machine {
         ensure!(
             std::fs::canonicalize(std::env::current_exe()?)?
-                == installed.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME),
-            "machine scope maintenance must use the protected installed Bootstrap"
+                == installed.join(WINDOWS_UPDATER_EXECUTABLE_NAME),
+            "machine scope maintenance must use the protected installed Updater"
         );
         check_machine_runtime(installed, &previous)?;
     }

@@ -168,7 +168,6 @@ def main() -> int:
         "mcp": "alcomd-mcp",
         "api": "alcomd-api",
         "extension_host": "alcomd-extension-host",
-        "bootstrap": "alcomd-bootstrap",
         "updater": "alcomd-updater",
         "importer": "alcomd-importer",
     }
@@ -727,7 +726,6 @@ def main() -> int:
         "apps/alcomd-mcp",
         "apps/alcomd-api",
         "apps/alcomd-extension-host",
-        "apps/alcomd-bootstrap",
         "apps/alcomd-updater",
         "apps/alcomd-gui/src-tauri",
         "crates/alcomd-domain",

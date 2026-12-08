@@ -4,7 +4,21 @@
 
 ## 当前阶段
 
+**2026-12-08：官网 MSI 支持自定义安装目录。** 当前用户及全用户首装都可沿用预填位置，或输入和浏览到安全的新目录或空目录。Windows Installer 保存首装位置供修复、升级和卸载，Core 与包外客户端按实际登记定位。WiX 合成包构建与读回、Windows 目录和安装归属测试通过。[六格式安装合同](exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
+
+**2026-12-08：官网 EXE 可以安装到现有安全空目录。** 安装预检、目录预留和写入前复核共用目录检查。非空目录和无法安全验证的路径继续拒绝。Windows 目录登记定向测试及 Inno 模板编译通过。[安装合同](exec-plans/M12-full-product-distribution.md#inno-交互冲突处理)
+
+**2026-12-08：六种发行格式的独立安装包更新与卸载保全已统一合同。** MSI 增加同包修复和两范围同版本异包拦截，AppImage 支持直接打开新版离线替换已登记镜像，DEB 增加解包前版本校验，DMG 替换后支持包外客户端直接找到新版 Core。MSIX 沿用系统和商店更新。实包跨版本验收按既有矩阵追踪，macOS 原生验收继续跳过。[六格式安装合同](exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
+
+**2026-12-08：官网 Inno EXE 的离线原位升级已接通代码。** 独立 EXE 通过已安装的 Updater 发起离线验签、暂存、切换及恢复。应用内更新继续由签名更新声明授权。两种安装范围的跨版本实包升级、资料保全及中断恢复继续列为首发验收门禁。[实施合同](exec-plans/M12-full-product-distribution.md#官网-inno-exe-离线原位升级)
+
+**2026-12-08：Core 改为直接启动，装卸与更新维护统一由 Updater 执行。** Workspace 和七组件发行载荷已移除独立 Bootstrap。Windows 断网 Sandbox 用开发签名 Inno 验证当前用户安装、安装态 CLI 冷启动单一 Core、读取设置及卸载保全状态库。三平台定位代码已通过编译检查，AMD64 Linux 与 ARM64 macOS 完整运行时及更新事务待同源实包复验。[实施合同与验收](exec-plans/M12-full-product-distribution.md#core-直启与安装维护归属)
+
 **2026-12-08：客户端目录已按客户端归并并保留离线记录。** 原生应用可由安装器和卸载器声明存在与退出。GUI、CLI 和 SDK 共用 Core 目录，实时连接只用于计算状态。State1 沿用现行结构。断网 Windows Sandbox 验证了原生安装／卸载声明，以及 STDIO、HTTP 和 HTTPS 客户端初始化后跨 Core 重启保留离线记录。正式安装包验收待后续候选。[客户端目录合同](exec-plans/direct-connections.md)
+
+**2026-12-08：Windows 官网 EXE 同版本修复可补回快捷方式。** 离线 Win11 实包验证此前跳过快捷方式时，交互修复仍可选择桌面入口、恢复开始菜单和桌面快捷方式，并从完成页启动实际 GUI 和 Core。卸载清除由安装器拥有的入口并保留已有 v3 快捷方式和数据库。[安装合同与实包验收](exec-plans/M12-full-product-distribution.md#windows-官网-exe-交互安装和卸载2026-12-07)
+
+**2026-12-07：Windows 官网 EXE 已补齐首装向导和卸载选项。** 固定 Inno 6.5.4 构建的 31.8 MiB 测试包已在离线 Win11 Sandbox 验证英语、日语和简中、桌面快捷方式、完成页启动、静默保全、取消卸载及明确清理。未知内容会阻止资料清理，模板文件关联按所有者决定延期。该包复用原签名载荷，新的渠道冲突译文随下一签名候选复验。[安装合同与实包验收](exec-plans/M12-full-product-distribution.md#windows-官网-exe-交互安装和卸载2026-12-07)
 
 **2026-12-07：免登记直连、只读连接列表和 Codex 接入已进入候选验收。** Windows 原生 SDK 和三种 MCP 传输通过真实 Core 验证。真实 Codex 0.153.4 通过 STDIO 与回环 HTTP 列工具和读取项目。修正包筛选测试的故障注入时序后，Windows 全量 Chromium 805 项通过。正式载荷签发、实包装卸与同 SHA 托管检查按候选回执记录。[实施合同与验收记录](exec-plans/direct-connections.md)
 

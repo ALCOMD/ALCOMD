@@ -2690,6 +2690,22 @@ fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
                 "daemon_start_timeout",
                 "the daemon did not become ready within five seconds",
             ),
+            CliError::Client(alcomd_client::ClientError::StartupRejected(
+                alcomd_client::CoreStartupFailure::DataSchemaUnsupported,
+            )) => (
+                "data_schema_unsupported",
+                "this version of Core does not support the local state data version",
+            ),
+            CliError::Client(alcomd_client::ClientError::StartupRejected(
+                alcomd_client::CoreStartupFailure::StoreUnavailable,
+            )) => (
+                "store_unavailable",
+                "Core could not open its local state or settings",
+            ),
+            CliError::Client(alcomd_client::ClientError::DaemonExited) => (
+                "daemon_unavailable",
+                "the daemon exited before it was ready",
+            ),
             CliError::Client(alcomd_client::ClientError::ReadTimeout) => (
                 "daemon_unavailable",
                 "the daemon read did not finish within its deadline",

@@ -1,5 +1,7 @@
+use alcomd_platform::CoreStartupFailure;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use std::io;
 use std::path::PathBuf;
 
 /// ALCOMD per-user core daemon.
@@ -36,7 +38,17 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let arguments = Arguments::parse();
+    let result = run(Arguments::parse()).await;
+    if let Err(error) = &result
+        && let Some(failure) = startup_failure(error)
+    {
+        eprintln!("Error: {error:#}");
+        std::process::exit(failure.exit_code());
+    }
+    result
+}
+
+async fn run(arguments: Arguments) -> anyhow::Result<()> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if matches!(arguments.command, Some(Command::UnregisterOfficialClients)) {
         anyhow::ensure!(
@@ -51,23 +63,36 @@ async fn main() -> anyhow::Result<()> {
         // This command only needs the same-account daemon lock to update the catalog.
         return Ok(alcomd::unregister_official_clients(&data).await?);
     }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let executable = std::env::current_exe()?;
+    #[cfg(windows)]
+    if alcomd_platform::windows_managed_installation(&executable)?.is_some() {
+        anyhow::ensure!(
+            arguments.data_dir.is_none()
+                && arguments.runtime_dir.is_none()
+                && !matches!(arguments.command, Some(Command::CheckInstallationData)),
+            "managed installations must use the current account's installation data"
+        );
+    }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let installed = arguments.command.is_none()
+        && arguments.data_dir.is_none()
+        && arguments.runtime_dir.is_none()
+        && alcomd_updater::verify_core_installation(&executable)?;
     #[cfg(windows)]
     let _installation = {
-        let executable = std::env::current_exe()?;
-        if alcomd_platform::windows_managed_installation(&executable)?.is_some() {
-            anyhow::ensure!(
-                arguments.data_dir.is_none()
-                    && arguments.runtime_dir.is_none()
-                    && matches!(
-                        arguments.command,
-                        Some(Command::RegisterInstallation { .. })
-                    ),
-                "managed installations must start Core through their installed Bootstrap"
-            );
-        }
         alcomd_platform::hold_windows_installation(&executable)
             .context("installed product is unavailable or undergoing maintenance")?
     };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if installed {
+        return Ok(alcomd::register_installation(
+            alcomd_platform::DataConfig::default(),
+            Some(shutdown_signal()),
+            true,
+        )
+        .await?);
+    }
     if let Some(command) = arguments.command {
         match command {
             #[cfg(any(windows, target_os = "linux"))]
@@ -114,6 +139,28 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn startup_failure(error: &anyhow::Error) -> Option<CoreStartupFailure> {
+    error.chain().find_map(|cause| {
+        // io::Error's source can skip the concrete error it wraps.
+        let cause = cause
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+            .map_or(cause, |inner| inner);
+        if let Some(store) = cause.downcast_ref::<alcomd_store::StoreOpenError>() {
+            return Some(match store {
+                alcomd_store::StoreOpenError::UnsupportedDataSchema { .. } => {
+                    CoreStartupFailure::DataSchemaUnsupported
+                }
+                alcomd_store::StoreOpenError::Unavailable => CoreStartupFailure::StoreUnavailable,
+            });
+        }
+        if cause.is::<alcomd_application::ConfigStoreError>() {
+            return Some(CoreStartupFailure::StoreUnavailable);
+        }
+        cause.downcast_ref::<CoreStartupFailure>().copied()
+    })
+}
+
 async fn shutdown_signal() {
     tokio::signal::ctrl_c()
         .await
@@ -130,5 +177,41 @@ mod tests {
         for command in ["import", "check", "initialize", "verify"] {
             assert!(Arguments::try_parse_from(["alcomd", command]).is_err());
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn startup_diagnoses_schema_zero_without_writing_the_state() -> anyhow::Result<()> {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(self.0.join("state.db"));
+                let _ = std::fs::remove_dir(&self.0);
+            }
+        }
+
+        let directory = std::env::temp_dir().canonicalize()?.join(format!(
+            "alcomd-startup-schema-{}",
+            alcomd_application::OperationId::new()
+        ));
+        std::fs::create_dir(&directory)?;
+        let fixture = Fixture(directory);
+        let database = fixture.0.join("state.db");
+        let mut contents = [0; 100];
+        contents[..16].copy_from_slice(b"SQLite format 3\0");
+        std::fs::write(&database, contents)?;
+        let error = alcomd::check_installation_data(&alcomd_platform::DataConfig::isolated(
+            fixture.0.clone(),
+        ))
+        .expect_err("schema zero is rejected");
+        let error =
+            anyhow::Error::from(alcomd_platform::BindError::from(error)).context("daemon stopped");
+        assert_eq!(
+            startup_failure(&error),
+            Some(CoreStartupFailure::DataSchemaUnsupported)
+        );
+        assert_eq!(std::fs::read(database)?, contents);
+        assert_eq!(std::fs::read_dir(&fixture.0)?.count(), 1);
+        Ok(())
     }
 }

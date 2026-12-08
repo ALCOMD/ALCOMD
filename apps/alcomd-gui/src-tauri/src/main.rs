@@ -11,8 +11,8 @@ fn main() -> std::io::Result<()> {
                 std::io::Error::other("Store Core activation requires the product package")
             })?;
         return alcomd_platform::start_packaged_core_process(
-            &runtime.join(alcomd_platform::WINDOWS_BOOTSTRAP_EXECUTABLE_NAME),
-            [std::ffi::OsStr::new("start-installed-core")],
+            &runtime.join(alcomd_platform::CORE_EXECUTABLE_NAME),
+            std::iter::empty::<&std::ffi::OsStr>(),
             Some(&runtime),
         );
     }

@@ -81,11 +81,10 @@ pub fn registered_core_executable(config: &DataConfig) -> io::Result<Option<Path
         crate::PortableOrigin::read(&runtime)?.revalidate()?;
     }
     let candidate = runtime.join(CORE_EXECUTABLE_NAME);
-    #[cfg(not(target_os = "macos"))]
-    let validation = validate_core_executable(&candidate);
     #[cfg(target_os = "macos")]
-    let validation = macos_registration::validate_registered_executable(&candidate);
-    validation.map_err(|error| {
+    let candidate = macos_registration::resolve_registered_executable(&candidate)?;
+    #[cfg(not(target_os = "macos"))]
+    validate_core_executable(&candidate).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             invalid_registration()
         } else {
@@ -109,20 +108,21 @@ fn read_runtime_directory(file: &std::fs::File) -> io::Result<PathBuf> {
 mod registration;
 #[cfg(windows)]
 pub use registration::{
-    WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, WINDOWS_CLI_EXECUTABLE_NAME,
-    WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
-    WINDOWS_UPDATE_INTENT_RECORD, WindowsInstallationUpdate, WindowsScopeRegistrationTransfer,
-    WindowsScopeTransitionSource, check_windows_core_registration,
+    WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
+    WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
+    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInstallationUpdate,
+    WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
+    check_empty_windows_installation_directory, check_windows_core_registration,
     create_windows_machine_installation_directory, create_windows_machine_installation_record,
     hold_windows_installation, open_windows_machine_installation_record,
     publish_windows_core_registration, release_windows_installation_root,
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
-    windows_current_user_installation_root, windows_inno_core_bootstrap,
-    windows_installation_bootstrap, windows_installation_runtime,
-    windows_machine_installation_root, windows_machine_runtime_bootstrap,
-    windows_managed_installation, windows_msi_core_bootstrap,
-    windows_retired_machine_installation_bootstrap, windows_store_core_is_registered,
+    windows_current_user_installation_root, windows_inno_core_executable,
+    windows_installation_core, windows_installation_runtime, windows_installation_updater,
+    windows_machine_installation_root, windows_machine_runtime_updater,
+    windows_managed_installation, windows_msi_core_executable,
+    windows_retired_machine_installation_core, windows_store_core_is_registered,
 };
 #[cfg(windows)]
 pub use registration::{
@@ -135,12 +135,12 @@ pub use registration::{
 mod linux_registration;
 #[cfg(target_os = "linux")]
 pub use linux_registration::{
-    LINUX_BOOTSTRAP_EXECUTABLE_NAME, LINUX_GUI_EXECUTABLE_NAME, check_linux_core_registration,
-    check_linux_portable_update_registration, linux_deb_core_bootstrap,
-    linux_installation_bootstrap, linux_installation_runtime, linux_portable_runtime,
-    linux_portable_runtime_for_version, linux_portable_runtime_is_known,
-    linux_portable_update_bootstrap, linux_retired_deb_installation_bootstrap,
-    publish_linux_core_registration, publish_linux_portable_update_registration,
+    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, check_linux_core_registration,
+    check_linux_portable_update_registration, linux_deb_core_executable,
+    linux_deb_replacement_core, linux_installation_core, linux_installation_runtime,
+    linux_portable_runtime, linux_portable_runtime_for_version, linux_portable_runtime_is_known,
+    linux_portable_update_updater, publish_linux_core_registration,
+    publish_linux_portable_update_registration, registered_linux_portable_runtime,
     require_unprivileged_linux_installation,
 };
 
@@ -149,8 +149,8 @@ pub use linux_registration::{
 mod macos_registration;
 #[cfg(target_os = "macos")]
 pub use macos_registration::{
-    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_bootstrap,
-    macos_installation_bootstrap, macos_installation_runtime, publish_macos_core_registration,
+    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_executable,
+    macos_installation_core, macos_installation_runtime, publish_macos_core_registration,
 };
 
 fn parse_runtime_directory(data: &[u8]) -> io::Result<PathBuf> {
@@ -541,13 +541,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_first_use_finds_bootstrap_only_from_protected_official_entry_points() {
+    fn windows_first_use_finds_core_and_updater_from_protected_entry_points() {
         use std::fs;
 
         let root = crate::local_app_data_directory()
             .expect("test profile")
             .join(format!(
-                "alcomd-bootstrap-{}-{}",
+                "alcomd-updater-{}-{}",
                 std::process::id(),
                 timestamp()
             ));
@@ -556,49 +556,61 @@ mod tests {
         let gui = runtime.join(concat!(env!("ALCOMD_GUI_NAME"), ".exe"));
         let cli = bin.join(concat!(env!("ALCOMD_CLI_NAME"), ".exe"));
         let helper = bin.join("sdk-helper.exe");
-        let bootstrap = runtime.join(concat!(env!("ALCOMD_BOOTSTRAP_NAME"), ".exe"));
+        let core = runtime.join(CORE_EXECUTABLE_NAME);
+        let updater = runtime.join(concat!(env!("ALCOMD_UPDATER_NAME"), ".exe"));
         fs::create_dir_all(&bin).expect("test bin");
-        assert_eq!(windows_installation_bootstrap(&cli).expect("dev CLI"), None);
+        assert_eq!(windows_installation_updater(&cli).expect("dev CLI"), None);
         fs::create_dir_all(&runtime).expect("test runtime");
         for file in [&gui, &cli, &helper, &runtime.join(CORE_EXECUTABLE_NAME)] {
             fs::write(file, b"fixture").expect("test executable");
         }
-        assert!(windows_installation_bootstrap(&cli).is_err());
-        fs::write(&bootstrap, b"fixture").expect("test bootstrap");
+        assert!(windows_installation_updater(&cli).is_err());
+        fs::write(&updater, b"fixture").expect("test updater");
         fs::write(
             root.join(WINDOWS_ACTIVE_RUNTIME_RECORD),
             concat!(env!("CARGO_PKG_VERSION"), "\n"),
         )
         .expect("test active runtime");
-        let expected = bootstrap.canonicalize().expect("canonical bootstrap");
-        for entry in [&gui, &cli] {
+        let expected_core = core.canonicalize().expect("canonical Core");
+        let expected_updater = updater.canonicalize().expect("canonical Updater");
+        for entry in [&gui, &cli, &core] {
             assert_eq!(
-                windows_installation_bootstrap(entry).expect("official entry"),
-                Some(expected.clone())
+                windows_installation_core(entry).expect("official entry"),
+                Some(expected_core.clone())
+            );
+            assert_eq!(
+                windows_installation_updater(entry).expect("official entry"),
+                Some(expected_updater.clone())
             );
         }
-        assert_eq!(windows_installation_bootstrap(&helper).expect("SDK"), None);
-        let alias = runtime.join("bootstrap-link");
-        fs::hard_link(&bootstrap, alias).expect("test hard link");
+        assert_eq!(windows_installation_core(&helper).expect("SDK"), None);
+        assert_eq!(windows_installation_updater(&helper).expect("SDK"), None);
+        let alias = runtime.join("updater-link");
+        fs::hard_link(&updater, alias).expect("test hard link");
         assert_eq!(
-            windows_installation_bootstrap(&cli)
-                .expect_err("linked bootstrap")
+            windows_installation_updater(&cli)
+                .expect_err("linked updater")
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
+        assert_eq!(
+            windows_installation_core(&cli).expect("direct Core path"),
+            Some(expected_core)
+        );
         let next = root.join("runtime").join("99.9.9-test");
         fs::create_dir_all(&next).expect("next runtime");
-        let next_bootstrap = next.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-        for file in [&next_bootstrap, &next.join(CORE_EXECUTABLE_NAME)] {
+        let next_updater = next.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
+        for file in [&next_updater, &next.join(CORE_EXECUTABLE_NAME)] {
             fs::write(file, b"fixture").expect("next executable");
         }
         fs::write(root.join(WINDOWS_ACTIVE_RUNTIME_RECORD), "99.9.9-test\n")
             .expect("switch active runtime");
         assert_eq!(
-            windows_installation_bootstrap(&cli).expect("stable CLI"),
-            Some(next_bootstrap.canonicalize().expect("active bootstrap"))
+            windows_installation_updater(&cli).expect("stable CLI"),
+            Some(next_updater.canonicalize().expect("active updater"))
         );
-        assert!(windows_installation_bootstrap(&gui).is_err());
+        assert!(windows_installation_updater(&gui).is_err());
+        assert!(windows_installation_core(&core).is_err());
         fs::remove_dir_all(root).expect("remove isolated fixture");
     }
 

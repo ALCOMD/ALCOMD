@@ -35,54 +35,21 @@ begin
       WebView2VersionPresent(Version);
 end;
 
-function EnsureWebView2(var NeedsRestart: Boolean): String;
+function CheckWebView2: String;
 var
-  Installer, Digest, Executable, WorkingDirectory: String;
-  Started: Boolean;
-  InstallerExitCode: Integer;
+  ErrorCode: Integer;
 begin
   Result := '';
   if WebView2Available then
     Exit;
-  // ExecAsOriginalUser cannot de-elevate an already-elevated setup process.
-  if not IsAdminInstallMode and IsAdmin then begin
-    Result := 'For a current-user installation, start ALCOMD Setup without administrative privileges and retry.';
+  Log('Microsoft Edge WebView2 Evergreen Runtime is unavailable for the selected installation scope.');
+  Result := CustomMessage('WebView2Required');
+  if WizardSilent or CommittingUpdate then
     Exit;
-  end;
-
-  Installer := '@WEBVIEW2_BOOTSTRAPPER_NAME@';
-  Digest := '@WEBVIEW2_BOOTSTRAPPER_DIGEST@';
-  if '@WEBVIEW2_STANDALONE_DIGEST@' <> '' then begin
-    Installer := '@WEBVIEW2_STANDALONE_NAME@';
-    Digest := '@WEBVIEW2_STANDALONE_DIGEST@';
-  end;
-  WorkingDirectory := ExpandConstant('{tmp}');
-  Executable := AddBackslash(WorkingDirectory) + Installer;
-  Result := 'The bundled Microsoft Edge WebView2 installer could not be verified.';
-  try
-    ExtractTemporaryFile(Installer);
-    if not PlainFile(Executable) or (CompareText(GetSHA256OfFile(Executable), Digest) <> 0) then
-      Exit;
-  except
-    Log('Could not extract or verify the bundled Microsoft Edge WebView2 installer.');
+  if SuppressibleMsgBox(Result + #13#10#13#10 + CustomMessage('WebView2Download'),
+    mbConfirmation, MB_YESNO, IDNO) <> IDYES then
     Exit;
-  end;
-
-  Result := 'Microsoft Edge WebView2 Evergreen Runtime is required. Install it and retry ALCOMD Setup.';
-  if IsAdminInstallMode then
-    Started := Exec(Executable, '/silent /install', WorkingDirectory, SW_HIDE,
-      ewWaitUntilTerminated, InstallerExitCode)
-  else
-    Started := ExecAsOriginalUser(Executable, '/silent /install', WorkingDirectory, SW_HIDE,
-      ewWaitUntilTerminated, InstallerExitCode);
-  if not Started then begin
-    Log('Could not start the Microsoft Edge WebView2 installer.');
-    Exit;
-  end;
-  Log('Microsoft Edge WebView2 installer result: ' + IntToStr(InstallerExitCode));
-  if InstallerExitCode = 3010 then begin
-    NeedsRestart := True;
-    Result := 'Restart Windows to finish WebView2 installation, then retry ALCOMD Setup.';
-  end else if (InstallerExitCode = 0) and WebView2Available then
-    Result := '';
+  if not ShellExecAsOriginalUser('open', 'https://developer.microsoft.com/microsoft-edge/webview2/#download-section',
+    '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    SuppressibleMsgBox(CustomMessage('SiteOpenFailed'), mbInformation, MB_OK, IDOK);
 end;

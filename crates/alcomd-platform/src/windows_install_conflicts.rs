@@ -3,11 +3,14 @@
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;
+use std::fmt;
+use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::{
     Foundation::{
@@ -28,12 +31,15 @@ use windows_sys::Win32::{
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
+use crate::windows::core_installation::{InstallationTrust, local_drive_root};
+use crate::windows::start_elevated_windows_uninstaller;
 use crate::{
-    WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, confirm_windows_installation, file_identity_key,
+    DataConfig, WINDOWS_UPDATER_EXECUTABLE_NAME, check_empty_windows_installation_directory,
+    confirm_windows_installation, file_identity_key, local_app_data_directory,
     notify_windows_installation, open_owned_installation_record,
     open_windows_machine_installation_record, read_windows_installation_registry_string,
-    resolve_plain_storage_directory, start_elevated_windows_program,
-    windows_current_user_installation_root, windows_installation_bootstrap,
+    resolve_plain_storage_directory, start_elevated_windows_program, state_database_location,
+    windows_current_user_installation_root, windows_installation_updater,
     windows_machine_installation_root, windows_process_is_elevated,
     windows_store_registered_package_names,
 };
@@ -54,11 +60,40 @@ pub enum WindowsInstallChannel {
 }
 
 impl WindowsInstallChannel {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Inno => "website EXE",
-            Self::Msi => "website MSI",
-            Self::Msix => "Microsoft Store",
+    fn label(self, language: WindowsInstallUiLanguage) -> &'static str {
+        match (self, language) {
+            (Self::Inno, WindowsInstallUiLanguage::English) => "website EXE",
+            (Self::Msi, WindowsInstallUiLanguage::English) => "website MSI",
+            (Self::Inno, WindowsInstallUiLanguage::Japanese) => "公式サイトの EXE",
+            (Self::Msi, WindowsInstallUiLanguage::Japanese) => "公式サイトの MSI",
+            (Self::Inno, WindowsInstallUiLanguage::ChineseSimplified) => "官网 EXE",
+            (Self::Msi, WindowsInstallUiLanguage::ChineseSimplified) => "官网 MSI",
+            (Self::Msix, _) => "Microsoft Store",
+        }
+    }
+}
+
+/// Language selected in the Windows installer for its preflight messages.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum WindowsInstallUiLanguage {
+    #[default]
+    English,
+    Japanese,
+    ChineseSimplified,
+}
+
+impl std::str::FromStr for WindowsInstallUiLanguage {
+    type Err = io::Error;
+
+    fn from_str(value: &str) -> io::Result<Self> {
+        match value {
+            "english" => Ok(Self::English),
+            "japanese" => Ok(Self::Japanese),
+            "chinesesimplified" => Ok(Self::ChineseSimplified),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unknown installer language",
+            )),
         }
     }
 }
@@ -108,20 +143,34 @@ enum Removal {
     Settings,
 }
 
-impl std::fmt::Display for WindowsInstallConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let scope = if self.machine {
-            "all users"
-        } else {
-            "current user"
+impl WindowsInstallConflict {
+    fn write_summary(
+        &self,
+        output: &mut impl fmt::Write,
+        language: WindowsInstallUiLanguage,
+    ) -> fmt::Result {
+        let (machine, personal, missing_version) = match language {
+            WindowsInstallUiLanguage::English => {
+                ("all users", "current user", "version unavailable")
+            }
+            WindowsInstallUiLanguage::Japanese => {
+                ("すべてのユーザー", "現在のユーザー", "バージョン不明")
+            }
+            WindowsInstallUiLanguage::ChineseSimplified => ("所有用户", "当前用户", "版本未知"),
         };
         write!(
-            f,
+            output,
             "{} · {} · {}",
-            self.channel.label(),
-            self.version.as_deref().unwrap_or("version unavailable"),
-            scope
+            self.channel.label(language),
+            self.version.as_deref().unwrap_or(missing_version),
+            if self.machine { machine } else { personal }
         )
+    }
+}
+
+impl fmt::Display for WindowsInstallConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_summary(f, WindowsInstallUiLanguage::English)
     }
 }
 
@@ -214,10 +263,20 @@ pub fn windows_check_install_conflicts(
     channel: WindowsInstallChannel,
     machine: Option<bool>,
 ) -> io::Result<Vec<WindowsInstallConflict>> {
+    Ok(conflicts_for(
+        visible_installations(channel)?,
+        channel,
+        machine,
+    ))
+}
+
+fn visible_installations(
+    channel: WindowsInstallChannel,
+) -> io::Result<Vec<WindowsInstallConflict>> {
     let mut installed = Vec::new();
     if channel != WindowsInstallChannel::Inno {
         for scope in [false, true] {
-            if let Some(installation) = inno_install(scope)? {
+            if let Some(installation) = windows_inno_installation(scope)? {
                 installed.push(installation);
             }
         }
@@ -243,7 +302,7 @@ pub fn windows_check_install_conflicts(
             removal: Removal::Settings,
         });
     }
-    Ok(conflicts_for(installed, channel, machine))
+    Ok(installed)
 }
 
 fn conflicts_for(
@@ -262,7 +321,8 @@ fn conflicts_for(
     installed
 }
 
-fn inno_install(machine: bool) -> io::Result<Option<WindowsInstallConflict>> {
+/// Reads one Inno scope and determines whether its uninstall entry can be launched safely.
+pub fn windows_inno_installation(machine: bool) -> io::Result<Option<WindowsInstallConflict>> {
     let location =
         read_windows_installation_registry_string(machine, INNO_UNINSTALL_KEY, "InstallLocation")?;
     let version =
@@ -309,7 +369,7 @@ fn inno_install(machine: bool) -> io::Result<Option<WindowsInstallConflict>> {
     }))
 }
 
-pub(super) fn inno_bootstrap_registration(machine: bool) -> io::Result<Option<(PathBuf, String)>> {
+pub(super) fn inno_updater_registration(machine: bool) -> io::Result<Option<(PathBuf, String)>> {
     let location =
         read_windows_installation_registry_string(machine, INNO_UNINSTALL_KEY, "InstallLocation")?;
     let version =
@@ -374,12 +434,12 @@ fn verified_inno_removal(
     {
         return Err(invalid_inventory());
     }
-    let bootstrap = root
+    let updater = root
         .join("runtime")
         .join(version)
-        .join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-    let gui = bootstrap.with_file_name(crate::WINDOWS_GUI_EXECUTABLE_NAME);
-    if windows_installation_bootstrap(&gui)?.as_deref() != Some(bootstrap.as_path()) {
+        .join(WINDOWS_UPDATER_EXECUTABLE_NAME);
+    let gui = updater.with_file_name(crate::WINDOWS_GUI_EXECUTABLE_NAME);
+    if windows_installation_updater(&gui)?.as_deref() != Some(updater.as_path()) {
         return Err(invalid_inventory());
     }
     let executable = root.join(name);
@@ -403,9 +463,176 @@ pub fn windows_require_clear_installation(
     machine: Option<bool>,
     interactive: bool,
 ) -> io::Result<()> {
-    let conflicts = windows_check_install_conflicts(channel, machine).map_err(|error| {
+    preflight_installation(
+        channel,
+        machine,
+        interactive.then_some(WindowsInstallUiLanguage::English),
+    )
+}
+
+/// Performs interactive preflight using the setup wizard's selected language.
+pub fn windows_require_clear_installation_for_ui(
+    channel: WindowsInstallChannel,
+    machine: Option<bool>,
+    language: WindowsInstallUiLanguage,
+) -> io::Result<()> {
+    preflight_installation(channel, machine, Some(language))
+}
+
+/// Checks the MSI package identity before Windows Installer enters its transaction.
+pub fn windows_require_msi_maintenance(
+    machine: bool,
+    version: &str,
+    product_code: &str,
+    root: &Path,
+    interactive: bool,
+) -> io::Result<()> {
+    if !numeric_version(version, 3) || !valid_product_code(product_code) {
+        return Err(invalid_inventory());
+    }
+    let installed = visible_installations(WindowsInstallChannel::Msi);
+    let existing = installed.as_ref().ok().and_then(|installed| {
+        installed.iter().find_map(|entry| match &entry.removal {
+            Removal::Msi(entry) if entry.machine == machine => Some(entry.install_location.clone()),
+            _ => None,
+        })
+    });
+    require_no_conflicts(
+        installed.map(|entries| msi_maintenance_conflicts(entries, machine, version, product_code)),
+        interactive.then_some(WindowsInstallUiLanguage::English),
+    )?;
+    check_msi_destination(machine, root, existing.as_deref()).map_err(|error| {
         if interactive {
-            let _ = windows_show_install_conflict(&[]);
+            let message = if existing.is_some() {
+                "Keep the currently installed directory when repairing or upgrading. Its location and permissions must be safe."
+            } else {
+                "Choose an empty directory or a new directory on a local drive with safe permissions. Existing contents were kept."
+            };
+            notify_windows_installation(message);
+        }
+        io::Error::new(
+            error.kind(),
+            format!("ALCOMD_INSTALL_DIRECTORY_UNAVAILABLE: {error}"),
+        )
+    })
+}
+
+fn check_msi_destination(machine: bool, root: &Path, installed: Option<&Path>) -> io::Result<()> {
+    let drive = local_drive_root(root)?;
+    if root.file_name().is_none()
+        || !root.to_str().is_some_and(|text| {
+            text.len() <= 4096
+                && !text.contains(['"', ';', '%', '<', '>', '|', '*', '?'])
+                && !text.chars().any(char::is_control)
+        })
+    {
+        return Err(invalid_msi_destination());
+    }
+    let trust = if machine {
+        InstallationTrust::Machine
+    } else {
+        InstallationTrust::User
+    };
+    let mut existing = root;
+    loop {
+        match fs::symlink_metadata(existing) {
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && existing != drive => {
+                existing = existing.parent().ok_or_else(invalid_msi_destination)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    trust.validate_msi_directory(existing)?;
+    let (directory, identity) = resolve_plain_storage_directory(existing)?;
+    let target = directory.join(
+        root.strip_prefix(existing)
+            .map_err(|_| invalid_msi_destination())?,
+    );
+    let app_data = local_app_data_directory()?;
+    let state = state_database_location(&DataConfig::default())?;
+    let data_relative = state
+        .parent()
+        .and_then(|path| path.strip_prefix(&app_data).ok())
+        .ok_or_else(invalid_msi_destination)?;
+    let (app_data, _) = resolve_plain_storage_directory(&app_data)?;
+    let data = app_data.join(data_relative);
+    if msi_path_within(&data, &target) || msi_path_within(&target, &data) {
+        return Err(invalid_msi_destination());
+    }
+    if let Some(installed) = installed {
+        let (installed, installed_identity) = resolve_plain_storage_directory(installed)?;
+        if existing != root
+            || identity != installed_identity
+            || !msi_path_within(&installed, &target)
+        {
+            return Err(invalid_msi_destination());
+        }
+    } else if existing == root {
+        check_empty_windows_installation_directory(machine, root)?;
+    }
+    Ok(())
+}
+
+fn msi_path_within(path: &Path, prefix: &Path) -> bool {
+    let mut components = path.components();
+    prefix.components().all(|prefix| {
+        components.next().is_some_and(|component| {
+            let path = component.as_os_str();
+            let prefix = prefix.as_os_str();
+            path == prefix
+                || path
+                    .to_str()
+                    .zip(prefix.to_str())
+                    .is_some_and(|(path, prefix)| path.eq_ignore_ascii_case(prefix))
+        })
+    })
+}
+
+fn invalid_msi_destination() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "MSI destination is invalid or does not match the installed directory",
+    )
+}
+
+fn msi_maintenance_conflicts(
+    installed: Vec<WindowsInstallConflict>,
+    machine: bool,
+    version: &str,
+    product_code: &str,
+) -> Vec<WindowsInstallConflict> {
+    // Windows Installer handles upgrades and downgrades of a lone same-scope
+    // product by ProductVersion. A different product at the same version would
+    // instead be a second installation into the same runtime directory.
+    let replacement = installed.iter().any(|entry| {
+        matches!(&entry.removal, Removal::Msi(msi)
+            if msi.machine == machine
+                && msi.version == version
+                && !msi.product_code.eq_ignore_ascii_case(product_code))
+    });
+    if replacement {
+        installed
+    } else {
+        conflicts_for(installed, WindowsInstallChannel::Msi, Some(machine))
+    }
+}
+
+fn preflight_installation(
+    channel: WindowsInstallChannel,
+    machine: Option<bool>,
+    language: Option<WindowsInstallUiLanguage>,
+) -> io::Result<()> {
+    require_no_conflicts(windows_check_install_conflicts(channel, machine), language)
+}
+
+fn require_no_conflicts(
+    conflicts: io::Result<Vec<WindowsInstallConflict>>,
+    language: Option<WindowsInstallUiLanguage>,
+) -> io::Result<()> {
+    let conflicts = conflicts.map_err(|error| {
+        if let Some(language) = language {
+            let _ = show_install_conflict(&[], language, false);
         }
         io::Error::new(
             error.kind(),
@@ -415,7 +642,9 @@ pub fn windows_require_clear_installation(
     if conflicts.is_empty() {
         return Ok(());
     }
-    if interactive && let Err(error) = windows_show_install_conflict(&conflicts) {
+    if let Some(language) = language
+        && let Err(error) = show_install_conflict(&conflicts, language, false)
+    {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("ALCOMD_INSTALL_CONFLICT: {error}"),
@@ -437,51 +666,128 @@ pub fn windows_require_clear_installation(
 /// Multiple instances or an unavailable safe uninstall command use Windows Settings.
 /// An empty list represents unconfirmed installation ownership and only offers Settings.
 pub fn windows_show_install_conflict(conflicts: &[WindowsInstallConflict]) -> io::Result<()> {
+    show_install_conflict(conflicts, WindowsInstallUiLanguage::English, false).map(drop)
+}
+
+/// Allows Inno Setup to resume only after one verified interactive uninstall succeeds.
+/// A cancelled prompt, Windows Settings fallback, or incomplete uninstall returns false.
+pub fn windows_show_install_conflict_and_wait(
+    conflicts: &[WindowsInstallConflict],
+    language: WindowsInstallUiLanguage,
+) -> io::Result<bool> {
+    show_install_conflict(conflicts, language, true)
+}
+
+fn show_install_conflict(
+    conflicts: &[WindowsInstallConflict],
+    language: WindowsInstallUiLanguage,
+    waiting: bool,
+) -> io::Result<bool> {
     if conflicts.is_empty() {
-        return if confirm_windows_installation(
-            "The existing installation could not be verified. Open Windows Settings > Apps > Installed apps?",
-        ) {
-            installed_apps_settings()
-        } else {
-            Ok(())
+        let message = match language {
+            WindowsInstallUiLanguage::English => {
+                "The existing installation could not be verified. Open Windows Settings > Apps > Installed apps?"
+            }
+            WindowsInstallUiLanguage::Japanese => {
+                "既存のインストールを確認できませんでした。Windows の設定から「アプリ」→「インストールされているアプリ」を開きますか？"
+            }
+            WindowsInstallUiLanguage::ChineseSimplified => {
+                "无法核实现有安装。是否打开 Windows「设置 → 应用 → 已安装的应用」？"
+            }
         };
+        if confirm_windows_installation(message) {
+            installed_apps_settings(language)?;
+        }
+        return Ok(false);
     }
     let product = env!("ALCOMD_INSTALL_DIRECTORY");
-    let mut message = format!("Another {product} installation must be removed first.\n\n");
+    let can_wait = waiting && matches!(conflicts, [entry] if entry.removal != Removal::Settings);
+    let (mut message, instructions) = match (language, can_wait) {
+        (WindowsInstallUiLanguage::English, true) => (
+            format!("An existing {product} installation must be removed first.\n\n"),
+            "Keep your application data. Setup will check the installation again after the uninstaller finishes.\n\nOpen the uninstaller?",
+        ),
+        (WindowsInstallUiLanguage::Japanese, true) => (
+            format!("既存の {product} を先にアンインストールする必要があります。\n\n"),
+            "アプリデータは残してください。アンインストーラーの終了後、セットアップがインストール状況を再確認します。\n\nアンインストーラーを開きますか？",
+        ),
+        (WindowsInstallUiLanguage::ChineseSimplified, true) => (
+            format!("需要先卸载现有的 {product}。\n\n"),
+            "请保留应用资料。卸载程序结束后，安装向导会重新检查安装状态。\n\n是否打开卸载程序？",
+        ),
+        (WindowsInstallUiLanguage::English, false) => (
+            format!("Another {product} installation must be removed first.\n\n"),
+            "Uninstall it first, then run this installer or app again. Keep your application data when switching channels.\n\nOpen the uninstall options?",
+        ),
+        (WindowsInstallUiLanguage::Japanese, false) => (
+            format!("別の {product} がインストールされています。\n\n"),
+            "既存のインストールをアンインストールしてから、セットアップまたはアプリを再実行してください。配布元を切り替える場合は、アプリデータを残してください。\n\nアンインストールの画面を開きますか？",
+        ),
+        (WindowsInstallUiLanguage::ChineseSimplified, false) => (
+            format!("检测到需要先卸载的 {product} 安装。\n\n"),
+            "请先卸载现有安装，再重新运行安装程序或应用。切换渠道时，请保留应用数据。\n\n是否打开卸载入口？",
+        ),
+    };
     for entry in conflicts.iter().take(8) {
-        use std::fmt::Write as _;
-        writeln!(message, "{entry}").expect("writing to String cannot fail");
+        entry
+            .write_summary(&mut message, language)
+            .expect("writing to String cannot fail");
+        message.push('\n');
     }
-    use std::fmt::Write as _;
-    write!(
-        message,
-        "\nUninstall the old program, then run this installer or app again. {product} user data is kept.\n\nOpen the uninstall options?"
-    ).expect("writing to String cannot fail");
+    message.push('\n');
+    message.push_str(instructions);
     if !confirm_windows_installation(&message) {
-        return Ok(());
+        return Ok(false);
     }
     if let [entry] = conflicts {
-        let opened = match &entry.removal {
+        let completed = match &entry.removal {
             Removal::Inno {
                 executable,
                 identity,
             } => {
-                if inno_install(entry.machine).ok().flatten().as_ref() != Some(entry)
+                if windows_inno_installation(entry.machine)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    != Some(entry)
                     || file_identity_key(executable).ok().as_ref() != Some(identity)
                     || (!entry.machine && windows_process_is_elevated()?)
                 {
-                    false
+                    None
                 } else {
                     let parent = executable.parent().ok_or_else(invalid_inventory)?;
-                    if entry.machine {
+                    if waiting {
+                        // Do not keep the installation directory in use as the working
+                        // directory while the uninstaller attempts to retire it.
+                        let working_directory = system_directory()?;
+                        let succeeded = if entry.machine {
+                            start_elevated_windows_uninstaller(executable, &working_directory)?
+                                .wait_status()?
+                                == 0
+                        } else {
+                            Command::new(executable)
+                                .current_dir(&working_directory)
+                                .status()?
+                                .success()
+                        };
+                        Some(
+                            succeeded
+                                && wait_for_uninstaller_removal(
+                                    executable,
+                                    Duration::from_secs(15),
+                                    || Ok(windows_inno_installation(entry.machine)?.is_none()),
+                                )?,
+                        )
+                    } else if entry.machine {
                         start_elevated_windows_program(executable, parent, &[]).map(drop)?;
+                        Some(false)
                     } else {
                         Command::new(executable)
                             .current_dir(parent)
                             .spawn()
                             .map(drop)?;
+                        Some(false)
                     }
-                    true
                 }
             }
             Removal::Msi(installation) => {
@@ -494,23 +800,56 @@ pub fn windows_show_install_conflict(conflicts: &[WindowsInstallConflict]) -> io
                     && (installation.machine || !windows_process_is_elevated()?)
                 {
                     let system = system_directory()?;
-                    Command::new(system.join("msiexec.exe"))
+                    let mut command = Command::new(system.join("msiexec.exe"));
+                    command
                         .current_dir(&system)
-                        .args(["/x", &installation.product_code])
-                        .spawn()
-                        .map(drop)?;
-                    true
+                        .args(["/x", &installation.product_code]);
+                    if waiting {
+                        Some(
+                            command.status()?.success()
+                                && !windows_msi_installs()?
+                                    .iter()
+                                    .any(|entry| entry.product_code == installation.product_code),
+                        )
+                    } else {
+                        command.spawn().map(drop)?;
+                        Some(false)
+                    }
                 } else {
-                    false
+                    None
                 }
             }
-            Removal::Settings => false,
+            Removal::Settings => None,
         };
-        if opened {
-            return Ok(());
+        if let Some(completed) = completed {
+            return Ok(completed);
         }
     }
-    installed_apps_settings()
+    installed_apps_settings(language)?;
+    Ok(false)
+}
+
+fn wait_for_uninstaller_removal(
+    executable: &Path,
+    timeout: Duration,
+    installation_retired: impl Fn() -> io::Result<bool>,
+) -> io::Result<bool> {
+    // The original process can exit before the clone removes the files and installation locator.
+    let deadline = Instant::now() + timeout;
+    loop {
+        let removed = match std::fs::symlink_metadata(executable) {
+            Ok(_) => false,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        };
+        if removed && installation_retired()? {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn system_directory() -> io::Result<PathBuf> {
@@ -526,7 +865,7 @@ fn system_directory() -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&path[..len])))
 }
 
-fn installed_apps_settings() -> io::Result<()> {
+fn installed_apps_settings(language: WindowsInstallUiLanguage) -> io::Result<()> {
     let target = wide("ms-settings:appsfeatures");
     // SAFETY: The fixed, terminated Settings URI outlives the Shell call. No installation
     // metadata, command line, untrusted working directory, or user prompt handle is passed.
@@ -541,9 +880,17 @@ fn installed_apps_settings() -> io::Result<()> {
         )
     };
     if result as isize <= 32 {
-        notify_windows_installation(
-            "Open Windows Settings > Apps > Installed apps to remove the old installation.",
-        );
+        notify_windows_installation(match language {
+            WindowsInstallUiLanguage::English => {
+                "Open Windows Settings > Apps > Installed apps to remove the old installation."
+            }
+            WindowsInstallUiLanguage::Japanese => {
+                "Windows の設定から「アプリ」→「インストールされているアプリ」を開き、既存のインストールをアンインストールしてください。"
+            }
+            WindowsInstallUiLanguage::ChineseSimplified => {
+                "请打开 Windows「设置 → 应用 → 已安装的应用」以卸载现有安装。"
+            }
+        });
         return Err(io::Error::other(
             "Windows did not open installed-app settings",
         ));
@@ -611,6 +958,23 @@ mod tests {
     }
 
     #[test]
+    fn conflict_summary_uses_setup_language_without_changing_diagnostics() {
+        let conflict = installed(WindowsInstallChannel::Inno, true);
+        for (language, expected) in [
+            ("english", "website EXE · 4.0.0 · all users"),
+            ("japanese", "公式サイトの EXE · 4.0.0 · すべてのユーザー"),
+            ("chinesesimplified", "官网 EXE · 4.0.0 · 所有用户"),
+        ] {
+            let mut summary = String::new();
+            conflict
+                .write_summary(&mut summary, language.parse().expect("supported language"))
+                .expect("writing to String cannot fail");
+            assert_eq!(summary, expected);
+        }
+        assert_eq!(conflict.to_string(), "website EXE · 4.0.0 · all users");
+    }
+
+    #[test]
     fn msi_maintenance_allows_only_the_selected_scope() {
         let own = installed(WindowsInstallChannel::Msi, false);
         let other_scope = installed(WindowsInstallChannel::Msi, true);
@@ -637,6 +1001,129 @@ mod tests {
             conflicts_for(discovered.clone(), WindowsInstallChannel::Msi, None),
             discovered
         );
+    }
+
+    #[test]
+    fn same_version_msi_maintenance_requires_the_installed_product_code() {
+        const INSTALLED: &str = "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}";
+        const REPLACEMENT: &str = "{12345678-1234-1234-1234-123456789ABC}";
+        for (machine, context) in [
+            (false, MSIINSTALLCONTEXT_USERUNMANAGED),
+            (true, MSIINSTALLCONTEXT_MACHINE),
+        ] {
+            let entry = WindowsInstallConflict {
+                channel: WindowsInstallChannel::Msi,
+                machine,
+                version: Some("4.0.0".into()),
+                removal: Removal::Msi(WindowsMsiInstallation {
+                    machine,
+                    version: "4.0.0".into(),
+                    install_location: PathBuf::from(r"C:\ALCOMD MSI"),
+                    product_code: INSTALLED.into(),
+                    context,
+                }),
+            };
+            assert!(
+                msi_maintenance_conflicts(
+                    vec![entry.clone()],
+                    machine,
+                    "4.0.0",
+                    &INSTALLED.to_ascii_lowercase(),
+                )
+                .is_empty()
+            );
+            assert!(
+                msi_maintenance_conflicts(vec![entry.clone()], machine, "4.0.1", REPLACEMENT,)
+                    .is_empty()
+            );
+            assert_eq!(
+                msi_maintenance_conflicts(vec![entry.clone()], machine, "4.0.0", REPLACEMENT,),
+                std::slice::from_ref(&entry)
+            );
+            assert_eq!(
+                msi_maintenance_conflicts(vec![entry.clone()], !machine, "4.0.0", INSTALLED,),
+                [entry]
+            );
+        }
+    }
+
+    #[test]
+    fn msi_destination_requires_empty_new_roots_and_retains_installed_roots() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock is after epoch")
+            .as_nanos();
+        let parent = local_app_data_directory()?.join(format!("alcomd-msi-path-{stamp}"));
+        fs::create_dir(&parent)?;
+        let result = (|| -> io::Result<()> {
+            let custom = parent.join("新 安装");
+            let other = parent.join("other");
+            check_msi_destination(false, &custom, None)?;
+            assert!(!custom.try_exists()?);
+            check_msi_destination(false, &custom.join("nested"), None)?;
+            fs::create_dir(&custom)?;
+            fs::create_dir(&other)?;
+            check_msi_destination(false, &custom, None)?;
+
+            let keep = custom.join("keep.txt");
+            fs::write(&keep, b"user content")?;
+            assert_eq!(
+                check_msi_destination(false, &custom, None)
+                    .expect_err("fresh installations reject existing files")
+                    .kind(),
+                io::ErrorKind::DirectoryNotEmpty
+            );
+            assert!(check_msi_destination(false, &keep, None).is_err());
+            check_msi_destination(false, &custom, Some(&custom))?;
+            assert!(check_msi_destination(false, &other, Some(&custom)).is_err());
+            assert_eq!(fs::read(keep)?, b"user content");
+            Ok(())
+        })();
+        fs::remove_dir_all(parent)?;
+        result
+    }
+
+    #[test]
+    fn msi_destination_rejects_non_local_and_user_data_paths() -> io::Result<()> {
+        for root in [
+            Path::new(r"relative\path"),
+            Path::new(r"\\unknown\share\folder"),
+        ] {
+            assert!(check_msi_destination(false, root, None).is_err());
+        }
+        let state = state_database_location(&DataConfig::default())?;
+        let data = state.parent().expect("state is inside app data");
+        assert!(check_msi_destination(false, &data.join("msi-runtime"), None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn msi_destination_accepts_a_new_path_under_program_files() -> io::Result<()> {
+        let program_files = crate::windows::program_files_64_directory()?;
+        let path = program_files.join(format!("alcomd-msi-missing-path-{}", std::process::id()));
+        assert!(!path.try_exists()?);
+        check_msi_destination(true, &path, None)?;
+        assert!(!path.try_exists()?);
+        Ok(())
+    }
+
+    #[test]
+    fn inno_completion_requires_original_uninstaller_to_disappear() {
+        let directory = std::env::temp_dir().join(format!(
+            "alcomd-inno-uninstaller-wait-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).expect("fresh test directory");
+        let executable = directory.join("unins000.exe");
+        std::fs::write(&executable, []).expect("placeholder uninstaller");
+        let present = wait_for_uninstaller_removal(&executable, Duration::ZERO, || Ok(true));
+        std::fs::remove_file(&executable).expect("remove placeholder");
+        let registered = wait_for_uninstaller_removal(&executable, Duration::ZERO, || Ok(false));
+        let removed = wait_for_uninstaller_removal(&executable, Duration::ZERO, || Ok(true));
+        std::fs::remove_dir(&directory).expect("remove empty test directory");
+        assert!(!present.expect("pending uninstall"));
+        assert!(!registered.expect("the installation locator still exists"));
+        assert!(removed.expect("completed uninstall"));
     }
 
     #[test]

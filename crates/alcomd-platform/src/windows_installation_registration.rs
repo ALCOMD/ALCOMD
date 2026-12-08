@@ -21,9 +21,9 @@ use crate::{
     resolve_plain_storage_directory, sync_directory,
 };
 use crate::{
-    WindowsInstallChannel, windows_current_store_runtime, windows_in_store_package,
-    windows_msi_installs, windows_require_clear_installation, windows_store_package_family,
-    windows_store_registered_package_names,
+    WindowsInstallChannel, WindowsMsiInstallation, windows_current_store_runtime,
+    windows_in_store_package, windows_msi_installs, windows_require_clear_installation,
+    windows_store_package_family, windows_store_registered_package_names,
 };
 
 #[path = "windows_scope_destination.rs"]
@@ -40,8 +40,8 @@ const MAX_VERSION_BYTES: usize = 80;
 const MAX_INTENT_BYTES: usize = 8192;
 const MAX_INSTALLATION_ROOT_RECORD_BYTES: usize = super::MAX_RUNTIME_PATH_BYTES + 50;
 
-/// Basename of the signed Windows Bootstrap executable.
-pub const WINDOWS_BOOTSTRAP_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_BOOTSTRAP_NAME"), ".exe");
+/// Basename of the signed Windows Updater executable.
+pub const WINDOWS_UPDATER_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_UPDATER_NAME"), ".exe");
 
 /// Basename of the Windows stable CLI entry point.
 pub const WINDOWS_CLI_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_CLI_NAME"), ".exe");
@@ -149,7 +149,51 @@ pub fn validate_windows_installation_root(machine: bool, selected: &Path) -> io:
     Ok(())
 }
 
-/// Reserves an absent root before Setup writes an installation or publishes a conversion.
+/// Checks an existing installation directory without changing it.
+pub fn check_empty_windows_installation_directory(machine: bool, path: &Path) -> io::Result<()> {
+    empty_installation_directory_identity(scope_trust(machine), path).map(drop)
+}
+
+fn empty_installation_directory_identity(
+    trust: InstallationTrust,
+    path: &Path,
+) -> io::Result<Vec<u8>> {
+    trust.validate_parent(&path.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
+    let (resolved, identity) = resolve_plain_storage_directory(path)?;
+    if fs::read_dir(resolved)?.next().transpose()?.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::DirectoryNotEmpty,
+            "installation directory contains existing files or folders",
+        ));
+    }
+    if resolve_plain_storage_directory(path)?.1 != identity {
+        return Err(invalid_registration());
+    }
+    Ok(identity)
+}
+
+fn create_installation_directory(trust: InstallationTrust, path: &Path) -> io::Result<()> {
+    trust.validate_parent(path)?;
+    match trust {
+        InstallationTrust::Machine => crate::windows::create_machine_directory(path)?,
+        InstallationTrust::User => fs::create_dir(path)?,
+    }
+    trust.validate_parent(&path.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
+    sync_directory(path.parent().ok_or_else(invalid_registration)?)
+}
+
+fn prepare_installation_directory(trust: InstallationTrust, path: &Path) -> io::Result<Vec<u8>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            create_installation_directory(trust, path)?;
+        }
+        Err(error) => return Err(error),
+    }
+    empty_installation_directory_identity(trust, path)
+}
+
+/// Reserves a missing or verified empty root before Setup writes an installation.
 pub fn reserve_windows_installation_root(machine: bool, selected: &Path) -> io::Result<()> {
     let trust = scope_trust(machine);
     if machine && !crate::windows_process_is_elevated()? {
@@ -210,17 +254,10 @@ pub fn reserve_windows_installation_root(machine: bool, selected: &Path) -> io::
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    for directory in missing.into_iter().rev().chain(std::iter::once(selected)) {
-        trust.validate_parent(directory)?;
-        if machine {
-            crate::windows::create_machine_directory(directory)?;
-        } else {
-            fs::create_dir(directory)?;
-        }
-        trust.validate_parent(&directory.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
-        sync_directory(directory.parent().ok_or_else(invalid_registration)?)?;
+    for directory in missing.into_iter().rev() {
+        create_installation_directory(trust, directory)?;
     }
-    let (_, identity) = resolve_plain_storage_directory(selected)?;
+    let identity = prepare_installation_directory(trust, selected)?;
     let bytes = format!("{line}{}\n", encode_root_identity(&identity));
     publish_owned_record(&record, bytes.as_bytes(), None, trust)
 }
@@ -272,9 +309,9 @@ pub fn create_windows_machine_installation_record(path: &Path) -> io::Result<Fil
 
 fn installation_trust(root: &Path) -> io::Result<InstallationTrust> {
     let (root, _) = resolve_plain_storage_directory(root)?;
-    if let Some(trust) = msi_root_scope(&root)? {
-        active_msi_runtime(&root, trust)?;
-        return Ok(trust);
+    if let Some(installation) = msi_installation_at(&root)? {
+        active_msi_runtime(&root, &installation)?;
+        return Ok(scope_trust(installation.machine));
     }
     match windows_machine_installation_root() {
         Ok(machine) if root == machine => Ok(InstallationTrust::Machine),
@@ -284,49 +321,51 @@ fn installation_trust(root: &Path) -> io::Result<InstallationTrust> {
     }
 }
 
-fn msi_root_scope(path: &Path) -> io::Result<Option<InstallationTrust>> {
-    let directory = concat!(env!("ALCOMD_INSTALL_DIRECTORY"), " MSI");
-    if !has_name(path, directory) {
+fn msi_installation_at(path: &Path) -> io::Result<Option<WindowsMsiInstallation>> {
+    let installed = windows_msi_installs()?;
+    if installed.is_empty() {
         return Ok(None);
     }
-    for (expected, trust) in [
-        (
-            crate::local_app_data_directory()?
-                .join("Programs")
-                .join(directory),
-            InstallationTrust::User,
-        ),
-        (
-            crate::windows::program_files_64_directory()?.join(directory),
-            InstallationTrust::Machine,
-        ),
-    ] {
-        let expected = crate::external_filesystem_path(&expected);
-        let path = crate::external_filesystem_path(path);
-        if expected
-            .to_str()
-            .zip(path.to_str())
-            .is_some_and(|(expected, path)| expected.eq_ignore_ascii_case(path))
+    let root = match resolve_plain_storage_directory(path) {
+        Ok((root, _)) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut matching = None;
+    for entry in &installed {
+        if resolve_plain_storage_directory(&entry.install_location)?.0 == root
+            && matching.replace(entry).is_some()
         {
-            return Ok(Some(trust));
+            return Err(invalid_registration());
         }
     }
-    Ok(None)
-}
-
-fn active_msi_runtime(root: &Path, trust: InstallationTrust) -> io::Result<PathBuf> {
-    let installed = windows_msi_installs()?;
-    let mut related = installed
-        .iter()
-        .filter(|entry| entry.machine == (trust == InstallationTrust::Machine));
-    let installation = related.next().ok_or_else(installation_not_ready)?;
-    if related.next().is_some()
-        || resolve_plain_storage_directory(&installation.install_location)?.0 != root
+    if let Some(entry) = matching
+        && installed
+            .iter()
+            .filter(|item| item.machine == entry.machine)
+            .count()
+            != 1
     {
         return Err(invalid_registration());
     }
+    Ok(matching.cloned())
+}
+
+fn active_msi_runtime(root: &Path, installation: &WindowsMsiInstallation) -> io::Result<PathBuf> {
+    let trust = scope_trust(installation.machine);
+    if resolve_plain_storage_directory(&installation.install_location)?.0 != root {
+        return Err(invalid_registration());
+    }
+    msi_runtime_for_version(root, trust, &installation.version)
+}
+
+fn msi_runtime_for_version(
+    root: &Path,
+    trust: InstallationTrust,
+    installed_version: &str,
+) -> io::Result<PathBuf> {
     let version = active_version(root, trust)?;
-    if installation.version != format!("{}.{}.{}", version.major, version.minor, version.patch) {
+    if installed_version != format!("{}.{}.{}", version.major, version.minor, version.patch) {
         return Err(installation_not_ready());
     }
     let runtime = root.join("runtime").join(version.to_string());
@@ -346,11 +385,12 @@ fn msi_entry(executable: &Path) -> io::Result<Option<(PathBuf, InstallationTrust
     let Some(root) = root else {
         return Ok(None);
     };
-    let Some(trust) = msi_root_scope(root)? else {
+    let Some(installation) = msi_installation_at(root)? else {
         return Ok(None);
     };
     let (root, _) = resolve_plain_storage_directory(root)?;
-    let runtime = active_msi_runtime(&root, trust)?;
+    let trust = scope_trust(installation.machine);
+    let runtime = active_msi_runtime(&root, &installation)?;
     trust.check_executable(executable)?;
     if executable.parent() != Some(runtime.as_path()) && !has_name(parent, "bin") {
         return Err(installation_not_ready());
@@ -424,48 +464,62 @@ pub fn windows_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
     Ok(runtime)
 }
 
-/// Finds Bootstrap for the official GUI or stable CLI in a protected Windows installation.
-pub fn windows_installation_bootstrap(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+/// Finds Core for an official entry point in a protected Windows installation.
+pub fn windows_installation_core(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+    windows_installation_entry_runtime(entry_point)?
+        .map(|(runtime, trust)| runtime_executable(&runtime, trust, CORE_EXECUTABLE_NAME))
+        .transpose()
+}
+
+/// Finds Updater for the official GUI or stable CLI in a protected Windows installation.
+pub fn windows_installation_updater(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+    windows_installation_entry_runtime(entry_point)?
+        .map(|(runtime, trust)| {
+            runtime_executable(&runtime, trust, WINDOWS_UPDATER_EXECUTABLE_NAME)
+        })
+        .transpose()
+}
+
+fn windows_installation_entry_runtime(
+    entry_point: &Path,
+) -> io::Result<Option<(PathBuf, InstallationTrust)>> {
     let Some(directory) = entry_point.parent() else {
         return Ok(None);
     };
-    let runtime =
-        if has_name(entry_point, WINDOWS_GUI_EXECUTABLE_NAME) && is_versioned_runtime(directory) {
-            require_active_runtime(directory, installation_trust(runtime_root(directory)?)?)?;
-            directory.to_path_buf()
-        } else if has_name(entry_point, WINDOWS_CLI_EXECUTABLE_NAME)
-            && has_name(directory, "bin")
-            && let Some(root) = directory.parent()
-        {
-            let versions = root.join("runtime");
-            match fs::symlink_metadata(&versions) {
-                Ok(_) => {
-                    let trust = installation_trust(root)?;
-                    require_no_scope_transition(root)?;
-                    scope_destination::require_committed_scope_destination(root, trust)?;
-                    let version = active_version(root, trust)?;
-                    versions.join(version.to_string())
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error),
+    let runtime = if (has_name(entry_point, WINDOWS_GUI_EXECUTABLE_NAME)
+        || has_name(entry_point, CORE_EXECUTABLE_NAME))
+        && is_versioned_runtime(directory)
+    {
+        require_active_runtime(directory, installation_trust(runtime_root(directory)?)?)?;
+        directory.to_path_buf()
+    } else if has_name(entry_point, WINDOWS_CLI_EXECUTABLE_NAME)
+        && has_name(directory, "bin")
+        && let Some(root) = directory.parent()
+    {
+        let versions = root.join("runtime");
+        match fs::symlink_metadata(&versions) {
+            Ok(_) => {
+                let trust = installation_trust(root)?;
+                require_no_scope_transition(root)?;
+                scope_destination::require_committed_scope_destination(root, trust)?;
+                let version = active_version(root, trust)?;
+                versions.join(version.to_string())
             }
-        } else {
-            return Ok(None);
-        };
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    } else {
+        return Ok(None);
+    };
     // Validate the unnormalized paths so a reparse point cannot redirect either role.
     let trust = installation_trust(runtime_root(&runtime)?)?;
     trust.check_executable(entry_point)?;
     let runtime = validate_runtime(&runtime, trust)?;
-    if trust == InstallationTrust::Machine {
-        return windows_machine_runtime_bootstrap(&runtime).map(Some);
-    }
-    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-    trust.check_executable(&bootstrap)?;
-    Ok(Some(bootstrap))
+    Ok(Some((runtime, trust)))
 }
 
-/// Finds the single unconflicted Inno Bootstrap for an external same-user client.
-pub fn windows_inno_core_bootstrap(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+/// Finds the single unconflicted Inno Core for an external same-user client.
+pub fn windows_inno_core_executable(config: &DataConfig) -> io::Result<Option<PathBuf>> {
     let user = installed_inno_runtime(InstallationTrust::User)?;
     let machine = installed_inno_runtime(InstallationTrust::Machine)?;
     let (runtime, trust) = match (user, machine) {
@@ -476,20 +530,15 @@ pub fn windows_inno_core_bootstrap(config: &DataConfig) -> io::Result<Option<Pat
     };
     windows_require_clear_installation(WindowsInstallChannel::Inno, None, false)?;
     check_windows_core_registration(config, &runtime)?;
-    if trust == InstallationTrust::Machine {
-        return windows_machine_runtime_bootstrap(&runtime).map(Some);
-    }
     // An elevated caller must not load executables that a standard process can change.
-    if crate::windows_process_is_elevated()? {
+    if trust == InstallationTrust::User && crate::windows_process_is_elevated()? {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-    trust.check_executable(&bootstrap)?;
-    Ok(Some(bootstrap))
+    runtime_executable(&runtime, trust, CORE_EXECUTABLE_NAME).map(Some)
 }
 
 fn installed_inno_runtime(trust: InstallationTrust) -> io::Result<Option<PathBuf>> {
-    let registry = crate::windows_install_conflicts::inno_bootstrap_registration(
+    let registry = crate::windows_install_conflicts::inno_updater_registration(
         trust == InstallationTrust::Machine,
     )?;
     let locator = match owned_installation_root(trust) {
@@ -511,7 +560,8 @@ fn inno_runtime_from_registration(
     version: &str,
     trust: InstallationTrust,
 ) -> io::Result<PathBuf> {
-    if resolve_plain_storage_directory(location)?.0 != root || msi_root_scope(root)?.is_some() {
+    if resolve_plain_storage_directory(location)?.0 != root || msi_installation_at(root)?.is_some()
+    {
         return Err(invalid_registration());
     }
     let version = parse_version(version)?;
@@ -520,8 +570,8 @@ fn inno_runtime_from_registration(
     validate_runtime(&runtime, trust)
 }
 
-/// Finds the active machine Bootstrap from a protected registration for an earlier runtime.
-pub fn windows_retired_machine_installation_bootstrap(
+/// Finds the active machine Core from a protected registration for an earlier runtime.
+pub fn windows_retired_machine_installation_core(
     config: &DataConfig,
 ) -> io::Result<Option<PathBuf>> {
     let registration = core_installation_registration(config)?;
@@ -542,18 +592,28 @@ pub fn windows_retired_machine_installation_bootstrap(
     if !superseded_machine_runtime(&previous, &selected)? {
         return Ok(None);
     }
-    windows_machine_runtime_bootstrap(&selected).map(Some)
+    runtime_executable(&selected, InstallationTrust::Machine, CORE_EXECUTABLE_NAME).map(Some)
 }
 
-/// Checks the machine Bootstrap and all app-local DLLs before Windows loads the executable.
-pub fn windows_machine_runtime_bootstrap(runtime: &Path) -> io::Result<PathBuf> {
-    let trust = InstallationTrust::Machine;
+/// Checks the machine Updater and all app-local DLLs before Windows loads the executable.
+pub fn windows_machine_runtime_updater(runtime: &Path) -> io::Result<PathBuf> {
+    runtime_executable(
+        runtime,
+        InstallationTrust::Machine,
+        WINDOWS_UPDATER_EXECUTABLE_NAME,
+    )
+}
+
+fn runtime_executable(runtime: &Path, trust: InstallationTrust, name: &str) -> io::Result<PathBuf> {
+    let executable = runtime.join(name);
+    trust.check_executable(&executable)?;
+    if trust != InstallationTrust::Machine {
+        return Ok(executable);
+    }
     if installation_trust(runtime_root(runtime)?)? != trust {
         return Err(invalid_registration());
     }
     path_version(runtime)?;
-    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-    trust.check_executable(&bootstrap)?;
     trust.check_executable(&runtime.join(WINDOWS_CRT_FILE))?;
     for entry in fs::read_dir(runtime)? {
         let path = entry?.path();
@@ -571,7 +631,7 @@ pub fn windows_machine_runtime_bootstrap(runtime: &Path) -> io::Result<PathBuf> 
         }
         trust.check_executable(&path)?;
     }
-    Ok(bootstrap)
+    Ok(executable)
 }
 
 fn validate_runtime(runtime: &Path, trust: InstallationTrust) -> io::Result<PathBuf> {
@@ -700,12 +760,12 @@ impl WindowsScopeTransitionSource {
         let executable = root
             .join("runtime")
             .join(version.to_string())
-            .join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
+            .join(WINDOWS_UPDATER_EXECUTABLE_NAME);
         Self::acquire_at(&executable, root, trust)
     }
 
     fn acquire_at(executable: &Path, root: PathBuf, trust: InstallationTrust) -> io::Result<Self> {
-        if !has_name(executable, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME) {
+        if !has_name(executable, WINDOWS_UPDATER_EXECUTABLE_NAME) {
             return Err(invalid_registration());
         }
         trust.check_executable(executable)?;
@@ -874,7 +934,7 @@ impl WindowsScopeRegistrationTransfer {
         let Ok(source_root) = runtime_root(&source_runtime) else {
             return Ok(None);
         };
-        if msi_root_scope(source_root)?.is_some() {
+        if msi_installation_at(source_root)?.is_some() {
             return Ok(None);
         }
         let destination_root = runtime_root(destination_runtime)?;
@@ -928,7 +988,7 @@ impl WindowsScopeRegistrationTransfer {
         }))
     }
 
-    /// The still-retained source whose signed runtime must be checked by Bootstrap.
+    /// The still-retained source whose signed runtime must be checked by Updater.
     #[must_use]
     pub fn source_runtime(&self) -> &Path {
         &self.source_runtime
@@ -946,7 +1006,7 @@ impl WindowsScopeRegistrationTransfer {
         &self.intent
     }
 
-    /// Atomically transfers this account's registration after Bootstrap verifies both payloads.
+    /// Atomically transfers this account's registration after Updater verifies both payloads.
     pub fn publish(self) -> io::Result<()> {
         let source_root = runtime_root(&self.source_runtime)?;
         let intent = self
@@ -984,7 +1044,7 @@ fn remove_maintenance_intent(
 }
 
 /// Holds both version leases during activation and an account instance lock for user installs.
-/// Bootstrap is responsible for verifying the signed payloads and exact update intent.
+/// Updater is responsible for verifying the signed payloads and exact update intent.
 pub struct WindowsInstallationUpdate {
     trust: InstallationTrust,
     root: PathBuf,
@@ -997,7 +1057,7 @@ pub struct WindowsInstallationUpdate {
 }
 
 impl WindowsInstallationUpdate {
-    /// Starts or resumes a same-root update from the current user's installed Bootstrap.
+    /// Starts or resumes a same-root update from the current user's installed Updater.
     pub fn acquire(executable: &Path, target_version: &str) -> io::Result<Self> {
         Self::acquire_at(
             executable,
@@ -1026,7 +1086,7 @@ impl WindowsInstallationUpdate {
         root: PathBuf,
         trust: InstallationTrust,
     ) -> io::Result<Self> {
-        if !has_name(executable, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME)
+        if !has_name(executable, WINDOWS_UPDATER_EXECUTABLE_NAME)
             || target_version.eq_ignore_ascii_case(env!("CARGO_PKG_VERSION"))
         {
             return Err(invalid_registration());
@@ -1210,8 +1270,8 @@ pub fn windows_store_core_is_registered(config: &DataConfig) -> io::Result<bool>
     ))
 }
 
-/// Finds the single unconflicted MSI Bootstrap for an external same-user client.
-pub fn windows_msi_core_bootstrap(config: &DataConfig) -> io::Result<Option<PathBuf>> {
+/// Finds the single unconflicted MSI Core for an external same-user client.
+pub fn windows_msi_core_executable(config: &DataConfig) -> io::Result<Option<PathBuf>> {
     let installed = windows_msi_installs()?;
     let installation = match installed.as_slice() {
         [] => return Ok(None),
@@ -1220,22 +1280,17 @@ pub fn windows_msi_core_bootstrap(config: &DataConfig) -> io::Result<Option<Path
     };
     let root = resolve_plain_storage_directory(&installation.install_location)?.0;
     let trust = scope_trust(installation.machine);
-    if msi_root_scope(&root)? != Some(trust) {
-        return Err(invalid_registration());
-    }
     windows_require_clear_installation(
         WindowsInstallChannel::Msi,
         Some(installation.machine),
         false,
     )?;
-    let runtime = active_msi_runtime(&root, trust)?;
+    let runtime = active_msi_runtime(&root, installation)?;
     check_windows_core_registration(config, &runtime)?;
-    if trust == InstallationTrust::Machine {
-        return windows_machine_runtime_bootstrap(&runtime).map(Some);
+    if trust == InstallationTrust::User && crate::windows_process_is_elevated()? {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-    trust.check_executable(&bootstrap)?;
-    Ok(Some(bootstrap))
+    runtime_executable(&runtime, trust, CORE_EXECUTABLE_NAME).map(Some)
 }
 
 fn confirmed_absent_runtime(path: &Path) -> io::Result<bool> {
@@ -1283,13 +1338,13 @@ fn selected_channel(runtime: &Path) -> io::Result<Option<(WindowsInstallChannel,
     let Ok(root) = runtime_root(runtime) else {
         return Ok(None);
     };
-    if let Some(trust) = msi_root_scope(root)? {
-        if active_msi_runtime(root, trust)? != runtime {
+    if let Some(installation) = msi_installation_at(root)? {
+        if active_msi_runtime(root, &installation)? != runtime {
             return Err(installation_not_ready());
         }
         return Ok(Some((
             WindowsInstallChannel::Msi,
-            Some(trust == InstallationTrust::Machine),
+            Some(installation.machine),
         )));
     }
     let trust = installation_trust(root)?;
@@ -1524,6 +1579,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn install_preparation_reuses_only_empty_plain_directories() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let root =
+            crate::local_app_data_directory()?.join(format!("alcomd-install-directory-{stamp}"));
+        fs::create_dir(&root)?;
+        let check = (|| -> io::Result<()> {
+            let destination = root.join("自定义 安装目录");
+            assert!(check_empty_windows_installation_directory(false, &destination).is_err());
+            let identity = prepare_installation_directory(InstallationTrust::User, &destination)?;
+            assert_eq!(
+                prepare_installation_directory(InstallationTrust::User, &destination)?,
+                identity
+            );
+            check_empty_windows_installation_directory(false, &destination)?;
+
+            let child = destination.join("existing");
+            fs::create_dir(&child)?;
+            assert_eq!(
+                prepare_installation_directory(InstallationTrust::User, &destination)
+                    .expect_err("even an empty child directory must be kept")
+                    .kind(),
+                io::ErrorKind::DirectoryNotEmpty
+            );
+            fs::remove_dir(child)?;
+            let file = destination.join("keep.txt");
+            fs::write(&file, b"existing content")?;
+            assert!(check_empty_windows_installation_directory(false, &destination).is_err());
+            assert!(prepare_installation_directory(InstallationTrust::User, &destination).is_err());
+            assert!(prepare_installation_directory(InstallationTrust::User, &file).is_err());
+            assert_eq!(fs::read(file)?, b"existing content");
+            Ok(())
+        })();
+        fs::remove_dir_all(&root)?;
+        check
+    }
+
+    #[test]
     fn store_registration_needs_the_exact_approved_family() {
         for (record, family) in [
             (
@@ -1645,6 +1740,32 @@ mod tests {
     }
 
     #[test]
+    fn msi_runtime_accepts_a_custom_directory_with_the_registered_version() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let parent = crate::local_app_data_directory()?.join(format!("alcomd-msi-{stamp}"));
+        let location = parent.join("自定义 MSI 路径");
+        let runtime = location.join("runtime").join("4.1.2");
+        fs::create_dir_all(&runtime)?;
+        fs::write(runtime.join(CORE_EXECUTABLE_NAME), [])?;
+        fs::write(location.join(WINDOWS_ACTIVE_RUNTIME_RECORD), b"4.1.2\n")?;
+        let root = resolve_plain_storage_directory(&location)?.0;
+        let trust = InstallationTrust::User;
+
+        assert_eq!(
+            msi_runtime_for_version(&root, trust, "4.1.2")?,
+            resolve_plain_storage_directory(&runtime)?.0
+        );
+        assert!(msi_runtime_for_version(&root, trust, "4.1.1").is_err());
+        fs::write(location.join(WINDOWS_UPDATE_INTENT_RECORD), b"pending")?;
+        assert!(msi_runtime_for_version(&root, trust, "4.1.2").is_err());
+
+        fs::remove_dir_all(parent)
+    }
+
+    #[test]
     fn installed_core_lease_excludes_maintenance_without_locking_manifest_contents()
     -> io::Result<()> {
         let stamp = std::time::SystemTime::now()
@@ -1716,23 +1837,21 @@ mod tests {
         fs::create_dir(&data)?;
         let config = DataConfig::isolated(data);
         let cold_config = DataConfig::isolated(root.join("uninitialized"));
-        assert!(windows_retired_machine_installation_bootstrap(&cold_config)?.is_none());
+        assert!(windows_retired_machine_installation_core(&cold_config)?.is_none());
         let registration = core_installation_registration(&config)?;
         let active = root.join(WINDOWS_ACTIVE_RUNTIME_RECORD);
         let intent = root.join(WINDOWS_UPDATE_INTENT_RECORD);
         fs::write(&active, concat!(env!("CARGO_PKG_VERSION"), "\n"))?;
-        let bootstrap = source.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-        fs::write(&bootstrap, [])?;
+        let updater = source.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
+        fs::write(&updater, [])?;
         assert!(InstallationTrust::Machine.validate_parent(&active).is_err());
         assert!(InstallationTrust::Machine.open_record(&active).is_err());
 
         let running = hold_windows_installation(&source.join(CORE_EXECUTABLE_NAME))?
             .expect("source initially active");
-        assert!(WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone()).is_err());
+        assert!(WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone()).is_err());
         drop(running);
-        assert!(
-            WindowsInstallationUpdate::acquire_at(&bootstrap, "../other", root.clone()).is_err()
-        );
+        assert!(WindowsInstallationUpdate::acquire_at(&updater, "../other", root.clone()).is_err());
         assert!(require_active_runtime(&target, InstallationTrust::User).is_err());
 
         let gui = source.join(WINDOWS_GUI_EXECUTABLE_NAME);
@@ -1740,28 +1859,22 @@ mod tests {
         fs::create_dir(root.join("bin"))?;
         fs::write(&gui, [])?;
         fs::write(&cli, [])?;
-        assert_eq!(
-            windows_installation_bootstrap(&gui)?,
-            Some(bootstrap.clone())
-        );
-        assert_eq!(
-            windows_installation_bootstrap(&cli)?,
-            Some(bootstrap.clone())
-        );
+        assert_eq!(windows_installation_updater(&gui)?, Some(updater.clone()));
+        assert_eq!(windows_installation_updater(&cli)?, Some(updater.clone()));
         let scope_intent = b"scope conversion with a verified destination";
         let transition = WindowsScopeTransitionSource::acquire_at(
-            &bootstrap,
+            &updater,
             root.clone(),
             InstallationTrust::User,
         )?;
         transition.fence(scope_intent)?;
         drop(transition);
         assert!(hold_windows_installation(&source.join(CORE_EXECUTABLE_NAME)).is_err());
-        assert!(windows_installation_bootstrap(&gui).is_err());
-        assert!(windows_installation_bootstrap(&cli).is_err());
-        assert!(WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone()).is_err());
+        assert!(windows_installation_updater(&gui).is_err());
+        assert!(windows_installation_updater(&cli).is_err());
+        assert!(WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone()).is_err());
         let resumed = WindowsScopeTransitionSource::acquire_at(
-            &bootstrap,
+            &updater,
             root.clone(),
             InstallationTrust::User,
         )?;
@@ -1770,16 +1883,13 @@ mod tests {
         assert!(resumed.restore(b"different transaction").is_err());
         resumed.restore(scope_intent)?;
         drop(resumed);
-        assert_eq!(
-            windows_installation_bootstrap(&cli)?,
-            Some(bootstrap.clone())
-        );
+        assert_eq!(windows_installation_updater(&cli)?, Some(updater.clone()));
         assert_eq!(
             fs::read_to_string(&active)?,
             concat!(env!("CARGO_PKG_VERSION"), "\n")
         );
 
-        let mut update = WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone())?;
+        let mut update = WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone())?;
         assert_eq!(update.target_runtime(), target);
         assert!(update.lock_target().is_err());
         fs::write(&intent, b"exact sealed update intent")?;
@@ -1798,7 +1908,7 @@ mod tests {
         );
         remove_windows_core_registration(&config, &unrelated)?;
         publish_windows_core_registration(&config, &source)?;
-        assert!(windows_retired_machine_installation_bootstrap(&config)?.is_none());
+        assert!(windows_retired_machine_installation_core(&config)?.is_none());
         assert!(check_windows_core_registration(&config, &target).is_err());
         assert!(publish_windows_core_registration(&config, &target).is_err());
         assert_eq!(
@@ -1810,7 +1920,7 @@ mod tests {
         assert!(crate::registered_core_executable(&config).is_err());
         assert!(hold_windows_installation(&source.join(CORE_EXECUTABLE_NAME)).is_err());
 
-        let mut update = WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone())?;
+        let mut update = WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone())?;
         update.lock_target()?;
         update.publish_core_registration(&config)?;
         update.activate()?;
@@ -1819,7 +1929,7 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&active)?, format!("{next}\n"));
         assert!(crate::registered_core_executable(&config).is_err());
-        let mut update = WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone())?;
+        let mut update = WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone())?;
         update.lock_target()?;
         assert!(update.finish(b"different sealed update intent").is_err());
         update.finish(b"exact sealed update intent")?;
@@ -1831,17 +1941,17 @@ mod tests {
             Some(target.join(CORE_EXECUTABLE_NAME))
         );
         assert!(hold_windows_installation(&source.join(CORE_EXECUTABLE_NAME)).is_err());
-        assert!(WindowsInstallationUpdate::acquire_at(&bootstrap, &next, root.clone()).is_err());
+        assert!(WindowsInstallationUpdate::acquire_at(&updater, &next, root.clone()).is_err());
         fs::create_dir(&intent)?;
         assert!(crate::registered_core_executable(&config).is_err());
 
         let retiring_root = root.join("scope-source");
         let retiring_runtime = retiring_root.join("runtime").join(current.to_string());
         fs::create_dir_all(&retiring_runtime)?;
-        let retiring_bootstrap = retiring_runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
+        let retiring_updater = retiring_runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
         let retiring_core = retiring_runtime.join(CORE_EXECUTABLE_NAME);
         for path in [
-            &retiring_bootstrap,
+            &retiring_updater,
             &retiring_core,
             &retiring_runtime.join(PRODUCT_PAYLOAD_MANIFEST_NAME),
         ] {
@@ -1850,7 +1960,7 @@ mod tests {
         let retiring_selector = retiring_root.join(WINDOWS_ACTIVE_RUNTIME_RECORD);
         fs::write(&retiring_selector, format!("{current}\n"))?;
         let retirement = WindowsScopeTransitionSource::acquire_at(
-            &retiring_bootstrap,
+            &retiring_updater,
             retiring_root.clone(),
             InstallationTrust::User,
         )?;
@@ -1868,7 +1978,7 @@ mod tests {
         drop(retirement);
         assert!(hold_windows_installation(&retiring_core).is_err());
         let retirement = WindowsScopeTransitionSource::acquire_at(
-            &retiring_bootstrap,
+            &retiring_updater,
             retiring_root.clone(),
             InstallationTrust::User,
         )?;

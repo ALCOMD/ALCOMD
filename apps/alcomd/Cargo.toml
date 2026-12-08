@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 test-kill-gates = ["alcomd-application/test-kill-gates", "alcomd-extensions/test-kill-gates", "alcomd-vpm/test-kill-gates", "alcomd-store/test-kill-gates"]
-state-initializer = ["dep:alcomd-import", "dep:alcomd-updater", "dep:uuid", "alcomd-vpm/migration-templates"]
+state-initializer = ["dep:alcomd-import", "dep:uuid", "alcomd-vpm/migration-templates"]
 
 [[bin]]
 name = "alcomd"
@@ -28,7 +28,7 @@ clap.workspace = true
 tokio.workspace = true
 alcomd-application.workspace = true
 alcomd-import = { workspace = true, optional = true }
-alcomd-updater = { workspace = true, optional = true }
+alcomd-updater.workspace = true
 uuid = { workspace = true, optional = true }
 alcomd-platform.workspace = true
 alcomd-protocol.workspace = true

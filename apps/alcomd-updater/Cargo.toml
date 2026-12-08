@@ -23,8 +23,6 @@ sha2.workspace = true
 tokio.workspace = true
 toml.workspace = true
 url = "=2.5.8"
-
-[dev-dependencies]
 uuid.workspace = true
 
 [lints]

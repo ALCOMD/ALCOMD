@@ -1385,7 +1385,34 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Windows 11 Sandbox 用 b95e132f 和 6a79c90e 两套完整 Release 实包通过 8 项正常升级检查，覆盖无事务安装和未知目标拒绝、稳定 CLI、开始菜单、Core 登记、旧版启动阻断、新版原工程读取及卸载保全。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation/update.rs", "crates/alcomd-platform/src/windows_installation_registration.rs", "xtask/src/distribution/inno.iss"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation/update.rs", "crates/alcomd-platform/src/windows_installation_registration.rs", "xtask/src/distribution/inno.iss"]
+
+[[test]]
+id = "distribution.windows-standalone-exe-offline-upgrade"
+stage = "M12"
+kind = "system"
+platforms = ["windows-x86_64"]
+status = "planned"
+description = "首发门禁。断网 Win11 使用相邻签名 Inno 实包，旧版关闭后直接运行新版官网 EXE。验证两个安装范围的交互与静默原位升级、自定义安装根、资料与系统入口保全、签名拒绝、UAC 取消、文件占用、磁盘满、阶段中断、同包恢复及升级后卸载。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/baselines/windows-installer-options.md"]
+
+[[test]]
+id = "distribution.macos-finder-replace-core-discovery"
+stage = "M12"
+kind = "integration"
+platforms = ["macos-aarch64"]
+status = "implemented"
+description = "平台测试覆盖在同一路径替换应用后从旧登记找到更高版本 Core、降级拒绝、保留另一有效安装归属，以及原应用移除后重新绑定。测试代码已交叉编译，Finder 实包验收按所有者决定跳过。"
+evidence = ["crates/alcomd-platform/src/macos_installation_registration.rs", "docs/exec-plans/M12-full-product-distribution.md"]
+
+[[test]]
+id = "distribution.native-package-standalone-maintenance"
+stage = "M12"
+kind = "system"
+platforms = ["windows-x86_64", "linux-x86_64"]
+status = "planned"
+description = "使用相邻签名包验证 MSI 双范围独立升级、修复与同版本冲突，MSIX 系统更新及首次激活冲突，AppImage 保持原路径和中断后重开，DEB 原位升级、同包修复、版本拦截，以及两种 Linux 渠道的卸载后切换和数据保全。"
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "docs/testing/release-matrix.md"]
 
 [[test]]
 id = "distribution.windows-current-user-update-interruption"
@@ -1394,7 +1421,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "完整 Release 源版 b95e132f 与版本派生 6a79c90e 通过 Win11 11 项恢复检查，包括提交意图后终止 Bootstrap 和 Inno 进程树、篡改保留安装包、登记占用、真实 WebView2 新版首启、旧程序文件变化拒绝卸载及用户资料保全。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation.rs", "apps/alcomd-bootstrap/src/windows_installation/update.rs", "xtask/src/distribution/inno.iss"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation.rs", "apps/alcomd-updater/src/windows_installation/update.rs", "xtask/src/distribution/inno.iss"]
 
 [[test]]
 id = "distribution.windows-current-user-update-candidate-gates"
@@ -1412,7 +1439,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "断网 Windows 11 Sandbox 以 d1555aa3 的签名开发夹具完成六项全用户正常升级和八项中断恢复检查。20a9d8f7 另通过六项不同 SID 传输和升级、八项实际终止与恢复。涵盖跨账号活跃锁、签名拒绝、CLI/SDK 逐账号接入与卸载保全。未初始化账号的完整 Release 五秒门禁和交互凭据提升另验。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation/update.rs", "crates/alcomd-platform/src/windows_machine_update_io.rs", "xtask/src/distribution/inno.iss"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation/update.rs", "crates/alcomd-platform/src/windows_machine_update_io.rs", "xtask/src/distribution/inno.iss"]
 
 [[test]]
 id = "installer.appimage.product-first-use"
@@ -1421,7 +1448,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Ubuntu 22.04 以签名源码 b324627e 和合成签名产品 AppImage 验证原生 FUSE、真实 Tauri 首启、独立 SDK 冷启动、移位和链接替换阻断、从新位置重新绑定及未知资料保全。7b7522b5 同源 AppImage 另在 Ubuntu 24.04 通过实际 FUSE、可见 WebKit 窗口、Core 登记与 CLI 冷启动。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/linux_portable.rs", "crates/alcomd-platform/src/linux_portable_origin.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/linux_portable.rs", "crates/alcomd-platform/src/linux_portable_origin.rs"]
 
 [[test]]
 id = "distribution.appimage.signed-update-interruption"
@@ -1430,7 +1457,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Ubuntu 22.04 签名混合夹具通过 10 项原生检查。完整实包 bffef439 与 41b7a82b 复验同卷交换、实际 SIGKILL、篡改拒绝、原下载缺失后的恢复、原包与资料保全、真实 FUSE/WebKit 和新版项目重开。bffef439 的独立 Rust SDK 单次冷启动为 974 毫秒。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/linux_portable_update.rs", "crates/alcomd-platform/src/linux_installation_registration.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/linux_portable_update.rs", "crates/alcomd-platform/src/linux_installation_registration.rs"]
 
 [[test]]
 id = "distribution.appimage.update-disk-exhaustion"
@@ -1439,7 +1466,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Ubuntu 22.04 用 807b55b6 同源 AppImage 与 41b7a82b 已验签升级夹具，在私有 tmpfs 复验换位前暂存和换位后登记的真实 ENOSPC。核对旧版重开、原资料与镜像、同包重试及原下载缺失后的同事务恢复。新版通过 FUSE、WebKit、Core，读回原工程。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/linux_portable_update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/linux_portable_update.rs"]
 
 [[test]]
 id = "distribution.windows.update-disk-exhaustion"
@@ -1448,7 +1475,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Win11 当前用户在专用 NTFS 虚拟盘，用 49b25485 同源 Inno、9eba5b98 诊断夹具及 9eba5b98 完整同源 Inno 与 16e5184a 目标包逐轮验收整包更新。修复后的完整同源实包报告可用字节，保全旧程序、原登记、数据库、设置、工程和下载包。释放空间后用同一签名包升级，经原生 IPC 重开工程。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "distribution.windows.machine-update-disk-exhaustion"
@@ -1457,7 +1484,7 @@ kind = "fault-injection"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "断网 Win11 24H2 Sandbox 用同源 807b55b6 Inno 通过九项全用户更新恢复检查。覆盖保留签名包、解包暂存、桌面重启及提交意图落盘后的真实磁盘满，核对诊断、已存在目标、启动限制、资料保全及原下载移除后的同事务恢复。标准账号的交互 UAC 另验。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "distribution.deb.unpack-storage-failures"
@@ -1511,7 +1538,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "断网 Windows Sandbox 用 f9bf2431 源包和 6a79c90e Release 目标实测 8 项 WebView2 更新。实际 UI Automation 操作关于页，本机 HTTPS 证明检查仅取声明，取消确认保留安装，确认后自动重启并从新版 Core 打开原工程。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-gui/src-tauri/src/product_updates.rs", "apps/alcomd-bootstrap/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-gui/src-tauri/src/product_updates.rs", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "distribution.desktop-update-candidate-gates"
@@ -1538,7 +1565,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Jammy 原生 FUSE 与 IPC 通过八项可选 CLI 检查。807b55b6 同源 AppImage 与 41b7a82b 已验签升级夹具用真实 WebKit 关于页复验启用、移动重绑、修复、分步检查和下载、取消更新、确认重启和移除。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/linux_portable_cli.rs", "crates/alcomd-platform/src/linux_portable_cli.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/linux_portable_cli.rs", "crates/alcomd-platform/src/linux_portable_cli.rs"]
 
 [[test]]
 id = "installer.linux.format-ownership-native"
@@ -1547,7 +1574,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Ubuntu 22.04 用同源 7b7522b5 的 AppImage FUSE/WebKit 与实际 DEB 做七项同机检查。双向拒绝登记覆盖，保留未知同名入口，系统 CLI 可连接已登记便携 Core，DEB purge 保留两份资料并允许便携 CLI 冷启动重开工程。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "crates/alcomd-platform/src/linux_installation_registration.rs", "apps/alcomd-bootstrap/src/linux_portable_cli.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "crates/alcomd-platform/src/linux_installation_registration.rs", "apps/alcomd-updater/src/linux_portable_cli.rs"]
 
 [[test]]
 id = "installer.deb.exact-release-lifecycle"
@@ -1583,7 +1610,7 @@ kind = "system"
 platforms = ["linux-x86_64"]
 status = "implemented"
 description = "Ubuntu 22.04 x86_64 WSL 2 用此前的签名 AppImage 与 DEB 实包验证双向登记接管拒绝。dpkg purge 后两套测试登记和状态库摘要保持一致。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/linux_portable.rs", "crates/alcomd-platform/src/linux_installation_registration.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/linux_portable.rs", "crates/alcomd-platform/src/linux_installation_registration.rs"]
 
 [[test]]
 id = "installer.windows.product-first-use"
@@ -1770,7 +1797,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Win11 Sandbox 使用合成签名载荷验证 Core 登记、安装目录外冷启动、运行中拒绝注销和注销重入。当前用户及全用户 Inno 夹具验证各账号单独登记、卸载保留状态库与遗留登记无法启动已卸载程序。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-bootstrap/src/windows_installation.rs", "crates/alcomd-platform/src/windows_installation_registration.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation.rs", "crates/alcomd-platform/src/windows_installation_registration.rs"]
 
 [[test]]
 id = "installer.windows.scope-conversion"
@@ -1806,7 +1833,7 @@ kind = "native-installer"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Win11 24H2 以 2a1f93b9 安装和版本派生 16e5184a 的完整载荷复现自定义暂存路径错误。修正 Inno 后通过 7 项正常升级和 10 项进程终止恢复，删除原下载也能恢复并在原 Unicode 自定义根启动新版 WebView2 和 Core，卸载保全用户资料与无关文件。修复 SHA bffef439 的完整包通过当前用户原生首装、WebView2 和卸载，并通过同 SHA 三平台 Hosted CI 与 CodeQL。全用户、Win10 与最终发行候选另验。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno.iss", "apps/alcomd-bootstrap/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno.iss", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "installer.windows.all-users-custom-root-update"
@@ -1815,7 +1842,7 @@ kind = "native-installer"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Win11 24H2 隔离来宾的既有管理员会话，使用 2a1f93b9 与修正 Inno 后的 16e5184a 完整载荷，通过 9 项全用户 Unicode 自定义根正常升级，文件占用和实际进程终止恢复各 12 项。覆盖原根、机器 Shell 入口、逐账号登记、真实 WebView2 与卸载保全。标准账号交互 UAC、Win10 与最终发行候选另验。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno.iss", "apps/alcomd-bootstrap/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno.iss", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "installer.windows.scope-refusal-native"
@@ -1824,7 +1851,7 @@ kind = "native-installer"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Win11 24H2 隔离来宾用 bffef439 完整 Inno 实包，在双向转换分别覆盖缺少业务确认及错误的已提升发起身份。各 7 项证明原范围的系统入口、Core 登记和资料保全，仍可冷启动读回工程。错误身份留下未激活的预留目录。正向转换沿用单独发行门禁。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno-scope.iss", "apps/alcomd-bootstrap/src/main.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno-scope.iss", "apps/alcomd-updater/src/main.rs"]
 
 [[test]]
 id = "installer.windows.protocol-key-interruption"

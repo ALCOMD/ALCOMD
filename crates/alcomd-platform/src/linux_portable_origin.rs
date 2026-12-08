@@ -38,7 +38,7 @@ impl PortableImage {
         })
     }
 
-    /// The descriptor Bootstrap must hash before binding the installed runtime.
+    /// The descriptor Updater must hash before binding the installed runtime.
     pub fn file(&self) -> &File {
         &self.file
     }
@@ -204,7 +204,7 @@ impl PortableOrigin {
         Self::parse(&bytes)
     }
 
-    /// Serializes the record for Bootstrap's installation transaction to publish.
+    /// Serializes the record for Updater's installation transaction to publish.
     pub fn json_bytes(&self) -> io::Result<Vec<u8>> {
         self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(|_| invalid_origin())?;
@@ -222,6 +222,24 @@ impl PortableOrigin {
             return Err(changed_image());
         }
         Ok(())
+    }
+
+    /// Proves the exact entry is absent in its protected, account-owned directory.
+    pub(super) fn owned_image_is_absent(&self) -> io::Result<bool> {
+        if self.file_identity.uid != geteuid().as_raw() {
+            return Ok(false);
+        }
+        let directory = update_parent(&self.app_image_path)?;
+        // A missing mount must not look like a removed image.
+        if fstat(&directory).map_err(io::Error::from)?.st_dev != self.file_identity.device {
+            return Ok(false);
+        }
+        let name = self.app_image_path.file_name().ok_or_else(invalid_origin)?;
+        match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn payload_manifest_sha256(&self) -> &str {
@@ -358,6 +376,7 @@ mod tests {
         assert_eq!(origin.app_image_sha256, image_digest);
         assert_eq!(origin.payload_manifest_sha256(), manifest_digest);
         origin.revalidate().expect("same file identity");
+        assert!(!origin.owned_image_is_absent().expect("present image"));
 
         let moved = directory.0.join("moved.AppImage");
         fs::rename(&path, &moved).expect("move image fixture");
@@ -365,9 +384,24 @@ mod tests {
             origin.revalidate().expect_err("missing image").kind(),
             io::ErrorKind::NotFound
         );
+        assert!(origin.owned_image_is_absent().expect("retired image"));
         symlink(&moved, &path).expect("substitute a symbolic link");
         assert!(origin.revalidate().is_err());
+        assert!(
+            !origin
+                .owned_image_is_absent()
+                .expect("linked name is present")
+        );
         fs::remove_file(&path).expect("remove fixture link");
+        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o500))
+            .expect("make directory read-only");
+        let unsafe_parent = origin.owned_image_is_absent();
+        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o700))
+            .expect("restore directory mode");
+        assert_eq!(
+            unsafe_parent.expect_err("unsafe parent").kind(),
+            io::ErrorKind::PermissionDenied
+        );
         write_image(&path);
         assert_eq!(
             origin.revalidate().expect_err("replacement image").kind(),

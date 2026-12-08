@@ -1,0 +1,3 @@
+# Inno Setup Simplified Chinese messages
+
+The pinned Inno Setup 6.5.4 compiler includes the English and Japanese resources. It predates the bundled Simplified Chinese translation. `ChineseSimplified.isl` is the unmodified official 6.5.0+ translation from Inno Setup source commit `fa7ef7b755340281c0052f780239d94d4d26438b`. Its SHA-256 is `e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d`. Redistribution terms are in `InnoSetup-LICENSE.txt`. [Official translations](https://jrsoftware.org/inno-setup/translations) · [Pinned source](https://github.com/jrsoftware/issrc/blob/fa7ef7b755340281c0052f780239d94d4d26438b/Files/Languages/ChineseSimplified.isl)

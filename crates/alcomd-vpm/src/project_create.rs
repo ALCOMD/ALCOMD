@@ -1109,6 +1109,16 @@ mod tests {
             .expect("Blank");
         assert!(blank.editor_version.is_none());
         assert!(blank.dependencies.is_empty());
+        let expected_digest =
+            include_str!("../../../specs/templates/blank-archive-sha256.txt").trim();
+        assert_eq!(blank.archive_sha256, expected_digest);
+        assert!(
+            fixture
+                .root
+                .join("templates")
+                .join(format!("{expected_digest}.alcomdtemplate"))
+                .is_file()
+        );
         for (index, version) in ["2019.4.31f1", "2022.3.22f1", "2022.3.99f1"]
             .into_iter()
             .enumerate()

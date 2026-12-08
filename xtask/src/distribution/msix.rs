@@ -148,7 +148,7 @@ pub(super) fn verify_runtime_family(
         &product.binaries.gui,
         &product.binaries.cli,
         &product.binaries.daemon,
-        &product.binaries.bootstrap,
+        &product.binaries.updater,
     ] {
         let path = runtime.join(format!("{program}.exe"));
         verify_binary_family(&path, identity)

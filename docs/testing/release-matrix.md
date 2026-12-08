@@ -11,7 +11,7 @@
 ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri 构建。
 
 正式发行物必须包含目标平台所需的 `alcomd`、`alcomd-gui`、`alcomd-cli`、
-`alcomd-mcp`、`alcomd-extension-host`、`alcomd-bootstrap`、`alcomd-updater` 和第一方扩展。
+`alcomd-mcp`、`alcomd-extension-host`、`alcomd-updater` 和第一方扩展。
 `tauri build` 生成的单一 GUI bundle 不是完整产品发行物。
 
 ## 三个平台、六种主要发行格式
@@ -29,6 +29,8 @@ ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri �
 
 WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。WinGet 的 `msstore` 源按正式 Store ID 获取商店版。分别验收安装、更新、卸载和渠道选择。[WinGet 验收合同](../exec-plans/M12-full-product-distribution.md#winget)
 
+各渠道都验证关闭旧版后从发行件原位更新、外部 CLI／SDK 首次连接、默认卸载保全和重装读回。可由产品控制的入口还需验证降级拒绝、同包重装和不同来源接管拒绝。通过系统工具执行的操作按各自承担的安装事务验收。[六格式安装合同](../exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
+
 ## Windows 安装范围矩阵
 
 现有双向范围转换用例属于 Inno。新增 MSI 支持同范围升级与修复，跨范围交接走显式卸载和重装。商店版在首次激活前检查其他 v4 入口，三个渠道均核对卸载后资料保全和包外 IPC。
@@ -43,11 +45,10 @@ WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。W
 | 自定义路径 | 所有写入、升级、卸载和恢复均使用解析后的真实安装根，不能退回默认路径 |
 
 安装布局必须只公开 `bin/alcomd-cli.exe`；`runtime/` 中的 daemon、GUI、MCP、扩展宿主、
-bootstrap 和 updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
+和 Updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
 
-Inno Setup 只负责部署、卸载登记、快捷方式、协议/文件关联、CLI 入口和调用 bootstrap；不得
-解析 v3 数据库、修改 Unity 项目或实现业务迁移。Windows 完整产品更新由 `alcomd-updater`、
-`alcomd-bootstrap` 与经过 ALCOMD 应用层签名/摘要验证的完整 Inno Setup 包共同完成；当前
+Inno Setup 只负责部署、卸载登记、快捷方式、协议/文件关联、CLI 入口和调用 Updater；不得
+解析 v3 数据库、修改 Unity 项目或实现业务迁移。Windows 完整产品更新由 `alcomd-updater` 与经过 ALCOMD 应用层签名/摘要验证的完整 Inno Setup 包共同完成；当前
 不要求 Authenticode。
 
 Windows 正式测试 Windows 10 22H2 与 Windows 11，不增加主动拒绝更旧版本的应用级检查。
@@ -66,6 +67,7 @@ Windows 11 的完整 Inno 实包 `72a85893` 已通过双范围的 12 项卸载�
   复制、首次启动、Gatekeeper 用户操作和升级等原生验收。Hosted 用只读挂载核对实际 DMG，
   并保留三平台自动化门禁。
 - 拖入 Applications 不得隐式修改 shell 配置。
+- 退出旧版后用 Finder 在同一路径替换整个应用。验证包外 CLI／SDK 在 GUI 启动前找到新版，及旧版拒绝接管已登记资料。移到废纸篓保留用户资料。
 - GUI 提供用户主动触发的“安装命令行集成”，创建稳定的 `alcomd-cli` 入口；重复执行、升级
   与移除必须幂等且可审计。
 - 4.0.0 不以 PKG 作为普通用户主发行格式。

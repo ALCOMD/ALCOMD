@@ -6,8 +6,8 @@ use semver::Version;
 
 use super::{
     CORE_EXECUTABLE_NAME, InstallationTrust, MAX_INTENT_BYTES, WINDOWS_ACTIVE_RUNTIME_RECORD,
-    WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, active_version, installation_not_ready,
-    invalid_registration, lease_runtime, maintenance_instance, parse_version, publish_owned_record,
+    WINDOWS_UPDATER_EXECUTABLE_NAME, active_version, installation_not_ready, invalid_registration,
+    lease_runtime, maintenance_instance, parse_version, publish_owned_record,
     remove_maintenance_intent, require_maintenance_intent, require_no_maintenance_record,
     require_no_scope_transition, require_no_update_intent, validate_maintenance_intent,
     windows_current_user_installation_root, windows_machine_installation_root,
@@ -21,7 +21,7 @@ pub const WINDOWS_SCOPE_DESTINATION_RECORD: &str = "scope-destination-v1";
 pub const WINDOWS_SCOPE_DESTINATION_COMMIT_RECORD: &str = "scope-destination-commit-v1";
 
 /// Holds the destination's manifest lease across verification and activation.
-/// Bootstrap must verify both payloads, health, and retirement of the source scope.
+/// Updater must verify both payloads, health, and retirement of the source scope.
 pub struct WindowsScopeTransitionDestination {
     root: PathBuf,
     root_identity: Vec<u8>,
@@ -67,7 +67,7 @@ impl WindowsScopeTransitionDestination {
             return Err(invalid_registration());
         }
         let runtime = root.join("runtime").join(version.to_string());
-        trust.check_executable(&runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME))?;
+        trust.check_executable(&runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME))?;
         trust.check_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
         let (resolved_runtime, runtime_identity) = resolve_plain_storage_directory(&runtime)?;
         if runtime != resolved_runtime {
@@ -94,7 +94,7 @@ impl WindowsScopeTransitionDestination {
         &self.runtime
     }
 
-    /// Reads the protected plan for recovery, still subject to Bootstrap's proof checks.
+    /// Reads the protected plan for recovery, still subject to Updater's proof checks.
     pub fn prepared_plan(&self) -> io::Result<Option<Vec<u8>>> {
         self.validate_destination()?;
         if let Some(prepared) = open_prepared(self.trust, &self.root)? {
@@ -261,7 +261,7 @@ mod tests {
 
     use super::super::{
         WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, hold_windows_installation,
-        windows_installation_bootstrap,
+        windows_installation_updater,
     };
     use super::*;
     use crate::PRODUCT_PAYLOAD_MANIFEST_NAME;
@@ -285,7 +285,7 @@ mod tests {
             let fixture = Self(fs::canonicalize(parent)?);
             let runtime = fixture.0.join("runtime").join(VERSION);
             fs::create_dir_all(&runtime)?;
-            fs::write(runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME), [])?;
+            fs::write(runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME), [])?;
             fs::write(runtime.join(CORE_EXECUTABLE_NAME), [])?;
             fs::write(
                 runtime.join(PRODUCT_PAYLOAD_MANIFEST_NAME),
@@ -339,9 +339,7 @@ mod tests {
         let cli = bin.join(WINDOWS_CLI_EXECUTABLE_NAME);
         let gui = destination.runtime().join(WINDOWS_GUI_EXECUTABLE_NAME);
         let core = destination.runtime().join(CORE_EXECUTABLE_NAME);
-        let bootstrap = destination
-            .runtime()
-            .join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
+        let updater = destination.runtime().join(WINDOWS_UPDATER_EXECUTABLE_NAME);
         fs::create_dir(&bin)?;
         fs::write(&cli, [])?;
         fs::write(&gui, [])?;
@@ -350,8 +348,8 @@ mod tests {
         drop(destination);
         assert!(require_committed_scope_destination(&scope.0, InstallationTrust::User).is_err());
         assert!(hold_windows_installation(&core).is_err());
-        assert!(windows_installation_bootstrap(&cli).is_err());
-        assert!(windows_installation_bootstrap(&gui).is_err());
+        assert!(windows_installation_updater(&cli).is_err());
+        assert!(windows_installation_updater(&gui).is_err());
         fs::remove_file(&active)?;
 
         // Simulate an interruption immediately after the durable commit record.
@@ -365,11 +363,8 @@ mod tests {
         assert_eq!(fs::read(&active)?, ACTIVE);
         drop(resumed);
         assert!(hold_windows_installation(&core)?.is_some());
-        assert_eq!(
-            windows_installation_bootstrap(&cli)?,
-            Some(bootstrap.clone())
-        );
-        assert_eq!(windows_installation_bootstrap(&gui)?, Some(bootstrap));
+        assert_eq!(windows_installation_updater(&cli)?, Some(updater.clone()));
+        assert_eq!(windows_installation_updater(&gui)?, Some(updater));
         Ok(())
     }
 

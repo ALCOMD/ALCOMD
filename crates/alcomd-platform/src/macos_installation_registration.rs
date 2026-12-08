@@ -13,7 +13,9 @@ use super::{
     require_same_unix_registration, validate_core_executable, write_unix_registration,
 };
 use crate::DataConfig;
-use crate::unix::{open_macos_bundle_directory_chain, validate_absolute_runtime_path};
+use crate::unix::{
+    home_directory, open_macos_bundle_directory_chain, validate_absolute_runtime_path,
+};
 
 const BUNDLE_CONTENTS: &str = concat!(env!("ALCOMD_INSTALL_DIRECTORY"), ".app/Contents");
 const BUNDLE_ID: &str = env!("ALCOMD_BUNDLE_ID");
@@ -23,7 +25,7 @@ const GUI_ENTRY: &str = concat!(
     env!("ALCOMD_GUI_NAME")
 );
 const RUNTIME_DIRECTORY: &str = "Resources/runtime";
-const BOOTSTRAP_NAME: &str = env!("ALCOMD_BOOTSTRAP_NAME");
+const UPDATER_NAME: &str = env!("ALCOMD_UPDATER_NAME");
 pub const MACOS_GUI_EXECUTABLE_NAME: &str = env!("ALCOMD_GUI_NAME");
 
 fn bundle_contents(runtime: &Path) -> Option<&Path> {
@@ -53,16 +55,43 @@ fn validate_bundle_executable(path: &Path) -> io::Result<()> {
     open_file_with_protected_parent(path, true, true, open_macos_bundle_directory_chain).map(drop)
 }
 
-pub(super) fn validate_registered_executable(path: &Path) -> io::Result<()> {
-    if let Some(contents) = path.parent().and_then(bundle_contents) {
+pub(super) fn resolve_registered_executable(path: &Path) -> io::Result<PathBuf> {
+    let previous = path.parent().ok_or_else(invalid_registration)?;
+    let validation = if let Some(contents) = bundle_contents(previous) {
         check_installed_location(contents)?;
-        validate_bundle_executable(path)
+        match validate_bundle_executable(path) {
+            // Finder replaced the complete bundle. An SDK can start the newer Core
+            // before the GUI runs. Core verifies the payload and republishes the pointer.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let core = match external_bundle_core(contents)? {
+                    Some(core) => core,
+                    None if bundle_is_removed(contents)? => {
+                        macos_external_core_executable()?.ok_or_else(invalid_registration)?
+                    }
+                    None => return Err(invalid_registration()),
+                };
+                let selected = core.parent().ok_or_else(invalid_registration)?;
+                if can_rebind_runtime(previous, selected)? {
+                    return Ok(core);
+                }
+                Err(error)
+            }
+            result => result,
+        }
     } else {
         validate_core_executable(path)
-    }
+    };
+    validation.map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            invalid_registration()
+        } else {
+            error
+        }
+    })?;
+    Ok(path.to_path_buf())
 }
 
-/// Locates the current versioned runtime from its protected Bootstrap or Core executable.
+/// Locates the current versioned runtime from its protected Updater or Core executable.
 pub fn macos_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
     let executable = validate_absolute_runtime_path(executable)?;
     let runtime = executable.parent().ok_or_else(invalid_registration)?;
@@ -71,23 +100,30 @@ pub fn macos_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
     if runtime.file_name() != Some(OsStr::new(env!("CARGO_PKG_VERSION")))
         || !matches!(
             executable.file_name().and_then(OsStr::to_str),
-            Some(CORE_EXECUTABLE_NAME | BOOTSTRAP_NAME)
+            Some(CORE_EXECUTABLE_NAME | UPDATER_NAME)
         )
     {
         return Err(invalid_registration());
     }
     validate_bundle_runtime(contents, runtime)?;
+    validate_bundle_executable(&executable)?;
     Ok(runtime.to_path_buf())
 }
 
 fn validate_bundle_runtime(contents: &Path, runtime: &Path) -> io::Result<()> {
     validate_bundle_executable(&contents.join("MacOS").join(MACOS_GUI_EXECUTABLE_NAME))?;
-    validate_bundle_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
-    validate_bundle_executable(&runtime.join(BOOTSTRAP_NAME))
+    validate_bundle_executable(&runtime.join(CORE_EXECUTABLE_NAME))
 }
 
-/// Resolves Bootstrap for the official GUI inside the packaged Apple Silicon application.
-pub fn macos_installation_bootstrap(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+/// Resolves Core for the official GUI or Core executable inside the packaged application.
+pub fn macos_installation_core(entry_point: &Path) -> io::Result<Option<PathBuf>> {
+    if entry_point.file_name() == Some(OsStr::new(CORE_EXECUTABLE_NAME))
+        && entry_point.parent().and_then(bundle_contents).is_some()
+    {
+        return Ok(Some(
+            macos_installation_runtime(entry_point)?.join(CORE_EXECUTABLE_NAME),
+        ));
+    }
     if !entry_point.ends_with(GUI_ENTRY) {
         return Ok(None);
     }
@@ -96,20 +132,30 @@ pub fn macos_installation_bootstrap(entry_point: &Path) -> io::Result<Option<Pat
         .parent()
         .and_then(Path::parent)
         .ok_or_else(invalid_registration)?;
-    let bootstrap = contents
+    let core = contents
         .join(RUNTIME_DIRECTORY)
         .join(env!("CARGO_PKG_VERSION"))
-        .join(BOOTSTRAP_NAME);
-    macos_installation_runtime(&bootstrap)?;
-    Ok(Some(bootstrap))
+        .join(CORE_EXECUTABLE_NAME);
+    macos_installation_runtime(&core)?;
+    Ok(Some(core))
 }
 
-/// Locates the copied DMG application and its Bootstrap before account initialization.
-pub fn macos_external_core_bootstrap() -> io::Result<Option<PathBuf>> {
-    external_bundle_bootstrap(&Path::new("/Applications").join(BUNDLE_CONTENTS))
+/// Locates the copied DMG application's Core before account initialization.
+pub fn macos_external_core_executable() -> io::Result<Option<PathBuf>> {
+    discover_external_core(
+        &Path::new("/Applications").join(BUNDLE_CONTENTS),
+        &home_directory()?.join("Applications").join(BUNDLE_CONTENTS),
+    )
 }
 
-fn external_bundle_bootstrap(contents: &Path) -> io::Result<Option<PathBuf>> {
+fn discover_external_core(system: &Path, user: &Path) -> io::Result<Option<PathBuf>> {
+    match (external_bundle_core(system)?, external_bundle_core(user)?) {
+        (Some(_), Some(_)) => Err(different_installation()),
+        (system, user) => Ok(system.or(user)),
+    }
+}
+
+fn external_bundle_core(contents: &Path) -> io::Result<Option<PathBuf>> {
     match open_macos_bundle_directory_chain(contents) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -133,7 +179,7 @@ fn external_bundle_bootstrap(contents: &Path) -> io::Result<Option<PathBuf>> {
     }
     let runtime = discover_bundle_runtime(&contents.join(RUNTIME_DIRECTORY))?;
     validate_bundle_runtime(contents, &runtime)?;
-    Ok(Some(runtime.join(BOOTSTRAP_NAME)))
+    Ok(Some(runtime.join(CORE_EXECUTABLE_NAME)))
 }
 
 fn discover_bundle_runtime(parent: &Path) -> io::Result<PathBuf> {
@@ -194,7 +240,7 @@ fn inspect_registration(config: &DataConfig, runtime: &Path) -> io::Result<Regis
         validate_bundle_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
         return Ok(Registration::Current);
     }
-    if replaced_runtime_is_absent(&registered, runtime)? {
+    if can_rebind_runtime(&registered, runtime)? {
         return Ok(Registration::Replaced {
             file,
             runtime: registered,
@@ -210,26 +256,47 @@ fn different_installation() -> io::Error {
     )
 }
 
-fn replaced_runtime_is_absent(previous: &Path, selected: &Path) -> io::Result<bool> {
+fn can_rebind_runtime(previous: &Path, selected: &Path) -> io::Result<bool> {
+    let previous = validate_absolute_runtime_path(previous)?;
+    let Some(previous_contents) = bundle_contents(&previous) else {
+        return Ok(false);
+    };
+    check_installed_location(previous_contents)?;
     let Some(parent) = selected.parent() else {
         return Ok(false);
     };
-    if previous.parent() != Some(parent) {
-        return Ok(false);
-    }
     let runtime_version = |path: &Path| release_version(path.file_name()?.to_str()?);
     let (Some(previous_version), Some(selected_version)) =
-        (runtime_version(previous), runtime_version(selected))
+        (runtime_version(&previous), runtime_version(selected))
     else {
         return Ok(false);
     };
-    if !selected_version.cmp_precedence(&previous_version).is_gt() {
+    let version_change = selected_version.cmp_precedence(&previous_version);
+    if previous.parent() != Some(parent) {
+        return Ok(!version_change.is_lt() && bundle_is_removed(previous_contents)?);
+    }
+    if !version_change.is_gt() {
         return Ok(false);
     }
     let parent = open_macos_bundle_directory_chain(parent)?;
     match statat(
         &parent,
         previous.file_name().ok_or_else(invalid_registration)?,
+        AtFlags::SYMLINK_NOFOLLOW,
+    ) {
+        Err(Errno::NOENT) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn bundle_is_removed(contents: &Path) -> io::Result<bool> {
+    let bundle = contents.parent().ok_or_else(invalid_registration)?;
+    let parent = bundle.parent().ok_or_else(invalid_registration)?;
+    let parent = open_macos_bundle_directory_chain(parent)?;
+    match statat(
+        parent,
+        bundle.file_name().ok_or_else(invalid_registration)?,
         AtFlags::SYMLINK_NOFOLLOW,
     ) {
         Err(Errno::NOENT) => Ok(true),
@@ -252,7 +319,7 @@ pub fn publish_macos_core_registration(config: &DataConfig, runtime: &Path) -> i
         } => {
             let registration = core_installation_registration(config)?;
             write_unix_registration(config, &runtime, |directory, name| {
-                if !replaced_runtime_is_absent(&previous, &runtime)? {
+                if !can_rebind_runtime(&previous, &runtime)? {
                     return Err(different_installation());
                 }
                 require_same_unix_registration(&registration, directory, name, &file, &previous)?;
@@ -294,7 +361,7 @@ mod tests {
         )?;
         for path in [
             &entry,
-            &runtime.join(BOOTSTRAP_NAME),
+            &runtime.join(UPDATER_NAME),
             &runtime.join(CORE_EXECUTABLE_NAME),
         ] {
             fs::write(path, b"test entry point")?;
@@ -304,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn bundle_bootstrap_and_account_registration_preserve_existing_owner() -> io::Result<()> {
+    fn bundle_core_and_account_registration_preserve_existing_owner() -> io::Result<()> {
         let root = std::env::temp_dir()
             .canonicalize()?
             .join(format!("alcomd-bundle-registration-{}", std::process::id()));
@@ -317,35 +384,43 @@ mod tests {
 
         let runtime_parent = runtime.parent().ok_or_else(invalid_registration)?;
         let contents = bundle_contents(&runtime).ok_or_else(invalid_registration)?;
+        let other_contents = bundle_contents(&other).ok_or_else(invalid_registration)?;
+        let absent = root.join("absent").join(BUNDLE_CONTENTS);
         assert_eq!(
-            external_bundle_bootstrap(contents)?,
-            Some(runtime.join(BOOTSTRAP_NAME))
+            discover_external_core(&absent, other_contents)?,
+            Some(other.join(CORE_EXECUTABLE_NAME))
+        );
+        assert!(discover_external_core(contents, other_contents).is_err());
+        assert_eq!(
+            external_bundle_core(contents)?,
+            Some(runtime.join(CORE_EXECUTABLE_NAME))
         );
         let extra_release = runtime_parent.join("4.18.2");
         fs::create_dir(&extra_release)?;
-        assert!(external_bundle_bootstrap(contents).is_err());
+        assert!(external_bundle_core(contents).is_err());
         fs::remove_dir(extra_release)?;
 
         assert_eq!(
-            macos_installation_bootstrap(&root.join(MACOS_GUI_EXECUTABLE_NAME))?,
+            macos_installation_core(&root.join(MACOS_GUI_EXECUTABLE_NAME))?,
             None
         );
-        let bootstrap = runtime.join(BOOTSTRAP_NAME);
-        assert_eq!(macos_installation_bootstrap(&gui)?, Some(bootstrap.clone()));
-        fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o770))?;
+        let core = runtime.join(CORE_EXECUTABLE_NAME);
+        assert_eq!(macos_installation_core(&gui)?, Some(core.clone()));
+        assert_eq!(macos_installation_core(&core)?, Some(core.clone()));
+        fs::set_permissions(&core, fs::Permissions::from_mode(0o770))?;
         assert_eq!(
-            macos_installation_bootstrap(&gui)
-                .expect_err("group-writable bootstrap")
+            macos_installation_core(&gui)
+                .expect_err("group-writable Core")
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
-        fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o700))?;
-        fs::remove_file(&bootstrap)?;
-        std::os::unix::fs::symlink(other.join(BOOTSTRAP_NAME), &bootstrap)?;
-        assert!(macos_installation_bootstrap(&gui).is_err());
-        fs::remove_file(&bootstrap)?;
-        fs::write(&bootstrap, b"test entry point")?;
-        fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(&core, fs::Permissions::from_mode(0o700))?;
+        fs::remove_file(&core)?;
+        std::os::unix::fs::symlink(other.join(CORE_EXECUTABLE_NAME), &core)?;
+        assert!(macos_installation_core(&gui).is_err());
+        fs::remove_file(&core)?;
+        fs::write(&core, b"test entry point")?;
+        fs::set_permissions(&core, fs::Permissions::from_mode(0o700))?;
 
         assert!(!check_macos_core_registration(&data, &runtime)?);
         assert_eq!(crate::registered_core_executable(&data)?, None);
@@ -354,7 +429,6 @@ mod tests {
         let identity = crate::file_identity_key(&record)?;
         publish_macos_core_registration(&data, &runtime)?;
         assert_eq!(crate::file_identity_key(&record)?, identity);
-        let core = runtime.join(CORE_EXECUTABLE_NAME);
         assert_eq!(
             crate::registered_core_executable(&data)?,
             Some(core.clone())
@@ -385,8 +459,31 @@ mod tests {
         assert!(publish_macos_core_registration(&data, &runtime).is_err());
         fs::remove_file(&previous)?;
         assert!(!check_macos_core_registration(&data, &runtime)?);
+        assert_eq!(
+            crate::registered_core_executable(&data)?,
+            Some(core.clone())
+        );
+        let newer = runtime.with_file_name("4.18.2");
+        fs::write(&record, format!("{}\n", newer.display()))?;
+        assert!(crate::registered_core_executable(&data).is_err());
+        assert!(publish_macos_core_registration(&data, &runtime).is_err());
+        fs::write(&record, format!("{}\n", previous.display()))?;
         publish_macos_core_registration(&data, &runtime)?;
-        assert_eq!(crate::registered_core_executable(&data)?, Some(core));
+        assert_eq!(
+            crate::registered_core_executable(&data)?,
+            Some(core.clone())
+        );
+
+        let bundle = contents.parent().ok_or_else(invalid_registration)?;
+        fs::rename(bundle, bundle.with_file_name("removed application"))?;
+        std::os::unix::fs::symlink(bundle.with_file_name("removed application"), bundle)?;
+        assert!(publish_macos_core_registration(&data, &other).is_err());
+        fs::remove_file(bundle)?;
+        publish_macos_core_registration(&data, &other)?;
+        assert_eq!(
+            crate::registered_core_executable(&data)?,
+            Some(other.join(CORE_EXECUTABLE_NAME))
+        );
         fs::remove_dir_all(&root)?;
         Ok(())
     }

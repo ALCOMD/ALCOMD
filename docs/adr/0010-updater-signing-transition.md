@@ -26,7 +26,7 @@ Windows 全用户、Linux AppImage、Linux DEB 与 macOS 安装普通 4.0.0 后�
 
 3.5.0 使用从配对 v4 源码构建并随 3.5.0 交付的初始化器。初始化器使用 Core 用例写入暂存状态并对账。普通 v4 的手动导入器继续支持
 v3、ALCOM、VCC，保留选择性导入、重复与冲突处理，不触发来源清理。
-正常 v4 更新由 `alcomd-updater`、`alcomd-bootstrap` 与
+正常 v4 更新由 `alcomd-updater` 与
 经过 ALCOMD 应用层签名/摘要验证的完整产品包共同完成；Tauri Updater 不是完整产品的权威
 更新系统。A-025 允许当前 Windows 无 Authenticode、macOS 无 Developer ID/notarization，
 但不放宽本 ADR 的应用层更新信任链。

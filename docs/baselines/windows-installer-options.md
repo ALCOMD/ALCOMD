@@ -2,7 +2,7 @@
 
 A-024 与 M12 阶段 0 已冻结 Windows 安装合同。永久 AppId 从产品清单读取，当前用户和所有用户共用该值。[产品清单](../../alcomd.product.toml) · [阶段 0 发行合同](../exec-plans/M12-stage-0-release-contract.md)
 
-最后核验于 2026-11-25。
+安装向导和卸载选项于 2026-12-07 修订。实包验收另见 [M12 实施计划](../exec-plans/M12-full-product-distribution.md)。
 
 ## 产品边界
 
@@ -34,6 +34,21 @@ ALCOMD_4.0.0_windows_x86_64_setup.exe
 当前用户与所有用户安装不得同时存在。安装器必须发现另一 scope，生成可理解的转换计划，并在
 成功安装、bootstrap 健康检查和旧 scope 清理之间保持可恢复性。
 
+## 安装向导
+
+- 英语、日语及简体中文覆盖安装与卸载界面。安装程序使用产品图标、现代向导和产品许可证。
+- 两个范围均创建开始菜单入口。首装默认在对应范围的桌面创建 `ALCOMD.lnk`，用户可以取消勾选。普通更新仅将安装器仍拥有的快捷方式指向新版。卸载只移除仍与归属记录匹配的快捷方式。保留用户删除、替换或自行创建的同名入口。
+- 交互式同版本修复可选择创建桌面快捷方式，并补齐缺失的开始菜单入口。核验通过后完成页可启动 GUI。传入 `/NOICONS` 会在当次运行跳过两类快捷方式。
+- 官网 EXE 在写入前比较同范围安装的签名载荷清单。版本与载荷一致时走修复。版本一致且已验签的载荷不同，或遇到另一安装渠道时，交互向导可在确认后打开经过核验的 Inno 或 MSI 卸载器。只有卸载成功、旧安装登记已清除且重新检测通过，才继续原向导。取消、失败、无法核验或转到 Windows 设置时停止安装。静默安装只报告冲突。发现已知较新版本时在卸载和写入前阻止降级。
+- 交互式首装成功后，完成页可启动产品，默认勾选，在原始登录账号下执行。静默部署、更新、修复和范围转换继续按各自流程驱动程序。安装完成页通知用户重新打开终端即可使用 CLI。
+- 已经登记的 `alcomd://` 协议继续按安装实例管理。EXE 的模板文件关联延期。
+
+## 卸载资料选项
+
+普通卸载默认保留用户资料。当前用户 Inno 安装的交互卸载可勾选移除本机应用资料，勾选后须再次确认。该选项仅在程序卸载完成后处理当前账号的 `%LOCALAPPDATA%\ALCOMD\data`，范围限于可核验的状态库、设置和包缓存。保留其他位置的资料，以及系统凭据、项目和备份。发现未知内容、安装的扩展资料、待恢复文件或重解析点时保留整个资料目录并提示用户。
+
+全用户卸载、静默卸载、渠道切换的默认卸载和范围转换自动退役都保留账号资料。
+
 ## 产品布局与 CLI
 
 ```text
@@ -47,13 +62,12 @@ ALCOMD/
       ├─ alcomd-cli.exe
       ├─ alcomd-mcp.exe
       ├─ alcomd-extension-host.exe
-      ├─ alcomd-bootstrap.exe
       ├─ alcomd-updater.exe
       └─ 运行库、第一方扩展与签名清单
 ```
 
 仅 `ALCOMD\bin` 加入 PATH。不得把完整安装目录加入 PATH，也不得把 `alcomd`、GUI、MCP、
-Extension Host、bootstrap 或 updater 作为普通终端命令公开。
+Extension Host 或 Updater 作为普通终端命令公开。
 
 PATH 合同：
 
@@ -63,40 +77,17 @@ PATH 合同：
 - 卸载只删除安装器创建且与当前安装目录精确匹配的条目。
 - 安装结果提示已打开终端可能需要重新启动。
 
-## Inno Setup 与 bootstrap 职责
+## Inno Setup、Updater 与 Core 职责
 
-Inno Setup 负责：
+Inno Setup 部署完整产品，登记卸载程序、快捷方式、协议和 CLI。安装器调用 Updater 核验载荷、执行装卸预检与范围转换，并协调程序停止、版本切换和中断恢复。正常更新使用 Updater 和应用层已验签的 Inno 包。
 
-- 部署经过 staging 验证的完整产品文件。
-- 注册卸载项、快捷方式、`alcomd://` 和文件关联。
-- 建立公开 CLI PATH 入口。
-- 调用 `alcomd-bootstrap`。
+用户关闭应用后可直接运行已下载的官网新版 EXE。当前用户和全用户安装沿用各自的安装根和范围原位升级。此入口要求包内离线验签、资料保全和可恢复切换，随首发实包验收。
 
-Inno Setup 脚本不得解析 v3 数据库、修改 Unity 项目、成为状态持有者或实现业务迁移。
+客户端按受验证的安装位置直接启动 Core。已安装的 Core 核验载荷与平台归属，完成当前账号的产品登记，并在持有适用的运行租约时提供 IPC。
 
-`alcomd-bootstrap` 负责：
+安装和更新使用系统 WebView2 Evergreen Runtime。当前用户安装接受机器或本账号的运行时，全用户安装要求机器运行时。缺少运行时会在写入产品前阻止安装或更新，向导提供 Microsoft 下载入口。离线环境可从其他设备下载后独立安装 WebView2。产品 EXE 无内置 WebView2 安装器。
 
-- 停止和恢复组件。
-- v3→v4 数据迁移与临时 migrator 生命周期。
-- Health Check、回滚、Commit 与 v3 残留清理。
-- scope 转换和更新期间的组件协调。
-
-正常 Windows 更新由 `alcomd-updater`、`alcomd-bootstrap` 和经过 ALCOMD 应用层签名/摘要
-验证的完整 Inno Setup 包共同完成。当前 Authenticode 不是 4.0.0 blocker，但未签名安装器的
-SmartScreen 与用户确认路径必须实测；Tauri Updater 不参与完整产品权威更新。
-
-正式测试范围为 Windows 10 22H2 与 Windows 11；不增加主动拒绝更旧 Windows 的应用级版本
-门槛。WebView2 使用 Evergreen Runtime：安装/更新先检测，缺失时支持在线 Bootstrapper，
-并提供离线 Standalone Installer 路径。
-
-## v3.4.0 与 bridge installer
-
-ALCOMD3 v3.4.0 是最后受支持的 v3 迁移入口，不执行完整 v4 替换迁移。它从冻结更新 API 发现、
-验证并启动 ALCOMD v4 bridge installer。
-
-bridge installer 是完整 v4 Inno Setup 包，包含或调用 `alcomd-bootstrap`。它接受 v3 updater
-要求的 `/SP- /SILENT /NOICONS` 与 `/CURRENTUSER|/ALLUSERS`，但未知参数不得成为 shell 输入。
-v3 成功启动 EXE 不等于迁移成功；恢复责任直到 v4 Health Check 与 Commit marker 完成才转移。
+现行 v3 交接由 [v3.5 独立交接程序](../exec-plans/M12-v35-handoff-contract.md) 执行。Windows 官网安装器只处理普通 v4 安装。
 
 ## 正式发行流水线边界
 
@@ -104,19 +95,21 @@ v3 成功启动 EXE 不等于迁移成功；恢复责任直到 v4 Health Check �
 
 ## 必测合同
 
-- Windows 10 22H2 与 Windows 11 正式矩阵通过；更旧 Windows 不被应用主动阻止。
-- WebView2 Evergreen 已安装、在线 Bootstrapper、离线 Standalone、取消与失败恢复。
+- Windows 原生验收按 M12 当前批准的客户端矩阵完成。
+- 复验已安装系统 WebView2 和缺失两种情况，核对当前用户和机器级运行时的识别、下载入口及阻止写入。
 - 当前用户安装在无管理员凭据账号中成功且不出现 UAC。
 - 只有用户明确选择所有用户安装时请求 UAC；覆盖同意、取消、凭据错误和恢复。
-- 两 scope 不可并存；双向转换、同 scope 升级、降级阻止和崩溃恢复。
+- 两 scope 不可并存；覆盖双向转换、应用关闭时的双范围独立 EXE 离线升级、降级阻止和崩溃恢复。
 - PATH 添加、去重、转换、卸载和同名第三方条目保留。
 - 完整组件清单、版本一致性、应用层验签、未签名 SmartScreen 路径、错误架构、损坏/缺少
   组件和许可证清单。
 - Unicode、空格、长路径、文件占用、磁盘不足、重启和 WebView2 缺失/离线。
 - 安装、更新、卸载、repair/reinstall 和未知文件保留。
+- 英、日、简中交互首装覆盖语言、品牌、许可、桌面快捷方式选中与取消、交互式完成后启动及静默不启动。检查更新保留选项和第三方同名快捷方式、卸载精确移除。
+- 复验交互卸载默认保留、勾选与确认移除、确认取消、发现未知或重解析内容后保留资料。核对全用户与静默卸载保留资料。
 - v3 bridge 在启动安装器、UAC、部署、bootstrap、Health Check 和旧版卸载每个故障点恢复
   v3.4.0 与用户数据。
-- v3 `.alcomtemplate` ProgID 与 `vcc` handler 卸载后，v4 独立关联仍有效。
+- 验证 v3 交接后 v4 已批准的独立系统入口仍有效。EXE 的模板文件关联延期。
 
 ## 官方依据
 

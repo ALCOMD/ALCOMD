@@ -11,7 +11,7 @@ use anyhow::{Context, ensure};
 use clap::ValueEnum;
 use ed25519_dalek::SigningKey;
 
-use super::{FIXTURE_KEY, ProductConfig, build::copy_component, msi, msix, publish_file, webview2};
+use super::{FIXTURE_KEY, ProductConfig, build::copy_component, msi, msix, publish_file};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,7 +28,6 @@ pub(super) enum Format {
 pub(super) enum Variant<'a> {
     Fixture,
     Release {
-        webview2: Option<&'a webview2::Inputs>,
         identity: Option<&'a msix::Identity>,
     },
     Msi(Option<msi::ReleaseInputs<'a>>),
@@ -61,7 +60,7 @@ impl<'a> Variant<'a> {
 
     pub(super) fn msix_identity(self) -> Option<&'a msix::Identity> {
         match self {
-            Self::Release { identity, .. } => identity,
+            Self::Release { identity } => identity,
             Self::Msi(Some(msi::ReleaseInputs { identity, .. })) | Self::Msix { identity, .. } => {
                 Some(identity)
             }
@@ -88,27 +87,6 @@ pub(super) fn export(
     if let Some(identity) = variant.msix_identity() {
         identity.validate(for_fixture)?;
     }
-    let webview = match (variant, format) {
-        (
-            Variant::Release {
-                webview2: Some(inputs),
-                ..
-            },
-            Format::Inno,
-        ) => Some(inputs),
-        (Variant::Release { webview2: None, .. }, Format::Inno) => {
-            anyhow::bail!("Windows release packaging requires a pinned Evergreen Bootstrapper")
-        }
-        (
-            Variant::Release {
-                webview2: Some(_), ..
-            },
-            _,
-        ) => {
-            anyhow::bail!("WebView2 inputs are only valid for Windows release packaging")
-        }
-        _ => None,
-    };
     let target = match format {
         Format::Inno | Format::Msi | Format::Msix => Target::Windows,
         Format::Dmg => Target::MacOs,
@@ -206,10 +184,7 @@ pub(super) fn export(
         match format {
             Format::Inno => {
                 export_windows_bin(layout, &runtime, product, &verified)?;
-                let staged = webview
-                    .context("missing Windows prerequisites")?
-                    .stage(layout)?;
-                super::inno::export(layout, product, candidate, &verified, &staged)?;
+                super::inno::export(layout, product, candidate, &verified)?;
             }
             Format::Dmg => {
                 super::build::check_platform_baseline(
@@ -254,6 +229,13 @@ pub(super) fn export(
             let tree = layout.join("deb-root");
             let launcher = (!for_fixture).then(|| tree.join("usr/bin").join(&product.binaries.cli));
             set_unix_package_modes(&tree, &runtime, product, launcher.as_deref())?;
+            if !for_fixture {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(
+                    tree.join("DEBIAN/preinst"),
+                    fs::Permissions::from_mode(0o755),
+                )?;
+            }
         }
     }
 
@@ -381,9 +363,9 @@ fn export_product_appimage(
     runtime: &str,
 ) -> anyhow::Result<()> {
     let app = layout.join("AppDir");
-    let bootstrap = &product.binaries.bootstrap;
+    let updater = &product.binaries.updater;
     let launcher = format!(
-        "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{bootstrap}\"\nexec \"$worker\" start-portable -- \"$@\"\n"
+        "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{updater}\"\nexec \"$worker\" start-portable -- \"$@\"\n"
     );
     publish_file(&app, "AppRun", launcher.as_bytes())?;
     let id = &product.identity.linux_desktop_id;
@@ -463,7 +445,41 @@ fn export_product_deb(
         "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
         deb_version(version)
     );
-    publish_deb_control(layout, &control)
+    publish_deb_control(layout, &control)?;
+    let preinst = deb_preinst(package, version, &format_digest(&verified.manifest_sha256));
+    publish_file(&tree.join("DEBIAN"), "preinst", preinst.as_bytes())
+}
+
+fn deb_preinst(package: &str, version: &semver::Version, expected_digest: &str) -> String {
+    // dpkg supplies the existing version before unpacking overwrites any files. On removal the
+    // package manager owns the program files only. No maintenance script enters account data.
+    format!(
+        r#"#!/bin/sh
+set -eu
+
+[ "$1" = upgrade ] || exit 0
+
+if dpkg --compare-versions "$2" gt "$3"; then
+    printf '%s\n' '{package}: downgrading an installed package is unsupported.' >&2
+    exit 1
+fi
+
+if [ "${{2#*~}}" = "$2" ] && [ "${{3#*~}}" != "$3" ]; then
+    printf '%s\n' '{package}: a prerelease cannot upgrade a stable installation. Remove the stable package with your package manager before switching. User data is kept.' >&2
+    exit 1
+fi
+
+if dpkg --compare-versions "$2" eq "$3"; then
+    manifest="${{DPKG_ROOT:-}}/usr/lib/{package}/runtime/{version}/{MANIFEST_NAME}"
+    if [ -f "$manifest" ] && [ ! -L "$manifest" ] &&
+        checksum=$(sha256sum < "$manifest") && [ "${{checksum%% *}}" = '{expected_digest}' ]; then
+        exit 0
+    fi
+    printf '%s\n' '{package}: cannot verify the same installed payload. Remove the old package with your package manager and try again. User data is kept.' >&2
+    exit 1
+fi
+"#
+    )
 }
 
 fn publish_deb_control(layout: &Path, control: &str) -> anyhow::Result<()> {
@@ -475,6 +491,58 @@ fn publish_deb_control(layout: &Path, control: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deb_preinst_accepts_native_upgrade_and_exact_repair() -> anyhow::Result<()> {
+        use std::process::Command;
+
+        match Command::new("dpkg").arg("--version").output() {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            result => assert!(result?.status.success()),
+        }
+
+        let root = tempfile::tempdir()?;
+        let script = root.path().join("preinst");
+        let runtime = root.path().join("usr/lib/alcomd/runtime/4.0.0");
+        let manifest = runtime.join(MANIFEST_NAME);
+        fs::create_dir_all(&runtime)?;
+        fs::write(&manifest, b"hello")?;
+        let version = "4.0.0".parse()?;
+        let digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        fs::write(&script, deb_preinst("alcomd", &version, digest))?;
+        let run = |arguments: &[&str]| {
+            Command::new("sh")
+                .arg(&script)
+                .args(arguments)
+                .env("DPKG_ROOT", root.path())
+                .output()
+        };
+
+        assert!(run(&["install"])?.status.success());
+        assert!(run(&["install", "4.0.0-1", "4.0.0-1"])?.status.success());
+        assert!(
+            run(&["upgrade", "4.0.0~beta.3-1", "4.0.0-1"])?
+                .status
+                .success()
+        );
+        assert!(
+            run(&["upgrade", "4.0.0~beta.3-1", "4.0.1~beta.1-1"])?
+                .status
+                .success()
+        );
+        assert!(!run(&["upgrade", "4.0.1-1", "4.0.0-1"])?.status.success());
+        let rejected = run(&["upgrade", "4.0.0-1", "4.0.1~beta.1-1"])?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8(rejected.stderr)?.contains("stable installation"));
+        assert!(run(&["upgrade", "4.0.0-1", "4.0.0-1"])?.status.success());
+
+        fs::write(&manifest, b"different payload")?;
+        let rejected = run(&["upgrade", "4.0.0-1", "4.0.0-1"])?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8(rejected.stderr)?.contains("Remove the old package"));
+        Ok(())
+    }
 
     #[test]
     fn product_appimage_launcher_starts_portable_without_bridge_route() -> anyhow::Result<()> {
@@ -493,7 +561,7 @@ mod tests {
             launcher,
             format!(
                 "#!/bin/sh\nworker=\"${{APPDIR:?AppImage mount is unavailable}}/{runtime}/{}\"\nexec \"$worker\" start-portable -- \"$@\"\n",
-                product.binaries.bootstrap
+                product.binaries.updater
             )
         );
         assert!(!launcher.contains("bridge-v3"));

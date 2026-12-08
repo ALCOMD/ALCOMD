@@ -65,7 +65,7 @@ pub(super) fn export(
             .context("review MSIX family in the pinned MSI preflight executable")?;
     } else {
         copy_component(
-            &runtime.join(format!("{}.exe", product.binaries.bootstrap)),
+            &runtime.join(format!("{}.exe", product.binaries.updater)),
             &preflight_target,
         )?;
     }
@@ -239,6 +239,9 @@ fn authoring(
     let version = msi_version(&candidate.version)?;
     let upgrade_code = xml(&product.identity.windows_msi_upgrade_code);
     let family = xml(&product.product.family_name);
+    // CostFinalize supplies a trailing separator. A dot keeps that separator
+    // from escaping the closing quote in the Windows command line.
+    let preflight = "check-msi-installation --version &quot;[ProductVersion]&quot; --product-code &quot;[ProductCode]&quot; --root &quot;[ALCOMDROOT].&quot;";
     Ok(format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
@@ -281,6 +284,7 @@ fn authoring(
             <Component Id="DesktopShortcut" Guid="*" Bitness="always64">
                 <Shortcut Id="LaunchALCOMD" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="RuntimeVersion" />
                 <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+                <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" Type="string" Value="[ALCOMDROOT]" />
             </Component>
         </StandardDirectory>
         <Feature Id="Product" Title="{display}" Level="1" AllowAbsent="no">
@@ -288,16 +292,33 @@ fn authoring(
             <ComponentRef Id="DesktopShortcut" />
 {references}        </Feature>
         <SetProperty Id="ARPINSTALLLOCATION" Value="[ALCOMDROOT]" After="CostFinalize" Sequence="execute" />
+        <Property Id="ALCOMDROOT" Secure="yes" />
+        <Property Id="ALCOMD_USER_MSI_ROOT" Secure="yes">
+            <RegistrySearch Id="ExistingUserMsiRoot" Root="HKCU" Bitness="always64" Type="raw" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" />
+        </Property>
+        <Property Id="ALCOMD_MACHINE_MSI_ROOT" Secure="yes">
+            <RegistrySearch Id="ExistingMachineMsiRoot" Root="HKLM" Bitness="always64" Type="raw" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" />
+        </Property>
+        <!-- The preflight compares the restored directory to the native MSI installation location. -->
+        <SetProperty Id="ALCOMDROOT" Action="SetExistingUserMsiRoot" Value="[ALCOMD_USER_MSI_ROOT]" Before="SetExistingMachineMsiRoot"
+            Condition="(Installed OR WIX_UPGRADE_DETECTED) AND ALCOMD_USER_MSI_ROOT AND (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER))" />
+        <SetProperty Id="ALCOMDROOT" Action="SetExistingMachineMsiRoot" Value="[ALCOMD_MACHINE_MSI_ROOT]" Before="CostInitialize"
+            Condition="(Installed OR WIX_UPGRADE_DETECTED) AND ALCOMD_MACHINE_MSI_ROOT AND (ALLUSERS = 1 OR (ALLUSERS = 2 AND NOT MSIINSTALLPERUSER))" />
+        <SetProperty Id="ALCOMD_SCOPE" Action="SelectInstalledMachineScope" Value="AllUsers" Before="SelectScope" Sequence="ui"
+            Condition="WIX_UPGRADE_DETECTED AND ALCOMD_MACHINE_MSI_ROOT AND NOT ALCOMD_USER_MSI_ROOT" />
 
         <Binary Id="ALCOMDPreflight" SourceFile="{PREFLIGHT_BINARY}" />
-        <CustomAction Id="CheckUserInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="check-install-conflicts --channel msi --interactive" Return="check" />
-        <CustomAction Id="CheckMachineInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="check-install-conflicts --channel msi --machine --interactive" Return="check" />
-        <CustomAction Id="CheckUserExecute" BinaryRef="ALCOMDPreflight" ExeCommand="check-install-conflicts --channel msi" Return="check" />
-        <CustomAction Id="CheckMachineExecute" BinaryRef="ALCOMDPreflight" ExeCommand="check-install-conflicts --channel msi --machine" Return="check" />
+        <CustomAction Id="CheckUserInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --interactive" Return="check" />
+        <CustomAction Id="CheckMachineInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --machine --interactive" Return="check" />
+        <CustomAction Id="CheckUserExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight}" Return="check" />
+        <CustomAction Id="CheckMachineExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --machine" Return="check" />
 
         <InstallUISequence>
-            <Show Dialog="SelectScope" Before="CostInitialize" Condition="NOT Installed AND UILevel = 5" />
-            <Custom Action="CheckUserInteractive" After="CostFinalize" Condition="UILevel = 5 AND ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+            <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND UILevel = 5" />
+            <Show Dialog="RepairInstalled" Before="SelectScope"
+                Condition="Installed AND UILevel = 5 AND NOT REMOVE AND NOT REINSTALL AND NOT PATCH AND NOT ADDLOCAL AND NOT ADDSOURCE AND NOT ADVERTISE" />
+            <Show Dialog="SelectInstallDirectory" After="CostFinalize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel = 5" />
+            <Custom Action="CheckUserInteractive" After="SelectInstallDirectory" Condition="UILevel = 5 AND ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
             <Custom Action="CheckMachineInteractive" After="CheckUserInteractive" Condition="UILevel = 5 AND ALLUSERS = 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
         </InstallUISequence>
         <InstallExecuteSequence>
@@ -318,13 +339,56 @@ fn authoring(
                         <RadioButton Value="AllUsers" X="4" Y="34" Width="320" Height="22" Text="Install for every user (administrator approval)" />
                     </RadioButtonGroup>
                 </Control>
-                <Control Id="Install" Type="PushButton" X="214" Y="145" Width="61" Height="23" Default="yes" Text="Install">
+                <Control Id="Next" Type="PushButton" X="214" Y="145" Width="61" Height="23" Default="yes" Text="Next">
                     <Publish Property="ALLUSERS" Value="2" Order="1" />
                     <Publish Property="MSIINSTALLPERUSER" Value="1" Order="2" Condition="ALCOMD_SCOPE = &quot;CurrentUser&quot;" />
                     <Publish Property="MSIINSTALLPERUSER" Value="{{}}" Order="3" Condition="ALCOMD_SCOPE = &quot;AllUsers&quot;" />
                     <Publish Event="EndDialog" Value="Return" Order="4" />
                 </Control>
                 <Control Id="Cancel" Type="PushButton" X="285" Y="145" Width="61" Height="23" Cancel="yes" Text="Cancel">
+                    <Publish Event="EndDialog" Value="Exit" />
+                </Control>
+            </Dialog>
+            <Dialog Id="SelectInstallDirectory" Width="360" Height="141" Title="{display} Setup">
+                <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="29"
+                    Text="Choose where to install {display}. Use a new folder or an existing empty folder." />
+                <Control Id="Path" Type="PathEdit" X="16" Y="54" Width="259" Height="18" Property="ALCOMDROOT" />
+                <Control Id="Browse" Type="PushButton" X="285" Y="52" Width="61" Height="23" Text="Browse…">
+                    <Publish Event="SpawnDialog" Value="BrowseInstallDirectory" />
+                </Control>
+                <Control Id="Install" Type="PushButton" X="214" Y="105" Width="61" Height="23" Default="yes" Text="Install">
+                    <Publish Event="SetTargetPath" Value="ALCOMDROOT" Order="1" />
+                    <Publish Event="EndDialog" Value="Return" Order="2" />
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="285" Y="105" Width="61" Height="23" Cancel="yes" Text="Cancel">
+                    <Publish Event="EndDialog" Value="Exit" />
+                </Control>
+            </Dialog>
+            <Dialog Id="BrowseInstallDirectory" Width="360" Height="191" Title="Browse for installation folder">
+                <Control Id="Drive" Type="DirectoryCombo" X="16" Y="16" Width="259" Height="65" Property="ALCOMDROOT" Fixed="yes" />
+                <Control Id="Up" Type="PushButton" X="285" Y="15" Width="61" Height="23" Text="Up">
+                    <Publish Event="DirectoryListUp" Value="0" />
+                </Control>
+                <Control Id="Folders" Type="DirectoryList" X="16" Y="44" Width="330" Height="81" Property="ALCOMDROOT" />
+                <Control Id="Path" Type="PathEdit" X="16" Y="132" Width="330" Height="18" Property="ALCOMDROOT" />
+                <Control Id="OK" Type="PushButton" X="214" Y="156" Width="61" Height="23" Default="yes" Text="OK">
+                    <Publish Event="SetTargetPath" Value="ALCOMDROOT" Order="1" />
+                    <Publish Event="EndDialog" Value="Return" Order="2" />
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="285" Y="156" Width="61" Height="23" Cancel="yes" Text="Cancel">
+                    <Publish Event="Reset" Value="0" Order="1" />
+                    <Publish Event="EndDialog" Value="Return" Order="2" />
+                </Control>
+            </Dialog>
+            <Dialog Id="RepairInstalled" Width="360" Height="126" Title="{display} Setup">
+                <Control Id="Instruction" Type="Text" X="16" Y="16" Width="320" Height="40"
+                    Text="Repair the installed {display} program files and shortcuts. Your application data will be kept." />
+                <Control Id="Repair" Type="PushButton" X="214" Y="91" Width="61" Height="23" Default="yes" Text="Repair">
+                    <Publish Property="REINSTALLMODE" Value="amus" Order="1" />
+                    <Publish Property="REINSTALL" Value="ALL" Order="2" />
+                    <Publish Event="EndDialog" Value="Return" Order="3" />
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="285" Y="91" Width="61" Height="23" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>

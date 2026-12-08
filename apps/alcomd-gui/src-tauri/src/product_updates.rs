@@ -88,7 +88,7 @@ impl Activity {
 }
 
 struct Installation {
-    bootstrap: PathBuf,
+    updater: PathBuf,
     format: UpdateFormat,
     recovery: bool,
 }
@@ -115,7 +115,7 @@ pub(crate) fn gui_product_update(
     }
     if installation.recovery {
         if matches!(action, UpdateAction::Resume) {
-            start_bootstrap(
+            start_updater(
                 &installation,
                 &["resume-installed-update".into(), "--desktop".into()],
             )
@@ -177,7 +177,7 @@ pub(crate) fn gui_product_update(
                 Channel::Stable => "stable",
                 Channel::Beta => "beta",
             };
-            start_bootstrap(
+            start_updater(
                 &installation,
                 &[
                     command.into(),
@@ -244,11 +244,11 @@ fn prepare(
 #[cfg(windows)]
 fn installed() -> io::Result<Option<Installation>> {
     use alcomd_platform::{
-        WINDOWS_BOOTSTRAP_EXECUTABLE_NAME, WINDOWS_UPDATE_INTENT_RECORD,
+        WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME,
         open_owned_installation_record, open_windows_machine_installation_record,
-        windows_current_user_installation_root, windows_installation_bootstrap,
-        windows_installation_runtime, windows_machine_installation_root,
-        windows_machine_runtime_bootstrap, windows_managed_installation,
+        windows_current_user_installation_root, windows_installation_runtime,
+        windows_installation_updater, windows_machine_installation_root,
+        windows_machine_runtime_updater, windows_managed_installation,
     };
 
     let entry = std::env::current_exe()?;
@@ -280,20 +280,20 @@ fn installed() -> io::Result<Option<Installation>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
-    let bootstrap = if recovery && machine {
-        windows_machine_runtime_bootstrap(&runtime)?
+    let updater = if recovery && machine {
+        windows_machine_runtime_updater(&runtime)?
     } else if recovery {
-        let bootstrap = runtime.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME);
-        open_owned_installation_record(&bootstrap)?;
-        bootstrap
+        let updater = runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
+        open_owned_installation_record(&updater)?;
+        updater
     } else {
-        let Some(bootstrap) = windows_installation_bootstrap(&entry)? else {
+        let Some(updater) = windows_installation_updater(&entry)? else {
             return Ok(None);
         };
-        bootstrap
+        updater
     };
     Ok(Some(Installation {
-        bootstrap,
+        updater,
         format: UpdateFormat::Inno,
         recovery,
     }))
@@ -301,13 +301,13 @@ fn installed() -> io::Result<Option<Installation>> {
 
 #[cfg(target_os = "linux")]
 fn installed() -> io::Result<Option<Installation>> {
-    alcomd_platform::linux_portable_update_bootstrap(
+    alcomd_platform::linux_portable_update_updater(
         &std::env::current_exe()?,
         &DataConfig::default(),
     )
-    .map(|bootstrap| {
-        bootstrap.map(|bootstrap| Installation {
-            bootstrap,
+    .map(|updater| {
+        updater.map(|updater| Installation {
+            updater,
             format: UpdateFormat::Appimage,
             recovery: false,
         })
@@ -319,20 +319,20 @@ fn installed() -> io::Result<Option<Installation>> {
     Ok(None)
 }
 
-fn start_bootstrap(installation: &Installation, arguments: &[OsString]) -> io::Result<()> {
+fn start_updater(installation: &Installation, arguments: &[OsString]) -> io::Result<()> {
     let working_directory = installation
-        .bootstrap
+        .updater
         .parent()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let arguments = arguments.iter().map(OsString::as_os_str);
     #[cfg(windows)]
     return alcomd_platform::start_core_process(
-        &installation.bootstrap,
+        &installation.updater,
         arguments,
         Some(working_directory),
     );
     #[cfg(not(windows))]
-    std::process::Command::new(&installation.bootstrap)
+    std::process::Command::new(&installation.updater)
         .args(arguments)
         .current_dir(working_directory)
         .stdin(std::process::Stdio::null())

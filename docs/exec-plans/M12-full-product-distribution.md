@@ -18,7 +18,7 @@
 | 0 合同冻结 | 提交 AppId、目录及入口图、登记事务、更新 Schema、信任和频道规则、卸载资产归属、发版清单与风险 | 人工批准本计划和待冻结合同。Windows/Linux 隔离环境、平台样本和构建工具来源已登记 |
 | 1 完整构建 | 实现统一 staging、版本推导、组件核验、平台适配和合成签名。生成离线候选 | 干净 checkout 可构建，坏载荷被拒，产物清单可复验 |
 | 2 安装与卸载 | 接入 Windows 双范围、AppImage、DEB，维护登记、CLI 和系统入口，并实现安装修复与精确清理 | 真机或独立完整客户端虚拟机通过初装、启动、修复、范围转换和卸载矩阵 |
-| 3 整产品更新 | 接通 updater、Bootstrap 与平台适配，完成 v4→v4 同频道、故障恢复与包管理器边界 | 同一候选各适用平台通过真实更新、失败恢复、断电与资料保全 |
+| 3 整产品更新 | 整合 Updater 和平台适配，完成 v4→v4 同频道更新、官网 Inno EXE 离线原位升级、故障恢复与包管理器边界 | 同一候选各适用平台通过真实更新、失败恢复、断电与资料保全。Inno 须在应用关闭且断网的情况下通过两种范围的独立 EXE 升级 |
 | 4 发布版交接 | 先验证旧版升级到 3.5.0。Windows 当前用户执行可恢复的完整迁移，其他安装方式部署普通 v4 后只尝试一次自动导入，保留 v3 | 用真实 3.5.0 和配对的普通签名 4.0.0 安装包验收。仅 Windows 当前用户要求审批清单中的清理收据。macOS 原生交接按所有者决定延期 |
 | 5 发版演练与生效 | 候选冻结、签名、隔离发布演练、复检公开通道和停止机制 | 同 SHA 门禁与包摘要一致，独立人工批准公开资产和频道生效 |
 
@@ -36,9 +36,9 @@
 ## 3. 构建、产物与安装登记
 
 - 构建目标为 `x86_64-pc-windows-msvc`、`x86_64-unknown-linux-gnu` 和 `aarch64-apple-darwin`。Linux 目标产生 AppImage 和 DEB。阶段 0 的产出包括目标和组件清单、允许的辅助资产、签名输入与输出、源提交和制品摘要的对照。用坏版本、缺组件、意外文件、错误权限、路径逃逸、重复条目及错误目标的负样本执行拒绝验证。
-- `dist` 根据源提交、`alcomd.product.toml`、锁文件及固定工具链构建 daemon、GUI、CLI、MCP、Extension Host、Bootstrap、Updater 和获批的运行时组件。单独校验第三方运行库、权限、许可证及源码获取方式。Discord 扩展由独立仓库发行，用户通过标准扩展入口自行安装。产品安装包不包含该扩展，首装不预装。[ADR 0013](../adr/0013-discord-first-party-extension.md)
+- `dist` 根据源提交、`alcomd.product.toml`、锁文件及固定工具链构建 daemon、GUI、CLI、MCP、Extension Host、Updater 和获批的运行时组件。单独校验第三方运行库、权限、许可证及源码获取方式。Discord 扩展由独立仓库发行，用户通过标准扩展入口自行安装。产品安装包不包含该扩展，首装不预装。[ADR 0013](../adr/0013-discord-first-party-extension.md)
 - 分别生成构建清单、待签字节、签名材料附属件以及最终资产清单。记录源码 SHA、版本、目标、工具及依赖、各资产尺寸与 SHA-256、应用层验签结果、平台签名状态和授权的文件角色。实现 `dist --check` 或等价离线 fixture 路径，使用隔离测试密钥。正式配置缺少可信公钥、必需签名、组件或许可证时构建门禁失败。当前 Authenticode、Developer ID、公证标记为按现行策略未要求。实际系统警告仍纳入验收。
-- 复用 `core-installation-v1`。每用户登记只写规范、受控、可验证的版本化运行目录，按产品身份派生 Core 名称。Bootstrap/平台适配器在产品初始化和健康检查完成后原子切换登记与公开入口，失败恢复上一有效登记，卸载按确切所有权失效。复用同用户 IPC、链接与权限检查、单实例和 5 秒就绪预算。升级期间外部 Node/Rust SDK 尝试启动时应连接已就绪的实例，或收到可处理的未就绪错误。测试缺失登记、失效登记、并发首次连接和空闲后重启。
+- 复用 `core-installation-v1`。每用户登记只写规范、受控、可验证的版本化运行目录，按产品身份派生 Core 名称。Updater 与平台安装器在产品初始化和健康检查完成后原子切换登记与公开入口，失败恢复上一有效登记，卸载按确切所有权失效。复用同用户 IPC、链接与权限检查、单实例和 5 秒就绪预算。升级期间外部 Node/Rust SDK 尝试启动时应连接已就绪的实例，或收到可处理的未就绪错误。测试缺失登记、失效登记、并发首次连接和空闲后重启。
 - 机器级安装由特权适配器维护程序与机器入口。各账号在自己的身份下初始化和切换登记、资料与凭据。未登录的其他账号保持原状，下一次启动时依据获批的机器安装记录重新校验并初始化。卸载后待处理账号的旧登记应无法启动已移除的 Core。以真实标准用户和与其不同的 UAC 管理员账号验收。
 - 发布版本与渠道是阶段 0 提案的参数。使用候选源码标识与明确批准的首发版本，构建程序和包管理器元数据校验版本一致。开发仓库当前版本与旧测试资产只用于验证。普通 4.0.0 安装包的分离签名与原包一起发行，交接程序与初始化器随 3.5.0 安装。普通 v4 的通用导入器供用户手动选择来源。
 
@@ -51,9 +51,9 @@
 
 | 平台/格式 | 实现边界 | 放行所需的客户端证据 |
 | --- | --- | --- |
-| Windows x86_64 · 单个 Inno Setup EXE | 默认不提权，安装到 `%LOCALAPPDATA%\Programs\ALCOMD\`。显式选择所有用户才请求提升，安装到 `%ProgramFiles%\ALCOMD\`。永久 AppId 单独冻结。只把对应作用域的 `bin\alcomd-cli.exe` 所在目录加入 PATH，Inno 管理卸载登记、快捷方式、AUMID、协议和获批文件关联。 | Windows 10 22H2 和 Windows 11 各验证真实下载、SmartScreen、WebView2 渲染、托盘、默认及非 ASCII 自定义路径、两种安装范围、双向转换和拒绝/取消 UAC。测试已装 Evergreen、缺失时在线 Bootstrapper、离线 Standalone 和失败恢复。记录依赖来源、签名与摘要。验证两个账号资料隔离、无双活实例、重复安装/修复、PATH 与系统项的拥有权、升级和卸载。 |
+| Windows x86_64 · 单个 Inno Setup EXE | 默认不提权，安装到 `%LOCALAPPDATA%\Programs\ALCOMD\`。显式选择所有用户才请求提升，安装到 `%ProgramFiles%\ALCOMD\`。永久 AppId 单独冻结。只把对应作用域的 `bin\alcomd-cli.exe` 所在目录加入 PATH，Inno 管理卸载登记、快捷方式、AUMID、协议和获批文件关联。 | Windows 10 22H2 和 Windows 11 各验证真实下载、SmartScreen、WebView2 渲染、托盘、默认及非 ASCII 自定义路径、两种安装范围、双向转换和拒绝/取消 UAC。测试已有系统 Evergreen Runtime 时的安装，以及缺失运行时提示和阻止产品写入。安装包不携带运行时或其安装器。验证两个账号资料隔离、无双活实例、重复安装/修复、PATH 与系统项的拥有权、升级和卸载。 |
 | Ubuntu 22.04 x86_64 · AppImage | 便携文件移动可重新定位。提案使用按用户、版本管理且可核验的持久运行目录供 Core 冷启动。FUSE 临时挂载仅服务便携应用运行。GUI 显式操作可建立 `~/.local/bin/alcomd-cli`，稳定入口绑定当前已核验的应用实例。 | 真实 AppImage 挂载运行、首次初始化、跨目录移动、CLI 修复/移除、外部 SDK 冷启动、便携更新及中断恢复。验证旧 AppImage 可启动和未知同名文件保全。覆盖 Ubuntu 22.04 和较新 Ubuntu 运行冒烟。 |
-| Ubuntu 22.04 amd64 · DEB | `/usr/bin/alcomd-cli` 和内部版本目录由包管理器拥有。应用提示或交给包管理器完成程序更新，用户态 Bootstrap 处理各账号的数据。维护脚本只协调包和系统入口，具备幂等性。 | 以真实 `apt/dpkg` 验证安装、依赖、重装、升级、移除与 purge。注入解包/配置中断，验证包管理器恢复、资料保全及重新登记。若正式提供 APT 仓库，另验证归档认证、频道和撤回。独立下载 DEB 也核对发布清单与摘要。 |
+| Ubuntu 22.04 amd64 · DEB | `/usr/bin/alcomd-cli` 和内部版本目录由包管理器拥有。应用提示或交给包管理器完成程序更新，各账号的 Core 处理自身资料。维护脚本只协调包和系统入口，具备幂等性。 | 以真实 `apt/dpkg` 验证安装、依赖、重装、升级、移除与 purge。注入解包/配置中断，验证包管理器恢复、资料保全及重新登记。若正式提供 APT 仓库，另验证归档认证、频道和撤回。独立下载 DEB 也核对发布清单与摘要。 |
 | macOS arm64 · DMG | `ALCOMD.app` 包含完整载荷，`MACOSX_DEPLOYMENT_TARGET=11.0`。拖入 Applications 后逐账号初始化，CLI 仅从 GUI 显式启用。延期保留验收项。 | 在 Apple Silicon 设备测试未公证的真实下载和 Gatekeeper 用户路径、挂载/拖入、首次启动、Keychain、CLI 重定位、整套更新、卸载及回滚。Hosted 构建与 Mach-O 静态证据另记录。 |
 
 Windows 双范围互斥和自定义根按现行基线实施。转换前检查机器与发起账号的安装实例，计划明确旧作用域及新作用域。其他账号的资料、登记和入口需要具备确切归属与批准才能操作。冲突实例归属、当前程序占用或作用域无法确认时，安全拒绝或等待可重试状态。在唯一活动版本和健康状态确定后再清理旧入口。[Windows 安装器基线](../baselines/windows-installer-options.md) · [Inno 安装模式](https://jrsoftware.org/inno-setup/documentation/topic_admininstallmode.htm) · [Microsoft WebView2 分发](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
@@ -66,7 +66,72 @@ Linux 在 Ubuntu 22.04 构建，逐个核对发行 ELF 和本地动态库，最�
 - 用户数据默认保留。清理个人设置、托管缓存、运行日志、凭据及外部 MCP 客户端条目时，提案列出具体账号、实例、精确对象、数据影响和恢复源，并单独确认。保留 Unity 工程、备份、用户模板、外部目录、第三方资源和未证实归属的文件。路径换向、链接/重解析点、归属或摘要变化时拒绝清理。
 - 安装前、提交后与卸载后对照进程、文件、路径权限、注册表/桌面项、凭据引用、CLI、MCP 与各账号的数据快照。对比全新 v4 加等价数据的结果。零残留判据限定为已验明并获准清理的产品或旧版实例。用户数据和第三方的预期保留项按内容摘要与拥有者核对。[已批准实例边界](../../migrations/v3/artifacts.toml)
 
+### Windows 官网 EXE 交互安装和卸载（2026-12-07）
+
+- 向导支持英语、日语及简体中文，使用现代样式、产品图标和许可页。首装默认勾选对应安装范围的桌面快捷方式，用户可以取消。验证安装成功后，交互完成页默认允许启动 GUI，并提示重新打开终端使用 CLI。静默安装以及更新、修复和范围转换沿用各自入口。系统 WebView2 缺失时在写入前阻止安装并提供 Microsoft 下载入口。安装包不携带 WebView2 或其安装器。
+- 开始菜单和桌面快捷方式随程序更新。更新只改写归属记录和当前文件均匹配的入口。卸载精确移除本次安装拥有的快捷方式，保留用户和第三方已替换的同名文件。模板文件关联按所有者决定延期。
+- 当前用户 EXE 的交互卸载默认保留本机资料。用户可勾选移除本账号的应用资料并再次确认。程序卸载完成后，仅处理 `%LOCALAPPDATA%\ALCOMD\data` 下可核验的状态库、设置、包缓存及摘要与当前内置空白模板完全一致的模板副本。遇到用户模板、待恢复文件、安装的扩展资料、位置归属不明、重解析点、未知文件或目录时保留数据并提示。全用户卸载、静默卸载及范围转换的自动退役均保留账号数据。项目、备份、凭据和其他位置的文件均不在清理范围内。
+- 实包验收应覆盖三语向导、许可页、两种快捷方式选项、默认启动与用户取消、静默跳过、WebView2 下载提示和缺失阻断，以及更新保留已选快捷方式和同名第三方文件。卸载需分别核对保留、取消、明确清理及异常目录拒绝，并验证重新安装可用，保留项的摘要与归属一致。
+
+本地测试 EXE 复用 `e621e11cc25f` 已验签载荷，清单摘要为 `3996d49268ae472d8456a59c7f6efd28fbf95acc7bef57376ff1da416563b5df`。Inno 6.5.4 打包结果为 33,354,189 字节，SHA-256 为 `b3864435869c14b23bf83f544581f8f8a0224a29dd3bada8f09a55ec752ec10e`。三语渠道冲突预检已通过四项针对性 Rust 测试。复用载荷的测试包仍使用原 Bootstrap 英文冲突提示，正式候选需要重建并验签 Bootstrap 后复验该入口。
+
+离线 Win11 Sandbox 用这一 EXE 验证了三个语言的许可页与安装向导、桌面快捷方式的选择、完成页启动实际 GUI 与 Core、静默卸载保留资料、取消卸载、明确清理后外部文件保全以及未知内容阻止清理。首轮交互自动化未能关闭同名快捷方式的系统提示，已用同一 EXE 定向复验取消启动以及第三方同名快捷方式装卸前后的摘要保全。两次回执 SHA-256 为 `dc901513600e05244a5fa880b92ca8e44394b45218bfed606d245318671a076d` 和 `b4a1f4a2fe958594c752842f5c9eb2050d361ef5d2f3c587b4e303294963e7f4`。相同摘要的范围转换、整包安装更新和缺失 WebView2 提示路径仍待实包复验。
+
+所有者随后将桌面快捷方式改为默认勾选。重打包的 EXE SHA-256 为 `ca3a1883ec57572e8368d66efdbb6de1bd42ac010fcd67b21376a2b606811c93`。离线 Win11 实包核对当前用户首装默认创建、手动取消、卸载移除自有快捷方式及静默 `/NOICONS` 跳过创建。
+
+同版本交互修复补齐桌面快捷方式选项、缺失的开始菜单入口和完成页启动。修复前仍需通过原有运行载荷及归属核验，恢复快捷方式时保留已存在且未经核实的同名文件。修复完成后释放程序租约，再允许 GUI 启动 Core。每次运行单独处理本次传入的 `/NOICONS`，避免一次自动安装隐藏以后交互修复的快捷方式选项。
+
+2026-12-08 的本地测试 EXE SHA-256 为 `6da245a071cfd4d06383c90279919c4597cd74af684799b706f1e6ab7ca0cc2a`。离线 Win11 实包通过七项首装及修复检查，包括静默跳过快捷方式后交互修复、恢复曾由安装器创建的快捷方式、完成后启动真实 GUI 与 Core、原卸载器与日志摘要不变，以及卸载保留已有 v3 快捷方式和数据库。回执 SHA-256 为 `04915a5d370035a2ef1dbed13f09a6cd2ac8f1134b389e33ddfbdc626fcc75e2`。
+
 ## 5. 正常更新与 v3 交接
+
+### Core 直启与安装维护归属
+
+官方与第三方原生客户端通过同一套安装定位直接启动 Core。已安装的 Core 验证发行载荷和平台归属，沿用当前账号登记、维护租约、同用户 IPC 和单实例约束。商店版从包注册的后台入口直接启动包内 Core。AppImage 的 Updater 负责发布受信运行时，发布完成后直接启动其中的 Core。
+
+Updater 承担整产品的签名检查、安装预检、装卸协调、更新切换和恢复。Inno 与包管理器继续负责各自的系统安装事务。完整产品载荷、构建清单和安装入口统一使用 Updater，旧开发载荷按现行清单校验。用户明确的迁移交接由 v3.5 的独立程序负责。
+
+Windows 严格 Clippy、Core 直启回归、Updater 10 项单元测试、打包 10 项定向测试及三平台安装定位编译检查通过。断网 Win11 Sandbox 使用开发签名 Inno 工程包验证了当前用户首装和启动。包包含新 Core、CLI、Updater，其余组件复用既有夹具。安装态 CLI 直接冷启动单一 Core 并读回设置，卸载通过 Updater 清除程序并保留状态库摘要。包 SHA-256 为 `9b5907f173c355f1f76eed267a79c91911fdf238fe2786f6a7ea13e91766c452`，回执 SHA-256 为 `54bbcb5349ba466467102060b9a029098c8536156ff2186eb84d8d3d892aff7d`。独立 MakeAppx 夹具验证了新 MSIX 布局的装包和解包。GUI 原生启动、MSIX 激活、更新恢复和 Linux／macOS 完整实包继续按发行矩阵验收。
+
+### Inno 交互冲突处理
+
+自定义安装目录可以尚未创建，也可以是已经存在的安全空目录。安装向导和 Updater 的目录预留使用同一套空目录校验，保留既有目录身份及当前用户、全用户各自的权限检查。首次写入程序前再次确认目标仍是已登记的空目录。目标内含文件或子目录、路径含重解析点或无法核验权限时停止，不覆盖原有内容。Windows 目录登记相关 7 项测试通过，含带空格和中文的路径、空目录重复预留及非空目录拒绝。Inno 6.5.4 已编译完整模板的合成夹具，未运行产品实包。
+
+常规官网 EXE 在目标目录核验和交互式 WebView2 前置检查后，由原始登录账号执行安装预检。版本相同且现有清单与候选摘要相同的安装继续走修复。版本相同且已验签的现有载荷不同，进入与渠道切换相同的卸载提示。检测到较新的同范围 Inno，或 MSI／MSIX 的主、次、修订版本明确高于目标 EXE 时，在打开卸载入口前阻止降级。
+
+单个可核验的 Inno／MSI 卸载器由用户确认后启动。此时新安装尚未发布程序或取得产品维护租约。卸载成功、旧登记和卸载入口退役后原向导重新检测，再进入常规安装。取消、失败、静默冲突，以及需要进入 Windows 设置的情况都停止。卸载保留资料沿用原有默认选项。
+
+应用内向上更新沿用签名更新声明和持久化事务。官网 EXE 的离线升级采用下列首发合同。
+
+2026-12-08 的断网 Win11 Sandbox 使用同版本、不同载荷摘要的开发签名 Inno 包复验全用户范围。静默冲突及拒绝卸载均保留旧版。确认后，原向导等待旧卸载器和安装定位记录退役，完成新载荷安装，状态库摘要保持一致，新 Core 可读回设置。回执 SHA-256 为 `fccb3bc051328a5cc657ec0308b47859189e3ebd953d98c689e33ca2c8dca484`。非提升当前用户的确认续装及 Inno 接续 MSI 卸载仍待实包复验。
+
+### 官网 Inno EXE 离线原位升级
+
+`4.0.0` 首发要求用户在 GUI 和 Core 均已关闭时，直接运行官网更高版本的独立 EXE 完成原位升级。安装包下载完成后可断网操作。向导显示原版本、目标版本和安装范围，沿用已核验的安装根与范围。当前用户安装继续以原始账号执行，全用户安装沿用管理员确认和受保护的机器维护入口。自动化部署使用同一个 EXE，静默执行同一套检查。
+
+安装器以包内可离线验证的发行签名授权升级。运行清单绑定产品、目标平台、版本和维护所用的完整运行载荷，按现有规则核对版本是否允许进入当前频道。新包附带的 Updater 定位并验证已安装的旧版 Updater，由旧版 Updater 复验签名和安装归属、同卷暂存并记录提交意图。新版 Inno 复用已有维护路径，写入完成回执后由旧版 Updater 验证目标并激活。应用内入口继续验证频道声明和外层下载包摘要。受保护的离线事务记录绑定确切的旧版和新版载荷，重跑同一个 EXE 恢复。
+
+提交前保留旧运行时并只读核验当前账号资料，提交后切换现有安装的活动版本、稳定 CLI、快捷方式、协议和卸载归属。项目、设置、凭据及备份留在原位置。失败时保留可启动的旧版，已进入持久提交点的中断可重跑同一安装包恢复。重跑按版本和签名摘要识别同一事务。
+
+用相邻的两个签名实包在 Win11 实验环境覆盖当前用户及全用户，两种范围分别验收交互及静默入口。从自定义目录安装旧版并写入测试资料，完全退出旧 GUI 和 Core，再执行下载好的新版包。验证新版从原入口启动、原资料可读、另一登录账号的登记可续用，以及正常卸载仍保留资料。再复验签名或载荷篡改、UAC 取消、文件占用、磁盘满、提交前后终止和同包恢复。保留同包修复、异包与渠道冲突和禁止降级的既有分支。代码已接通并通过 Updater 定向检查和 Inno 编译。跨版本实包验收仍是公开发行门禁。
+
+### 六格式安装、更新与卸载一致性
+
+同一安装来源与范围内，使用新版发行件更新应沿用原程序入口和用户资料，旧 GUI 和 Core 可以在更新前关闭。可核对同包时提供重装或修复。受 ALCOMD 控制的入口拒绝降级；渠道、安装范围或同版本载荷冲突时，先提示用户退役旧安装，并在系统支持时打开经核对的卸载入口。用户取消时终止操作。默认保留状态、设置、凭据、项目和备份；仅由支持明确选择并能核验归属的卸载入口清除本地应用资料。
+
+Inno 走已接通的独立离线升级事务。MSI、MSIX 和 DEB 沿用各自的系统部署、更新与卸载入口。Windows Installer 执行同范围重大升级和修复，商店 MSIX 由系统按包身份和版本部署，并在第一次使用前阻止渠道冲突。系统事务内不能启动另一个安装事务继续维护同一产品时，先结束本次操作，卸载后重新运行。DEB 的安装范围由系统包管理器决定，各用户的资料在本人账号内接回。
+
+重新打开已安装的 MSI 时可选择修复或取消。两种范围都按 Windows Installer 的产品版本和 ProductCode 区分同包与同版本异包。交互和静默安装都走冲突检查，正常升级和故障回滚继续由 Windows Installer 执行。MSIX 的系统修复和升级仍由 Windows／商店负责，首次激活前的冲突检查用于外部 CLI、SDK 和 GUI。隔离开发侧载不作为首发升级入口。[Windows Installer 重大升级](https://learn.microsoft.com/en-us/windows/win32/msi/applying-major-upgrades-by-installing-the-product) · [MSIX 更新规则](https://learn.microsoft.com/en-us/windows/msix/app-package-updates)
+
+MSI 首装在范围选择后预填对应的默认安装目录。用户可以直接修改或浏览，静默部署可以指定 `ALCOMDROOT`。首次部署接受安全的新目录或现有空目录，拒绝非空、重解析点、归属冲突和不安全的权限。Windows Installer 保存选定位置供修复、原位升级和卸载。Core 和外部客户端使用 Windows Installer 登记的可信安装位置及范围，复核当前运行载荷。安装包的默认位置保持现行值。[Windows Installer 目标目录设置](https://learn.microsoft.com/en-us/windows/win32/msi/changing-the-target-location-for-a-directory)
+
+MSI 安装冲突与目录检查 9 项、Windows 安装登记 8 项、目录 ACL 回归和打包定向测试通过。WiX 7.0.1 已组装并读回含当前预检程序的合成 MSI。隔离 Win11 的静默验收在首个用例读取 MSI 后停滞，未到预检执行阶段。从来宾本地读取安装包和日志后仍超时。交互式目录选择、双范围实包首装及维护保留待验证。
+
+Linux 用户可直接打开下载的新版 AppImage。Updater 校验新旧载荷、版本和资料，取得 Core 锁后在当前镜像所在卷原子交换，原入口不变，保留原镜像和下载副本。用户也可手动替换原路径并从该处打开。交换后被中断时，重新打开原路径或同一个下载包完成登记。删除 AppImage 仍是便携版的卸载方式，已启用的 CLI 集成可在删除前由用户关闭。DEB 在解包前使用 dpkg 的版本顺序检查升级，并阻止降级、稳定版原位切到预发布及同版本不可核对的载荷。两种格式均须先退役旧来源；原文件已确认移除时，Core 可为同账号重绑登记并保留资料。DEB 安装、修复、卸载由包管理器执行。[AppImage 启动规则](https://docs.appimage.org/user-guide/run-appimages.html) · [Debian 安装脚本顺序](https://www.debian.org/doc/manuals/debian-handbook/sect.package-meta-information.en.html)
+
+macOS 退出旧版后，用 Finder 将新 DMG 中的完整应用替换到同一路径。包外 CLI 或 SDK 可沿用登记找到同一应用内更高且唯一的受保护 Core。Core 在验签、初始化后重绑登记。无登记时可发现系统或当前账号的 Applications，两个默认位置均有副本时要求先解决冲突。异路径的原应用完全退役后可重新绑定。Finder 管理替换确认、目录权限和移到废纸篓，产品无法在复制前控制其版本判断、自动续装或回滚。低于登记版本的 Core 会拒绝接管现有资料。保持 DMG 拖拽安装和资料默认保留。[Apple DMG 分发说明](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+
+本地打包测试 10 项和 Windows 冲突测试 6 项通过。WiX 7.0.1 构建并反读了 MSI 夹具，核对修复对话框及四个冲突检查动作。Ubuntu 24.04 用原生 dpkg 运行预安装脚本的 10 项临时根夹具。Linux 的 Updater、平台库和客户端，以及 macOS 平台库，通过定向交叉 Clippy。未执行有状态的跨版本实包安装或卸载，未提交托管发布候选。macOS 原生验收按既定范围跳过。
 
 ### v4 → v4
 
@@ -165,8 +230,8 @@ macOS Hosted 用实际 arm64 编译产物和隔离开发签名复验 DMG 组装�
 - 官网安装器在无写入阶段盘点可用 v4 安装。商店版在 GUI、CLI 或 Core 首次激活前检查。用户选择后只打开已核实的卸载入口或系统设置。静默安装遇到冲突退出。卸载由旧渠道管理，取消、拒绝 UAC、失败和归属不明时均保全资料。同渠道同范围保留原有升级或修复路径。
 - MSI 使用 WiX 7.0.1 生成单一双范围包。与 Windows Installer 同步用于检测、回滚和修复，WebView2 缺失时提供受信任的微软前置安装指引。WiX 是打包工具。已核对 MS-RL、OSMF 和 v7 EULA，使用发行二进制需所有者确认适用条款。备选是自建 Windows Installer 数据库表编译，安装事务和测试成本更高。[WiX 工具条款](https://docs.firegiant.com/wix/osmf/)
 - MSIX 使用 Windows SDK 10.0.26100.0 的 MakeAppx。正式构建读取产品清单中冻结的 Partner Center 标识。仅预发行开发构建可通过 `--msix-identity` 指定独立的 `name`、`publisher`、`publisherDisplayName` 和 `packageFamilyName`。只申请需要的全信任桌面能力和应用资料目录虚拟化豁免。商店包按受信任的包家族标识激活 Core，账号管道语义照旧。微软签名真实性、实际商店卸载保全以及 MSIX 外部 SDK 冷启动需独立验证。[微软商店签名](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options) · [文件虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
-- MSIX 清单只声明一个桌面 `Application`。CLI 使用该应用的执行别名扩展。包外客户端按已验证的包家族激活桌面入口的后台启动模式，由该入口调用受保护版本目录中的 Bootstrap。Bootstrap 继续校验签名与渠道冲突，Core 继续检查本机同用户 IPC。[微软商店应用条目规则](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-f-applications) · [执行别名扩展](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions)
-- 桌面入口启动 Bootstrap、Bootstrap 启动 Core 时分别指定只作用于该子进程的 Windows 桌面包属性。Core 安装路径校验使用 Windows CNG 根据当前经过核实的包家族计算能力 SID，仅在 Windows 虚拟化的 `AppData` 和 `AppData\Local` 两级祖先目录接受对应的 Allow 项。产品目录、文件、登记所有者和 IPC 仍按既有规则校验。[微软子进程属性](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) · [Windows 包家族 SID](https://devblogs.microsoft.com/oldnewthing/20220502-00/?p=106550) · [Windows CNG 哈希](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcrypthash)
+- MSIX 清单只声明一个桌面 `Application`。CLI 使用该应用的执行别名扩展。包外客户端按已验证的包家族激活桌面入口的后台启动模式，由该入口直接启动受保护版本目录中的 Core。Core 校验签名、渠道冲突与本机同用户 IPC。[微软商店应用条目规则](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-f-applications) · [执行别名扩展](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions)
+- 桌面入口启动 Core 时指定只作用于该子进程的 Windows 桌面包属性。Core 安装路径校验使用 Windows CNG 根据当前经过核实的包家族计算能力 SID，仅在 Windows 虚拟化的 `AppData` 和 `AppData\Local` 两级祖先目录接受对应的 Allow 项。产品目录、文件、登记所有者和 IPC 仍按既有规则校验。[微软子进程属性](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) · [Windows 包家族 SID](https://devblogs.microsoft.com/oldnewthing/20220502-00/?p=106550) · [Windows CNG 哈希](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcrypthash)
 - Win11 隔离验收须覆盖 MSI 两种范围、三渠道六个切换方向、静默冲突、升级、修复、回滚、磁盘满、WebView2、Core、凭据与资料保全。先完成 WACK，再经授权提交私有受众。WiX 条款确认、签名 Git 交付、商店身份和写入、正式资产签名、公开投放与生产更新仍分别审查。
 
 2026-11-29 所有者确认适用 WiX 条款，并批准 WiX 7.0.1、隔离 Win11 实包验收、候选签名提交及普通快进。WiX 7.0.1 完成 MSI 开发夹具组装、解包和载荷逐文件校验。Windows SDK 10.0.26100.0 的 MakeAppx 完成 MSIX 开发夹具组装、解包和载荷验签。Windows Sandbox 探测确认 Win11 build 26100、Windows Installer 和 AppX 部署命令可用。夹具验证覆盖包结构，实包激活与卸载保全仍单独验收。
@@ -281,7 +346,7 @@ Win11 测试通过同源 MSIX 侧载和 `Desktop` 激活。包外 CLI 和别名�
 
 ### 外部客户端首次登记 Core
 
-已安装的标准桌面产品允许第三方原生客户端在第一次连接时发起当前账号的初始化。共享客户端使用现有 IPC 和安装核验，通过同一 Bootstrap 入口登记。Windows 从已核验的安装记录或包家族定位产品，Ubuntu DEB 从包安装的受保护入口定位活动版本，macOS 从安装的应用包定位运行时。AppImage 的第三方安装流程可对已核验、位置已知的镜像运行 `--start-core`，由镜像内现有的初始化链写入登记。已有登记仍走各平台的有效性和归属校验。
+已安装的标准桌面产品允许第三方原生客户端在第一次连接时发起当前账号的初始化。共享客户端使用现有 IPC 和安装核验，直接启动已核验的 Core 并由 Core 登记。Windows 从已核验的安装记录或包家族定位产品，Ubuntu DEB 从包安装的受保护入口定位活动版本，macOS 从安装的应用包定位运行时。AppImage 的第三方安装流程可对已核验、位置已知的镜像运行 `--start-core`，由镜像内现有的初始化链写入登记。已有登记仍走各平台的有效性和归属校验。
 
 实包验收用全新系统账号，安装后由独立 Rust 和 Node 消费者发起第一条业务请求，核对无官方窗口、当前账号登记、相同 Core 实例和后续冷启动。AppImage 在领取并核验镜像后由第三方安装流程执行 `--start-core`。冲突安装、损坏登记、未授权路径和卸载后的入口须拒绝。macOS 原生与商店实际签名实包仍按现有发行验收范围记录。
 
@@ -851,7 +916,7 @@ Win11 断网夹具先复现了已完成的第三方写入被稍后提交的安�
 
 ### 2026-11-26 Windows WebView2 前置部署
 
-Windows Inno 发行打包接收固定摘要的 Microsoft Evergreen Bootstrapper，按需接收固定摘要的 x64 Standalone。打包校验 Microsoft Authenticode 发行者与文件摘要，安装时重新核对提取文件。安装器核对范围、归属和维护状态后，先确认 WebView2 已就绪再写产品文件。有 Standalone 时使用离线路径。当前用户优先使用已有机器运行时，也接受本账号运行时，并保护非提升安装范围。沿用 Windows 客户端基线已有的 Evergreen 依赖。[Microsoft WebView2 分发](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
+现行 Windows Inno 工程与发行包使用系统 WebView2 Evergreen Runtime。安装器先核对所选范围的运行时，缺失时提示从 Microsoft 单独安装。当前用户接受机器或本账号的运行时，全用户安装要求机器运行时。安装包不携带在线 Bootstrapper 或离线 Standalone，以下使用两者的记录为历史验收。[Microsoft WebView2 分发](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
 
 Win11 Sandbox 夹具通过已装运行时跳过、缺失时拒绝提升环境下的当前用户部署、坏摘要拒绝和清除失败后重试。用既有签名运行载荷和实际 Microsoft 输入编译的工程 Inno EXE，在线版 `30,860,133` 字节，离线版 `325,059,060` 字节。在线版在冻结 v3 更新器 256 MiB 约束内，离线版超出该上限。完整候选的 v3 自动桥接使用在线包尺寸约束，独立离线交付另列资产。Win10 缺失运行时的在线、离线和取消恢复仍需实际客户端取证。
 

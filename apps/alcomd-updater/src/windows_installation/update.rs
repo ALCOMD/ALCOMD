@@ -4,21 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use alcomd_platform::{
-    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, WINDOWS_BOOTSTRAP_EXECUTABLE_NAME,
-    WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATE_INTENT_RECORD,
-    WindowsInstallationUpdate, check_windows_core_registration,
-    create_windows_machine_installation_directory, create_windows_machine_installation_record,
-    hold_windows_installation, open_owned_installation_record,
-    open_windows_machine_installation_record, prepare_windows_machine_update,
-    publish_path_no_replace, receive_windows_machine_update, resolve_plain_storage_directory,
-    start_core_process, start_elevated_windows_program, sync_directory,
-    validate_installation_record_parent, validate_windows_machine_installation_record_parent,
-    windows_available_storage, windows_current_user_installation_root,
-    windows_installation_bootstrap, windows_installation_runtime,
-    windows_machine_installation_root, windows_process_is_elevated,
-};
-use alcomd_updater::{
+use crate::{
     Channel,
     distribution::{
         MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
@@ -31,6 +17,20 @@ use alcomd_updater::{
         verify_fresh_windows_product_update,
     },
 };
+use alcomd_platform::{
+    CORE_EXECUTABLE_NAME, DaemonInstance, DataConfig, IpcConfig, WINDOWS_ACTIVE_RUNTIME_RECORD,
+    WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATE_INTENT_RECORD,
+    WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInstallationUpdate, check_windows_core_registration,
+    create_windows_machine_installation_directory, create_windows_machine_installation_record,
+    hold_windows_installation, open_owned_installation_record, open_plain_file,
+    open_windows_machine_installation_record, prepare_windows_machine_update,
+    publish_path_no_replace, receive_windows_machine_update, resolve_plain_storage_directory,
+    start_core_process, start_elevated_windows_program, sync_directory,
+    validate_installation_record_parent, validate_windows_machine_installation_record_parent,
+    windows_available_storage, windows_current_user_installation_root,
+    windows_installation_runtime, windows_installation_updater, windows_machine_installation_root,
+    windows_process_is_elevated,
+};
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -38,6 +38,7 @@ use uuid::Uuid;
 const ENVELOPE: &str = "envelope.json";
 const ACCEPTANCE: &str = "accepted.json";
 const INSTALLED_RECEIPT: &str = "installed-v1";
+const OFFLINE_AUTHORIZATION: &str = "offline-v1";
 const PRIVATE_RECORD_LIMIT: usize = 4096;
 const INSTALLED_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -74,9 +75,9 @@ fn relaunch_desktop(installation: &Installation) -> anyhow::Result<()> {
         .root
         .join("bin")
         .join(WINDOWS_CLI_EXECUTABLE_NAME);
-    let bootstrap =
-        windows_installation_bootstrap(&cli)?.context("active Windows runtime is unavailable")?;
-    let runtime = bootstrap
+    let updater =
+        windows_installation_updater(&cli)?.context("active Windows runtime is unavailable")?;
+    let runtime = updater
         .parent()
         .context("active Windows runtime is unavailable")?;
     let version = runtime
@@ -179,6 +180,301 @@ pub fn apply_installed_update(
     finish_update(&paths, maintenance, &intent)
 }
 
+/// Prepares a signed payload extracted by the running standalone Inno wizard.
+pub fn prepare_offline_windows_update(
+    root: &Path,
+    staged_runtime: &Path,
+    machine: bool,
+) -> anyhow::Result<()> {
+    offline_update(root, staged_runtime, machine, false)
+}
+
+/// Finishes the standalone wizard's exact update after Inno has recorded completion.
+pub fn finish_offline_windows_update(
+    root: &Path,
+    staged_runtime: &Path,
+    machine: bool,
+) -> anyhow::Result<()> {
+    offline_update(root, staged_runtime, machine, true)
+}
+
+fn offline_update(root: &Path, incoming: &Path, machine: bool, finish: bool) -> anyhow::Result<()> {
+    let scope = if machine {
+        Scope::Machine
+    } else {
+        Scope::CurrentUser
+    };
+    ensure!(
+        windows_process_is_elevated()? == machine,
+        "offline update requires the existing installation scope's account and elevation"
+    );
+    let (root, _) = resolve_plain_storage_directory(root)?;
+    let owned = if machine {
+        windows_machine_installation_root()?
+    } else {
+        windows_current_user_installation_root()?
+    };
+    ensure!(
+        root == owned,
+        "offline update root does not match the installed product"
+    );
+    alcomd_platform::windows_require_clear_installation(
+        alcomd_platform::WindowsInstallChannel::Inno,
+        Some(machine),
+        false,
+    )?;
+
+    let (incoming, _) = resolve_plain_storage_directory(incoming)?;
+    let candidate = incoming
+        .file_name()
+        .and_then(OsStr::to_str)
+        .context("missing offline update version")?;
+    let target = verify_runtime(&incoming, candidate)?;
+    let target_digest = format_digest(&target.manifest_sha256);
+    let intent_path = root.join(WINDOWS_UPDATE_INTENT_RECORD);
+    let interrupted = if exists(&intent_path)? {
+        Some(Intent::parse(
+            &scope.read_record(&intent_path, PRIVATE_RECORD_LIMIT)?,
+        )?)
+    } else {
+        None
+    };
+    let active = scope.read_record(
+        &root.join(WINDOWS_ACTIVE_RUNTIME_RECORD),
+        PRIVATE_RECORD_LIMIT,
+    )?;
+    let active = std::str::from_utf8(&active)?
+        .strip_suffix('\n')
+        .context("invalid Windows active version record")?;
+    let previous_version = interrupted
+        .as_ref()
+        .map_or(active, |intent| intent.previous_version.as_str());
+    require_offline_upgrade(previous_version.parse()?, candidate.parse()?)?;
+    let runtime = root.join("runtime").join(previous_version);
+    let executable = runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
+    let _protected_worker = scope.open_record(&executable)?;
+    let previous = verify_runtime(&runtime, previous_version)?;
+    if machine {
+        check_machine_runtime(&runtime, &previous)?;
+    }
+    let intent = Intent {
+        previous_version: previous_version.to_owned(),
+        previous_digest: format_digest(&previous.manifest_sha256),
+        target_version: candidate.to_owned(),
+        target_digest,
+    };
+    let encoded = intent.encode();
+    if let Some(interrupted) = &interrupted {
+        ensure!(
+            interrupted.encode() == encoded,
+            "another Windows update is in progress"
+        );
+    }
+    let paths = Installation {
+        executable,
+        runtime,
+        root,
+        scope,
+    };
+    let stage = paths.stage_path(&intent.target_digest)?;
+    let transaction = transaction_path(&stage)?;
+    let authorization = transaction.join(OFFLINE_AUTHORIZATION);
+    if interrupted.is_some() || exists(&transaction)? {
+        ensure!(
+            receipt_matches(scope, &authorization, &encoded)?,
+            "the retained Windows update is not an authorized offline update"
+        );
+    }
+    // Only the protected, signed old Updater may change an installed runtime. The incoming
+    // Updater locates it for Inno, but never launches an unsigned outer installer as a worker.
+    if fs::canonicalize(std::env::current_exe()?)? != fs::canonicalize(&paths.executable)? {
+        let operation = if finish {
+            "finish-offline-windows-update"
+        } else {
+            "prepare-offline-windows-update"
+        };
+        let mut arguments = vec![
+            OsStr::new(operation),
+            OsStr::new("--root"),
+            paths.root.as_os_str(),
+            OsStr::new("--staged-runtime"),
+            incoming.as_os_str(),
+        ];
+        if machine {
+            arguments.push(OsStr::new("--machine"));
+        }
+        super::super::run_command(&paths.executable, &paths.runtime, &arguments)?;
+        return Ok(());
+    }
+    ensure!(
+        INSTALLED_VERSION == intent.previous_version,
+        "invalid installed offline update worker"
+    );
+    let maintenance = paths.maintenance(&intent.target_version)?;
+    ensure!(
+        verify_runtime(&paths.runtime, &intent.previous_version)?.manifest_sha256
+            == previous.manifest_sha256,
+        "the previous runtime changed before offline maintenance"
+    );
+    if interrupted.is_some() {
+        ensure!(
+            scope.read_record(&paths.intent(), PRIVATE_RECORD_LIMIT)? == encoded
+                && receipt_matches(scope, &authorization, &encoded)?,
+            "the Windows update changed before maintenance"
+        );
+    } else {
+        ensure!(!finish, "the offline update has no committed intent");
+        ensure_absent_intent(&paths)?;
+        ensure!(
+            !exists(maintenance.target_runtime())?,
+            "the Windows update target already exists"
+        );
+        verify_stable_cli(&paths.root, &previous)?;
+        if !machine {
+            check_windows_core_registration(&DataConfig::default(), &paths.runtime)?;
+        }
+        prepare_offline_journal(scope, &transaction, &encoded)?;
+        ensure!(
+            !exists(&transaction.join(INSTALLED_RECEIPT))?,
+            "an earlier offline update already completed in this journal"
+        );
+    }
+    if !exists(&stage)? {
+        ensure!(
+            interrupted.is_none(),
+            "the committed offline runtime is missing"
+        );
+        copy_offline_runtime(scope, &incoming, &stage, &intent.target_version, &target)?;
+    }
+    verify_offline_runtime(
+        scope,
+        &stage,
+        &intent.target_version,
+        target.manifest_sha256,
+    )?;
+    paths.preflight(&stage, &intent.target_version)?;
+    if finish {
+        ensure!(
+            receipt_matches(
+                scope,
+                &transaction.join(INSTALLED_RECEIPT),
+                format!("{}\n", intent.target_digest).as_bytes(),
+            )?,
+            "the standalone wizard has not finished installing the target"
+        );
+        return activate_update(&paths, maintenance, &intent, target.manifest_sha256);
+    }
+    if interrupted.is_none() {
+        publish_record(scope, &paths.intent(), &encoded)?;
+    }
+    Ok(())
+}
+
+fn require_offline_upgrade(
+    previous: semver::Version,
+    incoming: semver::Version,
+) -> anyhow::Result<()> {
+    ensure!(
+        previous.major == 4
+            && incoming.major == previous.major
+            && previous.build.is_empty()
+            && incoming.build.is_empty()
+            && incoming.cmp_precedence(&previous).is_gt()
+            && (!previous.pre.is_empty() || incoming.pre.is_empty()),
+        "offline Windows updates require a higher version allowed by the installed channel"
+    );
+    Ok(())
+}
+
+fn prepare_offline_journal(scope: Scope, transaction: &Path, encoded: &[u8]) -> anyhow::Result<()> {
+    if exists(transaction)? {
+        ensure!(
+            receipt_matches(scope, &transaction.join(OFFLINE_AUTHORIZATION), encoded)?,
+            "another Windows update uses this transaction directory"
+        );
+        return Ok(());
+    }
+    let parent = transaction
+        .parent()
+        .context("Windows offline journal parent")?;
+    let temporary = parent.join(format!(".update-offline-{}", Uuid::new_v4()));
+    scope.create_directory(&temporary)?;
+    let result = (|| -> anyhow::Result<()> {
+        write_record(scope, &temporary.join(OFFLINE_AUTHORIZATION), encoded)?;
+        sync_directory(&temporary)?;
+        publish_path_no_replace(&temporary, transaction)?;
+        sync_directory(parent)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary.join(OFFLINE_AUTHORIZATION));
+        let _ = fs::remove_dir(temporary);
+    }
+    result
+}
+
+fn copy_offline_runtime(
+    scope: Scope,
+    incoming: &Path,
+    stage: &Path,
+    version: &str,
+    target: &VerifiedRuntime,
+) -> anyhow::Result<()> {
+    let parent = stage.parent().context("Windows offline runtime parent")?;
+    let temporary = parent.join(format!(".update-copy-{}", Uuid::new_v4()));
+    scope.create_directory(&temporary)?;
+    let files = || target.files().chain([MANIFEST_NAME, SIGNATURE_NAME]);
+    let result = (|| -> anyhow::Result<()> {
+        let mut total = 0;
+        for name in files() {
+            let (input, _) = open_plain_file(&incoming.join(name))?;
+            let output = temporary.join(name);
+            let directory = output.parent().context("Windows staged file parent")?;
+            if directory != temporary && !exists(directory)? {
+                scope.create_directory(directory)?;
+            }
+            let mut output = scope.new_record(&output)?;
+            let copied = io::copy(&mut input.take(crate::MAX_ENTRY + 1), &mut output)?;
+            crate::check_payload_size(&mut total, copied)?;
+            output.sync_all()?;
+        }
+        if exists(&temporary.join("licenses"))? {
+            sync_directory(&temporary.join("licenses"))?;
+        }
+        verify_offline_runtime(scope, &temporary, version, target.manifest_sha256)?;
+        sync_directory(&temporary)?;
+        publish_path_no_replace(&temporary, stage)?;
+        sync_directory(parent)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        for name in files() {
+            let _ = fs::remove_file(temporary.join(name));
+        }
+        let _ = fs::remove_dir(temporary.join("licenses"));
+        let _ = fs::remove_dir(temporary);
+    }
+    result
+}
+
+fn verify_offline_runtime(
+    scope: Scope,
+    path: &Path,
+    version: &str,
+    digest: [u8; 32],
+) -> anyhow::Result<()> {
+    scope.validate_parent(&path.join(MANIFEST_NAME))?;
+    let verified = verify_runtime(path, version)?;
+    ensure!(
+        verified.manifest_sha256 == digest,
+        "offline staged runtime does not match the signed update"
+    );
+    if scope == Scope::Machine {
+        check_machine_runtime(path, &verified)?;
+    }
+    Ok(())
+}
+
 /// Continues the exact committed Windows update using the retained signed inputs.
 pub fn resume_installed_update() -> anyhow::Result<()> {
     let paths = Installation::installed()?;
@@ -209,6 +505,11 @@ fn resume_update(paths: &Installation) -> anyhow::Result<()> {
             .scope
             .read_record(&paths.intent(), PRIVATE_RECORD_LIMIT)?,
     )?;
+    let transaction = transaction_path(&paths.stage_path(&intent.target_digest)?)?;
+    ensure!(
+        !exists(&transaction.join(OFFLINE_AUTHORIZATION))?,
+        "resume this offline update by running the same standalone installer"
+    );
     if INSTALLED_VERSION == intent.target_version {
         let previous = paths.root.join("runtime").join(&intent.previous_version);
         let runtime = verify_runtime(&previous, &intent.previous_version)?;
@@ -224,16 +525,16 @@ fn resume_update(paths: &Installation) -> anyhow::Result<()> {
             }
         };
         super::super::run_command(
-            &previous.join(WINDOWS_BOOTSTRAP_EXECUTABLE_NAME),
+            &previous.join(WINDOWS_UPDATER_EXECUTABLE_NAME),
             &previous,
             &[OsStr::new(operation)],
         )
-        .context("the previous Windows Bootstrap could not resume the update")?;
+        .context("the previous Windows Updater could not resume the update")?;
         return Ok(());
     }
     ensure!(
         INSTALLED_VERSION == intent.previous_version,
-        "this Windows Bootstrap does not belong to the interrupted update"
+        "this Windows Updater does not belong to the interrupted update"
     );
     let maintenance = paths.maintenance(&intent.target_version)?;
     finish_update(paths, maintenance, &intent)
@@ -241,7 +542,7 @@ fn resume_update(paths: &Installation) -> anyhow::Result<()> {
 
 fn finish_update(
     paths: &Installation,
-    mut maintenance: WindowsInstallationUpdate,
+    maintenance: WindowsInstallationUpdate,
     intent: &Intent,
 ) -> anyhow::Result<()> {
     let encoded_intent = intent.encode();
@@ -288,10 +589,19 @@ fn finish_update(
             "Windows setup did not publish its completion receipt"
         );
     }
+    activate_update(paths, maintenance, intent, update.payload_manifest_sha256())
+}
+
+fn activate_update(
+    paths: &Installation,
+    mut maintenance: WindowsInstallationUpdate,
+    intent: &Intent,
+    expected_digest: [u8; 32],
+) -> anyhow::Result<()> {
     maintenance.lock_target()?;
     let target = verify_runtime(maintenance.target_runtime(), &intent.target_version)?;
     ensure!(
-        target.manifest_sha256 == update.payload_manifest_sha256(),
+        target.manifest_sha256 == expected_digest,
         "the installed Windows runtime does not match the verified update"
     );
     verify_stable_cli(&paths.root, &target)?;
@@ -307,7 +617,7 @@ fn finish_update(
             .open_record(&paths.root.join("bin").join(WINDOWS_CRT_FILE))?;
     }
     maintenance.activate()?;
-    maintenance.finish(&encoded_intent)?;
+    maintenance.finish(&intent.encode())?;
     Ok(())
 }
 
@@ -893,6 +1203,30 @@ fn publish_record(scope: Scope, path: &Path, bytes: &[u8]) -> anyhow::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_upgrade_obeys_version_precedence_and_release_channel() {
+        for (previous, next, expected) in [
+            ("4.0.0-alpha.0", "4.0.0-alpha.1", true),
+            ("4.0.0-beta.0", "4.0.0", true),
+            ("4.0.0", "4.1.0", true),
+            ("4.0.0", "4.1.0-beta.0", false),
+            ("4.1.0", "4.1.0", false),
+            ("4.1.0", "4.0.0", false),
+            ("4.0.0", "4.1.0+preview", false),
+            ("4.0.0", "5.0.0", false),
+        ] {
+            assert_eq!(
+                require_offline_upgrade(
+                    previous.parse().expect("valid previous version"),
+                    next.parse().expect("valid target version"),
+                )
+                .is_ok(),
+                expected,
+                "{previous} to {next}"
+            );
+        }
+    }
 
     #[test]
     fn intent_requires_exact_fields_and_safe_version_components() {

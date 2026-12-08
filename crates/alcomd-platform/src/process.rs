@@ -1,6 +1,7 @@
-//! Minimal read-only process observation for the M5 Unity writer gate.
+//! Core startup exit codes and minimal read-only process observation.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -11,6 +12,45 @@ const EXECUTABLE_PATH_BYTE_LIMIT: usize = 32_768;
 const ARGUMENT_COUNT_LIMIT: usize = 256;
 const ARGUMENT_ITEM_BYTE_LIMIT: usize = 4_096;
 const ARGUMENT_TOTAL_BYTE_LIMIT: usize = 65_536;
+
+/// Private process exit contract between Core, Updater and native clients.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i32)]
+pub enum CoreStartupFailure {
+    /// The current Core cannot open the data schema on disk.
+    DataSchemaUnsupported = 40,
+    /// Core could not open its local store.
+    StoreUnavailable = 41,
+}
+
+impl CoreStartupFailure {
+    /// Returns the known startup exit code without any local data details.
+    #[must_use]
+    pub const fn exit_code(self) -> i32 {
+        self as i32
+    }
+
+    /// Recognizes only the exit codes reserved by the Core startup contract.
+    #[must_use]
+    pub const fn from_exit_code(code: i32) -> Option<Self> {
+        match code {
+            40 => Some(Self::DataSchemaUnsupported),
+            41 => Some(Self::StoreUnavailable),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for CoreStartupFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::DataSchemaUnsupported => "Core does not support the local data schema",
+            Self::StoreUnavailable => "Core could not open its local store",
+        })
+    }
+}
+
+impl std::error::Error for CoreStartupFailure {}
 
 /// One owned, short-lived process observation with no third-party types.
 #[derive(Clone, Debug, Eq, PartialEq)]

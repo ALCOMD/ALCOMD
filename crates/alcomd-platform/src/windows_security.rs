@@ -9,14 +9,16 @@ use std::fs::File;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle as OwnedProcessHandle};
 use std::path::Path;
 use std::ptr::{NonNull, addr_of, null, null_mut};
+use std::time::Duration;
 
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GENERIC_READ,
-    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -25,9 +27,9 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation, INHERIT_ONLY_ACE,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation,
+    GetTokenInformation, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -35,9 +37,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
-    PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
+    PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY, PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use crate::BindError;
@@ -67,17 +70,35 @@ pub fn start_core_process<'a>(
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
 ) -> io::Result<()> {
-    create_background_process(program, arguments, working_directory, false).map(drop)
+    spawn_core_process(program, arguments, working_directory).map(drop)
 }
 
-/// Starts the package-owned Bootstrap or Core in the current Windows desktop package context.
+/// Starts the package-owned Updater or Core in the current Windows desktop package context.
 pub fn start_packaged_core_process<'a>(
     program: &Path,
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
 ) -> io::Result<()> {
+    spawn_packaged_core_process(program, arguments, working_directory).map(drop)
+}
+
+/// Starts Core or its launcher without inheriting handles and retains its process handle.
+pub fn spawn_core_process<'a>(
+    program: &Path,
+    arguments: impl IntoIterator<Item = &'a OsStr>,
+    working_directory: Option<&Path>,
+) -> io::Result<CoreProcess> {
+    create_background_process(program, arguments, working_directory, false)
+}
+
+/// Starts a verified package-owned Updater or Core and retains its process handle.
+pub fn spawn_packaged_core_process<'a>(
+    program: &Path,
+    arguments: impl IntoIterator<Item = &'a OsStr>,
+    working_directory: Option<&Path>,
+) -> io::Result<CoreProcess> {
     if !program.file_name().is_some_and(|name| {
-        name == crate::CORE_EXECUTABLE_NAME || name == crate::WINDOWS_BOOTSTRAP_EXECUTABLE_NAME
+        name == crate::CORE_EXECUTABLE_NAME || name == crate::WINDOWS_UPDATER_EXECUTABLE_NAME
     }) || crate::windows_current_store_runtime(program)?.is_none()
     {
         return Err(io::Error::new(
@@ -85,7 +106,33 @@ pub fn start_packaged_core_process<'a>(
             "Store Core startup requires the installed product package",
         ));
     }
-    create_background_process(program, arguments, working_directory, true).map(drop)
+    create_background_process(program, arguments, working_directory, true)
+}
+
+/// A handle to the exact process started for Core, without owning its lifetime.
+pub struct CoreProcess(OwnedProcessHandle);
+
+impl CoreProcess {
+    /// Returns the exit code if the process terminates within the supplied interval.
+    /// A zero interval polls, and a timeout never terminates the process.
+    pub fn wait_for_exit(&self, timeout: Duration) -> io::Result<Option<i32>> {
+        // The maximum u32 value means an indefinite wait to Windows.
+        let wait_ms = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        let handle = self.0.as_raw_handle();
+        // SAFETY: the owned process handle is live throughout the wait.
+        match unsafe { WaitForSingleObject(handle, wait_ms) } {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                // SAFETY: the same process has terminated and code is writable.
+                if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Some(code as i32))
+            }
+            WAIT_TIMEOUT => Ok(None),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
 }
 
 fn create_background_process<'a>(
@@ -93,7 +140,7 @@ fn create_background_process<'a>(
     arguments: impl IntoIterator<Item = &'a OsStr>,
     working_directory: Option<&Path>,
     retain_package_context: bool,
-) -> io::Result<OwnedHandle> {
+) -> io::Result<CoreProcess> {
     let mut command_line =
         background_command_line(&wide_process_value(program.as_os_str())?, arguments)?;
     let absolute_program = std::path::absolute(program)?;
@@ -146,7 +193,10 @@ fn create_background_process<'a>(
         return Err(io::Error::last_os_error());
     }
     let _thread = OwnedHandle(process.hThread);
-    Ok(OwnedHandle(process.hProcess))
+    // SAFETY: CreateProcessW succeeded and transferred this handle to the caller.
+    Ok(CoreProcess(unsafe {
+        OwnedProcessHandle::from_raw_handle(process.hProcess)
+    }))
 }
 
 struct DesktopAppProcessAttributes {
@@ -535,6 +585,24 @@ pub(super) fn validate_installation_dacl(
     unsafe_access: u32,
     appdata_package_sid: Option<&str>,
 ) -> io::Result<()> {
+    validate_installation_permissions(handle, user_sid, unsafe_access, 0, appdata_package_sid)
+}
+
+pub(super) fn validate_msi_directory_inheritance(
+    handle: HANDLE,
+    user_sid: Option<&str>,
+    unsafe_access: u32,
+) -> io::Result<()> {
+    validate_installation_permissions(handle, user_sid, 0, unsafe_access, None)
+}
+
+fn validate_installation_permissions(
+    handle: HANDLE,
+    user_sid: Option<&str>,
+    unsafe_access: u32,
+    unsafe_inherited_access: u32,
+    appdata_package_sid: Option<&str>,
+) -> io::Result<()> {
     let mut owner = null_mut();
     let (_descriptor, dacl) = open_dacl(handle, SE_FILE_OBJECT, Some(&mut owner))?;
     if owner.is_null() {
@@ -549,11 +617,25 @@ pub(super) fn validate_installation_dacl(
         let ace_pointer = get_ace(dacl, index)?;
         // SAFETY: the ACE header is part of the live security descriptor.
         let header = unsafe { ace_pointer.cast::<ACE_HEADER>().as_ref() };
-        if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 || header.AceType == 1 {
+        let flags = u32::from(header.AceFlags);
+        let inherit_only = flags & INHERIT_ONLY_ACE != 0;
+        let inherited = flags & (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) != 0;
+        let current_access = if inherit_only { 0 } else { unsafe_access };
+        let inherited_access = if inherited {
+            unsafe_inherited_access
+        } else {
+            0
+        };
+        if (current_access | inherited_access) == 0 || header.AceType == 1 {
             continue;
         }
         let (mask, sid) = allowed_access(ace_pointer, header)?;
-        if mask & unsafe_access != 0
+        // An inherit-only CREATOR OWNER placeholder is replaced by the owner
+        // of the file created by Windows Installer, not an ordinary account.
+        if inherit_only && sid == "S-1-3-0" {
+            continue;
+        }
+        if mask & (current_access | inherited_access) != 0
             && !trusted_installation_sid(&sid, user_sid)
             && Some(sid.as_str()) != appdata_package_sid
         {
@@ -727,10 +809,8 @@ fn wide_null(value: &OsStr) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-    use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
     use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
     use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
     const DETACHED_CHILD: &str = "alcomd-detached-core-launch-probe";
@@ -754,15 +834,45 @@ mod tests {
 
     #[test]
     fn appdata_capability_does_not_authorize_an_unscoped_installation_dacl() -> io::Result<()> {
-        use windows_sys::Win32::Storage::FileSystem::{
-            DELETE, FILE_FLAG_DELETE_ON_CLOSE, READ_CONTROL, WRITE_DAC,
-        };
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
 
         let user = current_user_sid_string()?;
         let package = package_appdata_capability_sid("ALCOMD.ChannelValidation_w6nt83y9taxxt")?;
         let foreign = package_appdata_capability_sid("Other.ChannelValidation_w6nt83y9taxxt")?;
-        let descriptor =
-            security_descriptor(&format!("O:{user}D:P(A;;FA;;;{user})(A;;FA;;;{package})"))?;
+        let fixture = acl_fixture(&format!("O:{user}D:P(A;;FA;;;{user})(A;;FA;;;{package})"))?;
+        validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, Some(&package))?;
+        for untrusted in [None, Some(foreign.as_str())] {
+            let error = validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, untrusted)
+                .expect_err("only the verified package ACE may be accepted");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn msi_inheritance_rejects_inherit_only_access_for_an_untrusted_sid() -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
+
+        let user = current_user_sid_string()?;
+        let creator_owner = acl_fixture(&format!("O:{user}D:P(A;;FA;;;{user})(A;OICIIO;FA;;;CO)"))?;
+        validate_msi_directory_inheritance(creator_owner.0, Some(&user), WRITE_DAC)?;
+        let writable = acl_fixture(&format!("O:{user}D:P(A;;FA;;;{user})(A;OICIIO;FA;;;BU)"))?;
+        validate_installation_dacl(writable.0, Some(&user), WRITE_DAC, None)?;
+        assert_eq!(
+            validate_msi_directory_inheritance(writable.0, Some(&user), WRITE_DAC)
+                .expect_err("untrusted inheritable access must be rejected")
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        Ok(())
+    }
+
+    fn acl_fixture(sddl: &str) -> io::Result<OwnedHandle> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_DELETE_ON_CLOSE, READ_CONTROL,
+        };
+
+        let descriptor = security_descriptor(sddl)?;
         let attributes = machine_file_attributes(&descriptor);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -787,14 +897,7 @@ mod tests {
         if handle == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        let fixture = OwnedHandle(handle);
-        validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, Some(&package))?;
-        for untrusted in [None, Some(foreign.as_str())] {
-            let error = validate_installation_dacl(fixture.0, Some(&user), WRITE_DAC, untrusted)
-                .expect_err("only the verified package ACE may be accepted");
-            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        }
-        Ok(())
+        Ok(OwnedHandle(handle))
     }
 
     #[test]
@@ -878,13 +981,14 @@ mod tests {
             "--skip",
             DETACHED_CHILD,
         ];
-        let child =
-            create_background_process(&program, args.map(OsStr::new), program.parent(), false)
-                .expect("start detached test child");
+        let child = spawn_core_process(&program, args.map(OsStr::new), program.parent())
+            .expect("start detached test child");
         drop(writer);
-        // SAFETY: child owns a valid process handle and this wait does not
-        // consume it. The child must still be alive while its pipe is checked.
-        assert_eq!(unsafe { WaitForSingleObject(child.0, 0) }, WAIT_TIMEOUT);
+        // The child must still be alive while its pipe is checked.
+        assert_eq!(
+            child.wait_for_exit(Duration::ZERO).expect("poll child"),
+            None
+        );
         // SAFETY: only the live pipe handle is needed to check for a writer.
         // All optional output pointers are null and no buffer is supplied.
         let peeked =
@@ -897,19 +1001,25 @@ mod tests {
             io::Error::last_os_error().raw_os_error(),
             Some(ERROR_BROKEN_PIPE as i32)
         );
-        // SAFETY: the live process handle is still owned by child. Verify that
-        // the pipe had no writer while the process was definitely still alive.
-        let during_check = unsafe { WaitForSingleObject(child.0, 0) };
-        assert_eq!(during_check, WAIT_TIMEOUT);
-        // SAFETY: the process handle remains valid through this bounded wait.
-        let exited = unsafe { WaitForSingleObject(child.0, 10_000) };
-        assert_eq!(exited, WAIT_OBJECT_0);
+        assert_eq!(
+            child.wait_for_exit(Duration::ZERO).expect("poll child"),
+            None
+        );
+        let code = child
+            .wait_for_exit(Duration::from_secs(10))
+            .expect("wait for child")
+            .expect("child exited");
+        assert_eq!(
+            crate::CoreStartupFailure::from_exit_code(code),
+            Some(crate::CoreStartupFailure::DataSchemaUnsupported)
+        );
     }
 
     #[test]
     fn background_process_child() {
         if std::env::args_os().any(|argument| argument == DETACHED_CHILD) {
             std::thread::sleep(Duration::from_millis(800));
+            std::process::exit(crate::CoreStartupFailure::DataSchemaUnsupported.exit_code());
         }
     }
 }

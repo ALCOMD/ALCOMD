@@ -76,8 +76,7 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 | `alcomd-mcp` | 独立 MCP 协议适配器 |
 | `alcomd-api` | 可选 Loopback HTTP 网关 |
 | `alcomd-extension-host` | 第一方与第三方后台扩展沙箱宿主 |
-| `alcomd-bootstrap` | v4 安装、更新与卸载协调器 |
-| `alcomd-updater` | 下载并验证完整产品更新，调用 bootstrap 完成原子替换 |
+| `alcomd-updater` | 验证、暂存和切换整产品，协调安装预检、卸载和事务恢复 |
 | `alcomd-importer` | 内置的通用手动来源导入器，当前支持 v3、ALCOM 与 VCC 等来源 |
 
 `alcomd-importer` 随完整 v4 产品签名和安装。用户手动选择来源目录后只读解析，由 Core 执行业务写入，继续支持 v3、ALCOM 与 VCC 的选择性导入、重复与冲突处理。普通 v4 安装、启动和手动导入均不探测或清理 v3 安装。用户从 3.5.0 应用内发起更新时，3.5.0 的一次性交接程序下载、验签并部署对应格式的普通 4.0.0 安装包，再调用随 3.5.0 交付的现行格式初始化器。仅 Windows 当前用户安装执行可恢复的完整迁移及获批的旧实例清理。自动交接入口留在 3.5.0 的发行包。
@@ -95,7 +94,7 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 - 后台扩展租约不单独保持核心常驻，核心退出时正常停止扩展宿主；在途发现和仓库刷新完成后再退出。非终态任务及任务状态读取失败均阻止自动退出。
 - 不默认注册为 Windows 系统服务。
 - 普通项目操作不以管理员身份运行。
-- 更新或机器级安装操作由外部 `alcomd-bootstrap` 单独提权。
+- 更新或机器级安装操作由 `alcomd-updater` 按安装范围单独提权。
 
 建议 IPC：
 
@@ -493,13 +492,12 @@ ALCOMD\
    ├─ alcomd-gui.exe
    ├─ alcomd-mcp.exe
    ├─ alcomd-extension-host.exe
-   ├─ alcomd-bootstrap.exe
    ├─ alcomd-updater.exe
    └─ 其他内部组件
 ```
 
 Windows 仅将 `ALCOMD\bin` 写入对应 scope 的 PATH。不得把完整安装目录加入 PATH，也不得把
-核心、GUI、MCP、扩展宿主、bootstrap 或 updater 暴露为普通终端命令。更新不得重复添加 PATH；
+核心、GUI、MCP、扩展宿主或 updater 暴露为普通终端命令。更新不得重复添加 PATH；
 scope 转换和卸载只移除安装器创建的精确条目。
 
 默认项目与备份目录（Windows 使用用户 Profile，macOS/Linux 使用用户主目录）：
@@ -580,7 +578,7 @@ v4 首次发布直接初始化 State1 和 Config1。项目备份是普通 ZIP，
 `https://alcomd.vrclearn.com/`。旧请求源与新部署入口的 M11 验证保留为历史证据。
 3.5.0 的普通安装资产验签、现行资料交接和回执合同见 M12。v3 原仓库开发已获授权，实际发布须分别授权。
 
-Windows Inno Setup 脚本负责产品部署、系统集成和调用普通 bootstrap。3.5.0 的交接程序部署同一完整普通 v4 安装包，负责旧资料转换与 Windows 当前用户的旧实例清理。
+Windows Inno Setup 脚本负责产品部署、系统集成和调用 Updater。3.5.0 的交接程序部署同一完整普通 v4 安装包，负责旧资料转换与 Windows 当前用户的旧实例清理。
 安装器脚本不解析 v3 数据库、不修改 Unity 项目，也不实现旧版业务迁移。
 
 阶段：
@@ -669,12 +667,11 @@ alcomd-gui
 alcomd-cli
 alcomd-mcp
 alcomd-extension-host
-alcomd-bootstrap
 alcomd-updater
 release-blocker 第一方扩展
 ```
 
-组件以完整产品包更新。Inno 与 AppImage 的 GUI 通过 `alcomd-updater` 检查签名声明和完整包摘要，再由 `alcomd-bootstrap` 协调确认后的停止、替换、健康检查和恢复。Windows Installer 管理 MSI，微软商店管理 MSIX，包管理器管理 DEB。账号资料仍由该账号的 Core 打开。
+组件以完整产品包更新。Inno 与 AppImage 的 GUI 通过 `alcomd-updater` 检查签名声明和完整包摘要，同一 Updater 协调确认后的停止、替换、健康检查和恢复。Windows Installer 管理 MSI，微软商店管理 MSIX，包管理器管理 DEB。客户端通过产品安装记录或平台包入口直接启动 Core。Core 验证安装载荷、取得所属安装的运行租约并初始化当前账号后提供 IPC。
 
 4.0.0 的三个发布平台和六种主要发行格式均为放行门禁。
 
@@ -700,7 +697,7 @@ Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签�
 
 平台技术基线由 A-025 冻结：
 
-- Windows Inno 的基线为 x86_64 Windows 10 22H2 与 Windows 11。MSI 和商店 MSIX 首发面向 Windows 11 x86_64。WebView2 使用 Evergreen Runtime，缺失时使用微软在线 Bootstrapper 或离线 Standalone Installer。
+- Windows Inno 的基线为 x86_64 Windows 10 22H2 与 Windows 11。MSI 和商店 MSIX 首发面向 Windows 11 x86_64。Windows 桌面使用系统的 WebView2 Evergreen Runtime。Inno 与 MSI 在缺失时提示单独从 Microsoft 安装，Inno 不捆绑运行时或其安装器。
 - Linux x86_64 在 Ubuntu 22.04 构建，所有发行二进制的最高所需 glibc 符号版本不得超过
   `GLIBC_2.35`。这是 ABI 上限，不是“只允许 glibc 2.35 或更旧”的运行条件。
 - macOS arm64 使用 `MACOSX_DEPLOYMENT_TARGET=11.0`，不再增加应用级系统版本门槛。
@@ -748,7 +745,7 @@ M7  官方 GUI 与 Portable Extension UI
 M8  MCP 协议与连接管理
 M9  Discord 第一方扩展
 M10 TypeScript/Rust SDK 与公共合同硬化
-M11 v3 迁移、Bootstrap 与 Updater 协调
+M11 v3 迁移和版本交接
 M12 `cargo xtask dist`、全产品安装器、功能对齐、安全、零残留和发行硬化
 Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 ```
