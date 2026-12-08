@@ -150,7 +150,7 @@ pub fn validate_windows_installation_root(machine: bool, selected: &Path) -> io:
     Ok(())
 }
 
-/// Checks an existing installation directory without changing it.
+/// Checks that an existing installation directory contains only plain, empty directories.
 pub fn check_empty_windows_installation_directory(machine: bool, path: &Path) -> io::Result<()> {
     empty_installation_directory_identity(scope_trust(machine), path).map(drop)
 }
@@ -161,11 +161,22 @@ fn empty_installation_directory_identity(
 ) -> io::Result<Vec<u8>> {
     trust.validate_parent(&path.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
     let (resolved, identity) = resolve_plain_storage_directory(path)?;
-    if fs::read_dir(resolved)?.next().transpose()?.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::DirectoryNotEmpty,
-            "installation directory contains existing files or folders",
-        ));
+    let mut directories = vec![fs::read_dir(resolved)?];
+    while let Some(entries) = directories.last_mut() {
+        let Some(entry) = entries.next().transpose()? else {
+            directories.pop();
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::DirectoryNotEmpty,
+                "installation directory contains an entry other than a plain directory",
+            ));
+        }
+        let child = entry.path();
+        trust.validate_parent(&child.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
+        let (child, _) = resolve_plain_storage_directory(&child)?;
+        directories.push(fs::read_dir(child)?);
     }
     if resolve_plain_storage_directory(path)?.1 != identity {
         return Err(invalid_registration());
@@ -1713,15 +1724,34 @@ mod tests {
             );
             check_empty_windows_installation_directory(false, &destination)?;
 
-            let child = destination.join("existing");
-            fs::create_dir(&child)?;
+            let child = destination.join("existing").join("空目录");
+            fs::create_dir_all(&child)?;
             assert_eq!(
-                prepare_installation_directory(InstallationTrust::User, &destination)
-                    .expect_err("even an empty child directory must be kept")
+                prepare_installation_directory(InstallationTrust::User, &destination)?,
+                identity
+            );
+            check_empty_windows_installation_directory(false, &destination)?;
+            assert!(child.is_dir());
+            let nested_file = child.join("keep.txt");
+            fs::write(&nested_file, b"nested content")?;
+            assert_eq!(
+                check_empty_windows_installation_directory(false, &destination)
+                    .expect_err("nested files must also block installation")
                     .kind(),
                 io::ErrorKind::DirectoryNotEmpty
             );
-            fs::remove_dir(child)?;
+            assert_eq!(fs::read(&nested_file)?, b"nested content");
+            fs::remove_file(nested_file)?;
+
+            let outside = root.join("outside");
+            fs::create_dir(&outside)?;
+            let link = child.join("link");
+            std::os::windows::fs::symlink_dir(&outside, &link)?;
+            let check_link = check_empty_windows_installation_directory(false, &destination);
+            fs::remove_dir(link)?;
+            assert!(check_link.is_err());
+            assert!(outside.is_dir());
+
             let file = destination.join("keep.txt");
             fs::write(&file, b"existing content")?;
             assert!(check_empty_windows_installation_directory(false, &destination).is_err());

@@ -1110,7 +1110,11 @@ mod tests {
             fs::create_dir(&other)?;
             check_msi_destination(false, &custom, None)?;
 
-            let keep = custom.join("keep.txt");
+            let nested = custom.join("空目录").join("empty");
+            fs::create_dir_all(&nested)?;
+            check_msi_destination(false, &custom, None)?;
+
+            let keep = nested.join("keep.txt");
             fs::write(&keep, b"user content")?;
             assert_eq!(
                 check_msi_destination(false, &custom, None)
