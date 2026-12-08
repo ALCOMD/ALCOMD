@@ -581,7 +581,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (themeScheme !== null && schemes.includes(themeScheme)) {
             this.settings.settings.appearance.scheme = themeScheme as SettingsGetResult["settings"]["appearance"]["scheme"];
         }
-        if (mode === "disconnected") {
+        if (mode === "disconnected" || query.has("startupSchemaError")) {
             window.addEventListener("test-daemon-online", () => { this.connectionRestored = true; }, { once: true });
         }
     }
@@ -594,6 +594,9 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
 
     async systemStatus(): ReturnType<GuiRpcClient["systemStatus"]> {
+        if (query.has("startupSchemaError") && !this.connectionRestored) {
+            throw { code: "data_schema_unsupported", message: "private startup diagnostic fixture" };
+        }
         if (query.has("slowStatus")) await new Promise<void>((resolve) => setTimeout(resolve, 120));
         return this.value({
             product: "ALCOMD",

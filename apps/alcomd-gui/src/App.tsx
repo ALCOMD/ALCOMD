@@ -1,4 +1,4 @@
-import { requestErrorMessage } from "./request-errors";
+import { isCoreStartupError, normalizeRequestError, requestErrorMessage } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
@@ -192,8 +192,9 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         } };
     };
     const reconnect = useCallback(() => {
+        events.resetStartupFailure();
         setConnectionGeneration((generation) => generation + 1);
-    }, []);
+    }, [events]);
     const dirtyRef = useRef(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const handleDirtyChange = useCallback((dirty: boolean) => {
@@ -274,11 +275,15 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
         // Navigation keeps these capabilities until an explicit reconnect.
         void sourceClient.systemStatus().then((status) => {
             if (active) setNegotiatedCapabilities({ kind: "ready", values: new Set(status.capabilities) });
-        }).catch(() => {
-            if (active) setNegotiatedCapabilities({ kind: "status-unavailable" });
+        }).catch((caught: unknown) => {
+            if (!active) return;
+            const error = normalizeRequestError(caught);
+            const startupRejected = isCoreStartupError(error.code);
+            if (startupRejected) events.rejectStartup(error);
+            setNegotiatedCapabilities({ kind: "status-unavailable", startupRejected });
         });
         return () => { active = false; };
-    }, [sourceClient, connectionGeneration]);
+    }, [sourceClient, connectionGeneration, events]);
 
     useEffect(() => {
         const onPopState = () => {
@@ -334,7 +339,8 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
 
     return (
         <LocaleProvider locale={locale}><CapabilityProvider reconnect={reconnect} value={negotiatedCapabilities}>
-            <CoreEventsProvider events={events} enabled={negotiatedCapabilities !== undefined}>
+            <CoreEventsProvider events={events} enabled={negotiatedCapabilities !== undefined &&
+                (negotiatedCapabilities.kind === "ready" || !negotiatedCapabilities.startupRejected)}>
             <PreloadContext.Provider value={preloads}><RoutePreloadContext.Provider value={describePreload}>
             <div className="app-shell">
                 <WindowTitleBar />
@@ -613,6 +619,7 @@ interface ExtensionUiSessionScope {
 function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: ExtensionUiPageProps) {
     const { t } = useTranslation();
     const reconnectConnection = useReconnect();
+    const events = useCoreEvents();
     const [extension, setExtension] = useState<ExtensionRecord>();
     const [snapshot, setSnapshot] = useState<UiSnapshot>();
     const [error, setError] = useState<RpcError>();
@@ -774,9 +781,10 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
         }
     };
 
+    const coreDisconnected = error !== undefined && (error.code === "daemon_unavailable" || events?.hasStartupFailure(error.code) === true);
     const performReconnect = () => {
         updateDirty(false);
-        if (error?.code === "daemon_unavailable" && reconnectConnection !== undefined) {
+        if (coreDisconnected && reconnectConnection !== undefined) {
             reconnectConnection();
         } else {
             setGeneration((current) => current + 1);
@@ -810,7 +818,7 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
                 </div>
                 {extension === undefined ? null : <ExtensionIdentity extension={extension} />}
                 {error === undefined || snapshot !== undefined ? null : (
-                    <div role="alert"><strong>{t(errorTitle(error.code))}</strong><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}
+                    <div role="alert"><strong>{t(coreDisconnected ? "Not connected to Core" : errorTitle(error.code))}</strong><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}
                         <Button disabled={busy} onClick={reconnect} type="button" variant="text">{t("Reconnect")}</Button>
                     </div>
                 )}
@@ -905,7 +913,6 @@ function rpcError(code: string, message: string): RpcError {
 
 function errorTitle(code: string): string {
     switch (code) {
-        case "daemon_unavailable": return "ALCOMD core disconnected";
         case "extension_not_enabled": return "Extension is disabled";
         case "extension_quarantined": return "Extension is quarantined";
         case "extension_ui_not_available": return "Portable UI is unavailable";

@@ -1761,6 +1761,24 @@ fn finish_call<T>(
 fn client_error(error: ClientError) -> RpcError {
     match error {
         ClientError::Remote(error) => error,
+        ClientError::StartupRejected(alcomd_client::CoreStartupFailure::DataSchemaUnsupported) => {
+            RpcError {
+                code: "data_schema_unsupported".into(),
+                message: "This version of Core does not support the local state data version."
+                    .into(),
+                diagnostic_id: None,
+                data: None,
+            }
+        }
+        ClientError::StartupRejected(alcomd_client::CoreStartupFailure::StoreUnavailable) => {
+            RpcError::store_unavailable()
+        }
+        ClientError::StartTimeout => RpcError {
+            code: "daemon_start_timeout".into(),
+            message: "Core did not become ready within five seconds.".into(),
+            diagnostic_id: None,
+            data: None,
+        },
         _ => daemon_unavailable(),
     }
 }
@@ -1964,9 +1982,30 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_package_link_expectation, validated_registered_project_root};
+    use super::{
+        client_error, validate_package_link_expectation, validated_registered_project_root,
+    };
+    use alcomd_client::{ClientError, CoreStartupFailure};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn core_startup_errors_keep_their_distinct_display_codes() {
+        for (error, code) in [
+            (
+                ClientError::StartupRejected(CoreStartupFailure::DataSchemaUnsupported),
+                "data_schema_unsupported",
+            ),
+            (
+                ClientError::StartupRejected(CoreStartupFailure::StoreUnavailable),
+                "store_unavailable",
+            ),
+            (ClientError::StartTimeout, "daemon_start_timeout"),
+            (ClientError::DaemonExited, "daemon_unavailable"),
+        ] {
+            assert_eq!(client_error(error).code, code);
+        }
+    }
 
     fn unique_test_path(name: &str) -> std::path::PathBuf {
         let nonce = SystemTime::now()

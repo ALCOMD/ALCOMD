@@ -130,7 +130,7 @@ export function UtilityWorkspace<T>({
     const loadingDeadline = generation === 0 && load === initialLoader ? deadline : undefined;
     useEffect(() => { if (value !== undefined) events?.noteDisplayedData(); }, [events, value]);
     const retry = () => {
-        if (error?.code === "daemon_unavailable") reconnect?.();
+        if (error && (error.code === "daemon_unavailable" || events?.hasStartupFailure(error.code))) reconnect?.();
         if (events) retryRead(); else refresh();
     };
 

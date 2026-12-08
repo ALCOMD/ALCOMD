@@ -335,6 +335,7 @@ fn bridge_error(error: alcomd_client::ClientError) -> RpcError {
     match error {
         alcomd_client::ClientError::InvalidResponse => RpcError::extension("event_protocol_error"),
         alcomd_client::ClientError::ReadTimeout => RpcError::extension("event_transport_timeout"),
+        alcomd_client::ClientError::StartTimeout => super::daemon_unavailable(),
         error => super::client_error(error),
     }
 }

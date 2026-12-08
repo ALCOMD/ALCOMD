@@ -56,6 +56,7 @@ export class CoreEvents {
     private readyReject?: (error: RpcError) => void;
     private readyPromise: Promise<void>;
     private ready = false;
+    private startupFailure?: RpcError;
     private state: EventConnectionState = { kind: "connecting" };
     private displayed = false;
     private readonly listeners = new Set<() => void>();
@@ -128,8 +129,20 @@ export class CoreEvents {
     preloadVersion(scopes: readonly string[]) { return `${this.generation}:${scopes.map((scope) => this.categoryVersions.get(scope) ?? 0).join(":")}`; }
     private publish(state: EventConnectionState) { this.state = { ...state, retained: this.displayed }; this.listeners.forEach((listener) => listener()); }
     noteDisplayedData() { if (!this.displayed) { this.displayed = true; this.publish(this.state); } }
+    hasStartupFailure(code: string) { return this.startupFailure?.code === code; }
+    rejectStartup(error: RpcError) {
+        this.startupFailure = error;
+        this.failed(error, false);
+    }
+    resetStartupFailure() {
+        if (this.startupFailure === undefined) return;
+        this.startupFailure = undefined;
+        this.readyPromise = this.newReadyPromise();
+        this.connectedBefore = false;
+        this.publish({ kind: "connecting" });
+    }
     start() {
-        if (this.active) return;
+        if (this.active || this.startupFailure !== undefined) return;
         this.active = true;
         document.addEventListener("visibilitychange", this.visible);
         void this.connect();
@@ -408,6 +421,7 @@ export class CoreEvents {
     }
 
     private async read(method: string, args: unknown[], produce: () => Promise<unknown>) {
+        if (this.startupFailure !== undefined) throw this.startupFailure;
         await this.readyPromise;
         if (!this.active || !this.ready) throw { code: "daemon_unavailable", message: "" };
         const createdGeneration = this.generation;
@@ -512,6 +526,7 @@ export class CoreEvents {
     async consistentRead<T>(scopes: readonly string[], load: () => Promise<T>, current: () => boolean = () => true): Promise<T> {
         while (true) {
             if (!current()) throw new DOMException("Read discarded", "AbortError");
+            if (this.startupFailure !== undefined) throw this.startupFailure;
             await this.readyPromise;
             if (!current()) throw new DOMException("Read discarded", "AbortError");
             if (!this.active) throw { code: "daemon_unavailable" };

@@ -16,6 +16,10 @@ export function normalizeRequestError(caught: unknown): RpcError {
     }
 }
 
+export function isCoreStartupError(code: string): boolean {
+    return code === "data_schema_unsupported" || code === "store_unavailable" || code === "daemon_start_timeout";
+}
+
 /** Finite mappings to authored translation keys, without guessing from prefixes. */
 export function requestErrorMessage(code: string): string {
     switch (code) {
@@ -25,6 +29,8 @@ export function requestErrorMessage(code: string): string {
             return "Some information is missing or invalid. Check the inputs before submitting again.";
         case "daemon_unavailable":
             return "Core is unavailable. Reconnect and check any submitted task before repeating a change.";
+        case "daemon_start_timeout":
+            return "Core did not become ready within five seconds. Reconnect to try again.";
         case "desktop_unavailable":
             return "The Core machine has no available desktop for this action.";
         case "desktop_result_unknown":
@@ -56,8 +62,9 @@ export function requestErrorMessage(code: string): string {
         case "rpc_version_unsupported":
         case "component_upgrade_required":
         case "capability_required":
-        case "data_schema_unsupported":
             return "This app, Core, or data version is not compatible with this action. Use matching versions.";
+        case "data_schema_unsupported":
+            return "Core could not start because it does not support the local state data version. Your existing data was kept.";
         case "operation_not_found":
             return "This task is unavailable or no longer visible. Refresh the task list.";
         case "operation_not_cancellable":

@@ -23,9 +23,9 @@ export const shellMessages: TranslationTable = {
         "zh-CN": "添加存储库",
         "ja-JP": "リポジトリを追加"
     },
-    "ALCOMD core disconnected": {
-        "zh-CN": "ALCOMD 核心已断开",
-        "ja-JP": "ALCOMD コアとの接続が切れました"
+    "Not connected to Core": {
+        "zh-CN": "未连接到 Core",
+        "ja-JP": "コアに未接続"
     },
     "all yanked": {
         "zh-CN": "所有版本均已撤回",

@@ -113,18 +113,18 @@ test("loading, empty, error, and disconnected states have stable live semantics"
     await expectRequestError(page.getByRole("alert"), "internal_error");
 
     await openHarness(page, "/projects", "disconnected");
-    await expect(page.getByRole("heading", { level: 2, name: "ALCOMD core disconnected", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Not connected to Core", exact: true })).toBeVisible();
     await expectRequestError(page.getByRole("alert"), "daemon_unavailable");
     await expect(page.getByRole("button", { name: "Reconnect and retry" })).toBeVisible();
 });
 
 test("same-route reconnect refreshes negotiated capabilities before restoring actions", async ({ page }) => {
     await openHarness(page, "/projects", "disconnected");
-    await expect(page.getByRole("heading", { level: 2, name: "ALCOMD core disconnected", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Not connected to Core", exact: true })).toBeVisible();
     await expectRequestError(page.getByRole("alert"), "daemon_unavailable");
     await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeDisabled();
     await page.getByRole("button", { name: "Reconnect and retry" }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "ALCOMD core disconnected", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Not connected to Core", exact: true })).toBeVisible();
     await expectRequestError(page.getByRole("alert"), "daemon_unavailable");
     await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeDisabled();
     await page.evaluate(() => window.dispatchEvent(new Event("test-daemon-online")));
@@ -133,6 +133,24 @@ test("same-route reconnect refreshes negotiated capabilities before restoring ac
     await expect(page.getByRole("button", { name: "Manage", exact: true })).toBeEnabled();
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe("/projects");
+});
+
+test("a local state schema startup rejection survives through the first project read and offers a reconnect", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fprojects&startupSchemaError=1");
+    const alert = page.getByRole("alert");
+    await expectRequestError(alert, "data_schema_unsupported");
+    await expect(page.getByRole("heading", { level: 2, name: "Not connected to Core", exact: true })).toBeVisible();
+    await expect(alert).toContainText("Core could not start because it does not support the local state data version.");
+    await expect(alert).not.toContainText("private startup diagnostic fixture");
+    await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeDisabled();
+
+    await page.getByRole("button", { name: "Reconnect and retry", exact: true }).click();
+    await expectRequestError(alert, "data_schema_unsupported");
+
+    await page.evaluate(() => window.dispatchEvent(new Event("test-daemon-online")));
+    await page.getByRole("button", { name: "Reconnect and retry", exact: true }).click();
+    await expect(page.getByRole("table", { name: "Projects", exact: true })).toBeVisible();
+    await expect(alert).toHaveCount(0);
 });
 
 test("Settings retry reconnects shared capabilities before restoring utility and project actions", async ({ page }) => {

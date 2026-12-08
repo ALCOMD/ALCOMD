@@ -42,7 +42,7 @@ export const capabilities = {
 
 export type CapabilitySnapshot =
     | { readonly kind: "ready"; readonly values: ReadonlySet<string> }
-    | { readonly kind: "status-unavailable" };
+    | { readonly kind: "status-unavailable"; readonly startupRejected?: boolean };
 
 const CapabilityContext = createContext<CapabilitySnapshot | undefined>(undefined);
 const ReconnectContext = createContext<(() => void) | undefined>(undefined);

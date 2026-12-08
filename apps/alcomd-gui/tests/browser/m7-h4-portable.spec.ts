@@ -216,7 +216,9 @@ test("H4 Portable UI reconnect negotiates changed capabilities and never repeats
     const initialStatusReads = (await requests(page, "system.status")).length;
     await page.evaluate(() => window.h4Portable.failNext("dispatch", "daemon_unavailable"));
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expectRequestError(page.locator(".extension-body [role=alert]:not(.portable-document [role=alert])"), "daemon_unavailable");
+    const alert = page.locator(".extension-body [role=alert]:not(.portable-document [role=alert])");
+    await expectRequestError(alert, "daemon_unavailable");
+    await expect(alert.getByText("Not connected to Core", { exact: true })).toBeVisible();
     await expect(page.locator(".portable-document")).toHaveCount(0);
     await page.evaluate(() => { window.h4Portable.removeUiCapability = true; });
     await page.getByRole("button", { name: "Reconnect", exact: true }).click();
