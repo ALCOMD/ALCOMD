@@ -6,58 +6,15 @@ begin
   Result := ExpandConstant('{localappdata}\@DATA_DIRECTORY@\data');
 end;
 
-function InitializeUninstall: Boolean;
-var
-  Options: TSetupForm;
-  Choice: TNewCheckBox;
-  Hint: TNewStaticText;
-  ContinueButton, CancelButton: TNewButton;
+procedure InitializeUninstallProgressForm;
 begin
-  Result := True;
+  // The standard uninstall confirmation has already been accepted.
   // A machine uninstall may run under a different account's elevated token.
   if UninstallSilent or IsAdminInstallMode or
     (ExpandConstant('{param:ALCOMDRetireScope|}') <> '') or EntryIsMissing(LocalProductData) then
     Exit;
-  Options := CreateCustomForm;
-  try
-    Options.ClientWidth := ScaleX(465);
-    Options.Caption := CustomMessage('DataCleanupTitle');
-    Choice := TNewCheckBox.Create(Options);
-    Choice.Parent := Options;
-    Choice.SetBounds(ScaleX(16), ScaleY(16), Options.ClientWidth - ScaleX(32), ScaleY(22));
-    Choice.Caption := CustomMessage('DataCleanupDescription');
-    Choice.Checked := False;
-    Hint := TNewStaticText.Create(Options);
-    Hint.Parent := Options;
-    Hint.AutoSize := False;
-    Hint.WordWrap := True;
-    Hint.SetBounds(Choice.Left, Choice.Top + Choice.Height + ScaleY(8), Choice.Width, ScaleY(60));
-    Hint.Caption := CustomMessage('DataCleanupHint');
-    Hint.AdjustHeight;
-    ContinueButton := TNewButton.Create(Options);
-    ContinueButton.Parent := Options;
-    ContinueButton.Caption := SetupMessage(msgButtonOK);
-    ContinueButton.ModalResult := mrOk;
-    ContinueButton.Default := True;
-    CancelButton := TNewButton.Create(Options);
-    CancelButton.Parent := Options;
-    CancelButton.Caption := SetupMessage(msgButtonCancel);
-    CancelButton.ModalResult := mrCancel;
-    CancelButton.Cancel := True;
-    CancelButton.SetBounds(Options.ClientWidth - ScaleX(104), Hint.Top + Hint.Height + ScaleY(16),
-      ScaleX(88), ScaleY(26));
-    ContinueButton.SetBounds(CancelButton.Left - ScaleX(96), CancelButton.Top,
-      CancelButton.Width, CancelButton.Height);
-    Options.ClientHeight := CancelButton.Top + CancelButton.Height + ScaleY(16);
-    Options.ActiveControl := ContinueButton;
-    Result := Options.ShowModal = mrOk;
-    if Result and Choice.Checked then begin
-      Result := MsgBox(CustomMessage('DataCleanupConfirm'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-      RemoveLocalData := Result;
-    end;
-  finally
-    Options.Free;
-  end;
+  RemoveLocalData := MsgBox(CustomMessage('DataCleanupConfirm'), mbConfirmation,
+    MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 function ManagedDataDirectory(Parent, Name: String): Boolean;
