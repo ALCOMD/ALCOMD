@@ -379,7 +379,7 @@ var
   ExitCode: Integer;
 begin
   Result := False;
-  ChannelCheckMessage := CustomMessage('InstallConflict');
+  ChannelCheckMessage := CustomMessage('InstallInventoryUnavailable');
   if not PrepareRootWorker then begin
     Log('ALCOMD_INSTALL_INVENTORY_UNAVAILABLE: the preflight worker could not be verified.');
     Exit;
@@ -399,7 +399,10 @@ begin
   end;
   case ExitCode of
     0: Result := True;
-    3: Log('ALCOMD_INSTALL_CONFLICT: remove the incompatible installation first.');
+    3: begin
+      ChannelCheckMessage := CustomMessage('InstallConflict');
+      Log('ALCOMD_INSTALL_CONFLICT: remove the incompatible installation first.');
+    end;
     4: begin
       ChannelCheckMessage := CustomMessage('InstallDowngradeBlocked');
       Log('ALCOMD_DOWNGRADE_BLOCKED: a newer ALCOMD version is installed.');

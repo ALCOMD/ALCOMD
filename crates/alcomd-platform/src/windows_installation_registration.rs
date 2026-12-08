@@ -649,14 +649,21 @@ fn runtime_root(runtime: &Path) -> io::Result<&Path> {
 
 fn require_active_runtime(runtime: &Path, trust: InstallationTrust) -> io::Result<()> {
     let root = runtime_root(runtime)?;
-    require_no_update_intent(root)?;
-    require_no_scope_transition(root)?;
-    scope_destination::require_committed_scope_destination(root, trust)?;
+    require_installation_not_in_maintenance(root, trust)?;
     let version = active_version(root, trust)?;
     if runtime.file_name().and_then(|name| name.to_str()) != Some(version.to_string().as_str()) {
         return Err(installation_not_ready());
     }
     Ok(())
+}
+
+pub(crate) fn require_installation_not_in_maintenance(
+    root: &Path,
+    trust: InstallationTrust,
+) -> io::Result<()> {
+    require_no_update_intent(root)?;
+    require_no_scope_transition(root)?;
+    scope_destination::require_committed_scope_destination(root, trust)
 }
 
 fn active_version(root: &Path, trust: InstallationTrust) -> io::Result<Version> {

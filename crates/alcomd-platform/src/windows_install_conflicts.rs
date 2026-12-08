@@ -31,17 +31,17 @@ use windows_sys::Win32::{
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
+use crate::core_installation::require_installation_not_in_maintenance;
 use crate::windows::core_installation::{InstallationTrust, local_drive_root};
 use crate::windows::start_elevated_windows_uninstaller;
 use crate::{
-    DataConfig, WINDOWS_UPDATER_EXECUTABLE_NAME, check_empty_windows_installation_directory,
-    confirm_windows_installation, file_identity_key, local_app_data_directory,
-    notify_windows_installation, open_owned_installation_record,
-    open_windows_machine_installation_record, read_windows_installation_registry_string,
-    resolve_plain_storage_directory, start_elevated_windows_program, state_database_location,
-    windows_current_user_installation_root, windows_installation_updater,
-    windows_machine_installation_root, windows_process_is_elevated,
-    windows_store_registered_package_names,
+    DataConfig, check_empty_windows_installation_directory, confirm_windows_installation,
+    file_identity_key, local_app_data_directory, notify_windows_installation,
+    open_owned_installation_record, open_windows_machine_installation_record,
+    read_windows_installation_registry_string, resolve_plain_storage_directory,
+    start_elevated_windows_program, state_database_location,
+    windows_current_user_installation_root, windows_machine_installation_root,
+    windows_process_is_elevated, windows_store_registered_package_names,
 };
 
 const MAX_PRODUCTS: u32 = 128;
@@ -138,6 +138,7 @@ enum Removal {
     Inno {
         executable: PathBuf,
         identity: Vec<u8>,
+        uninstall_data_identity: Vec<u8>,
     },
     Msi(WindowsMsiInstallation),
     Settings,
@@ -355,8 +356,8 @@ pub fn windows_inno_installation(machine: bool) -> io::Result<Option<WindowsInst
         version.as_deref(),
         command.as_deref(),
     ) {
-        (Some(root), Some(location), Some(version), Some(command)) => {
-            verified_inno_removal(machine, root, Path::new(location), version, command)
+        (Some(root), Some(location), Some(_), Some(command)) => {
+            verified_inno_removal(machine, root, Path::new(location), command)
                 .unwrap_or(Removal::Settings)
         }
         _ => Removal::Settings,
@@ -415,7 +416,6 @@ fn verified_inno_removal(
     machine: bool,
     root: &Path,
     registered_location: &Path,
-    version: &str,
     command: &str,
 ) -> io::Result<Removal> {
     let path = command
@@ -434,26 +434,30 @@ fn verified_inno_removal(
     {
         return Err(invalid_inventory());
     }
-    let updater = root
-        .join("runtime")
-        .join(version)
-        .join(WINDOWS_UPDATER_EXECUTABLE_NAME);
-    let gui = updater.with_file_name(crate::WINDOWS_GUI_EXECUTABLE_NAME);
-    if windows_installation_updater(&gui)?.as_deref() != Some(updater.as_path()) {
-        return Err(invalid_inventory());
-    }
-    let executable = root.join(name);
-    let file = if machine {
-        open_windows_machine_installation_record(&executable)?
+    let trust = if machine {
+        InstallationTrust::Machine
     } else {
-        open_owned_installation_record(&executable)?
+        InstallationTrust::User
     };
-    // Opening validates the regular, single-link file and the corresponding ACL chain.
+    require_installation_not_in_maintenance(root, trust)?;
+    let executable = root.join(name);
+    let uninstall_data = executable.with_extension("dat");
+    let open_record = if machine {
+        open_windows_machine_installation_record
+    } else {
+        open_owned_installation_record
+    };
+    // Both files must belong to the same protected root. The Inno log controls
+    // uninstall actions and is covered by the same checks as the executable.
+    let file = open_record(&executable)?;
+    let data = open_record(&uninstall_data)?;
     let identity = file_identity_key(&executable)?;
-    drop(file);
+    let uninstall_data_identity = file_identity_key(&uninstall_data)?;
+    drop((file, data));
     Ok(Removal::Inno {
         identity,
         executable,
+        uninstall_data_identity,
     })
 }
 
@@ -686,13 +690,13 @@ fn show_install_conflict(
     if conflicts.is_empty() {
         let message = match language {
             WindowsInstallUiLanguage::English => {
-                "The existing installation could not be verified. Open Windows Settings > Apps > Installed apps?"
+                "Setup could not check the installation records. In Windows Settings > Apps > Installed apps, uninstall any listed ALCOMD 4.x installation and keep your data. If no 4.x installation is listed, close Setup and collect its log for troubleshooting.\n\nOpen Installed apps?"
             }
             WindowsInstallUiLanguage::Japanese => {
-                "既存のインストールを確認できませんでした。Windows の設定から「アプリ」→「インストールされているアプリ」を開きますか？"
+                "インストール情報を確認できませんでした。Windows の設定に ALCOMD 4.x が表示される場合は、アプリデータを残してアンインストールしてください。表示されない場合は、セットアップを終了してログを保存してください。\n\n「インストールされているアプリ」を開きますか？"
             }
             WindowsInstallUiLanguage::ChineseSimplified => {
-                "无法核实现有安装。是否打开 Windows「设置 → 应用 → 已安装的应用」？"
+                "无法核验安装登记。请在 Windows「设置 → 应用 → 已安装的应用」中查找 ALCOMD 4.x。如果有，请卸载 4.x 并保留应用资料；如果没有，请退出安装程序并保存安装日志以便排查。\n\n是否打开「已安装的应用」？"
             }
         };
         if confirm_windows_installation(message) {
@@ -744,6 +748,7 @@ fn show_install_conflict(
             Removal::Inno {
                 executable,
                 identity,
+                uninstall_data_identity,
             } => {
                 if windows_inno_installation(entry.machine)
                     .ok()
@@ -751,6 +756,10 @@ fn show_install_conflict(
                     .as_ref()
                     != Some(entry)
                     || file_identity_key(executable).ok().as_ref() != Some(identity)
+                    || file_identity_key(&executable.with_extension("dat"))
+                        .ok()
+                        .as_ref()
+                        != Some(uninstall_data_identity)
                     || (!entry.machine && windows_process_is_elevated()?)
                 {
                     None
@@ -947,6 +956,42 @@ fn invalid_inventory() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inno_uninstall_entry_requires_its_files_and_no_pending_maintenance() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let root = local_app_data_directory()?.join(format!("alcomd-uninstall-entry-{stamp}"));
+        fs::create_dir(&root)?;
+        let check = (|| -> io::Result<()> {
+            let (root, _) = resolve_plain_storage_directory(&root)?;
+            let executable = root.join("unins000.exe");
+            let data = root.join("unins000.dat");
+            let command = format!("\"{}\"", executable.display());
+            fs::write(&executable, b"uninstall application fixture")?;
+            assert!(verified_inno_removal(false, &root, &root, &command).is_err());
+            fs::write(&data, b"uninstall data fixture")?;
+            // No runtime or product payload exists. The registered uninstall
+            // files alone are checked here, and no process is launched.
+            assert!(matches!(
+                verified_inno_removal(false, &root, &root, &command)?,
+                Removal::Inno { .. }
+            ));
+            let redirected = root.join("other");
+            fs::create_dir(&redirected)?;
+            assert!(verified_inno_removal(false, &root, &redirected, &command).is_err());
+            fs::write(
+                root.join(crate::WINDOWS_UPDATE_INTENT_RECORD),
+                b"pending maintenance",
+            )?;
+            assert!(verified_inno_removal(false, &root, &root, &command).is_err());
+            Ok(())
+        })();
+        fs::remove_dir_all(&root)?;
+        check
+    }
 
     fn installed(channel: WindowsInstallChannel, machine: bool) -> WindowsInstallConflict {
         WindowsInstallConflict {

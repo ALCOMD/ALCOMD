@@ -4,9 +4,12 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [CustomMessages]
-InstallConflict=An incompatible ALCOMD installation was found or could not be ruled out. Check Windows Settings > Apps > Installed apps, then run this installer again.
-japanese.InstallConflict=互換性のない ALCOMD がインストールされているか、その有無を確認できませんでした。Windows の設定から「アプリ」→「インストールされているアプリ」を確認し、このセットアップを再実行してください。
-chinesesimplified.InstallConflict=发现不兼容的 ALCOMD 安装，或无法确认是否存在。请检查 Windows「设置 → 应用 → 已安装的应用」，然后重新运行安装程序。
+InstallConflict=Uninstall the conflicting ALCOMD 4.x installation in Windows Settings > Apps > Installed apps, keep your application data, then run this installer again.
+japanese.InstallConflict=Windows の「設定」→「アプリ」→「インストールされているアプリ」で、競合している ALCOMD 4.x をアンインストールしてください。アプリデータを残してから、このセットアップを再実行してください。
+chinesesimplified.InstallConflict=请在 Windows「设置 → 应用 → 已安装的应用」中卸载发生冲突的 ALCOMD 4.x，保留应用资料，然后重新运行安装程序。
+InstallInventoryUnavailable=Setup could not check the ALCOMD installation records. If ALCOMD 4.x is listed in Installed apps, uninstall it and keep your data, then run this installer again. If no 4.x installation is listed, run Setup with /LOG and save the log for troubleshooting.
+japanese.InstallInventoryUnavailable=ALCOMD のインストール情報を確認できませんでした。ALCOMD 4.x が一覧にある場合は、アプリデータを残してアンインストールし、セットアップを再実行してください。表示されない場合は、/LOG を付けてセットアップを実行し、ログを保存してください。
+chinesesimplified.InstallInventoryUnavailable=安装程序无法核验 ALCOMD 安装登记。如果「已安装的应用」中有 ALCOMD 4.x，请卸载 4.x、保留应用资料，再重新运行安装程序。如果没有，请用 /LOG 重新运行安装程序并保存日志以便排查。
 InstallDowngradeBlocked=A newer version of ALCOMD is already installed. Use an installer for that version or a later version.
 japanese.InstallDowngradeBlocked=新しいバージョンの ALCOMD がインストールされています。同じバージョンか、それ以降のセットアップを使用してください。
 chinesesimplified.InstallDowngradeBlocked=已安装较新的 ALCOMD。请使用现有版本或更高版本的安装包。

@@ -1,8 +1,9 @@
-use std::io::{self, Read};
+use std::io;
 
-use crate::distribution::{MANIFEST_NAME, Target, format_digest, verify_installed_release};
+use crate::distribution::{MANIFEST_NAME, format_digest};
+use crate::{MANIFEST_LIMIT, read_limited};
 use alcomd_platform::{
-    WindowsInstallChannel, WindowsInstallConflict, WindowsInstallUiLanguage, open_plain_file,
+    WindowsInstallChannel, WindowsInstallConflict, WindowsInstallUiLanguage,
     resolve_plain_storage_directory, windows_check_install_conflicts,
     windows_current_user_installation_root, windows_inno_installation,
     windows_machine_installation_root, windows_show_install_conflict_and_wait,
@@ -68,13 +69,13 @@ fn same_scope_conflict(
     let Some(installed) = windows_inno_installation(machine)? else {
         return Ok(None);
     };
-    let version = installed
+    let Some(version) = installed
         .version
         .as_deref()
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(unverified_installation)?;
-    let verify =
-        |runtime: &std::path::Path| verify_installed_release(runtime, Target::Windows, &version);
+        .and_then(|value| value.parse::<semver::Version>().ok())
+    else {
+        return Ok(Some(installed));
+    };
     let incoming = env!("CARGO_PKG_VERSION")
         .parse()
         .map_err(|_| unverified_installation())?;
@@ -86,32 +87,21 @@ fn same_scope_conflict(
         std::cmp::Ordering::Equal => {}
     }
     let root = if machine {
-        windows_machine_installation_root()?
+        windows_machine_installation_root()
     } else {
-        windows_current_user_installation_root()?
+        windows_current_user_installation_root()
     };
-    let (runtime, _) =
-        resolve_plain_storage_directory(&root.join("runtime").join(version.to_string()))?;
-    let (manifest, _) = open_plain_file(&runtime.join(MANIFEST_NAME))?;
-    let mut bytes = Vec::new();
-    // The installer already pins the exact candidate manifest. Preserve repair
-    // even if executable files from that manifest are missing.
-    const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-    manifest
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err(unverified_installation());
-    }
-    let observed = Sha256::digest(&bytes);
-    if format_digest(&observed) == incoming_digest {
-        return Ok(None);
-    }
-    let verified = verify(&runtime).map_err(|_| unverified_installation())?;
-    if verified.manifest_sha256 != <[u8; 32]>::from(observed) {
-        return Err(unverified_installation());
-    }
-    Ok(Some(installed))
+    // The incoming digest is pinned by the installer. It only selects repair.
+    // If the package differs or the manifest is missing, the independently
+    // verified uninstall entry (or Settings) already belongs to `installed`.
+    let same_package = root
+        .ok()
+        .and_then(|root| {
+            resolve_plain_storage_directory(&root.join("runtime").join(version.to_string())).ok()
+        })
+        .and_then(|(runtime, _)| read_limited(&runtime.join(MANIFEST_NAME), MANIFEST_LIMIT).ok())
+        .is_some_and(|manifest| format_digest(&Sha256::digest(manifest)) == incoming_digest);
+    Ok((!same_package).then_some(installed))
 }
 
 fn numeric_release(version: &str) -> Option<(u32, u32, u32)> {

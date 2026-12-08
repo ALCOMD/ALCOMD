@@ -107,6 +107,8 @@ fn read_runtime_directory(file: &std::fs::File) -> io::Result<PathBuf> {
 #[path = "windows_installation_registration.rs"]
 mod registration;
 #[cfg(windows)]
+pub(crate) use registration::require_installation_not_in_maintenance;
+#[cfg(windows)]
 pub use registration::{
     WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
     WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
