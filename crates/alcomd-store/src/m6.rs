@@ -751,7 +751,7 @@ pub(super) fn begin_apply(
         if changed != 1 {
             return Err(error(M6ErrorCode::RecoveryRequired));
         }
-        notify_resource_change(&transaction, &plan.evidence.extension_id, now_ms)?;
+        withdraw_resources(&transaction, &plan.evidence.extension_id, now_ms)?;
         extension_changed = shares_local_inventory(&plan.owner);
         transaction
             .execute(
@@ -1491,6 +1491,11 @@ pub(super) fn set_desired(
         if !enable || current.package_digest != *digest {
             return Err(error(M6ErrorCode::RevisionConflict));
         }
+        if current.desired_state != ExtensionDesiredState::Enabled
+            || current.quarantine_state != ExtensionQuarantineState::Clear
+        {
+            purge_resources(&transaction, extension_id)?;
+        }
         crate::m3::stage_extension_repositories(
             &transaction,
             &resource_owner,
@@ -1533,7 +1538,9 @@ pub(super) fn set_desired(
         )
         .map_err(store_error)?;
     let result = get_extension(&transaction, owner, extension_id)?;
-    notify_resource_change(&transaction, extension_id, now_ms)?;
+    if !enable {
+        withdraw_resources(&transaction, extension_id, now_ms)?;
+    }
     super::operation_logs::committed(
         &transaction,
         owner,
@@ -1564,6 +1571,23 @@ fn notify_resource_change(
     crate::m3::notify_extension_repositories(transaction, &owner, extension_id, now_ms)
         .map_err(|cause| unavailable().with_source(cause))?;
     crate::project_templates::notify_extension_templates(transaction, &owner, extension_id, now_ms)
+        .map_err(|cause| unavailable().with_source(cause))
+}
+
+fn withdraw_resources(
+    transaction: &Transaction<'_>,
+    extension_id: &str,
+    now_ms: u64,
+) -> Result<(), M6Error> {
+    notify_resource_change(transaction, extension_id, now_ms)?;
+    purge_resources(transaction, extension_id)
+}
+
+fn purge_resources(transaction: &Transaction<'_>, extension_id: &str) -> Result<(), M6Error> {
+    let owner = PrincipalId::local_owner();
+    crate::m3::remove_extension_repositories(transaction, &owner, extension_id)
+        .map_err(|cause| unavailable().with_source(cause))?;
+    crate::project_templates::purge_extension_templates(transaction, &owner, extension_id)
         .map_err(|cause| unavailable().with_source(cause))
 }
 
@@ -2093,7 +2117,7 @@ pub(super) fn record_instance_crash(
                 [&lease.extension_id],
             )
             .map_err(store_error)?;
-        notify_resource_change(&transaction, &lease.extension_id, now_ms)?;
+        withdraw_resources(&transaction, &lease.extension_id, now_ms)?;
     }
     transaction.commit().map_err(store_error)?;
     let restart_delay_ms =

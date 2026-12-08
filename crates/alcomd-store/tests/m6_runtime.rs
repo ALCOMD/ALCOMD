@@ -120,7 +120,27 @@ async fn resource_visibility_follows_each_extension_without_collapsing_duplicate
     }
     let both = templates().await.expect("enabled templates").templates;
     assert_eq!(both.len(), 2);
+    assert_eq!(both[0].declaration.name, ids[0]);
+    assert_eq!(both[1].declaration.name, ids[1]);
     assert_ne!(both[0].record_id, both[1].record_id);
+    let first_repo = repositories()
+        .await
+        .expect("initial repositories")
+        .repositories[0]
+        .repository_id;
+    let second_repo = repositories()
+        .await
+        .expect("second repository")
+        .repositories[1]
+        .repository_id;
+    let preference_ids = vec![first_repo.to_string(), second_repo.to_string()];
+    assert!(
+        store
+            .missing_repository_ids(preference_ids.clone())
+            .await
+            .expect("compare repository preferences before disable")
+            .is_empty()
+    );
     assert_eq!(
         repositories()
             .await
@@ -143,6 +163,13 @@ async fn resource_visibility_follows_each_extension_without_collapsing_duplicate
         )
         .await
         .expect("disable first provider");
+    assert_eq!(
+        store
+            .missing_repository_ids(preference_ids)
+            .await
+            .expect("compare repository preferences after disable"),
+        [first_repo.to_string()].into()
+    );
     let remaining = templates().await.expect("remaining templates").templates;
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].declaration.name, ids[1]);
@@ -154,6 +181,73 @@ async fn resource_visibility_follows_each_extension_without_collapsing_duplicate
             .len(),
         1
     );
+    let first = store
+        .get_extension(owner.clone(), ids[0].into())
+        .await
+        .expect("disabled provider");
+    let enabled = store
+        .enable_resources(
+            owner.clone(),
+            ids[0].into(),
+            first.revision,
+            IdempotencyKey::parse("reenable-first-resource").expect("enable key"),
+            111,
+            ExtensionEnableEvidence {
+                package_digest: first.package_digest,
+                activation: None,
+                resources: ExtensionResources {
+                    repositories: vec![("shared".into(), "https://example.test/shared".into())],
+                    templates: vec![
+                        (template_key, both[0].declaration.clone()),
+                        (
+                            "last".into(),
+                            ProjectTemplateDeclaration {
+                                id: "aaa.sorts-before-shared".into(),
+                                name: "Last declaration".into(),
+                                ..both[0].declaration.clone()
+                            },
+                        ),
+                    ],
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .expect("re-enable first provider");
+    let page = store
+        .project_templates_list(owner.clone(), 1, None)
+        .await
+        .expect("first template page");
+    assert_eq!(page.templates[0].record_id, both[1].record_id);
+    let next = store
+        .project_templates_list(owner.clone(), 1, page.next_cursor)
+        .await
+        .expect("second template page");
+    assert_eq!(next.templates[0].declaration.name, ids[0]);
+    assert_ne!(next.templates[0].record_id, both[0].record_id);
+    let last = store
+        .project_templates_list(owner.clone(), 1, next.next_cursor)
+        .await
+        .expect("last declaration");
+    assert_eq!(last.templates[0].declaration.name, "Last declaration");
+    assert!(last.next_cursor.is_none());
+    let restored_repositories = repositories()
+        .await
+        .expect("new repository order")
+        .repositories;
+    assert_eq!(restored_repositories[0].origin, remaining[0].origin);
+    assert_eq!(restored_repositories[1].origin, both[0].origin);
+    assert_ne!(restored_repositories[1].repository_id, first_repo);
+    store
+        .disable(
+            owner.clone(),
+            ids[0].into(),
+            enabled.revision,
+            IdempotencyKey::parse("disable-first-resource-again").expect("disable key"),
+            111,
+        )
+        .await
+        .expect("withdraw first provider again");
     let extension = store
         .get_extension(owner.clone(), ids[1].into())
         .await

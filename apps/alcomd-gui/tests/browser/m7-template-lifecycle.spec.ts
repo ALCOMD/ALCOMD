@@ -49,7 +49,7 @@ test("manual creation submits one exact editor and the package list as a tracked
     await expect(row(page, "com.example.avatar-tools")).toContainText("Avatar starter");
     await expect(row(page, "com.example.avatar-tools").getByRole("cell", { name: "User template", exact: true })).toBeVisible();
     await expect(row(page, avatarId)).toContainText("VRChat Avatars 2022");
-    await expect(row(page, avatarId).getByRole("cell", { name: "Built-in", exact: true })).toBeVisible();
+    await expect(row(page, avatarId).getByRole("cell", { name: "Intrinsic template", exact: true })).toBeVisible();
     expect(await request(page, "projectTemplates.save")).toEqual({
         source: { kind: "manual", id: "com.example.avatar-tools", name: "Avatar starter", unityVersion: "2022.3.22f1",
             baseTemplate: { recordId: "00000000-0000-4000-8000-000000000001", revision: 1 },

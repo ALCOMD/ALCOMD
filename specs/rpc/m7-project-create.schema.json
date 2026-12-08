@@ -103,7 +103,7 @@
         "listParams": {
             "type": "object",
             "additionalProperties": false,
-            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": {"type": "string", "minLength": 1, "maxLength": 165}}
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": {"type": "string", "minLength": 1, "maxLength": 185}}
         },
         "listResult": {
             "type": "object",
@@ -111,7 +111,7 @@
             "required": ["templates"],
             "properties": {
                 "templates": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/record"}},
-                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 165}
+                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 185}
             }
         },
         "saveParams": {

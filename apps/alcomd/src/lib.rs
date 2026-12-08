@@ -13,7 +13,7 @@ use alcomd_application::{
     M7CopyApplication as ProjectCopyService, M7DeleteApplication as ProjectDeleteService,
     M7OfficialApplication, M7UnityMigrationApplication as UnityMigrationService, OperationCursor,
     OperationId, OperationRecord, OperationState as DomainState, ResourceLockCoordinator, Revision,
-    StoreErrorKind, UserPackageApplication as UserPackageService,
+    StateStore, StoreErrorKind, UserPackageApplication as UserPackageService,
 };
 use alcomd_platform::{BindError, DaemonInstance, DataConfig, IpcConfig, IpcListener, IpcStream};
 use alcomd_protocol::{
@@ -29,6 +29,19 @@ use alcomd_protocol::{
 use alcomd_store::StateStoreHandle;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+async fn prune_repository_preferences(settings: &M7OfficialApplication, store: &StateStoreHandle) {
+    let result = settings
+        .prune_repository_preferences(|ids| async move {
+            store.missing_repository_ids(ids).await.map_err(|error| {
+                alcomd_application::OfficialGuiError::Unavailable.with_source(error)
+            })
+        })
+        .await;
+    if let Err(error) = result {
+        eprintln!("Could not prune preferences for removed repositories: {error}");
+    }
+}
 
 fn preflight_data_layout(database: &Path) -> io::Result<()> {
     let directory = database
@@ -526,6 +539,7 @@ async fn initialize_daemon_with_adapters(
     m6.recover(current_time_ms()?)
         .await
         .map_err(|_| BindError::Io(io::Error::other("Extension recovery failed")))?;
+    prune_repository_preferences(&official_gui, &store).await;
     let m7 = M7Application::new(m6.clone(), m7_rpc::ProtocolUiValidator);
     if let Ok(defaults) = official_gui
         .observe_storage_directories(&alcomd_application::ConfigSnapshot::default())
@@ -662,6 +676,8 @@ where
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
     discovery_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let discovery_notify = applications.official_gui.project_discovery_notify();
+    let mut commits = applications.store.event_commits();
+    let mut extensions_revision = commits.borrow_and_update().extensions_revision;
     let project_recovery_notify = applications.project_discovery.project_recovery_notify();
     let mut discovery_tasks: tokio::task::JoinSet<
         Result<
@@ -740,6 +756,13 @@ where
             _ = repository_refresh_tasks.join_next(), if !repository_refresh_tasks.is_empty() => {}
             () = discovery_notify.notified(), if !uninstalling => discovery_requested = true,
             () = project_recovery_notify.notified(), if !uninstalling => discovery_requested = true,
+            Ok(()) = commits.changed(), if !uninstalling => {
+                let revision = commits.borrow_and_update().extensions_revision;
+                if revision != extensions_revision {
+                    extensions_revision = revision;
+                    prune_repository_preferences(&applications.official_gui, &applications.store).await;
+                }
+            }
             _ = discovery_tasks.join_next(), if !discovery_tasks.is_empty() => {}
             _ = runtime_tick.tick() => {
                 applications
@@ -1490,14 +1513,20 @@ async fn dispatch_m2(
             ) {
                 m7_rpc::dispatch(request, state, &applications.m7, access).await
             } else {
-                m6_rpc::dispatch(
+                let disabling = request.method == alcomd_protocol::METHOD_EXTENSIONS_DISABLE;
+                let action = m6_rpc::dispatch(
                     request,
                     state,
                     &applications.m6,
                     access,
                     &applications.store,
                 )
-                .await
+                .await;
+                if disabling && action.response.get("result").is_some() {
+                    prune_repository_preferences(&applications.official_gui, &applications.store)
+                        .await;
+                }
+                action
             }
         }
         _ if matches!(

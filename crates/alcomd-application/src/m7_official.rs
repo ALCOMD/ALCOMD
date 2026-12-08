@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
@@ -578,6 +579,60 @@ impl M7OfficialApplication {
                 .with_source(error)
                 .with_reason("settings initialization worker did not complete")
         })?
+    }
+
+    /// Reconcile saved package visibility with the current repository registrations.
+    pub async fn prune_repository_preferences<F, Fut>(
+        &self,
+        missing: F,
+    ) -> Result<(), OfficialGuiError>
+    where
+        F: FnOnce(Vec<String>) -> Fut,
+        Fut: Future<Output = Result<HashSet<String>, OfficialGuiError>>,
+    {
+        let mut guard = Arc::clone(&self.settings_lock).lock_owned().await;
+        let config = Arc::clone(&self.config);
+        let read_config = Arc::clone(&config);
+        let mut snapshot = tokio::task::spawn_blocking(move || read_config.load())
+            .await
+            .map_err(|error| OfficialGuiError::Unavailable.with_source(error))??;
+        let packages = &mut snapshot.settings.packages;
+        let ids: HashSet<_> = packages
+            .hidden_repository_ids
+            .iter()
+            .cloned()
+            .chain(
+                packages
+                    .hidden_repository_packages
+                    .iter()
+                    .map(|group| group.repository_id.clone()),
+            )
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let missing = missing(ids.into_iter().collect()).await?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        packages
+            .hidden_repository_ids
+            .retain(|id| !missing.contains(id));
+        packages
+            .hidden_repository_packages
+            .retain(|group| !missing.contains(&group.repository_id));
+        snapshot.revision = snapshot
+            .revision
+            .checked_add(1)
+            .ok_or(OfficialGuiError::Corrupt)?;
+        tokio::task::spawn_blocking(move || {
+            *guard = None;
+            config.publish(&snapshot)?;
+            *guard = Some(snapshot);
+            Ok::<_, OfficialGuiError>(())
+        })
+        .await
+        .map_err(|error| OfficialGuiError::Unavailable.with_source(error))?
     }
 
     /// Immutable initialized configuration for read-only evidence; never opens a file.
@@ -1349,6 +1404,68 @@ mod tests {
         let mut settings = ConfigSnapshot::default().settings;
         settings.packages.hidden_repository_packages = vec![group(b, vec!["z".into(), "a".into()])];
         assert_eq!(settings.validate(), Err(OfficialGuiError::InvalidInput));
+    }
+
+    #[tokio::test]
+    async fn pruning_removed_repository_preferences_preserves_live_settings_and_revision() {
+        let (app, config, _, _) = open_fixture(UnityHubLocation::unavailable(false));
+        app.initialize_settings().await.expect("initialize");
+        let removed = "00000000-0000-4000-8000-000000000001".to_owned();
+        let retained = "00000000-0000-4000-8000-000000000002".to_owned();
+        let ids = vec![removed.clone(), retained.clone()];
+        let snapshot = app
+            .update_settings(
+                &AccessContext::local_owner(),
+                1,
+                ConfigUpdate {
+                    packages: Some(ConfigPackageSettingsUpdate {
+                        show_prerelease: Some(true),
+                        prefer_prerelease: None,
+                        hidden_repository_ids: Some(ids.clone()),
+                        hidden_repository_packages: Some(
+                            ids.into_iter()
+                                .map(|repository_id| ConfigRepositoryPackages {
+                                    repository_id,
+                                    package_ids: vec!["dev.example.package".into()],
+                                })
+                                .collect(),
+                        ),
+                        hide_local_user_packages: None,
+                    }),
+                    ..ConfigUpdate::default()
+                },
+            )
+            .await
+            .expect("save preferences");
+        app.prune_repository_preferences(|ids| async {
+            assert_eq!(
+                ids.into_iter().collect::<HashSet<_>>(),
+                [removed.clone(), retained.clone()].into()
+            );
+            Ok([removed].into())
+        })
+        .await
+        .expect("prune preferences");
+        let saved = config.load().expect("saved settings");
+        assert_eq!(saved.revision, snapshot.revision + 1);
+        assert!(saved.settings.packages.show_prerelease);
+        assert_eq!(
+            saved.settings.packages.hidden_repository_ids,
+            std::slice::from_ref(&retained)
+        );
+        assert_eq!(
+            saved.settings.packages.hidden_repository_packages[0].repository_id,
+            retained
+        );
+        assert_eq!(saved.settings.packages.hidden_repository_packages.len(), 1);
+        assert_eq!(
+            app.candidate_settings().await.expect("in-memory settings"),
+            saved
+        );
+        app.prune_repository_preferences(|_| async { Ok(HashSet::new()) })
+            .await
+            .expect("prune after already removing stale entries");
+        assert_eq!(config.load().expect("settings after second prune"), saved);
     }
 
     #[tokio::test]

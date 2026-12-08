@@ -81,7 +81,7 @@ export function ProjectTemplatesWorkspace({ client, navigation }: { client: GuiR
                                 ? <><br /><span>{template.origin.provider.extensionId}</span></> : null}
                         </>,
                         <span className="template-id">{template.id}</span>,
-                        t(template.locked ? "Built-in" : "User template"),
+                        t(template.origin.kind === "intrinsic" ? "Intrinsic template" : "User template"),
                         <TemplateRowActions onSelect={select} template={template} />
                     ] }))} />}
             </PagedItems>

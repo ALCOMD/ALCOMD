@@ -197,9 +197,9 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "浏览软件包",
         "ja-JP": "パッケージを参照"
     },
-    "Built-in": {
-        "zh-CN": "内置",
-        "ja-JP": "Built-in"
+    "Intrinsic template": {
+        "zh-CN": "固有模板",
+        "ja-JP": "固有テンプレート"
     },
     "Cancel copy": {
         "zh-CN": "取消复制",
@@ -633,14 +633,6 @@ export const pageMessages: TranslationTable = {
     "Observed": {
         "zh-CN": "检测时间",
         "ja-JP": "確認日時"
-    },
-    "Intrinsic repositories": {
-        "zh-CN": "固有仓库",
-        "ja-JP": "固有リポジトリ"
-    },
-    "User-added repositories": {
-        "zh-CN": "用户附加仓库",
-        "ja-JP": "ユーザー追加リポジトリ"
     },
     "Pending first sync": {
         "zh-CN": "待首次同步",

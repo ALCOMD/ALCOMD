@@ -2033,9 +2033,9 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const [orderError, setOrderError] = useState<RpcError>();
     const [moved, setMoved] = useState<{ id: string; previousFingerprint: string; restoreFocus: boolean }>();
     const groups = [
-        { label: t("Intrinsic repositories"), repositories: repositories.filter(isIntrinsicRepository) },
-        { label: t("User-added repositories"), repositories: repositories.filter((repository) => !isIntrinsicRepository(repository)) }
-    ].map((group) => ({ ...group, movableIds: group.repositories.flatMap((repository) => repository.repositoryId ? [repository.repositoryId] : []) }));
+        repositories.filter(isIntrinsicRepository),
+        repositories.filter((repository) => !isIntrinsicRepository(repository))
+    ].map((repositories) => ({ repositories, movableIds: repositories.flatMap((repository) => repository.repositoryId ? [repository.repositoryId] : []) }));
     const move = async (id: string, before: string | null, restoreFocus = false) => {
         const movableIds = groups.find((group) => group.movableIds.includes(id))?.movableIds;
         if (movableIds === undefined || (before !== null && !movableIds.includes(before))) return;
@@ -2081,7 +2081,7 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
             columns={repositoryColumns(t)}
             label={t("Repositories")}
             minWidth={640}
-            rowGroups={groups.filter((group) => group.repositories.length > 0).map(({ label, repositories, movableIds }) => ({ label: groups[0]!.repositories.length === 0 ? undefined : label, rows: repositories.map((repository) => {
+            rowGroups={groups.filter((group) => group.repositories.length > 0).map(({ repositories, movableIds }) => ({ rows: repositories.map((repository) => {
                 const source = sourceText(t, locale, repository);
                 const id = repository.repositoryId;
                 const name = repositoryDisplayName(repository, locale, source);

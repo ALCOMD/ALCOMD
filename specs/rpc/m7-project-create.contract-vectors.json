@@ -30,7 +30,7 @@
                 "locked": false
             }
         ],
-        "nextCursor": "com.example.avatar:00000000-0000-4000-8000-000000000003"
+        "nextCursor": "1:2:com.example.avatar:00000000-0000-4000-8000-000000000003"
     },
     "save": {
         "source": {

@@ -2009,6 +2009,28 @@ pub(super) fn get_repository(
     load_repository(connection, owner, id)
 }
 
+pub(super) fn missing_repository_ids(
+    connection: &Connection,
+    ids: &[String],
+) -> Result<std::collections::HashSet<String>, M3Error> {
+    let requested = serde_json::to_string(ids).map_err(|_| internal())?;
+    let mut statement = connection
+        .prepare(
+            "SELECT requested.value FROM json_each(?1) AS requested
+         WHERE NOT EXISTS (SELECT 1 FROM repositories AS r
+                           WHERE r.repository_id=requested.value AND r.owner_principal_id=?2)",
+        )
+        .map_err(sql_failure)?;
+    statement
+        .query_map(
+            params![requested, PrincipalId::local_owner().as_str()],
+            |row| row.get(0),
+        )
+        .map_err(sql_failure)?
+        .collect::<Result<_, _>>()
+        .map_err(sql_failure)
+}
+
 pub(super) fn credential_reference(
     connection: &Connection,
     owner: &PrincipalId,

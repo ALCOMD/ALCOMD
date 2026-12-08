@@ -313,6 +313,14 @@ impl StateStoreHandle {
         self.request_worker(work, m3::unavailable).await
     }
 
+    pub async fn missing_repository_ids(
+        &self,
+        ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, M3Error> {
+        self.request_m3(move |connection| m3::missing_repository_ids(connection, &ids))
+            .await
+    }
+
     async fn request_worker<T: Send + 'static, E: Send + 'static>(
         &self,
         work: impl FnOnce(&mut rusqlite::Connection) -> Result<T, E> + Send + 'static,

@@ -60,7 +60,7 @@ test("repository order uses pointer and keyboard actions within each origin grou
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Last repository", "Local packages"]);
     await expect(last).toBeFocused();
     const table = page.getByRole("table", { name: "Repositories" });
-    await expect(table.locator("tbody th[scope=rowgroup]")).toHaveText(["Intrinsic repositories", "User-added repositories"]);
+    await expect(table.locator("tbody th[scope=rowgroup]")).toHaveCount(0);
     const curated = page.getByRole("button", { name: "Reorder Curated" });
     const fromIntrinsic = (await curated.boundingBox())!;
     const toUser = (await first.boundingBox())!;

@@ -43,44 +43,69 @@ pub(super) fn list(
             ProjectCreateErrorCode::InvalidInput,
         ));
     }
-    let (content_id, record_id) = match cursor.as_deref() {
-        None => ("", ""),
-        Some(cursor) => cursor
-            .split_once(':')
-            .filter(|(content_id, record_id)| {
-                alcomd_application::valid_project_template_id(content_id)
-                    && Uuid::parse_str(record_id).is_ok_and(|id| id.to_string() == *record_id)
-            })
-            .ok_or_else(|| ProjectCreateError::new(ProjectCreateErrorCode::InvalidInput))?,
+    let (group, sequence, content_id, record_id) = match cursor.as_deref() {
+        None => (-1, 0, "", ""),
+        Some(cursor) => {
+            let invalid = || ProjectCreateError::new(ProjectCreateErrorCode::InvalidInput);
+            let mut parts = cursor.splitn(4, ':');
+            let group = parts
+                .next()
+                .and_then(|part| part.parse::<i64>().ok())
+                .ok_or_else(invalid)?;
+            let sequence = parts
+                .next()
+                .and_then(|part| part.parse::<i64>().ok())
+                .ok_or_else(invalid)?;
+            let content_id = parts.next().ok_or_else(invalid)?;
+            let record_id = parts.next().ok_or_else(invalid)?;
+            if !matches!((group, sequence), (0 | 2, 0) | (1, 1..=9007199254740991))
+                || !alcomd_application::valid_project_template_id(content_id)
+                || !Uuid::parse_str(record_id).is_ok_and(|id| id.to_string() == record_id)
+            {
+                return Err(invalid());
+            }
+            (group, sequence, content_id, record_id)
+        }
     };
     let sql_limit = i64::try_from(limit + 1).map_err(|_| internal())?;
     let mut statement = connection
         .prepare(&format!(
-            "SELECT declaration_json, revision, locked, aggregate_id, extension_id
+            "SELECT declaration_json, revision, locked, aggregate_id, extension_id,
+                    CASE WHEN extension_id IS NOT NULL THEN 1 WHEN locked=1 THEN 0 ELSE 2 END AS sort_group,
+                    CASE WHEN extension_id IS NOT NULL THEN revision ELSE 0 END AS sort_sequence
              FROM project_templates
-             WHERE owner_principal_id=?1 AND (template_id, aggregate_id)>(?2, ?3) AND {VISIBLE}
-             ORDER BY template_id, aggregate_id LIMIT ?4",
+             WHERE owner_principal_id=?1 AND (sort_group, sort_sequence, template_id, aggregate_id)>(?2, ?3, ?4, ?5) AND {VISIBLE}
+             ORDER BY sort_group, sort_sequence, template_id, aggregate_id LIMIT ?6",
         ))
         .map_err(db_error)?;
     let mut templates = statement
         .query_map(
-            params![owner.as_str(), content_id, record_id, sql_limit],
-            decode,
+            params![
+                owner.as_str(),
+                group,
+                sequence,
+                content_id,
+                record_id,
+                sql_limit
+            ],
+            |row| Ok((decode(row)?.0, row.get::<_, i64>(5)?, row.get::<_, i64>(6)?)),
         )
         .map_err(db_error)?
-        .map(|row| row.map(|(record, _)| record))
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
     let next_cursor = if templates.len() > limit {
         templates.truncate(limit);
-        templates
-            .last()
-            .map(|record| format!("{}:{}", record.declaration.id, record.record_id))
+        templates.last().map(|(record, group, sequence)| {
+            format!(
+                "{group}:{sequence}:{}:{}",
+                record.declaration.id, record.record_id
+            )
+        })
     } else {
         None
     };
     Ok(ProjectTemplatePage {
-        templates,
+        templates: templates.into_iter().map(|(record, _, _)| record).collect(),
         next_cursor,
     })
 }
@@ -446,11 +471,18 @@ pub(super) fn notify_extension_templates(
     extension_id: &str,
     now_ms: u64,
 ) -> Result<(), ProjectCreateError> {
-    let records = transaction.prepare(
-        "SELECT aggregate_id, template_id FROM project_templates WHERE owner_principal_id=?1 AND extension_id=?2",
-    ).map_err(db_error)?.query_map(params![owner.as_str(), extension_id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }).map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)?;
+    let records = transaction
+        .prepare(
+            "SELECT aggregate_id, template_id FROM project_templates
+         WHERE owner_principal_id=?1 AND extension_id=?2 ORDER BY revision",
+        )
+        .map_err(db_error)?
+        .query_map(params![owner.as_str(), extension_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
     for (record_id, content_id) in records {
         let revision = allocate_revision(transaction)?;
         transaction
