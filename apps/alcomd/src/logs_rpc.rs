@@ -139,11 +139,7 @@ mod tests {
                             store.clone(),
                             &access,
                             crate::project_paths_rpc::dispatch_register(
-                                request,
-                                &state,
-                                &registry,
-                                &access,
-                                std::future::ready(Err(rpc::RpcError::store_unavailable())),
+                                request, &state, &registry, &access,
                             ),
                         )
                         .await

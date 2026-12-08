@@ -121,12 +121,13 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
             .is_ok()
     );
 
-    write_project(&configured.join("Default project"));
+    let inside_configured = configured.join("Default project");
+    write_project(&inside_configured);
     assert!(
         actor
             .project_register(ProjectRegisterParams {
-                source: ProjectSource::Default {
-                    relative_path: "Default project".into()
+                source: ProjectSource::Absolute {
+                    path: text(&inside_configured),
                 },
                 idempotency_key: "register-default".into(),
             })

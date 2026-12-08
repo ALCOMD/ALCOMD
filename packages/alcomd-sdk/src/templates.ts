@@ -27,7 +27,7 @@ export type ProjectTemplateSource =
     | { kind: "project"; projectId: string; expectedProjectRevision: number; id: string; name: string; includeAssets?: boolean; lockPackageVersions?: boolean }
     | { kind: "manual"; id: string; name: string; unityVersion: string; dependencies: ProjectTemplateDependency[]; baseTemplate: ProjectTemplateRef };
 
-export type ProjectSource = { kind: "default"; relativePath: string } | { kind: "absolute"; path: string };
+export type ProjectSource = { kind: "absolute"; path: string };
 export type ProjectTarget = { kind: "default"; name: string } | { kind: "absolute"; parentPath: string; name: string };
 
 export interface ProjectsCreateParams {

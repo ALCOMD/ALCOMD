@@ -513,8 +513,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 label={t("Project location")}
                 onChanged={() => void refresh()}
                 onClose={() => setRegisterOpen(false)}
-                allowRelativeProjectPath
-                onConfirm={(path, relative) => writeRequest("projectRegister", relative ? { kind: "default", relativePath: path } : { kind: "absolute", path })}
+                onConfirm={(path) => writeRequest("projectRegister", { kind: "absolute", path })}
                 open={registerOpen}
                 origin={addProjectMenuRef}
                 title={t("Register this project?")}
@@ -1044,14 +1043,13 @@ function ProjectFavoriteButton({ client, onChanged, onRefresh, project }: { clie
     return <IconButton aria-pressed={favorite} className="project-favorite-action" disabled={!canManageProjects || busy || revision === undefined} label={label} onClick={() => void toggle()} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t) ?? label} type="button"><Icon asset={favorite ? starFilledIcon : starIcon} /></IconButton>;
 }
 
-function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, onClose, onConfirm, open, origin, title, allowRelativeProjectPath = false }: {
+function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, onClose, onConfirm, open, origin, title }: {
     client: GuiRpcClient;
-    allowRelativeProjectPath?: boolean;
     defaultDirectory?: keyof SettingsGetResult["directories"];
     label: string;
     onChanged(): void;
     onClose(): void;
-    onConfirm(path: string, relative: boolean): Promise<unknown>;
+    onConfirm(path: string): Promise<unknown>;
     open: boolean;
     origin: DialogOrigin;
     title: string;
@@ -1060,7 +1058,6 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
     const current = useActionScope(client, open);
     const pending = useRef(false);
     const [path, setPath] = useState("");
-    const [relative, setRelative] = useState(false);
     const [busy, setBusy] = useState(false);
     const [choosing, setChoosing] = useState(false);
     const [error, setError] = useState<RpcError>();
@@ -1068,7 +1065,6 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
     useEffect(() => {
         if (open) return;
         setPath("");
-        setRelative(false);
         setError(undefined);
     }, [open]);
 
@@ -1078,7 +1074,7 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
         setBusy(true);
         setError(undefined);
         try {
-            await onConfirm(path, relative);
+            await onConfirm(path);
             if (!current()) return;
             onChanged();
             onClose();
@@ -1095,17 +1091,14 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
         <Button disabled={busy || choosing || path.trim() === ""} onClick={() => void confirm()} type="button">{t("Confirm")}</Button>
     </>}>
         {open ? <>
-            {allowRelativeProjectPath && <Checkbox label={t("Relative to default project directory")} checked={relative} disabled={busy || choosing} onChange={(value) => {
-                setRelative(value); setPath(""); setError(undefined);
-            }} />}
-            {relative ? <TextField label={label} value={path} onInput={setPath} disabled={busy} /> : <FilePicker client={client} kind="directory" choosePath={async () => {
+            <FilePicker client={client} kind="directory" choosePath={async () => {
                 // A start-location hint must not prevent manual selection when settings are unavailable.
                 const currentPath = path || (defaultDirectory === undefined ? undefined : await client.settingsGet().then((value) => value.directories[defaultDirectory], () => undefined));
                 if (!current()) return undefined;
                 return client.selectDirectory(currentPath);
             }} disabled={busy}
                 label={label} value={path} onChoosingChange={setChoosing}
-                onPathChange={(next) => { setPath(next); setError(undefined); }} />}
+                onPathChange={(next) => { setPath(next); setError(undefined); }} />
             {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
         </> : null}
     </Dialog>;

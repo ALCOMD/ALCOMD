@@ -543,9 +543,6 @@ enum ProjectCommand {
     #[command(visible_alias = "add")]
     Register {
         path: PathBuf,
-        /// Resolve the supplied relative path beneath Core's configured project directory.
-        #[arg(long)]
-        relative_to_default: bool,
         #[arg(long)]
         idempotency_key: String,
     },
@@ -1588,20 +1585,10 @@ async fn execute(
             }
             ProjectCommand::Register {
                 path,
-                relative_to_default,
                 idempotency_key,
             } => {
-                let source = if relative_to_default {
-                    alcomd_protocol::ProjectSource::Default {
-                        relative_path: path
-                            .into_os_string()
-                            .into_string()
-                            .map_err(|_| CliError::Usage("project path must be UTF-8"))?,
-                    }
-                } else {
-                    alcomd_protocol::ProjectSource::Absolute {
-                        path: absolute_path(path).map_err(CliError::LocalIo)?,
-                    }
+                let source = alcomd_protocol::ProjectSource::Absolute {
+                    path: absolute_path(path).map_err(CliError::LocalIo)?,
                 };
                 serde_json::to_value(
                     client

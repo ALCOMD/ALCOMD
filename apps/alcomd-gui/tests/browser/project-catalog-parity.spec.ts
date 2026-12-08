@@ -1,15 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { selectActionMenuItem } from "./material-menu-actions";
 
-test("registering relative to the default directory sends the original source and key", async ({ page }) => {
+test("registering sends the absolute path selected with the standard directory picker", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects");
     await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Add existing project" }));
     const form = page.locator("md-dialog[open]").filter({ hasText: "Register this project?" });
-    await form.getByRole("checkbox", { name: "Relative to default project directory" }).check();
-    await form.getByRole("textbox", { name: "Project location" }).fill("Group/Example");
+    await expect(form.getByRole("checkbox")).toHaveCount(0);
+    await form.getByRole("button", { name: "Select", exact: true }).click();
+    await expect(form.getByRole("textbox", { name: "Project location" })).toHaveValue("C:\\Fixture\\Avatar");
     await form.getByRole("button", { name: "Confirm" }).click();
     await expect.poll(() => page.evaluate(() => window.resourceRequests.find(request => request.method === "projects.register")?.params)).toEqual({
-        source: { kind: "default", relativePath: "Group/Example" }, idempotencyKey: expect.any(String),
+        source: { kind: "absolute", path: "C:\\Fixture\\Avatar" }, idempotencyKey: expect.any(String),
     });
 });
 

@@ -250,13 +250,10 @@
             "type": "object", "additionalProperties": false, "required": ["projectId"],
             "properties": {"projectId": {"$ref": "#/$defs/uuid"}}
         },
-        "relativeProjectPath": {"type": "string", "minLength": 1, "maxLength": 4096},
         "projectLeaf": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^/\\\\]+$"},
         "projectSource": {
-            "oneOf": [
-                {"type": "object", "additionalProperties": false, "required": ["kind", "relativePath"], "properties": {"kind": {"const": "default"}, "relativePath": {"$ref": "#/$defs/relativeProjectPath"}}},
-                {"type": "object", "additionalProperties": false, "required": ["kind", "path"], "properties": {"kind": {"const": "absolute"}, "path": {"$ref": "#/$defs/absolutePath"}}}
-            ]
+            "type": "object", "additionalProperties": false, "required": ["kind", "path"],
+            "properties": {"kind": {"const": "absolute"}, "path": {"$ref": "#/$defs/absolutePath"}}
         },
         "projectTarget": {
             "oneOf": [

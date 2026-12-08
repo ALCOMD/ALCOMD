@@ -1548,6 +1548,18 @@ fn request_schema_freezes_m1_limits() {
 fn m3_schema_freezes_project_repository_contract() {
     let contract = schema("m3-project-repository");
     let definitions = contract["$defs"].as_object().expect("M3 definitions");
+    assert_eq!(
+        definitions["projectSource"],
+        serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path"],
+            "properties": {
+                "kind": {"const": "absolute"},
+                "path": {"$ref": "#/$defs/absolutePath"}
+            }
+        })
+    );
     let project_types = definitions["projectSnapshot"]["properties"]["projectType"]["enum"]
         .as_array()
         .expect("project type enum")

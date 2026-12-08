@@ -105,9 +105,7 @@ pub(super) async fn dispatch(
     access: &app::AccessContext,
 ) -> DispatchAction {
     match request.method.as_str() {
-        rpc::METHOD_PROJECTS_REGISTER => {
-            dispatch_register(request, state, &apps.m3, access, default_directory(apps)).await
-        }
+        rpc::METHOD_PROJECTS_REGISTER => dispatch_register(request, state, &apps.m3, access).await,
         rpc::METHOD_PROJECTS_CREATE => {
             dispatch_create(
                 request,
@@ -139,7 +137,6 @@ pub(super) async fn dispatch_register(
     state: &ConnectionState,
     registry: &super::M3ReadApplication,
     access: &app::AccessContext,
-    default_parent: impl Future<Output = Result<PathBuf, rpc::RpcError>>,
 ) -> DispatchAction {
     let id = request.id;
     if let Some(error) = super::require_capability(&id, state, rpc::CAPABILITY_PROJECTS_REGISTRY_V1)
@@ -163,38 +160,12 @@ pub(super) async fn dispatch_register(
         Ok(None) => {}
         Err(error) => return super::m3_rpc::m3_error(id, error),
     }
-    let resolved = match params.source {
-        rpc::ProjectSource::Default { relative_path } => {
-            if relative_path.len() > 4096 || !relative_path.split(['/', '\\']).all(ordinary_leaf) {
-                return invalid(id);
-            }
-            let root = match default_parent.await {
-                Ok(root) => root,
-                Err(error) => return error_action(Some(id), error, false),
-            };
-            let relative: PathBuf = relative_path.split(['/', '\\']).collect();
-            match inspect_registration_directory(root).await {
-                Ok(base) => inspect_registration_directory(base.parent.join(relative))
-                    .await
-                    .and_then(|value| {
-                        value
-                            .parent
-                            .starts_with(&base.parent)
-                            .then_some(value)
-                            .ok_or_else(rpc::RpcError::permission_denied)
-                    }),
-                Err(error) => Err(error),
-            }
-        }
-        rpc::ProjectSource::Absolute { path } => {
-            let path = match absolute_path(&path) {
-                Ok(path) => path,
-                Err(error) => return error_action(Some(id), error, false),
-            };
-            inspect_registration_directory(path).await
-        }
+    let rpc::ProjectSource::Absolute { path } = params.source;
+    let path = match absolute_path(&path) {
+        Ok(path) => path,
+        Err(error) => return error_action(Some(id), error, false),
     };
-    let destination = match resolved {
+    let destination = match inspect_registration_directory(path).await {
         Ok(destination) => destination,
         Err(error) => return error_action(Some(id), error, false),
     };

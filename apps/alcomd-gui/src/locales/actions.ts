@@ -12,7 +12,6 @@ export const actionMessages: TranslationTable = {
     "Complete the VRChat SDK Upgrade Wizard in Unity.": {"zh-CN": "请在 Unity 中完成 VRChat SDK 升级向导。", "ja-JP": "Unity で VRChat SDK のアップグレードウィザードを完了してください。"},
     "Enable Show prerelease packages in package settings, then try again.": {"zh-CN": "请在软件包设置中开启「显示预发布包」后重试。", "ja-JP": "パッケージ設定でプレリリース版の表示を有効にしてから、もう一度お試しください。"},
     "Open project details": {"zh-CN": "打开项目详情", "ja-JP": "プロジェクトの詳細を開く"},
-    "Relative to default project directory": { "zh-CN": "相对于默认项目目录", "ja-JP": "既定のプロジェクトディレクトリからの相対パス" },
     "View original plan": { "zh-CN": "查阅原计划", "ja-JP": "元のプランを表示" },
     "Plan kind": { "zh-CN": "计划类型", "ja-JP": "プランの種類" },
     "Upgrade": { "zh-CN": "升级", "ja-JP": "アップグレード" },

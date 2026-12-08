@@ -30,6 +30,5 @@ pub enum ProjectTarget {
     deny_unknown_fields
 )]
 pub enum ProjectSource {
-    Default { relative_path: String },
     Absolute { path: String },
 }

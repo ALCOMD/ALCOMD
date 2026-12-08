@@ -772,7 +772,7 @@ vrc-get 的 `.alcomtemplate` 文件来源接受当前 1.0 JSON 交换格式。Co
 
 ### MCP project and backup workflows
 
-All clients call `projects.register` with a tagged source: a path relative to the configured project directory or an absolute project path. `projects.create` and `projects.planCopy` accept a tagged destination under the default directory, or an absolute parent directory and a separate leaf name. Core validates each leaf, binds the actual directory identity, and rechecks it before writing. Registration returns its original project snapshot on replay and copy planning returns its original immutable plan. Retries use the original arguments and key even if the configured directory changes or the source disappears. Core checks the caller’s authority on each replay. [Project path definitions](m3-project-repository.schema.json)
+All clients call `projects.register` with an absolute project path on the Core machine. `projects.create` and `projects.planCopy` accept a tagged destination under the default directory, or an absolute parent directory and a separate leaf name. Core validates each leaf, binds the actual directory identity, and rechecks it before writing. Registration returns its original project snapshot on replay and copy planning returns its original immutable plan. Retries use the original arguments and key even if the configured directory changes or the source disappears. Core checks the caller’s authority on each replay. [Project path definitions](m3-project-repository.schema.json)
 
 ## 21. Unity project ZIP
 
