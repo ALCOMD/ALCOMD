@@ -10,6 +10,8 @@ const MAX_RUNTIME_PATH_BYTES: usize = 4096;
 
 /// Filename of the signed manifest for a complete installed product runtime.
 pub const PRODUCT_PAYLOAD_MANIFEST_NAME: &str = "product-payload.json";
+/// Ephemeral request held by the Inno uninstaller while awaiting Core shutdown.
+pub const WINDOWS_INNO_UNINSTALL_REQUEST: &str = "uninstall-request-v1";
 /// Required app-local runtime DLL on Windows.
 pub const WINDOWS_CRT_FILE: &str = "vcruntime140.dll";
 /// App-local DLL names permitted by the Windows product layout.
@@ -112,8 +114,8 @@ pub(crate) use registration::require_installation_not_in_maintenance;
 pub use registration::{
     WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
     WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
-    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInstallationUpdate,
-    WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
+    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInnoUninstallWatch,
+    WindowsInstallationUpdate, WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
     check_empty_windows_installation_directory, check_windows_core_registration,
     create_windows_machine_installation_directory, create_windows_machine_installation_record,
     hold_windows_installation, open_windows_machine_installation_record,
@@ -121,9 +123,9 @@ pub use registration::{
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
     windows_current_user_installation_root, windows_inno_core_executable,
-    windows_installation_core, windows_installation_runtime, windows_installation_updater,
-    windows_machine_installation_root, windows_machine_runtime_updater,
-    windows_managed_installation, windows_msi_core_executable,
+    windows_inno_uninstall_watch, windows_installation_core, windows_installation_runtime,
+    windows_installation_updater, windows_machine_installation_root,
+    windows_machine_runtime_updater, windows_managed_installation, windows_msi_core_executable,
     windows_retired_machine_installation_core, windows_store_core_is_registered,
 };
 #[cfg(windows)]

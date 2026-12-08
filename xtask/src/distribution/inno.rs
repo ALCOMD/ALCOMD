@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use alcomd_platform::WINDOWS_PRODUCT_SIDECARS;
+use alcomd_platform::{WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PRODUCT_SIDECARS};
 use alcomd_updater::distribution::{
     Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
     WINDOWS_UPDATE_STAGE_PREFIX, format_digest,
@@ -212,6 +212,7 @@ pub(super) fn export(
         .replace("@SOURCE_SHA@", &candidate.source_commit)
         .replace("@MANIFEST_NAME@", MANIFEST_NAME)
         .replace("@UPDATE_STAGE_PREFIX@", WINDOWS_UPDATE_STAGE_PREFIX)
+        .replace("@UNINSTALL_REQUEST@", WINDOWS_INNO_UNINSTALL_REQUEST)
         .replace("@RUNTIME_FILE_COUNT@", &runtime_file_count.to_string())
         .replace(
             "@MANIFEST_DIGEST@",

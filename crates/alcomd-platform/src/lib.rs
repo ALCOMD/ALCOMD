@@ -27,9 +27,9 @@ mod unity_registration;
 
 pub use core_installation::{
     CORE_EXECUTABLE_NAME, PRODUCT_CLIENT_NAMES, PRODUCT_MCP_CLIENT_NAME,
-    PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE, WINDOWS_PRODUCT_SIDECARS,
-    core_installation_registration, open_owned_installation_record, registered_core_executable,
-    validate_installation_record_parent,
+    PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE, WINDOWS_INNO_UNINSTALL_REQUEST,
+    WINDOWS_PRODUCT_SIDECARS, core_installation_registration, open_owned_installation_record,
+    registered_core_executable, validate_installation_record_parent,
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
@@ -50,8 +50,8 @@ pub use core_installation::{
 pub use core_installation::{
     WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
     WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
-    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInstallationUpdate,
-    WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
+    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInnoUninstallWatch,
+    WindowsInstallationUpdate, WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
     check_empty_windows_installation_directory, check_windows_core_registration,
     create_windows_machine_installation_directory, create_windows_machine_installation_record,
     hold_windows_installation, open_windows_machine_installation_record,
@@ -59,9 +59,9 @@ pub use core_installation::{
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
     windows_current_user_installation_root, windows_inno_core_executable,
-    windows_installation_core, windows_installation_runtime, windows_installation_updater,
-    windows_machine_installation_root, windows_machine_runtime_updater,
-    windows_managed_installation, windows_msi_core_executable,
+    windows_inno_uninstall_watch, windows_installation_core, windows_installation_runtime,
+    windows_installation_updater, windows_machine_installation_root,
+    windows_machine_runtime_updater, windows_managed_installation, windows_msi_core_executable,
     windows_retired_machine_installation_core, windows_store_core_is_registered,
 };
 #[cfg(windows)]

@@ -42,6 +42,16 @@ impl InstallationTrust {
         open_checked_file(path, GENERIC_READ, self)
     }
 
+    pub(crate) fn open_uninstall_request(self, path: &Path) -> io::Result<File> {
+        // The uninstall process owns DELETE access for its delete-on-close file.
+        open_checked_file_with_sharing(
+            path,
+            GENERIC_READ,
+            self,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+        )
+    }
+
     fn user_sid(self) -> io::Result<Option<String>> {
         match self {
             Self::User => current_user_sid_string().map(Some),
@@ -159,11 +169,20 @@ fn store_appdata_ancestors(
 }
 
 fn open_checked_file(path: &Path, access: u32, trust: InstallationTrust) -> io::Result<File> {
+    open_checked_file_with_sharing(path, access, trust, FILE_SHARE_READ)
+}
+
+fn open_checked_file_with_sharing(
+    path: &Path,
+    access: u32,
+    trust: InstallationTrust,
+    sharing: u32,
+) -> io::Result<File> {
     let user_sid = trust.user_sid()?;
     validate_parent(path, user_sid.as_deref())?;
     let file = OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES | access)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(sharing)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let metadata = file.metadata()?;

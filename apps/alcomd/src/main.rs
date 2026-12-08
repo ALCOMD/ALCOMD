@@ -80,16 +80,23 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         && arguments.runtime_dir.is_none()
         && alcomd_updater::verify_core_installation(&executable)?;
     #[cfg(windows)]
-    let _installation = {
-        alcomd_platform::hold_windows_installation(&executable)
-            .context("installed product is unavailable or undergoing maintenance")?
-    };
+    let installation_lease = alcomd_platform::hold_windows_installation(&executable)
+        .context("installed product is unavailable or undergoing maintenance")?;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if installed {
+        #[cfg(windows)]
+        let uninstall_watch = if installation_lease.is_some() {
+            alcomd_platform::windows_inno_uninstall_watch(&executable)
+                .context("could not monitor installed product maintenance")?
+        } else {
+            None
+        };
         return Ok(alcomd::register_installation(
             alcomd_platform::DataConfig::default(),
             Some(shutdown_signal()),
             true,
+            #[cfg(windows)]
+            uninstall_watch,
         )
         .await?);
     }
@@ -117,6 +124,8 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                     data,
                     serve.then(shutdown_signal),
                     verified_official_payload,
+                    #[cfg(windows)]
+                    None,
                 )
                 .await?;
                 return Ok(());

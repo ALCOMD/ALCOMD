@@ -8,8 +8,9 @@ use semver::Version;
 
 use super::{
     CORE_EXECUTABLE_NAME, PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE,
-    WINDOWS_PRODUCT_SIDECARS, core_installation_registration, invalid_registration,
-    open_registration, parse_runtime_directory, read_runtime_directory, validate_core_executable,
+    WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PRODUCT_SIDECARS, core_installation_registration,
+    invalid_registration, open_registration, parse_runtime_directory, read_runtime_directory,
+    validate_core_executable,
 };
 use crate::windows::core_installation::{InstallationTrust, open_registration_for_removal};
 use crate::windows::{
@@ -429,13 +430,76 @@ pub fn hold_windows_installation(executable: &Path) -> io::Result<Option<File>> 
         return Ok(None);
     }
     let runtime = windows_installation_runtime(&executable)?;
-    let trust = installation_trust(runtime_root(&runtime)?)?;
+    let root = runtime_root(&runtime)?;
+    let trust = installation_trust(root)?;
     if trust == InstallationTrust::Machine {
         trust.check_executable(&runtime.join(CORE_EXECUTABLE_NAME))?;
     }
     let manifest = lease_runtime(&runtime, false, trust)?;
     require_active_runtime(&runtime, trust)?;
+    if root.join(WINDOWS_INNO_UNINSTALL_REQUEST).try_exists()?
+        && let Some(watch) = inno_uninstall_watch(root, trust)?
+        && watch.requested()?
+    {
+        return Err(installation_not_ready());
+    }
     Ok(Some(manifest))
+}
+
+/// Observes a shutdown request in an authenticated Inno installation root.
+pub struct WindowsInnoUninstallWatch {
+    request: PathBuf,
+    trust: InstallationTrust,
+}
+
+impl WindowsInnoUninstallWatch {
+    /// A protected file is a live request only while the uninstaller holds its lock.
+    pub fn requested(&self) -> io::Result<bool> {
+        if !self.request.try_exists()? {
+            return Ok(false);
+        }
+        let file = match self.trust.open_uninstall_request(&self.request) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match lock_file_byte(&file, 0, false) {
+            Ok(()) => Ok(false),
+            Err(error)
+                if error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION as i32) =>
+            {
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Creates a monitor only for the Inno installation owning this executable.
+pub fn windows_inno_uninstall_watch(
+    executable: &Path,
+) -> io::Result<Option<WindowsInnoUninstallWatch>> {
+    let runtime = windows_installation_runtime(executable)?;
+    let root = runtime_root(&runtime)?;
+    inno_uninstall_watch(root, installation_trust(root)?)
+}
+
+fn inno_uninstall_watch(
+    root: &Path,
+    trust: InstallationTrust,
+) -> io::Result<Option<WindowsInnoUninstallWatch>> {
+    match owned_installation_root(trust) {
+        Ok(owned_root) if owned_root == root && msi_installation_at(root)?.is_none() => {
+            Ok(Some(WindowsInnoUninstallWatch {
+                request: root.join(WINDOWS_INNO_UNINSTALL_REQUEST),
+                trust,
+            }))
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn lease_runtime(runtime: &Path, exclusive: bool, trust: InstallationTrust) -> io::Result<File> {
@@ -1584,6 +1648,51 @@ fn other_registration_owner() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstall_request_only_applies_while_the_owner_holds_the_lock() -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Foundation::GENERIC_READ;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+            FILE_SHARE_READ,
+        };
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time is after the Unix epoch")
+            .as_nanos();
+        let root =
+            crate::local_app_data_directory()?.join(format!("alcomd-uninstall-request-{stamp}"));
+        fs::create_dir(&root)?;
+        let check = (|| -> io::Result<()> {
+            let watch = WindowsInnoUninstallWatch {
+                request: root.join(WINDOWS_INNO_UNINSTALL_REQUEST),
+                trust: InstallationTrust::User,
+            };
+            assert!(!watch.requested()?);
+            fs::write(&watch.request, b"")?;
+            assert!(!watch.requested()?);
+            fs::remove_file(&watch.request)?;
+
+            let request = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .access_mode(GENERIC_READ | DELETE)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&watch.request)?;
+            assert!(!watch.requested()?);
+            lock_file_byte(&request, 0, true)?;
+            assert!(watch.requested()?);
+            drop(request);
+            assert!(!watch.requested()?);
+            assert!(!watch.request.try_exists()?);
+            Ok(())
+        })();
+        fs::remove_dir_all(&root)?;
+        check
+    }
 
     #[test]
     fn install_preparation_reuses_only_empty_plain_directories() -> io::Result<()> {

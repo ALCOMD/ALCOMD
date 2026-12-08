@@ -269,6 +269,7 @@ pub async fn register_installation<F>(
     data: DataConfig,
     serve_until: Option<F>,
     verified_official_payload: bool,
+    #[cfg(windows)] uninstall_watch: Option<alcomd_platform::WindowsInnoUninstallWatch>,
 ) -> Result<(), BindError>
 where
     F: Future<Output = ()>,
@@ -314,6 +315,19 @@ where
         let _ = applications.client_catalog.declare_official(true).await;
     }
     if let Some(shutdown) = serve_until {
+        #[cfg(windows)]
+        if let Some(watch) = uninstall_watch {
+            let requested = || watch.requested();
+            let mut listener = listener;
+            return run_listener_with_maintenance(
+                &mut listener,
+                applications,
+                shutdown,
+                Some(&requested),
+            )
+            .await
+            .map_err(BindError::Io);
+        }
         return run_initialized_daemon(listener, applications, shutdown).await;
     }
     Ok(())
@@ -623,7 +637,26 @@ async fn run_listener<F>(
 where
     F: Future<Output = ()>,
 {
+    run_listener_with_maintenance(listener, applications, shutdown, None).await
+}
+
+type UninstallProbe<'a> = &'a (dyn Fn() -> io::Result<bool> + Send + Sync);
+
+async fn run_listener_with_maintenance<F>(
+    listener: &mut IpcListener,
+    applications: Arc<Applications>,
+    shutdown: F,
+    uninstall_probe: Option<UninstallProbe<'_>>,
+) -> io::Result<()>
+where
+    F: Future<Output = ()>,
+{
     let mut connections = tokio::task::JoinSet::new();
+    let (stop_admitting, _) = tokio::sync::watch::channel(false);
+    let mut uninstalling = false;
+    let mut uninstall_probe_reported = false;
+    let mut uninstall_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+    uninstall_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
@@ -649,11 +682,29 @@ where
         tokio::select! {
             biased;
             () = &mut shutdown => break,
-            result = listener.accept(), if connections.len() < alcomd_application::CLIENT_CONNECTION_LIMIT => {
+            _ = uninstall_tick.tick(), if uninstall_probe.is_some() => {
+                match uninstall_probe.expect("enabled uninstall probe")() {
+                    Ok(requested) => {
+                        uninstall_probe_reported = false;
+                        if requested != uninstalling {
+                            uninstalling = requested;
+                            stop_admitting.send_replace(requested);
+                            idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
+                        }
+                    }
+                    Err(error) if !uninstall_probe_reported => {
+                        eprintln!("Core could not check installer maintenance: {error}");
+                        uninstall_probe_reported = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+            result = listener.accept(), if !uninstalling && connections.len() < alcomd_application::CLIENT_CONNECTION_LIMIT => {
                 let stream = result?;
                 let applications = Arc::clone(&applications);
+                let maintenance = stop_admitting.subscribe();
                 connections.spawn(async move {
-                    let _ = serve_connection(stream, applications).await;
+                    let _ = serve_connection(stream, applications, maintenance).await;
                 });
             }
             result = connections.join_next(), if !connections.is_empty() => {
@@ -668,8 +719,8 @@ where
                 }
                 idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
             }
-            _ = discovery_tick.tick() => discovery_requested = true,
-            () = applications.repository_refresh_requested.notified(), if repository_refresh_tasks.is_empty() => {
+            _ = discovery_tick.tick(), if !uninstalling => discovery_requested = true,
+            () = applications.repository_refresh_requested.notified(), if !uninstalling && repository_refresh_tasks.is_empty() => {
                 let maintenance = applications.repository_auto_refresh.clone();
                 repository_refresh_tasks.spawn(async move {
                     // Keep first paint independent of refresh I/O and coalesce bursts of reads.
@@ -687,8 +738,8 @@ where
                 });
             }
             _ = repository_refresh_tasks.join_next(), if !repository_refresh_tasks.is_empty() => {}
-            () = discovery_notify.notified() => discovery_requested = true,
-            () = project_recovery_notify.notified() => discovery_requested = true,
+            () = discovery_notify.notified(), if !uninstalling => discovery_requested = true,
+            () = project_recovery_notify.notified(), if !uninstalling => discovery_requested = true,
             _ = discovery_tasks.join_next(), if !discovery_tasks.is_empty() => {}
             _ = runtime_tick.tick() => {
                 applications
@@ -699,7 +750,7 @@ where
                 applications.m7.maintain(current_time_ms().map_err(bind_as_io)?).await;
             }
         }
-        if discovery_requested && discovery_tasks.is_empty() {
+        if !uninstalling && discovery_requested && discovery_tasks.is_empty() {
             discovery_requested = false;
             let discovery = applications.project_discovery.clone();
             let store = applications.store.clone();
@@ -787,6 +838,7 @@ fn connection_log_actor(source: &str, reported: Option<&alcomd_protocol::ClientI
 async fn serve_connection(
     mut stream: IpcStream,
     applications: Arc<Applications>,
+    mut maintenance: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<()> {
     let mut state = ConnectionState {
         role: None,
@@ -799,7 +851,7 @@ async fn serve_connection(
     let mut observed_connection = None;
     let result = async {
         loop {
-            let payload = match read_frame(&mut stream).await? {
+            let payload = match read_connection_frame(&mut stream, &mut maintenance).await? {
                 Some(payload) => payload,
                 None => return Ok(()),
             };
@@ -862,17 +914,26 @@ async fn serve_connection(
                 }
             }
             state.complete_handshake(&mut action);
-            if action.event_subscription.is_some() {
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    write_json_frame(&mut stream, &action.response),
-                )
-                .await
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::TimedOut, "subscription ready timed out")
-                })??;
-            } else {
-                write_json_frame(&mut stream, &action.response).await?;
+            // A request admitted before maintenance finishes dispatching. A
+            // blocked reply can then close with the connection.
+            let reply = async {
+                if action.event_subscription.is_some() {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        write_json_frame(&mut stream, &action.response),
+                    )
+                    .await
+                    .map_err(|_| {
+                        io::Error::new(io::ErrorKind::TimedOut, "subscription ready timed out")
+                    })?
+                } else {
+                    write_json_frame(&mut stream, &action.response).await
+                }
+            };
+            tokio::select! {
+                biased;
+                result = reply => result?,
+                _ = maintenance.wait_for(|stopping| *stopping) => return Ok(()),
             }
             if let Some(reported) = action.reported {
                 let now = current_time_ms().unwrap_or(0);
@@ -890,7 +951,11 @@ async fn serve_connection(
                 }
             }
             if let Some(subscription) = action.event_subscription {
-                return events_rpc::serve(&mut stream, subscription).await;
+                return tokio::select! {
+                    biased;
+                    _ = maintenance.wait_for(|stopping| *stopping) => Ok(()),
+                    result = events_rpc::serve(&mut stream, subscription) => result,
+                };
             }
             if action.close_after_response {
                 return Ok(());
@@ -1674,7 +1739,20 @@ fn error_action(id: Option<String>, error: RpcError, close: bool) -> DispatchAct
     }
 }
 
-async fn read_frame(stream: &mut IpcStream) -> io::Result<Option<Vec<u8>>> {
+async fn read_connection_frame(
+    stream: &mut (impl tokio::io::AsyncRead + Unpin),
+    maintenance: &mut tokio::sync::watch::Receiver<bool>,
+) -> io::Result<Option<Vec<u8>>> {
+    tokio::select! {
+        biased;
+        _ = maintenance.wait_for(|stopping| *stopping) => Ok(None),
+        frame = read_frame(stream) => frame,
+    }
+}
+
+async fn read_frame(
+    stream: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> io::Result<Option<Vec<u8>>> {
     let mut prefix = [0_u8; 4];
     let count = stream.read(&mut prefix[..1]).await?;
     if count == 0 {
@@ -1700,6 +1778,42 @@ async fn write_json_frame(stream: &mut IpcStream, value: &Value) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn uninstall_stops_waiting_for_an_incomplete_request_frame() {
+        let (mut client, mut server) = tokio::io::duplex(128);
+        let (request_uninstall, mut maintenance) = tokio::sync::watch::channel(false);
+        let frame = encode_frame(br#"{"id":"pending"}"#).expect("encode request");
+        client
+            .write_all(&frame[..1])
+            .await
+            .expect("send a partial request");
+        let mut incoming = Box::pin(read_connection_frame(&mut server, &mut maintenance));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), &mut incoming)
+                .await
+                .is_err(),
+            "a partial request must remain incomplete"
+        );
+        request_uninstall.send_replace(true);
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), incoming)
+                .await
+                .expect("installer drain should wake the reader")
+                .expect("close the connection without accepting a partial request"),
+            None
+        );
+
+        let (mut client, mut server) = tokio::io::duplex(128);
+        let mut maintenance = request_uninstall.subscribe();
+        client.write_all(&frame).await.expect("queue a new request");
+        assert_eq!(
+            read_connection_frame(&mut server, &mut maintenance)
+                .await
+                .expect("close even if a frame is already queued"),
+            None
+        );
+    }
 
     #[test]
     fn log_actor_distinguishes_names_within_each_source_without_storing_unsafe_labels() {

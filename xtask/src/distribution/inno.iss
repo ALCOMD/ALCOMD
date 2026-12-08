@@ -1699,6 +1699,49 @@ begin
   end;
 end;
 
+function WaitForUninstallProgramLease(Root, Manifest: String): Boolean;
+var
+  Request: Integer;
+  Attempt: Integer;
+  RequestLocked: Boolean;
+  Range: TLeaseRange;
+begin
+  Result := AcquireProgramLease(Manifest);
+  if Result then
+    Exit;
+  // GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, CREATE_NEW,
+  // FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT.
+  Request := OpenLeaseFile(Root + '\@UNINSTALL_REQUEST@', $80010000, 5, 0, 1, $04200000, 0);
+  if Request = -1 then
+    Exit;
+  try
+    Range.Internal := 0;
+    Range.InternalHigh := 0;
+    Range.Offset := 0;
+    Range.OffsetHigh := 0;
+    Range.EventHandle := 0;
+    RequestLocked := False;
+    for Attempt := 1 to 5 do begin
+      RequestLocked := TryLockLease(Request, 3, 0, 1, 0, Range);
+      if RequestLocked then
+        Break;
+      Sleep(25);
+    end;
+    if not RequestLocked then
+      Exit;
+    Log('Requested graceful ALCOMD Core shutdown before uninstall.');
+    for Attempt := 1 to 150 do begin
+      Sleep(100);
+      if AcquireProgramLease(Manifest) then begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  finally
+    CloseKernelHandle(Request);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Root, Runtime, Manifest, UpdaterCommand, RetirementDigest, ProfileRoot: String;
@@ -1757,14 +1800,18 @@ begin
       mbError, MB_OK, IDOK);
     Abort;
   end;
-  if not AcquireProgramLease(Manifest) then begin
+  if not PreserveUninstallRootWorker(Runtime) or not RunRootWorker('check', Root) then begin
+    Log('The protected ALCOMD installation locator could not be verified. No files were removed.');
+    Abort;
+  end;
+  if Retired then
+    Verified := AcquireProgramLease(Manifest)
+  else
+    Verified := WaitForUninstallProgramLease(Root, Manifest);
+  if not Verified then begin
     Log('Could not lock the installed ALCOMD runtime. No files were removed.');
     SuppressibleMsgBox(CustomMessage('UninstallCloseApplications'),
       mbError, MB_OK, IDOK);
-    Abort;
-  end;
-  if not PreserveUninstallRootWorker(Runtime) or not RunRootWorker('check', Root) then begin
-    Log('The protected ALCOMD installation locator could not be verified. No files were removed.');
     Abort;
   end;
   if not EntryIsMissing(Root + '\' + ScopeDestinationPrepared) or
