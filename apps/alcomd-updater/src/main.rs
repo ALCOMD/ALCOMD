@@ -270,7 +270,7 @@ struct OfflineWindowsUpdateArguments {
 #[derive(Clone, Debug, clap::ValueEnum)]
 enum WindowsInstallRootAction {
     Check,
-    CheckEmpty,
+    InspectContents,
     CheckPrograms,
     ClosePrograms,
     CloseProgramsExceptCore,
@@ -462,15 +462,17 @@ fn main() -> anyhow::Result<()> {
             machine,
         } => {
             use alcomd_platform::{
-                check_empty_windows_installation_directory, release_windows_installation_root,
-                reserve_windows_installation_root, validate_windows_installation_root,
+                release_windows_installation_root, reserve_windows_installation_root,
+                validate_windows_installation_root,
             };
             match action {
                 WindowsInstallRootAction::Check => {
                     validate_windows_installation_root(machine, &root)?
                 }
-                WindowsInstallRootAction::CheckEmpty => {
-                    check_empty_windows_installation_directory(machine, &root)?
+                WindowsInstallRootAction::InspectContents => {
+                    if alcomd_platform::windows_installation_directory_has_files(&root)? {
+                        std::process::exit(6);
+                    }
                 }
                 WindowsInstallRootAction::CheckPrograms
                 | WindowsInstallRootAction::ClosePrograms
@@ -484,7 +486,16 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 WindowsInstallRootAction::Reserve => {
-                    reserve_windows_installation_root(machine, &root)?
+                    if let Err(error) = reserve_windows_installation_root(machine, &root) {
+                        if error.kind() == std::io::ErrorKind::PermissionDenied {
+                            eprintln!(
+                                "cannot reserve installation directory {}: {error}",
+                                root.display()
+                            );
+                            std::process::exit(5);
+                        }
+                        return Err(error.into());
+                    }
                 }
                 WindowsInstallRootAction::Release => {
                     release_windows_installation_root(machine, &root)?

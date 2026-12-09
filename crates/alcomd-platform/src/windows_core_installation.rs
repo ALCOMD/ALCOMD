@@ -63,6 +63,11 @@ impl InstallationTrust {
         validate_parent(path, self.user_sid()?.as_deref())
     }
 
+    /// Creating a protected child only requires its existing ancestors to resist replacement.
+    pub(crate) fn validate_creation_parent(self, path: &Path) -> io::Result<()> {
+        validate_parent_with_access(path, self.user_sid()?.as_deref(), REPLACE_ACCESS)
+    }
+
     /// Checks the directory and the ACL that Windows Installer may propagate
     /// when creating runtime files and directories below it.
     pub(crate) fn validate_msi_directory(self, directory: &Path) -> io::Result<()> {
@@ -106,6 +111,14 @@ pub(crate) fn validate_registration_parent(path: &Path) -> io::Result<()> {
 }
 
 fn validate_parent(path: &Path, user_sid: Option<&str>) -> io::Result<()> {
+    validate_parent_with_access(path, user_sid, MODIFY_ACCESS)
+}
+
+fn validate_parent_with_access(
+    path: &Path,
+    user_sid: Option<&str>,
+    parent_access: u32,
+) -> io::Result<()> {
     let root = local_drive_root(path)?;
     let mut directory = root;
     let directories = path.parent().ok_or_else(untrusted)?;
@@ -124,7 +137,7 @@ fn validate_parent(path: &Path, user_sid: Option<&str>) -> io::Result<()> {
         };
         directory.push(name);
         let mask = if directory == directories {
-            MODIFY_ACCESS
+            parent_access
         } else {
             REPLACE_ACCESS
         };

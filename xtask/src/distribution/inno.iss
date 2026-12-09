@@ -31,6 +31,7 @@ SetupMutex=Global\@FAMILY_NAME@.ProductSetup
 CloseApplications=no
 RestartApplications=no
 ChangesEnvironment=yes
+SetupLogging=yes
 UninstallDisplayIcon={app}\runtime\@APP_VERSION@\@GUI_NAME@.exe
 Uninstallable=not IsRepairInstallation
 OutputBaseFilename=@FAMILY_NAME@_@APP_VERSION@_windows_x86_64_setup
@@ -105,6 +106,7 @@ type
 
 var
   ProgramLease: Integer;
+  NonEmptyDirectoryPage: TOutputMsgWizardPage;
   InstallPreparationPage: TOutputMsgWizardPage;
   InstallShutdownApprovedRoot: String;
   CommittingUpdate, UpdateEntriesReady, Repairing, RebuildUninstallRegistration: Boolean;
@@ -351,6 +353,11 @@ begin
   Result := PlainFileMatches(Directory + '\@UPDATER_FILE@', '@UPDATER_DIGEST@')@ROOT_WORKER_CHECKS@;
 end;
 
+procedure LogRootWorkerOutput(const Line: String; const ErrorOutput, FirstLine: Boolean);
+begin
+  Log(Line);
+end;
+
 function RootWorkerStatus(Action, Root: String): Integer;
 var
   Arguments: String;
@@ -363,9 +370,15 @@ begin
   Arguments := 'windows-install-root --action ' + Action + ' --root "' + Root + '"';
   if IsAdminInstallMode then
     Arguments := Arguments + ' --machine';
-  if Exec(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker, SW_HIDE,
-    ewWaitUntilTerminated, ExitCode) then
-    Result := ExitCode;
+  try
+    if ExecAndLogOutput(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker,
+      SW_HIDE, ewWaitUntilTerminated, ExitCode, @LogRootWorkerOutput) then
+      Result := ExitCode;
+  except
+    Log('Could not run the ALCOMD installation helper: ' + GetExceptionMessage);
+  end;
+  if Result <> 0 then
+    Log('Install root action ' + Action + ' returned ' + IntToStr(Result));
 end;
 
 function RunRootWorker(Action, Root: String): Boolean;
@@ -447,11 +460,16 @@ begin
   Result := MatchesReservedRoot(Root) and PrepareRootWorker and RunRootWorker('check', Root);
 end;
 
-function ReservePreparedRoot(Root: String): Boolean;
+function ReservePreparedRoot(Root: String; var Status: Integer): Boolean;
 var
   ReservedRoot: String;
 begin
-  Result := PrepareRootWorker and RunRootWorker('reserve', Root) and CheckPreparedRoot(Root);
+  Status := -1;
+  Result := False;
+  if not PrepareRootWorker then
+    Exit;
+  Status := RootWorkerStatus('reserve', Root);
+  Result := (Status = 0) and CheckPreparedRoot(Root);
   if Result and not IsAdminInstallMode then
     Result := ReadScopeRoot(False, ReservedRoot) and
       RegWriteStringValue(HKEY_CURRENT_USER, UserScopeLocatorKey, 'OwnedRoot', ReservedRoot);
@@ -467,16 +485,6 @@ begin
     Exit;
 @ROOT_WORKER_COPIES@
   Result := RootWorkerMatches(InstallRootWorker);
-end;
-
-function EmptyInstallRoot(Root: String): Boolean;
-begin
-  Result := PrepareRootWorker and RunRootWorker('check-empty', Root);
-end;
-
-function EmptyPreparedRoot(Root: String): Boolean;
-begin
-  Result := CheckPreparedRoot(Root) and EmptyInstallRoot(Root);
 end;
 
 function ConflictWithLoadedProfile: Boolean;
@@ -606,6 +614,29 @@ begin
   Result := '';
 end;
 
+function SkipNonEmptyDirectoryNotice(Page: TWizardPage): Boolean;
+var
+  Root: String;
+begin
+  Result := True;
+  if WizardSilent or CommittingUpdate then
+    Exit;
+  Root := RemoveBackslashUnlessRoot(WizardDirValue);
+  if EntryIsMissing(Root) or not PlainDirectoryChain(Root, False) or MatchesReservedRoot(Root) then
+    Exit;
+  if PrepareRootWorker then
+    Result := RootWorkerStatus('inspect-contents', Root) <> 6;
+end;
+
+procedure EnterNonEmptyDirectoryNotice(Page: TWizardPage);
+var
+  Root: String;
+begin
+  Root := RemoveBackslashUnlessRoot(WizardDirValue);
+  NonEmptyDirectoryPage.MsgLabel.Caption := FmtMessage(CustomMessage('NonEmptyInstallRootNotice'), [Root]);
+  WizardForm.AdjustLabelHeight(NonEmptyDirectoryPage.MsgLabel);
+end;
+
 function InstallPreparationNotice(Root: String): String;
 var
   OldVersion, InstallScope: String;
@@ -623,8 +654,7 @@ begin
         InstallScope := CustomMessage('OfflineUpdateCurrentUser');
       Result := FmtMessage(CustomMessage('OfflineUpdateNotice'), [OldVersion, '@APP_VERSION@', InstallScope]);
     end;
-  end else if not EmptyInstallRoot(Root) then
-    Result := FmtMessage(CustomMessage('NonEmptyInstallRootNotice'), [Root]);
+  end;
   Status := InstallProgramStatus(Root);
   if Status <> 0 then begin
     if Result <> '' then
@@ -683,7 +713,12 @@ end;
 
 procedure InitializeWizard;
 begin
-  InstallPreparationPage := CreateOutputMsgPage(wpSelectTasks,
+  NonEmptyDirectoryPage := CreateOutputMsgPage(wpSelectTasks,
+    CustomMessage('InstallPreparationTitle'), CustomMessage('InstallPreparationDescription'), '');
+  NonEmptyDirectoryPage.OnShouldSkipPage := @SkipNonEmptyDirectoryNotice;
+  NonEmptyDirectoryPage.OnActivate := @EnterNonEmptyDirectoryNotice;
+
+  InstallPreparationPage := CreateOutputMsgPage(NonEmptyDirectoryPage.ID,
     CustomMessage('InstallPreparationTitle'), CustomMessage('InstallPreparationDescription'), '');
   InstallPreparationPage.OnShouldSkipPage := @SkipInstallPreparation;
   InstallPreparationPage.OnActivate := @EnterInstallPreparation;
@@ -798,6 +833,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, PrerequisiteError: String;
   ScopeReserved, PendingUpdate: Boolean;
+  ReserveStatus: Integer;
 begin
   Result := CustomMessage('InstallPathUnsafe');
   Root := RemoveBackslashUnlessRoot(WizardDirValue);
@@ -876,8 +912,12 @@ begin
   if Result <> '' then
     Exit;
   Result := PrepareInstallPrograms(Root);
-  if (Result = '') and not ReservePreparedRoot(Root) then
-    Result := CustomMessage('ReserveRootFailed');
+  if (Result = '') and not ReservePreparedRoot(Root, ReserveStatus) then begin
+    if ReserveStatus = 5 then
+      Result := FmtMessage(CustomMessage('ReserveRootPermissionDenied'), [Root])
+    else
+      Result := FmtMessage(CustomMessage('ReserveRootFailed'), [Root]);
+  end;
 end;
 
 function OwnedUninstallRoot(Root: String): Boolean;
@@ -1827,7 +1867,9 @@ begin
     Exit;
   end;
   if ConvertingScope then begin
-    if CurStep = ssDone then begin
+    if CurStep = ssInstall then
+      CheckInstallDestinations(ExpandConstant('{app}'))
+    else if CurStep = ssDone then begin
       InstallationIncomplete := True;
       if FinishScopeConversion then
         InstallationIncomplete := False

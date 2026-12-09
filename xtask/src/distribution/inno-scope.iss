@@ -169,7 +169,7 @@ begin
     Exit;
 
   Result := CustomMessage('ScopePayloadUnavailable');
-  if not ReservePreparedRoot(Root) then
+  if not ReservePreparedRoot(Root, ExitCode) then
     Exit;
   Parent := ExtractFileDir(Root);
   ExtractTemporaryFiles('{app}\runtime\@APP_VERSION@\*');
@@ -202,7 +202,7 @@ begin
     Exit;
   ScopeDestinationIntent := AddBackslash(Parent) + '.@INSTALL_DIRECTORY@-scope-' + ScopePlanDigest;
   if EntryIsMissing(ScopeDestinationIntent) then begin
-    if not EmptyPreparedRoot(Root) or RegKeyExists(InstallRegistryRoot, UninstallKey) or
+    if not CheckPreparedRoot(Root) or RegKeyExists(InstallRegistryRoot, UninstallKey) or
       not PublishRecord(ScopeDestinationIntent, ScopePlanDigest + #10) then
       Exit;
   end else if not RecordMatches(ScopeDestinationIntent, ScopePlanDigest + #10) then

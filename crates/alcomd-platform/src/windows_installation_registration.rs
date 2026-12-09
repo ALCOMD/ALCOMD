@@ -155,28 +155,49 @@ pub fn check_empty_windows_installation_directory(machine: bool, path: &Path) ->
     empty_installation_directory_identity(scope_trust(machine), path).map(drop)
 }
 
+/// Reports actual contents for the installation notice without requiring maintenance access.
+pub fn windows_installation_directory_has_files(path: &Path) -> io::Result<bool> {
+    walk_installation_directory(path, |path| {
+        resolve_plain_storage_directory(path).map(|(directory, _)| directory)
+    })
+}
+
+fn walk_installation_directory(
+    path: &Path,
+    mut resolve: impl FnMut(&Path) -> io::Result<PathBuf>,
+) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let mut directories = vec![fs::read_dir(resolve(path)?)?];
+    while let Some(entries) = directories.last_mut() {
+        let Some(entry) = entries.next().transpose()? else {
+            directories.pop();
+            continue;
+        };
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(true);
+        }
+        directories.push(fs::read_dir(resolve(&entry.path())?)?);
+    }
+    Ok(false)
+}
+
 fn empty_installation_directory_identity(
     trust: InstallationTrust,
     path: &Path,
 ) -> io::Result<Vec<u8>> {
     trust.validate_parent(&path.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
     let (resolved, identity) = resolve_plain_storage_directory(path)?;
-    let mut directories = vec![fs::read_dir(resolved)?];
-    while let Some(entries) = directories.last_mut() {
-        let Some(entry) = entries.next().transpose()? else {
-            directories.pop();
-            continue;
-        };
-        if !entry.file_type()?.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::DirectoryNotEmpty,
-                "installation directory contains an entry other than a plain directory",
-            ));
-        }
-        let child = entry.path();
+    if walk_installation_directory(&resolved, |child| {
         trust.validate_parent(&child.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
-        let (child, _) = resolve_plain_storage_directory(&child)?;
-        directories.push(fs::read_dir(child)?);
+        resolve_plain_storage_directory(child).map(|(child, _)| child)
+    })? {
+        return Err(io::Error::new(
+            io::ErrorKind::DirectoryNotEmpty,
+            "installation directory contains an entry other than a plain directory",
+        ));
     }
     if resolve_plain_storage_directory(path)?.1 != identity {
         return Err(invalid_registration());
@@ -185,7 +206,7 @@ fn empty_installation_directory_identity(
 }
 
 fn create_installation_directory(trust: InstallationTrust, path: &Path) -> io::Result<()> {
-    trust.validate_parent(path)?;
+    trust.validate_creation_parent(path)?;
     match trust {
         InstallationTrust::Machine => crate::windows::create_machine_directory(path)?,
         InstallationTrust::User => fs::create_dir(path)?,
@@ -249,7 +270,6 @@ pub fn reserve_windows_installation_root(machine: bool, selected: &Path) -> io::
             Err(error) => return Err(error),
         }
     }
-    trust.validate_parent(&existing.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
     let (parent_directory, _) = resolve_plain_storage_directory(existing)?;
     let relative = selected
         .strip_prefix(existing)
@@ -1865,6 +1885,31 @@ fn other_registration_owner() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_notice_reads_contents_and_creation_accepts_append_only_parent() -> io::Result<()> {
+        let root = crate::local_app_data_directory()?
+            .join(format!("alcomd-install-parent-acl-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let result = (|| -> io::Result<()> {
+            let status = std::process::Command::new("icacls.exe")
+                .arg(&root)
+                .args(["/grant", "*S-1-5-32-545:(WD,AD)"])
+                .output()?;
+            assert!(status.status.success(), "fixture ACL");
+            assert!(check_empty_windows_installation_directory(false, &root).is_err());
+            assert!(!windows_installation_directory_has_files(&root)?);
+
+            let child = root.join("中文 installation 4.0");
+            prepare_installation_directory(InstallationTrust::User, &child)?;
+            assert!(!windows_installation_directory_has_files(&root)?);
+            fs::write(child.join("existing.txt"), b"existing")?;
+            assert!(windows_installation_directory_has_files(&root)?);
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
 
     #[test]
     fn uninstall_detects_a_running_installed_executable() -> io::Result<()> {
