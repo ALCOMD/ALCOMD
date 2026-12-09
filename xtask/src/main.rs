@@ -613,7 +613,6 @@ fn check_workspace(
                 .unwrap_or_default();
             let required = [
                 "dep:alcomd-import",
-                "dep:alcomd-updater",
                 "dep:uuid",
                 "alcomd-vpm/migration-templates",
             ]
@@ -630,7 +629,7 @@ fn check_workspace(
                         .to_owned(),
                 );
             }
-            for dependency in ["alcomd-import", "alcomd-updater", "uuid"] {
+            for dependency in ["alcomd-import", "uuid"] {
                 if manifest["dependencies"][dependency]
                     .get("optional")
                     .and_then(toml::Value::as_bool)
@@ -640,6 +639,13 @@ fn check_workspace(
                         "state initializer dependency {dependency} must be optional"
                     ));
                 }
+            }
+            if manifest["dependencies"]["alcomd-updater"]
+                .get("optional")
+                .and_then(toml::Value::as_bool)
+                == Some(true)
+            {
+                errors.push("Core must verify its installed payload in ordinary builds".to_owned());
             }
             let initializer = manifest
                 .get("bin")
