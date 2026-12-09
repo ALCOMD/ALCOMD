@@ -666,7 +666,7 @@
                                 "$ref": "#/$defs/settings-v1.partialBackupsUpdate"
                             },
                             "integrations": {
-                                "$ref": "#/$defs/settings-v1.integrationSettings"
+                                "$ref": "#/$defs/settings-v1.integrationSettingsUpdate"
                             },
                             "network": {
                                 "$ref": "#/$defs/settings-v1.networkSettings"
@@ -896,24 +896,35 @@
                         },
                         "minProperties": 1
                     },
-                    "settings-v1.integrationSettings": {
+                    "settings-v1.integrationSettingsUpdate": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": [
-                            "handle_vcc_links"
-                        ],
+                        "minProperties": 1,
                         "properties": {
                             "handle_vcc_links": {
-                                "type": "boolean",
-                                "default": true
+                                "type": "boolean"
                             },
-                            "handle_alcomd_links": {"type": "boolean"},
-                            "handle_alcom_links": {"type": "boolean"},
-                            "handle_repository_lists": {"type": "boolean"},
-                            "handle_templates": {"type": "boolean"},
-                            "handle_extension_packages": {"type": "boolean"},
-                            "handle_alcom_repository_lists": {"type": "boolean"},
-                            "handle_alcom_templates": {"type": "boolean"}
+                            "handle_alcomd_links": {
+                                "type": "boolean"
+                            },
+                            "handle_alcom_links": {
+                                "type": "boolean"
+                            },
+                            "handle_repository_lists": {
+                                "type": "boolean"
+                            },
+                            "handle_templates": {
+                                "type": "boolean"
+                            },
+                            "handle_extension_packages": {
+                                "type": "boolean"
+                            },
+                            "handle_alcom_repository_lists": {
+                                "type": "boolean"
+                            },
+                            "handle_alcom_templates": {
+                                "type": "boolean"
+                            }
                         }
                     },
                     "settings-v1.networkSettings": {
@@ -1075,7 +1086,7 @@
                                 "$ref": "#/$defs/settings-v1.backupSettings"
                             },
                             "integrations": {
-                                "$ref": "#/$defs/settings-v1.integrationSettingsUpdate"
+                                "$ref": "#/$defs/settings-v1.integrationSettings"
                             },
                             "network": {
                                 "$ref": "#/$defs/settings-v1.networkSettings"
@@ -1365,22 +1376,45 @@
                             }
                         }
                     },
-                    "settings-v1.integrationSettingsUpdate": {
+                    "settings-v1.integrationSettings": {
                         "type": "object",
                         "additionalProperties": false,
-                        "minProperties": 1,
+                        "required": [
+                            "handle_vcc_links"
+                        ],
                         "properties": {
                             "handle_vcc_links": {
                                 "type": "boolean",
                                 "default": true
                             },
-                            "handle_alcomd_links": {"type": "boolean"},
-                            "handle_alcom_links": {"type": "boolean"},
-                            "handle_repository_lists": {"type": "boolean"},
-                            "handle_templates": {"type": "boolean"},
-                            "handle_extension_packages": {"type": "boolean"},
-                            "handle_alcom_repository_lists": {"type": "boolean"},
-                            "handle_alcom_templates": {"type": "boolean"}
+                            "handle_alcomd_links": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_alcom_links": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_repository_lists": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_templates": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_extension_packages": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_alcom_repository_lists": {
+                                "type": "boolean",
+                                "default": true
+                            },
+                            "handle_alcom_templates": {
+                                "type": "boolean",
+                                "default": true
+                            }
                         }
                     },
                     "settings-v1.networkSettings": {
