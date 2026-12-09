@@ -799,7 +799,10 @@ pub async fn check_native_state(bundle: &Path, destination: &Path) -> Result<ser
             && packages.hide_local_user_packages == Some(saved.packages.hide_local_user_packages)
             && backups.compression_mode == Some(saved.backups.compression_mode)
             && window.fullscreen == Some(saved.window.fullscreen)
-            && fields.integrations == Some(saved.integrations)
+            && fields
+                .integrations
+                .and_then(|update| update.handle_vcc_links)
+                == Some(saved.integrations.handle_vcc_links)
             && optional_matches(
                 unity.default_launch_arguments,
                 saved.unity.default_launch_arguments
