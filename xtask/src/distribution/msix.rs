@@ -216,11 +216,24 @@ fn manifest(
         )?;
     }
     let files = [
+        (
+            product.formats.repository_list_extension.as_str(),
+            "Repository list",
+        ),
+        (
+            product.formats.template_extension.as_str(),
+            "Project template",
+        ),
+        (
+            product.formats.extension_extension.as_str(),
+            "Extension package",
+        ),
         ("alcomrepositories", "Repository list"),
         ("alcomtemplate", "Project template"),
     ];
     let mut file_associations = String::new();
     for (imported_ext, label) in files {
+        let imported_ext = xml(imported_ext);
         writeln!(
             file_associations,
             r#"                <uap:Extension Category="windows.fileTypeAssociation">
@@ -353,6 +366,12 @@ mod tests {
         #[cfg(windows)]
         identity.validate(false)?;
         let source = manifest(&product, &candidate, identity)?;
+        for extension in product.formats.desktop_extensions() {
+            assert!(source.contains(&format!("<uap:FileType>.{extension}</uap:FileType>")));
+        }
+        for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
+            assert!(source.contains(&format!(r#"<uap:Protocol Name="{protocol}">"#)));
+        }
         assert!(source.contains(&format!("Name=\"{}\"", xml(&identity.name))));
         assert!(source.contains(&format!("Publisher=\"{}\"", xml(&identity.publisher))));
         assert!(source.contains(&format!(

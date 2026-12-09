@@ -123,7 +123,11 @@ fn metadata(
     imports: &[u8],
 ) -> anyhow::Result<Value> {
     let MacConfig { plugins, bundle } = serde_json::from_slice(config)?;
-    let association_types = bundle
+    let mut schemes = plugins.deep_link.desktop.schemes;
+    if !schemes.contains(&product.identity.uri_scheme) {
+        schemes.insert(0, product.identity.uri_scheme.clone());
+    }
+    let mut association_types = bundle
         .file_associations
         .iter()
         .map(|association| {
@@ -136,6 +140,29 @@ fn metadata(
             })
         })
         .collect::<Vec<_>>();
+    let mut exported_types = Vec::new();
+    for (extension, label) in [
+        (
+            &product.formats.repository_list_extension,
+            "Repository list",
+        ),
+        (&product.formats.template_extension, "Project template"),
+        (&product.formats.extension_extension, "Extension package"),
+    ] {
+        let identifier = format!("{}.{}", product.identity.bundle_identifier, extension);
+        association_types.push(json!({
+            "CFBundleTypeName": label,
+            "CFBundleTypeExtensions": [extension],
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": [identifier],
+        }));
+        exported_types.push(json!({
+            "UTTypeIdentifier": identifier,
+            "UTTypeConformsTo": ["public.data", "public.content"],
+            "UTTypeTagSpecification": {"public.filename-extension": [extension]},
+        }));
+    }
     let short_version = format!("{}.{}.{}", version.major, version.minor, version.patch);
     let mut properties: Map<String, Value> = serde_json::from_slice(imports)?;
     let required = json!({
@@ -153,8 +180,9 @@ fn metadata(
         "CFBundleURLTypes": [{
             "CFBundleTypeRole": "Viewer",
             "CFBundleURLName": product.identity.bundle_identifier,
-            "CFBundleURLSchemes": plugins.deep_link.desktop.schemes,
+            "CFBundleURLSchemes": schemes,
         }],
+        "UTExportedTypeDeclarations": exported_types,
         "LSMinimumSystemVersion": "11.0",
         "NSHighResolutionCapable": true,
     });
@@ -296,7 +324,7 @@ mod tests {
         assert_eq!(plist["CFBundleVersion"], "4.0.0");
         assert_eq!(
             plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"],
-            json!(["vcc", "alcom"])
+            json!([product.identity.uri_scheme, "vcc", "alcom"])
         );
         assert_eq!(
             plist["CFBundleDocumentTypes"][0]["LSHandlerRank"],
@@ -307,7 +335,7 @@ mod tests {
                 .as_array()
                 .context("missing document types")?
                 .len(),
-            2
+            5
         );
         assert_eq!(
             plist["UTImportedTypeDeclarations"][0]["UTTypeIdentifier"],

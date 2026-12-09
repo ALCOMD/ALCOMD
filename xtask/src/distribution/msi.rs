@@ -239,6 +239,24 @@ fn authoring(
     let version = msi_version(&candidate.version)?;
     let upgrade_code = xml(&product.identity.windows_msi_upgrade_code);
     let family = xml(&product.product.family_name);
+    let mut association_registry = String::new();
+    for (index, value) in super::windows_associations::values(product, &format!("[#{gui_id}]"))
+        .into_iter()
+        .enumerate()
+    {
+        let key_path = if index == 0 { " KeyPath=\"yes\"" } else { "" };
+        let name = if value.name.is_empty() {
+            String::new()
+        } else {
+            format!(" Name=\"{}\"", xml(&value.name))
+        };
+        writeln!(
+            association_registry,
+            "                    <RegistryValue Root=\"HKMU\" Key=\"{}\"{name} Value=\"{}\" Type=\"string\"{key_path} />",
+            xml(&value.key),
+            xml(&value.data)
+        )?;
+    }
     // CostFinalize supplies a trailing separator. A dot keeps that separator
     // from escaping the closing quote in the Windows command line.
     let preflight = "check-msi-installation --version &quot;[ProductVersion]&quot; --product-code &quot;[ProductCode]&quot; --root &quot;[ALCOMDROOT].&quot;";
@@ -272,6 +290,8 @@ fn authoring(
                 <Component Id="ActiveRuntime" Guid="*" Bitness="always64">
                     <File Id="ActiveRuntimeSelector" Source="{ACTIVE_RUNTIME}" KeyPath="yes" />
                 </Component>
+                <Component Id="DesktopAssociations" Guid="*" Bitness="always64">
+{association_registry}                </Component>
                 <Directory Id="RuntimeContainer" Name="runtime">
                     <Directory Id="RuntimeVersion" Name="{runtime_version}">
 {runtime_components}                    </Directory>
@@ -289,6 +309,7 @@ fn authoring(
         </StandardDirectory>
         <Feature Id="Product" Title="{display}" Level="1" AllowAbsent="no">
             <ComponentRef Id="ActiveRuntime" />
+            <ComponentRef Id="DesktopAssociations" />
             <ComponentRef Id="DesktopShortcut" />
 {references}        </Feature>
         <SetProperty Id="ARPINSTALLLOCATION" Value="[ALCOMDROOT]" After="CostFinalize" Sequence="execute" />

@@ -133,7 +133,21 @@ struct ProductConfig {
 
 #[derive(Deserialize)]
 struct Formats {
+    repository_list_extension: String,
     template_extension: String,
+    extension_extension: String,
+}
+
+impl Formats {
+    fn desktop_extensions(&self) -> [&str; 5] {
+        [
+            &self.repository_list_extension,
+            &self.template_extension,
+            &self.extension_extension,
+            "alcomrepositories",
+            "alcomtemplate",
+        ]
+    }
 }
 
 #[derive(Deserialize)]

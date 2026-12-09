@@ -330,7 +330,7 @@ begin
   Result := ReadScopeRoot(IsAdminInstallMode, Root) and
     (CompareText(ExpandConstant('{app}'), Root) = 0) and
     PlainFileMatches(Root + '\runtime\@APP_VERSION@\@GUI_NAME@.exe', '@GUI_DIGEST@') and
-    ChangeProductProtocol(Root, Previous, False, RequireOwnership);
+    ChangeProductProtocol(Root, Previous, not IsAdminInstallMode, RequireOwnership);
 end;
 
 function RemoveOwnedProductProtocol(Root: String; RequireOwnership: Boolean): Boolean;

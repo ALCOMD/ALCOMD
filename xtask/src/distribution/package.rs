@@ -370,9 +370,9 @@ fn export_product_appimage(
     publish_file(&app, "AppRun", launcher.as_bytes())?;
     let id = &product.identity.linux_desktop_id;
     let name = &product.product.display_name;
-    let scheme = &product.identity.uri_scheme;
+    let mime_types = linux_association_mime_types(&app, product)?;
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec=AppRun %u\nIcon={id}\nCategories=Development;\nMimeType=x-scheme-handler/{scheme};\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nExec=AppRun %u\nIcon={id}\nCategories=Development;\nMimeType={mime_types}\n"
     );
     publish_file(&app, &format!("{id}.desktop"), desktop.as_bytes())?;
     copy_component(
@@ -388,6 +388,38 @@ fn deb_version(version: &semver::Version) -> String {
     } else {
         format!("{base}~{}-1", version.pre)
     }
+}
+
+fn linux_association_mime_types(tree: &Path, product: &ProductConfig) -> anyhow::Result<String> {
+    use std::fmt::Write as _;
+
+    let scheme = &product.identity.uri_scheme;
+    let mut entries =
+        format!("x-scheme-handler/{scheme};x-scheme-handler/vcc;x-scheme-handler/alcom;");
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n",
+    );
+    for extension in product.formats.desktop_extensions() {
+        ensure!(
+            !extension.is_empty() && extension.bytes().all(|byte| byte.is_ascii_lowercase()),
+            "invalid desktop file extension"
+        );
+        let mime = format!("application/x-{extension}");
+        write!(entries, "{mime};")?;
+        writeln!(
+            xml,
+            "  <mime-type type=\"{mime}\"><glob pattern=\"*.{extension}\"/></mime-type>"
+        )?;
+    }
+    xml.push_str("</mime-info>\n");
+    let packages = tree.join("usr/share/mime/packages");
+    fs::create_dir_all(&packages)?;
+    publish_file(
+        &packages,
+        &format!("{}.xml", product.identity.linux_desktop_id),
+        xml.as_bytes(),
+    )?;
+    Ok(entries)
 }
 
 fn export_fixture_deb(
@@ -420,12 +452,12 @@ fn export_product_deb(
     let package = &product.product.technical_name;
     let desktop_id = &product.identity.linux_desktop_id;
     let display = &product.product.display_name;
-    let scheme = &product.identity.uri_scheme;
+    let mime_types = linux_association_mime_types(&tree, product)?;
     let gui = &product.binaries.gui;
     let applications = tree.join("usr/share/applications");
     fs::create_dir_all(&applications)?;
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName={display}\nExec=/usr/lib/{package}/runtime/{version}/{gui} %u\nIcon={desktop_id}\nCategories=Development;\nMimeType=x-scheme-handler/{scheme};\n"
+        "[Desktop Entry]\nType=Application\nName={display}\nExec=/usr/lib/{package}/runtime/{version}/{gui} %u\nIcon={desktop_id}\nCategories=Development;\nMimeType={mime_types}\n"
     );
     publish_file(
         &applications,
@@ -442,7 +474,7 @@ fn export_product_deb(
     let maintainer = &product.product.publisher_name;
     let homepage = &product.product.homepage_url;
     let control = format!(
-        "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
+        "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0, desktop-file-utils, shared-mime-info\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
         deb_version(version)
     );
     publish_deb_control(layout, &control)?;
@@ -565,6 +597,18 @@ mod tests {
             )
         );
         assert!(!launcher.contains("bridge-v3"));
+        let app = layout.path().join("AppDir");
+        let desktop_id = &product.identity.linux_desktop_id;
+        let desktop = fs::read_to_string(app.join(format!("{desktop_id}.desktop")))?;
+        let mime =
+            fs::read_to_string(app.join(format!("usr/share/mime/packages/{desktop_id}.xml")))?;
+        for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
+            assert!(desktop.contains(&format!("x-scheme-handler/{protocol};")));
+        }
+        for extension in product.formats.desktop_extensions() {
+            assert!(desktop.contains(&format!("application/x-{extension};")));
+            assert!(mime.contains(&format!(r#"<glob pattern="*.{extension}"/>"#)));
+        }
         Ok(())
     }
 }

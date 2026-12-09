@@ -50,6 +50,9 @@ Name: "{tmp}\candidate-desktop"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAM
 [Run]
 Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; WorkingDir: "{app}\runtime\@APP_VERSION@"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunchInstalledGui
 
+[Registry]
+@ASSOCIATION_REGISTRY@
+
 [UninstallDelete]
 @UNINSTALL_FILES@
 

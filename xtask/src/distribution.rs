@@ -471,6 +471,13 @@ mod tests {
             format!("{}\n", candidate.version).into_bytes(),
         );
         assert!(source.contains(&product.binaries.importer));
+        assert!(source.contains(r#"Key="Software\RegisteredApplications""#));
+        for extension in product.formats.desktop_extensions() {
+            assert!(source.contains(&format!(r#"Name=".{extension}""#)));
+        }
+        for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
+            assert!(source.contains(&format!(r#"Name="{protocol}""#)));
+        }
         assert!(!source.contains("AppDataFolder"));
         Ok(())
     }
@@ -883,3 +890,4 @@ mod tests {
         Ok(())
     }
 }
+mod windows_associations;

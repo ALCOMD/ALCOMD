@@ -148,6 +148,23 @@ pub(super) fn export(
     let updater = format!("{}.exe", product.binaries.updater);
     let cli = format!("{}.exe", product.binaries.cli);
     let gui = format!("{}.exe", product.binaries.gui);
+    let association_executable = format!(r"{{app}}\runtime\{version}\{gui}");
+    let mut association_registry = String::new();
+    for value in super::windows_associations::values(product, &association_executable) {
+        let data = value.data.replace('"', "\"\"");
+        let flags = if value.key == r"Software\RegisteredApplications"
+            || value.key.ends_with(r"\OpenWithProgids")
+        {
+            "uninsdeletevalue"
+        } else {
+            "uninsdeletevalue uninsdeletekeyifempty"
+        };
+        writeln!(
+            association_registry,
+            "Root: HKA64; Subkey: \"{}\"; ValueType: string; ValueName: \"{}\"; ValueData: \"{data}\"; Flags: {flags}",
+            value.key, value.name
+        )?;
+    }
     let updater_digest = verified
         .file_sha256(&updater)
         .context("Updater missing from verified Inno runtime")?;
@@ -220,6 +237,7 @@ pub(super) fn export(
         )
         .replace("@UPDATE_FILES@", update_files.trim_end())
         .replace("@UNINSTALL_FILES@", uninstall_files.trim_end())
+        .replace("@ASSOCIATION_REGISTRY@", association_registry.trim_end())
         .replace("@UNINSTALL_DIRECTORIES@", uninstall_directories.trim_end())
         .replace("@FILES@", files.trim_end());
     publish_file(
