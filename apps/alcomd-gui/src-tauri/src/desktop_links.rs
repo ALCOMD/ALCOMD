@@ -18,6 +18,7 @@ pub(crate) enum DesktopLink {
     VccRepository { link: String },
     Repository { url: String },
     Extension { url: String },
+    ExtensionFile { path: String },
     RepositoryList { path: String },
     TemplateFile { path: String },
 }
@@ -114,13 +115,23 @@ impl DesktopLink {
         ) {
             return None;
         }
-        if path.extension()?.eq_ignore_ascii_case("alcomrepositories") {
+        let extension = path.extension()?;
+        if extension.eq_ignore_ascii_case("alcomrepositories")
+            || extension.eq_ignore_ascii_case(env!("ALCOMD_REPOSITORY_LIST_EXTENSION"))
+        {
             return Some(Self::RepositoryList {
                 path: path.to_str()?.to_owned(),
             });
         }
-        if path.extension()?.eq_ignore_ascii_case("alcomtemplate") {
+        if extension.eq_ignore_ascii_case("alcomtemplate")
+            || extension.eq_ignore_ascii_case(env!("ALCOMD_TEMPLATE_EXTENSION"))
+        {
             return Some(Self::TemplateFile {
+                path: path.to_str()?.to_owned(),
+            });
+        }
+        if extension.eq_ignore_ascii_case(env!("ALCOMD_EXTENSION_EXTENSION")) {
+            return Some(Self::ExtensionFile {
                 path: path.to_str()?.to_owned(),
             });
         }
@@ -206,7 +217,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn file_urls_and_absolute_paths_dispatch_only_supported_alcom_formats() {
+    fn file_urls_and_absolute_paths_dispatch_only_supported_formats() {
         let root = std::env::temp_dir();
         let list = root.join("ALCOM 仓库.alcomrepositories");
         let template = root.join("ALCOM template.ALCOMTEMPLATE");
@@ -222,6 +233,41 @@ mod tests {
                     path: template.to_string_lossy().into_owned()
                 })
         );
+        for (extension, expected) in [
+            (
+                env!("ALCOMD_REPOSITORY_LIST_EXTENSION"),
+                DesktopLink::RepositoryList {
+                    path: root
+                        .join(concat!(
+                            "fixture.",
+                            env!("ALCOMD_REPOSITORY_LIST_EXTENSION")
+                        ))
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+            ),
+            (
+                env!("ALCOMD_TEMPLATE_EXTENSION"),
+                DesktopLink::TemplateFile {
+                    path: root
+                        .join(concat!("fixture.", env!("ALCOMD_TEMPLATE_EXTENSION")))
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+            ),
+            (
+                env!("ALCOMD_EXTENSION_EXTENSION"),
+                DesktopLink::ExtensionFile {
+                    path: root
+                        .join(concat!("fixture.", env!("ALCOMD_EXTENSION_EXTENSION")))
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+            ),
+        ] {
+            let file = root.join(format!("fixture.{extension}"));
+            assert!(DesktopLink::parse(file.to_string_lossy().into_owned()) == Some(expected));
+        }
         assert!(DesktopLink::parse("relative.alcomtemplate".into()).is_none());
         assert!(
             DesktopLink::parse("file://other.example/share/file.alcomtemplate".into()).is_none()

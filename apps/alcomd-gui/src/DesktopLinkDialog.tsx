@@ -14,6 +14,7 @@ export type DesktopLink =
     | { kind: "vccRepository"; link: string }
     | { kind: "repository"; url: string }
     | { kind: "extension"; url: string }
+    | { kind: "extensionFile"; path: string }
     | { kind: "repositoryList"; path: string }
     | { kind: "templateFile"; path: string };
 
@@ -27,7 +28,7 @@ export const nativeDesktopLinks: DesktopLinkInbox | undefined = isTauri() ? {
     listen: (available) => getCurrentWindow().listen("alcomd-desktop-link-available", available),
 } : undefined;
 
-type LinkDraft = { kind: "repository"; initial: RepositoryLinkDraft } | Extract<DesktopLink, { kind: "extension" | "repositoryList" | "templateFile" }>;
+type LinkDraft = { kind: "repository"; initial: RepositoryLinkDraft } | Extract<DesktopLink, { kind: "extension" | "extensionFile" | "repositoryList" | "templateFile" }>;
 
 export function DesktopLinkDialog({ client, inbox, blocked }: { client: GuiRpcClient; inbox: DesktopLinkInbox; blocked: boolean }) {
     const { t } = useTranslation();
@@ -65,7 +66,7 @@ export function DesktopLinkDialog({ client, inbox, blocked }: { client: GuiRpcCl
                     if (previousRead !== undefined) continue;
                     return;
                 }
-                if (link.kind === "extension" || link.kind === "repositoryList" || link.kind === "templateFile") {
+                if (link.kind !== "repository" && link.kind !== "vccRepository") {
                     setDraft(link);
                     return;
                 }
@@ -90,6 +91,8 @@ export function DesktopLinkDialog({ client, inbox, blocked }: { client: GuiRpcCl
     return <UtilityActionDialog title={t(draft.kind === "repository" ? "Add repository" : "Install extension")} onClose={() => setDraft(undefined)}>
         {draft.kind === "repository"
             ? <RegisterRepositoryPanel client={client} initial={draft.initial} />
-            : <ExtensionInstallPanel client={client} initialUrl={draft.url} />}
+            : draft.kind === "extensionFile"
+                ? <ExtensionInstallPanel client={client} sourceKind="local" initialPath={draft.path} />
+                : <ExtensionInstallPanel client={client} initialUrl={draft.url} />}
     </UtilityActionDialog>;
 }

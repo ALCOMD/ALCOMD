@@ -75,6 +75,20 @@ test("a link waits until an unsaved extension view is saved", async ({ page }) =
     await expect(page.locator("md-dialog[open]").getByRole("textbox", { name: "Repository URL", exact: true })).toHaveValue("https://repository.test/deferred.json");
 });
 
+test("an associated extension file opens the local install review before any request", async ({ page }) => {
+    const path = "C:/fixture/Extension Package.alcomdextension";
+    await page.goto("/browser-harness.html?route=/projects&h4-management=1&desktop-link-fixture=empty");
+    await activate(page, { kind: "extensionFile", path });
+    const dialog = page.locator("md-dialog[open]");
+    await expect(dialog.getByRole("textbox", { name: "Extension package", exact: true })).toHaveValue(path);
+    const requests = () => page.evaluate(() => window.h4Management.requests.filter(({ method }) =>
+        ["extensions.planInstall", "extensions.applyInstall"].includes(method)));
+    expect(await requests()).toEqual([]);
+    await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: "Required permissions", exact: true })).toBeVisible();
+    expect(await requests()).toEqual([{ method: "extensions.planInstall", params: { packagePath: path, expectedRevision: 0 } }]);
+});
+
 test("ALCOM links and files open their native confirmation flows in order", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects&resource-lifecycle=1&desktop-link-fixture=empty");
     const url = "https://repository.test/alcom.json";

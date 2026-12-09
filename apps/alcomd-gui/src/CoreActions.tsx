@@ -940,9 +940,10 @@ export function OperationActions({ client, operation, onChanged }: ActionProps &
     </ActionSection>;
 }
 
-export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "" }: ActionProps & {
+export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "", initialPath = "" }: ActionProps & {
     sourceKind?: "online" | "local";
     initialUrl?: string;
+    initialPath?: string;
     onAccepted?(operationId: string): void;
 }) {
     const { t, locale } = useTranslation();
@@ -950,7 +951,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const available = useCapability(capabilities.extensionsLifecycle);
     const remoteAvailable = useCapability(capabilities.extensionsRemoteInstall);
     const canGrant = useCapability(capabilities.extensionsPermissions);
-    const [path, setPath] = useState("");
+    const [path, setPath] = useState(initialPath);
     const mode = sourceKind;
     const [url, setUrl] = useState(initialUrl);
     const [source, setSource] = useState<import("@alcomd/sdk").ExtensionSourcePreview>();
