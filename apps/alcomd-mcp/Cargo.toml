@@ -23,6 +23,9 @@ alcomd-client.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+alcomd-platform.workspace = true
+
 [dev-dependencies]
 alcomd-vpm = { workspace = true, features = ["test-kill-gates"] }
 sha2.workspace = true

@@ -7,6 +7,31 @@ use tokio::time::timeout;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
+#[tokio::test]
+async fn requested_shutdown_closes_stdio_without_client_eof() {
+    let (client, service) = tokio::io::duplex(8192);
+    let (input, output) = tokio::io::split(service);
+    let (stop, requested) = tokio::sync::oneshot::channel();
+    let adapter = tokio::spawn(super::serve_stdio_with_client(
+        input,
+        output,
+        None,
+        None,
+        async {
+            requested.await.expect("shutdown request");
+        },
+    ));
+    stop.send(()).expect("signal shutdown");
+    assert!(
+        timeout(DEADLINE, adapter)
+            .await
+            .expect("bounded shutdown")
+            .expect("adapter task")
+            .expect("adapter shutdown")
+    );
+    drop(client);
+}
+
 struct Adapter {
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
     input: WriteHalf<DuplexStream>,

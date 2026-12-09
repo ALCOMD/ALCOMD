@@ -21,6 +21,7 @@ mod file_publish;
 mod known_folder;
 #[path = "windows_local_ipc.rs"]
 mod local_ipc;
+pub(crate) use local_ipc::executable_path;
 #[path = "windows_machine_update_io.rs"]
 mod machine_update_io;
 #[path = "windows_security.rs"]

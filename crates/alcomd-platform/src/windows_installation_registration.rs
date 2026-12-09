@@ -202,10 +202,20 @@ fn prepare_installation_directory(trust: InstallationTrust, path: &Path) -> io::
         }
         Err(error) => return Err(error),
     }
-    empty_installation_directory_identity(trust, path)
+    trust.validate_parent(&path.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?;
+    let runtime = path.join("runtime");
+    let version = runtime.join(env!("CARGO_PKG_VERSION"));
+    for directory in [path.join("bin"), runtime, version.join("licenses"), version] {
+        match fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => trust.validate_parent(&directory.join(WINDOWS_ACTIVE_RUNTIME_RECORD))?,
+        }
+    }
+    resolve_plain_storage_directory(path).map(|(_, identity)| identity)
 }
 
-/// Reserves a missing or verified empty root before Setup writes an installation.
+/// Reserves a protected root before Setup writes an installation.
 pub fn reserve_windows_installation_root(machine: bool, selected: &Path) -> io::Result<()> {
     let trust = scope_trust(machine);
     if machine && !crate::windows_process_is_elevated()? {
@@ -216,7 +226,10 @@ pub fn reserve_windows_installation_root(machine: bool, selected: &Path) -> io::
     match fs::symlink_metadata(&record) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
-        Ok(_) => return validate_windows_installation_root(machine, selected),
+        Ok(_) => {
+            validate_windows_installation_root(machine, selected)?;
+            return prepare_installation_directory(trust, selected).map(drop);
+        }
     }
     let line = registration_line(selected)?;
     // The stable CLI is added as a literal entry in Windows' expandable PATH value.
@@ -426,6 +439,177 @@ pub fn windows_managed_installation(
     }))
 }
 
+/// Checks whether Windows reports any of the supplied installed executables in use.
+#[allow(unsafe_code)]
+pub fn windows_installed_executables_in_use(paths: &[PathBuf]) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RmEndSession, RmGetList, RmRegisterResources, RmStartSession,
+    };
+
+    let paths: Vec<Vec<u16>> = paths
+        .iter()
+        .map(|path| path.as_os_str().encode_wide().chain([0]).collect())
+        .collect();
+    let filenames: Vec<_> = paths.iter().map(|path| path.as_ptr()).collect();
+    let file_count = u32::try_from(filenames.len()).map_err(io::Error::other)?;
+    let mut session = 0;
+    let mut key = [0; CCH_RM_SESSION_KEY as usize + 1];
+    // SAFETY: Both output buffers are writable and have the required size.
+    let status = unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    // SAFETY: The pointer array and its NUL-terminated filenames live through the call.
+    let status = unsafe {
+        RmRegisterResources(
+            session,
+            file_count,
+            filenames.as_ptr(),
+            0,
+            null(),
+            0,
+            null(),
+        )
+    };
+    let result = if status == ERROR_SUCCESS {
+        let (mut needed, mut count, mut reboot) = (0, 0, 0);
+        // SAFETY: The counts are writable and a zero-capacity query takes a null buffer.
+        match unsafe { RmGetList(session, &mut needed, &mut count, null_mut(), &mut reboot) } {
+            ERROR_SUCCESS => Ok(reboot != 0),
+            ERROR_MORE_DATA => Ok(true),
+            error => Err(io::Error::from_raw_os_error(error as i32)),
+        }
+    } else {
+        Err(io::Error::from_raw_os_error(status as i32))
+    };
+    // SAFETY: This function owns the session, and all its queries have completed.
+    unsafe { RmEndSession(session) };
+    result
+}
+
+/// Finds running images from these paths and optionally requests normal Windows shutdown.
+#[allow(unsafe_code)]
+pub fn windows_manage_installed_executables(paths: &[PathBuf], close: bool) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::RestartManager::{
+        CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+        RmShutdown, RmStartSession,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let canonical = paths
+        .iter()
+        .map(fs::canonicalize)
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut sessions = [0; 2];
+    let mut opened = 0;
+    let outcome = (|| {
+        for session in sessions.iter_mut().take(if close { 2 } else { 1 }) {
+            let mut key = [0; CCH_RM_SESSION_KEY as usize + 1];
+            // SAFETY: Both output buffers are writable with the sizes required by the API.
+            let result = unsafe { RmStartSession(session, 0, key.as_mut_ptr()) };
+            restart_manager_status(result)?;
+            opened += 1;
+        }
+        let names: Vec<Vec<u16>> = paths
+            .iter()
+            .map(|path| path.as_os_str().encode_wide().chain([0]).collect())
+            .collect();
+        let names: Vec<_> = names.iter().map(|name| name.as_ptr()).collect();
+        let count = u32::try_from(names.len()).map_err(io::Error::other)?;
+        // SAFETY: The paths and the pointer array remain alive for this call.
+        restart_manager_status(unsafe {
+            RmRegisterResources(sessions[0], count, names.as_ptr(), 0, null(), 0, null())
+        })?;
+        let (mut needed, mut count, mut reboot) = (0, 0, 0);
+        // SAFETY: The counts are writable and a zero-capacity query takes a null buffer.
+        let result = unsafe {
+            RmGetList(
+                sessions[0],
+                &mut needed,
+                &mut count,
+                null_mut(),
+                &mut reboot,
+            )
+        };
+        if result == ERROR_SUCCESS {
+            return Ok(false);
+        }
+        if result != ERROR_MORE_DATA {
+            return Err(io::Error::from_raw_os_error(result as i32));
+        }
+        let mut entries = vec![RM_PROCESS_INFO::default(); (needed as usize).min(4096)];
+        count = entries.len() as u32;
+        // SAFETY: The process array has exactly the capacity passed to the API.
+        restart_manager_status(unsafe {
+            RmGetList(
+                sessions[0],
+                &mut needed,
+                &mut count,
+                entries.as_mut_ptr(),
+                &mut reboot,
+            )
+        })?;
+        let processes: Vec<_> = entries[..count as usize]
+            .iter()
+            .filter_map(|entry| {
+                // SAFETY: A non-null return is a newly owned process query handle.
+                let handle = unsafe {
+                    OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION,
+                        0,
+                        entry.Process.dwProcessId,
+                    )
+                };
+                if handle.is_null() {
+                    return None;
+                }
+                // SAFETY: Ownership of the non-null handle transfers here.
+                let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+                let image = crate::windows::executable_path(process.as_raw_handle()).ok()?;
+                let image = fs::canonicalize(image).ok()?;
+                canonical.contains(&image).then_some(entry.Process)
+            })
+            .collect();
+        if close && !processes.is_empty() {
+            // SAFETY: The process identities from Restart Manager have stable storage until the call returns.
+            restart_manager_status(unsafe {
+                RmRegisterResources(
+                    sessions[1],
+                    0,
+                    null(),
+                    processes.len() as u32,
+                    processes.as_ptr(),
+                    0,
+                    null(),
+                )
+            })?;
+            // SAFETY: This session contains only the matched processes. Zero flags requests a normal shutdown.
+            restart_manager_status(unsafe { RmShutdown(sessions[1], 0, None) })?;
+        }
+        Ok(!processes.is_empty())
+    })();
+    for session in sessions.into_iter().take(opened) {
+        // SAFETY: Only successfully opened sessions are released here.
+        unsafe { RmEndSession(session) };
+    }
+    outcome
+}
+
+fn restart_manager_status(code: u32) -> io::Result<()> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code as i32))
+    }
+}
+
 /// Holds a shared lease for a running installed Core. Scratch and sibling builds have no lease.
 pub fn hold_windows_installation(executable: &Path) -> io::Result<Option<File>> {
     if windows_current_store_runtime(executable)?.is_some() {
@@ -494,6 +678,28 @@ pub fn windows_inno_uninstall_watch(
     let runtime = windows_installation_runtime(executable)?;
     let root = runtime_root(&runtime)?;
     inno_uninstall_watch(root, installation_trust(root)?)
+}
+
+/// Waits for a verified installer to request that an installed component exit.
+pub async fn wait_for_windows_inno_shutdown() {
+    let watch = std::env::current_exe().and_then(|executable| {
+        if executable
+            .parent()
+            .is_some_and(|directory| has_name(directory, "bin"))
+        {
+            return windows_installation_core(&executable)?
+                .map(|core| windows_inno_uninstall_watch(&core))
+                .transpose()
+                .map(Option::flatten);
+        }
+        windows_inno_uninstall_watch(&executable)
+    });
+    let Ok(Some(watch)) = watch else {
+        return std::future::pending().await;
+    };
+    while !matches!(watch.requested(), Ok(true)) {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
 }
 
 fn inno_uninstall_watch(
@@ -1661,6 +1867,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uninstall_detects_a_running_installed_executable() -> io::Result<()> {
+        let running = std::env::current_exe()?;
+        let unused = std::env::temp_dir().join(format!(
+            "alcomd-uninstall-unused-{}.exe",
+            std::process::id()
+        ));
+        File::create_new(&unused)?;
+        let idle = windows_installed_executables_in_use(std::slice::from_ref(&unused));
+        let paths = [unused.clone(), running];
+        let mixed = windows_installed_executables_in_use(&paths);
+        let install_check = windows_manage_installed_executables(&paths, false);
+        fs::remove_file(unused)?;
+        assert!(!idle?);
+        assert!(mixed?);
+        assert!(install_check?);
+        Ok(())
+    }
+
+    #[test]
     fn uninstall_request_only_applies_while_the_owner_holds_the_lock() -> io::Result<()> {
         use std::os::windows::fs::OpenOptionsExt as _;
         use windows_sys::Win32::Foundation::GENERIC_READ;
@@ -1706,7 +1931,7 @@ mod tests {
     }
 
     #[test]
-    fn install_preparation_reuses_only_empty_plain_directories() -> io::Result<()> {
+    fn install_preparation_reuses_plain_directories_with_existing_files() -> io::Result<()> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system time is after the Unix epoch")
@@ -1736,7 +1961,7 @@ mod tests {
             fs::write(&nested_file, b"nested content")?;
             assert_eq!(
                 check_empty_windows_installation_directory(false, &destination)
-                    .expect_err("nested files must also block installation")
+                    .expect_err("nested files must also fail the empty-directory check")
                     .kind(),
                 io::ErrorKind::DirectoryNotEmpty
             );
@@ -1755,9 +1980,19 @@ mod tests {
             let file = destination.join("keep.txt");
             fs::write(&file, b"existing content")?;
             assert!(check_empty_windows_installation_directory(false, &destination).is_err());
-            assert!(prepare_installation_directory(InstallationTrust::User, &destination).is_err());
+            assert_eq!(
+                prepare_installation_directory(InstallationTrust::User, &destination)?,
+                identity
+            );
             assert!(prepare_installation_directory(InstallationTrust::User, &file).is_err());
             assert_eq!(fs::read(file)?, b"existing content");
+
+            let bin = destination.join("bin");
+            std::os::windows::fs::symlink_dir(&outside, &bin)?;
+            let redirected_write =
+                prepare_installation_directory(InstallationTrust::User, &destination);
+            fs::remove_dir(bin)?;
+            assert!(redirected_write.is_err());
             Ok(())
         })();
         fs::remove_dir_all(&root)?;

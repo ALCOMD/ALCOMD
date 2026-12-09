@@ -37,8 +37,8 @@ pub use windows_installation::{
     register_installed_core, remove_retired_windows_scope, request_windows_machine_scope_source,
     resume_installed_update, resume_machine_update_worker, stage_installed_update,
     unregister_installed_core, verify_core_installation, verify_installed_machine_uninstall,
-    verify_retired_windows_scope_uninstall, windows_scope_plan_fingerprint,
-    with_windows_desktop_restart,
+    verify_retired_windows_scope_uninstall, windows_install_programs,
+    windows_scope_plan_fingerprint, with_windows_desktop_restart,
 };
 
 /// Verifies the signature of Core's package before registration or serving.

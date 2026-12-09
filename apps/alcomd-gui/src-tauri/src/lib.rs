@@ -1822,6 +1822,14 @@ pub fn run() {
         .manage(window_startup::WindowStartup::default())
         .setup(|app| {
             window_startup::watch(app.handle().clone());
+            #[cfg(windows)]
+            {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    alcomd_platform::wait_for_windows_inno_shutdown().await;
+                    app.exit(0);
+                });
+            }
             Ok(())
         })
         .manage(repository_links::AssociationRegistration::default())

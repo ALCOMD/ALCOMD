@@ -6,15 +6,93 @@ begin
   Result := ExpandConstant('{localappdata}\@DATA_DIRECTORY@\data');
 end;
 
-procedure InitializeUninstallProgressForm;
+function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
+var
+  Page: TNewNotebookPage;
+  DescriptionLabel: TNewStaticText;
+  CheckBox: TNewCheckBox;
+  NextButton: TNewButton;
+  OldPageName, OldDescription: String;
+  OldCancelResult: Integer;
+  OldCancelEnabled, WasVisible: Boolean;
 begin
-  // The standard uninstall confirmation has already been accepted.
+  Result := False;
+  WasVisible := UninstallProgressForm.Visible;
+  if WasVisible then
+    UninstallProgressForm.Hide;
+  OldPageName := UninstallProgressForm.PageNameLabel.Caption;
+  OldDescription := UninstallProgressForm.PageDescriptionLabel.Caption;
+  OldCancelResult := UninstallProgressForm.CancelButton.ModalResult;
+  OldCancelEnabled := UninstallProgressForm.CancelButton.Enabled;
+
+  Page := TNewNotebookPage.Create(UninstallProgressForm);
+  Page.Notebook := UninstallProgressForm.InnerNotebook;
+  UninstallProgressForm.InnerNotebook.ActivePage := Page;
+  NextButton := TNewButton.Create(UninstallProgressForm);
+  try
+    DescriptionLabel := TNewStaticText.Create(Page);
+    DescriptionLabel.Parent := Page;
+    DescriptionLabel.AutoSize := False;
+    DescriptionLabel.WordWrap := True;
+    DescriptionLabel.SetBounds(0, ScaleY(8), Page.ClientWidth, ScaleY(64));
+    DescriptionLabel.Caption := Description;
+    CheckBox := TNewCheckBox.Create(Page);
+    CheckBox.Parent := Page;
+    CheckBox.SetBounds(0, ScaleY(82), Page.ClientWidth, ScaleY(26));
+    CheckBox.Caption := CheckCaption;
+    CheckBox.Visible := CheckCaption <> '';
+    CheckBox.Checked := Checked;
+
+    NextButton.Parent := UninstallProgressForm.CancelButton.Parent;
+    NextButton.Caption := SetupMessage(msgButtonNext);
+    NextButton.Width := UninstallProgressForm.CalculateButtonWidth([NextButton.Caption]);
+    NextButton.Height := UninstallProgressForm.CancelButton.Height;
+    NextButton.Top := UninstallProgressForm.CancelButton.Top;
+    NextButton.Left := UninstallProgressForm.CancelButton.Left - ScaleX(8) - NextButton.Width;
+    NextButton.Default := True;
+    NextButton.ModalResult := mrOk;
+    UninstallProgressForm.CancelButton.Enabled := True;
+    UninstallProgressForm.CancelButton.ModalResult := mrCancel;
+    UninstallProgressForm.PageNameLabel.Caption := Title;
+    UninstallProgressForm.PageDescriptionLabel.Caption := '';
+    UninstallProgressForm.ActiveControl := NextButton;
+    Result := UninstallProgressForm.ShowModal = mrOk;
+    if Result and CheckBox.Visible then
+      Checked := CheckBox.Checked;
+  finally
+    UninstallProgressForm.InnerNotebook.ActivePage := UninstallProgressForm.InstallingPage;
+    UninstallProgressForm.PageNameLabel.Caption := OldPageName;
+    UninstallProgressForm.PageDescriptionLabel.Caption := OldDescription;
+    UninstallProgressForm.CancelButton.ModalResult := OldCancelResult;
+    UninstallProgressForm.CancelButton.Enabled := OldCancelEnabled;
+    NextButton.Free;
+    Page.Free;
+    if WasVisible and Result then
+      UninstallProgressForm.Show;
+  end;
+end;
+
+function ShowUninstallProgramStep(Description: String): Boolean;
+var
+  Unused: Boolean;
+begin
+  Unused := False;
+  Result := ShowUninstallStep(CustomMessage('UninstallCloseProgramsTitle'), Description, '', Unused);
+end;
+
+procedure InitializeUninstallProgressForm;
+var
+  KeepLocalData: Boolean;
+begin
   // A machine uninstall may run under a different account's elevated token.
   if UninstallSilent or IsAdminInstallMode or
     (ExpandConstant('{param:ALCOMDRetireScope|}') <> '') or EntryIsMissing(LocalProductData) then
     Exit;
-  RemoveLocalData := MsgBox(CustomMessage('DataCleanupConfirm'), mbConfirmation,
-    MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  KeepLocalData := True;
+  if not ShowUninstallStep(CustomMessage('UninstallDataTitle'), CustomMessage('UninstallDataDescription'),
+    CustomMessage('UninstallKeepData'), KeepLocalData) then
+    Abort;
+  RemoveLocalData := not KeepLocalData;
 end;
 
 function ManagedDataDirectory(Parent, Name: String): Boolean;

@@ -142,7 +142,7 @@ fn session_id(pid: u32) -> io::Result<u32> {
     Ok(session)
 }
 
-fn executable_path(process: HANDLE) -> io::Result<PathBuf> {
+pub(crate) fn executable_path(process: HANDLE) -> io::Result<PathBuf> {
     let mut buffer = vec![0_u16; 32_768];
     let mut length = buffer.len() as u32;
     // SAFETY: the process handle is borrowed; the buffer length is provided in UTF-16 code units.

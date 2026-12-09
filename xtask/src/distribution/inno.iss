@@ -17,6 +17,7 @@ VersionInfoProductTextVersion=@APP_VERSION@
 VersionInfoVersion=@FILE_VERSION@
 DefaultDirName={code:DefaultProductRoot}
 DisableDirPage=no
+DirExistsWarning=no
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 UsePreviousAppDir=no
@@ -41,7 +42,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 @FILES@
-Source: "active-runtime-v1"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: IsInitialActivation
+Source: "active-runtime-v1"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; Check: IsInitialActivation
 
 [Icons]
 Name: "{tmp}\candidate-start-menu"; Filename: "{app}\runtime\@APP_VERSION@\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: createonlyiffileexists uninsneveruninstall; Check: CreateStartMenuIcon
@@ -104,6 +105,8 @@ type
 
 var
   ProgramLease: Integer;
+  InstallPreparationPage: TOutputMsgWizardPage;
+  InstallShutdownApprovedRoot: String;
   CommittingUpdate, UpdateEntriesReady, Repairing, RebuildUninstallRegistration: Boolean;
   OfflineUpdate: Boolean;
   ConvertingScope, ScopeSourceRetired: Boolean;
@@ -348,20 +351,26 @@ begin
   Result := PlainFileMatches(Directory + '\@UPDATER_FILE@', '@UPDATER_DIGEST@')@ROOT_WORKER_CHECKS@;
 end;
 
-function RunRootWorker(Action, Root: String): Boolean;
+function RootWorkerStatus(Action, Root: String): Integer;
 var
   Arguments: String;
   ExitCode: Integer;
 begin
-  Result := False;
+  Result := -1;
   if (Root = '') or (Pos('"', Root) <> 0) or (Pos(#13, Root) <> 0) or (Pos(#10, Root) <> 0) or
     not RootWorkerMatches(InstallRootWorker) then
     Exit;
   Arguments := 'windows-install-root --action ' + Action + ' --root "' + Root + '"';
   if IsAdminInstallMode then
     Arguments := Arguments + ' --machine';
-  Result := Exec(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker, SW_HIDE,
-    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  if Exec(InstallRootWorker + '\@UPDATER_FILE@', Arguments, InstallRootWorker, SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) then
+    Result := ExitCode;
+end;
+
+function RunRootWorker(Action, Root: String): Boolean;
+begin
+  Result := RootWorkerStatus(Action, Root) = 0;
 end;
 
 function PrepareRootWorker: Boolean;
@@ -521,6 +530,166 @@ function AcquireProgramLease(Manifest: String): Boolean;
 procedure ReleaseProgramLease;
   forward;
 
+function OpenProgramShutdownRequest(Root: String): Integer;
+  forward;
+
+function WaitForProgramLease(Manifest: String): Boolean;
+  forward;
+
+function CloseProgramsForInstall(Root: String): Boolean;
+var
+  RecordValue, Version, Manifest: String;
+  Request, Attempt: Integer;
+begin
+  if MatchesReservedRoot(Root) and RecordText(Root + '\' + ActiveRuntime, 129, RecordValue) then begin
+    Version := Copy(RecordValue, 1, Length(RecordValue) - 1);
+    if PlainVersion(Version) and (RecordValue = Version + #10) then begin
+      Manifest := Root + '\runtime\' + Version + '\@MANIFEST_NAME@';
+      if PlainDirectoryChain(ExtractFileDir(Manifest), False) and PlainFile(Manifest) then begin
+        Result := False;
+        Request := OpenProgramShutdownRequest(Root);
+        if Request = -1 then
+          Exit;
+        try
+          Log('Requested graceful ALCOMD shutdown before installation.');
+          if not WaitForProgramLease(Manifest) then
+            Exit;
+          for Attempt := 1 to 8 do begin
+            if RunRootWorker('check-programs', Root) then begin
+              Result := True;
+              Exit;
+            end;
+            Sleep(150);
+          end;
+          // Ask Windows to close any still-running processes, such as those
+          // launched from a payload that predates the shared shutdown request.
+          Result := RunRootWorker('close-programs-except-core', Root) and
+            RunRootWorker('check-programs', Root);
+        finally
+          ReleaseProgramLease;
+          CloseKernelHandle(Request);
+        end;
+        Exit;
+      end;
+    end;
+  end;
+  Result := RunRootWorker('close-programs', Root);
+end;
+
+function InstallProgramStatus(Root: String): Integer;
+begin
+  Result := 0;
+  if EntryIsMissing(Root) then
+    Exit;
+  Result := -1;
+  if PrepareRootWorker then
+    Result := RootWorkerStatus('check-programs', Root);
+end;
+
+function PrepareInstallPrograms(Root: String): String;
+var
+  Status: Integer;
+begin
+  Status := InstallProgramStatus(Root);
+  Result := CustomMessage('InstallProgramsCheckFailed');
+  if (Status <> 0) and (Status <> 6) then
+    Exit;
+  if Status = 6 then begin
+    if not WizardSilent and (CompareText(InstallShutdownApprovedRoot, Root) <> 0) then begin
+      Result := CustomMessage('InstallProgramsGoBack');
+      Exit;
+    end;
+    Result := CustomMessage('InstallProgramsStillRunning');
+    if not CloseProgramsForInstall(Root) then
+      Exit;
+  end;
+  Result := '';
+end;
+
+function InstallPreparationNotice(Root: String): String;
+var
+  OldVersion, InstallScope: String;
+  Status: Integer;
+begin
+  Result := '';
+  if EntryIsMissing(Root) or not PlainDirectoryChain(Root, False) then
+    Exit;
+  if MatchesReservedRoot(Root) then begin
+    if RegQueryStringValue(HKA64, UninstallKey, 'DisplayVersion', OldVersion) and
+      PlainVersion(OldVersion) and (OldVersion <> '@APP_VERSION@') then begin
+      if IsAdminInstallMode then
+        InstallScope := CustomMessage('OfflineUpdateAllUsers')
+      else
+        InstallScope := CustomMessage('OfflineUpdateCurrentUser');
+      Result := FmtMessage(CustomMessage('OfflineUpdateNotice'), [OldVersion, '@APP_VERSION@', InstallScope]);
+    end;
+  end else if not EmptyInstallRoot(Root) then
+    Result := FmtMessage(CustomMessage('NonEmptyInstallRootNotice'), [Root]);
+  Status := InstallProgramStatus(Root);
+  if Status <> 0 then begin
+    if Result <> '' then
+      Result := Result + #13#10#13#10;
+    if Status = 6 then
+      Result := Result + CustomMessage('InstallCloseProgramsNotice')
+    else
+      Result := Result + CustomMessage('InstallProgramsCheckFailed');
+  end;
+end;
+
+function SkipInstallPreparation(Page: TWizardPage): Boolean;
+begin
+  Result := WizardSilent or CommittingUpdate;
+  if not Result then
+    Result := InstallPreparationNotice(RemoveBackslashUnlessRoot(WizardDirValue)) = '';
+end;
+
+procedure SetInstallPreparationText(Description: String);
+begin
+  InstallPreparationPage.MsgLabel.Caption := Description;
+  WizardForm.AdjustLabelHeight(InstallPreparationPage.MsgLabel);
+end;
+
+procedure EnterInstallPreparation(Page: TWizardPage);
+begin
+  SetInstallPreparationText(InstallPreparationNotice(RemoveBackslashUnlessRoot(WizardDirValue)));
+end;
+
+function AdvanceInstallPreparation(Page: TWizardPage): Boolean;
+var
+  Root, ErrorText: String;
+  Status: Integer;
+  BackEnabled: Boolean;
+begin
+  Root := RemoveBackslashUnlessRoot(WizardDirValue);
+  Status := InstallProgramStatus(Root);
+  if Status = 6 then begin
+    InstallShutdownApprovedRoot := Root;
+    SetInstallPreparationText(CustomMessage('InstallClosingPrograms'));
+    WizardForm.Update;
+  end;
+  BackEnabled := WizardForm.BackButton.Enabled;
+  WizardForm.BackButton.Enabled := False;
+  WizardForm.NextButton.Enabled := False;
+  try
+    ErrorText := PrepareInstallPrograms(Root);
+  finally
+    WizardForm.NextButton.Enabled := True;
+    WizardForm.BackButton.Enabled := BackEnabled;
+  end;
+  Result := ErrorText = '';
+  if not Result then
+    SetInstallPreparationText(ErrorText);
+end;
+
+procedure InitializeWizard;
+begin
+  InstallPreparationPage := CreateOutputMsgPage(wpSelectTasks,
+    CustomMessage('InstallPreparationTitle'), CustomMessage('InstallPreparationDescription'), '');
+  InstallPreparationPage.OnShouldSkipPage := @SkipInstallPreparation;
+  InstallPreparationPage.OnActivate := @EnterInstallPreparation;
+  InstallPreparationPage.OnNextButtonClick := @AdvanceInstallPreparation;
+end;
+
 function ProductStagePath(Root, Prefix, Digest: String): String;
   forward;
 
@@ -572,7 +741,7 @@ end;
 
 function PrepareOfflineUpdate(Root: String; Pending: Boolean; var ErrorText: String): Boolean;
 var
-  OldVersion, InstallScope, Confirmation, Receipt, PrerequisiteError: String;
+  OldVersion, Receipt, PrerequisiteError: String;
 begin
   Result := False;
   ErrorText := CustomMessage('UpdateUnverified');
@@ -583,19 +752,12 @@ begin
       not RegQueryStringValue(InstallRegistryRoot, UninstallKey, 'DisplayVersion', OldVersion) or
       not PlainVersion(OldVersion) or (OldVersion = '@APP_VERSION@') then
       Exit;
-    if IsAdminInstallMode then
-      InstallScope := CustomMessage('OfflineUpdateAllUsers')
-    else
-      InstallScope := CustomMessage('OfflineUpdateCurrentUser');
-    Confirmation := FmtMessage(CustomMessage('OfflineUpdateConfirm'), [OldVersion, '@APP_VERSION@', InstallScope]);
-    if not WizardSilent and
-      (SuppressibleMsgBox(Confirmation, mbConfirmation, MB_YESNO, IDNO) <> IDYES) then begin
-      ErrorText := CustomMessage('OfflineUpdateCancelled');
-      Exit;
-    end;
   end;
 
   ErrorText := CheckWebView2;
+  if ErrorText <> '' then
+    Exit;
+  ErrorText := PrepareInstallPrograms(Root);
   if ErrorText <> '' then
     Exit;
   ErrorText := CustomMessage('UpdateUnverified');
@@ -634,12 +796,12 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Root, DefaultRoot, PrerequisiteError: String;
+  Root, PrerequisiteError: String;
   ScopeReserved, PendingUpdate: Boolean;
 begin
   Result := CustomMessage('InstallPathUnsafe');
   Root := RemoveBackslashUnlessRoot(WizardDirValue);
-  if not PlainDirectoryChain(ExtractFileDir(Root), True) or (Pos('"', Root) <> 0) then
+  if not PlainDirectoryChain(Root, True) or (Pos('"', Root) <> 0) then
     Exit;
   if InsideMsiInstallRoot(Root) then begin
     Result := CustomMessage('InstallPathMsi');
@@ -658,12 +820,6 @@ begin
     Exit;
   end;
   ScopeReserved := not EntryIsMissing(ScopeRootLocator(IsAdminInstallMode));
-  DefaultRoot := ExpandConstant('{autopf}\@INSTALL_DIRECTORY@');
-  if not ScopeReserved and (CompareText(Root, DefaultRoot) <> 0) and
-    not EntryIsMissing(DefaultRoot) and not EmptyInstallRoot(DefaultRoot) then begin
-    Result := FmtMessage(CustomMessage('DefaultRootUnverified'), [DefaultRoot]);
-    Exit;
-  end;
   if ScopeReserved and not CheckPreparedRoot(Root) then begin
     Result := CustomMessage('ReservedRootUnverified');
     Exit;
@@ -696,8 +852,12 @@ begin
     end;
   end;
 
-  Result := FmtMessage(CustomMessage('DestinationNotEmpty'), [Root]);
-  if not EntryIsMissing(Root) and not EmptyInstallRoot(Root) then begin
+  if ScopeReserved and (not EntryIsMissing(Root + '\' + ActiveRuntime) or
+    RegKeyExists(InstallRegistryRoot, UninstallKey)) then begin
+    Result := PrepareInstallPrograms(Root);
+    if Result <> '' then
+      Exit;
+    Result := CustomMessage('RepairUnverified');
     Repairing := PrepareRepair(Root);
     if Repairing then begin
       Result := CheckWebView2;
@@ -713,6 +873,9 @@ begin
   if IsAdminInstallMode and ConflictWithLoadedProfile then
     Exit;
   Result := CheckWebView2;
+  if Result <> '' then
+    Exit;
+  Result := PrepareInstallPrograms(Root);
   if (Result = '') and not ReservePreparedRoot(Root) then
     Result := CustomMessage('ReserveRootFailed');
 end;
@@ -826,13 +989,8 @@ begin
 end;
 
 function OfferDesktopIcon: Boolean;
-var
-  Root: String;
 begin
-  Root := RemoveBackslashUnlessRoot(WizardDirValue);
-  Result := not CommittingUpdate and not WizardNoIcons and
-    (EntryIsMissing(Root) or EmptyInstallRoot(Root) or
-      (MatchesReservedRoot(Root) and RecordMatches(Root + '\' + ActiveRuntime, '@APP_VERSION@' + #10)));
+  Result := not CommittingUpdate and not WizardNoIcons;
 end;
 
 function CreateStartMenuIcon: Boolean;
@@ -1571,6 +1729,20 @@ end;
 
 @UNINSTALL_DATA_CODE@
 
+function CloseProgramsInUninstallWindow(Root: String): Boolean;
+var
+  PreviousStatus: String;
+begin
+  PreviousStatus := UninstallProgressForm.StatusLabel.Caption;
+  UninstallProgressForm.StatusLabel.Caption := CustomMessage('InstallClosingPrograms');
+  UninstallProgressForm.Update;
+  try
+    Result := CloseProgramsForInstall(Root);
+  finally
+    UninstallProgressForm.StatusLabel.Caption := PreviousStatus;
+  end;
+end;
+
 procedure ReportIncompleteInstallation(MessageText: String);
 begin
   InstallationIncomplete := True;
@@ -1604,6 +1776,24 @@ begin
   if (ProgramLease <> 0) and (ProgramLease <> -1) then
     CloseKernelHandle(ProgramLease);
   ProgramLease := 0;
+end;
+
+procedure CheckInstallDestination(Path: String);
+var
+  Attributes: Cardinal;
+begin
+  Attributes := GetAttributes(Path);
+  if not PlainDirectoryChain(ExtractFileDir(Path), True) or
+    ((Attributes <> InvalidFileAttributes) and (Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0)) then
+    RaiseException(CustomMessage('InstallPathUnsafe'));
+end;
+
+procedure CheckInstallDestinations(Root: String);
+begin
+  if not CheckPreparedRoot(Root) then
+    RaiseException(CustomMessage('InstallPathUnsafe'));
+  CheckInstallDestination(Root + '\' + ActiveRuntime);
+@DESTINATION_CHECKS@
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1646,8 +1836,8 @@ begin
     end;
     Exit;
   end;
-  if (CurStep = ssInstall) and not Repairing and not EmptyPreparedRoot(ExpandConstant('{app}')) then
-    RaiseException(FmtMessage(CustomMessage('DestinationNotEmpty'), [ExpandConstant('{app}')]));
+  if (CurStep = ssInstall) and not Repairing then
+    CheckInstallDestinations(ExpandConstant('{app}'));
   if CurStep <> ssPostInstall then
     Exit;
   if Repairing then begin
@@ -1703,44 +1893,58 @@ begin
   end;
 end;
 
-function WaitForUninstallProgramLease(Root, Manifest: String): Boolean;
+function OpenProgramShutdownRequest(Root: String): Integer;
 var
   Request: Integer;
   Attempt: Integer;
-  RequestLocked: Boolean;
   Range: TLeaseRange;
 begin
-  Result := AcquireProgramLease(Manifest);
-  if Result then
-    Exit;
+  Result := -1;
   // GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, CREATE_NEW,
   // FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT.
   Request := OpenLeaseFile(Root + '\@UNINSTALL_REQUEST@', $80010000, 5, 0, 1, $04200000, 0);
   if Request = -1 then
     Exit;
-  try
-    Range.Internal := 0;
-    Range.InternalHigh := 0;
-    Range.Offset := 0;
-    Range.OffsetHigh := 0;
-    Range.EventHandle := 0;
-    RequestLocked := False;
-    for Attempt := 1 to 5 do begin
-      RequestLocked := TryLockLease(Request, 3, 0, 1, 0, Range);
-      if RequestLocked then
-        Break;
-      Sleep(25);
-    end;
-    if not RequestLocked then
+  Range.Internal := 0;
+  Range.InternalHigh := 0;
+  Range.Offset := 0;
+  Range.OffsetHigh := 0;
+  Range.EventHandle := 0;
+  for Attempt := 1 to 5 do begin
+    if TryLockLease(Request, 3, 0, 1, 0, Range) then begin
+      Result := Request;
       Exit;
-    Log('Requested graceful ALCOMD Core shutdown before uninstall.');
-    for Attempt := 1 to 150 do begin
-      Sleep(100);
-      if AcquireProgramLease(Manifest) then begin
-        Result := True;
-        Exit;
-      end;
     end;
+    Sleep(25);
+  end;
+  CloseKernelHandle(Request);
+end;
+
+function WaitForProgramLease(Manifest: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  for Attempt := 1 to 150 do begin
+    Result := AcquireProgramLease(Manifest);
+    if Result then
+      Exit;
+    Sleep(100);
+  end;
+end;
+
+function WaitForUninstallProgramLease(Root, Manifest: String): Boolean;
+var
+  Request: Integer;
+begin
+  Result := AcquireProgramLease(Manifest);
+  if Result then
+    Exit;
+  Request := OpenProgramShutdownRequest(Root);
+  if Request = -1 then
+    Exit;
+  try
+    Log('Requested graceful ALCOMD Core shutdown before uninstall.');
+    Result := WaitForProgramLease(Manifest);
   finally
     CloseKernelHandle(Request);
   end;
@@ -1820,15 +2024,23 @@ begin
     Log('The protected ALCOMD installation locator could not be verified. No files were removed.');
     Abort;
   end;
+  if not Retired and not UninstallSilent and (RootWorkerStatus('check-programs', Root) = 6) then begin
+    if not ShowUninstallProgramStep(CustomMessage('UninstallCloseProgramsNotice')) then
+      Abort;
+    while not CloseProgramsInUninstallWindow(Root) do
+      if not ShowUninstallProgramStep(CustomMessage('UninstallProgramsRunning')) then
+        Abort;
+  end;
   if Retired then
     Verified := AcquireProgramLease(Manifest)
   else
     Verified := WaitForUninstallProgramLease(Root, Manifest);
-  if not Verified then begin
+  while not Verified do begin
     Log('Could not lock the installed ALCOMD runtime. No files were removed.');
-    SuppressibleMsgBox(CustomMessage('UninstallCloseApplications'),
-      mbError, MB_OK, IDOK);
-    Abort;
+    if Retired or UninstallSilent or
+      not ShowUninstallProgramStep(CustomMessage('UninstallCloseApplications')) then
+      Abort;
+    Verified := WaitForUninstallProgramLease(Root, Manifest);
   end;
   if not EntryIsMissing(Root + '\' + ScopeDestinationPrepared) or
     not EntryIsMissing(Root + '\' + ScopeDestinationCommit) then
@@ -1846,12 +2058,22 @@ begin
   else
     UpdaterCommand := 'unregister-installed-core';
   Verified := False;
-  if PlainFileMatches(Runtime + '\@UPDATER_FILE@', '@UPDATER_DIGEST@') and
-    PlainFileMatches(Runtime + '\@CRT_FILE@', '@CRT_DIGEST@') then
-    if Exec(Runtime + '\@UPDATER_FILE@',
+  repeat
+    if not PlainFileMatches(Runtime + '\@UPDATER_FILE@', '@UPDATER_DIGEST@') or
+      not PlainFileMatches(Runtime + '\@CRT_FILE@', '@CRT_DIGEST@') or
+      not Exec(Runtime + '\@UPDATER_FILE@',
       UpdaterCommand + ' --source-sha @SOURCE_SHA@', Runtime, SW_HIDE,
       ewWaitUntilTerminated, ExitCode) then
+      Break;
+    if ExitCode <> 6 then begin
       Verified := ExitCode = 0;
+      Break;
+    end;
+    Log('An installed ALCOMD program is still in use.');
+    if UninstallSilent or
+      not ShowUninstallProgramStep(CustomMessage('UninstallProgramsRunning')) then
+      Abort;
+  until False;
   if not Verified then begin
     Log('Could not verify all ALCOMD program files or update the owned registration. The installation was kept.');
     SuppressibleMsgBox(CustomMessage('UninstallRegistrationUnverified'),

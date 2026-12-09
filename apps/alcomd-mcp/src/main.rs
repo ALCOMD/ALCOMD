@@ -32,8 +32,25 @@ enum Command {
     },
 }
 
+#[cfg(not(windows))]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    run().await.map(|_| ())
+}
+
+#[cfg(windows)]
+fn main() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let outcome = runtime.block_on(run());
+    if matches!(&outcome, Ok(true)) {
+        // The service has closed, but Windows STDIO may still have a blocking
+        // stdin read waiting for the client to close its end of the pipe.
+        runtime.shutdown_background();
+    }
+    outcome.map(|_| ())
+}
+
+async fn run() -> anyhow::Result<bool> {
     let arguments = Arguments::parse();
     let config = if arguments.no_start_daemon {
         alcomd_client::ClientConfig::default().without_daemon_start()
@@ -44,7 +61,13 @@ async fn main() -> anyhow::Result<()> {
     match arguments.command.unwrap_or(Command::Stdio) {
         Command::Stdio => {
             let (input, output) = rmcp::transport::stdio_pipes();
-            alcomd_mcp::serve_connected_stdio(input, output, config).await?;
+            return alcomd_mcp::serve_connected_stdio_until(
+                input,
+                output,
+                config,
+                install_shutdown(),
+            )
+            .await;
         }
         Command::Serve { port } => {
             let server = alcomd_mcp::HttpServer::bind(port, config).await?;
@@ -62,7 +85,14 @@ async fn main() -> anyhow::Result<()> {
             server.run_until(shutdown()).await?;
         }
     }
-    Ok(())
+    Ok(false)
+}
+
+async fn install_shutdown() {
+    #[cfg(windows)]
+    alcomd_platform::wait_for_windows_inno_shutdown().await;
+    #[cfg(not(windows))]
+    std::future::pending::<()>().await;
 }
 
 async fn shutdown() {
@@ -75,5 +105,8 @@ async fn shutdown() {
             return;
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = install_shutdown() => {}
+    }
 }

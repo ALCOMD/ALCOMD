@@ -101,6 +101,7 @@ pub(super) fn export(
     let mut files = String::new();
     let mut update_files = String::new();
     let mut uninstall_files = String::new();
+    let mut destination_checks = String::new();
     let mut runtime_directories = BTreeSet::new();
     let mut runtime_file_count = 0;
     for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
@@ -111,6 +112,10 @@ pub(super) fn export(
         let relative = relative.replace('/', "\\");
         let installed = format!("runtime\\{version}\\{relative}");
         add_file(&mut files, &installed)?;
+        writeln!(
+            destination_checks,
+            "  CheckInstallDestination(Root + '\\{installed}');"
+        )?;
         add_uninstall_file(&mut uninstall_files, &installed)?;
         writeln!(
             update_files,
@@ -127,6 +132,10 @@ pub(super) fn export(
     ] {
         let installed = format!("bin\\{entry}");
         add_file(&mut files, &installed)?;
+        writeln!(
+            destination_checks,
+            "  CheckInstallDestination(Root + '\\{installed}');"
+        )?;
         writeln!(
             uninstall_files,
             "Type: files; Name: \"{{app}}\\{installed}\"; Check: IsRebuiltRegistration"
@@ -236,6 +245,7 @@ pub(super) fn export(
             &format_digest(&verified.manifest_sha256),
         )
         .replace("@UPDATE_FILES@", update_files.trim_end())
+        .replace("@DESTINATION_CHECKS@", destination_checks.trim_end())
         .replace("@UNINSTALL_FILES@", uninstall_files.trim_end())
         .replace("@ASSOCIATION_REGISTRY@", association_registry.trim_end())
         .replace("@UNINSTALL_DIRECTORIES@", uninstall_directories.trim_end())
@@ -273,7 +283,7 @@ fn add_file(list: &mut String, relative: &str) -> std::fmt::Result {
         .expect("package file has a directory");
     writeln!(
         list,
-        "Source: \"{relative}\"; DestDir: \"{{app}}\\{parent}\"; Flags: ignoreversion onlyifdoesntexist; Check: IsFreshInstallation"
+        "Source: \"{relative}\"; DestDir: \"{{app}}\\{parent}\"; Flags: ignoreversion; Check: IsFreshInstallation"
     )
 }
 

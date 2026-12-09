@@ -1007,7 +1007,15 @@ async fn main() -> ExitCode {
         config = config.with_daemon_path(path);
     }
 
-    match execute(config, arguments.command, options).await {
+    let execution = execute(config, arguments.command, options);
+    #[cfg(windows)]
+    let outcome = tokio::select! {
+        result = execution => result,
+        () = alcomd_platform::wait_for_windows_inno_shutdown() => return ExitCode::from(130),
+    };
+    #[cfg(not(windows))]
+    let outcome = execution.await;
+    match outcome {
         Ok(value) => output_exit(print_result(output_mode, command_name, &value)),
         Err(CliError::OperationDetached(operation_id)) => {
             let result = serde_json::json!({

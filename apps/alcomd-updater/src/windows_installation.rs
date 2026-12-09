@@ -157,6 +157,10 @@ fn verify_uninstall_program_files(
             open_windows_machine_installation_record(&root.join("bin").join(name))?;
         }
     }
+    let mut executables = vec![
+        root.join("bin")
+            .join(alcomd_platform::WINDOWS_CLI_EXECUTABLE_NAME),
+    ];
     // Stock Inno appends new entries to the original uninstall log. Before it can
     // follow that log, verify all surviving versioned payloads in the same root.
     for entry in fs::read_dir(versions)? {
@@ -176,7 +180,41 @@ fn verify_uninstall_program_files(
             if machine {
                 update::check_machine_runtime(&path, &verified)?;
             }
+            executables.extend(
+                verified
+                    .files()
+                    .filter(|file| file.ends_with(".exe"))
+                    .map(|file| path.join(file)),
+            );
+        } else {
+            // This updater exits before Inno starts deleting installed files.
+            executables.extend(
+                verified
+                    .files()
+                    .filter(|file| {
+                        file.ends_with(".exe")
+                            && *file != alcomd_platform::WINDOWS_UPDATER_EXECUTABLE_NAME
+                    })
+                    .map(|file| path.join(file)),
+            );
         }
+    }
+    for executable in &mut executables {
+        if let std::borrow::Cow::Owned(path) = alcomd_platform::external_filesystem_path(executable)
+        {
+            *executable = path;
+        }
+    }
+    match alcomd_platform::windows_installed_executables_in_use(&executables) {
+        Ok(true) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::ResourceBusy,
+                "an installed ALCOMD executable is in use",
+            )
+            .into());
+        }
+        Ok(false) => {}
+        Err(error) => eprintln!("Windows could not query running ALCOMD programs: {error}"),
     }
     Ok(())
 }
@@ -184,4 +222,82 @@ fn verify_uninstall_program_files(
 fn data_config(path: Option<&Path>) -> DataConfig {
     path.map(|path| DataConfig::isolated(path.to_path_buf()))
         .unwrap_or_default()
+}
+
+/// Finds or closes the installed processes that can affect an Inno write.
+pub fn windows_install_programs(
+    root: &Path,
+    close: bool,
+    include_core: bool,
+) -> anyhow::Result<bool> {
+    use alcomd_platform::{WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME};
+    use std::io::ErrorKind::NotFound;
+    use std::os::windows::fs::MetadataExt;
+
+    let (root, _) = match resolve_plain_storage_directory(root) {
+        Ok(root) => root,
+        Err(error) if error.kind() == NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut candidates = Vec::new();
+    let cli = root.join("bin");
+    if let Some(bin) = existing_plain_install_directory(&cli)? {
+        candidates.push(bin.join(WINDOWS_CLI_EXECUTABLE_NAME));
+    }
+    if let Some(runtime) = existing_plain_install_directory(&root.join("runtime"))? {
+        let mcp = format!("{}.exe", alcomd_platform::PRODUCT_MCP_CLIENT_NAME);
+        for entry in fs::read_dir(runtime)? {
+            let entry = entry?;
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.parse::<semver::Version>().is_ok())
+            {
+                continue;
+            }
+            let Some(version) = existing_plain_install_directory(&entry.path())? else {
+                continue;
+            };
+            candidates.extend(
+                [
+                    WINDOWS_CLI_EXECUTABLE_NAME,
+                    WINDOWS_GUI_EXECUTABLE_NAME,
+                    &mcp,
+                ]
+                .map(|name| version.join(name)),
+            );
+            if include_core {
+                candidates.push(version.join(CORE_EXECUTABLE_NAME));
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    for path in candidates {
+        match fs::symlink_metadata(&path) {
+            // FILE_ATTRIBUTE_REPARSE_POINT. The worker never follows an executable link.
+            Ok(meta) if meta.is_file() && meta.file_attributes() & 0x400 == 0 => {
+                paths.push(alcomd_platform::external_filesystem_path(&path).into_owned());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if paths.is_empty() {
+        return Ok(false);
+    }
+    if close {
+        alcomd_platform::windows_manage_installed_executables(&paths, true)?;
+    }
+    Ok(alcomd_platform::windows_manage_installed_executables(
+        &paths, false,
+    )?)
+}
+
+fn existing_plain_install_directory(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => resolve_plain_storage_directory(path).map(|(path, _)| Some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }

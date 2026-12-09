@@ -122,10 +122,12 @@ pub use registration::{
     publish_windows_core_registration, release_windows_installation_root,
     remove_windows_core_registration, reserve_windows_installation_root,
     validate_windows_installation_root, validate_windows_machine_installation_record_parent,
-    windows_current_user_installation_root, windows_inno_core_executable,
-    windows_inno_uninstall_watch, windows_installation_core, windows_installation_runtime,
-    windows_installation_updater, windows_machine_installation_root,
-    windows_machine_runtime_updater, windows_managed_installation, windows_msi_core_executable,
+    wait_for_windows_inno_shutdown, windows_current_user_installation_root,
+    windows_inno_core_executable, windows_inno_uninstall_watch, windows_installation_core,
+    windows_installation_runtime, windows_installation_updater,
+    windows_installed_executables_in_use, windows_machine_installation_root,
+    windows_machine_runtime_updater, windows_manage_installed_executables,
+    windows_managed_installation, windows_msi_core_executable,
     windows_retired_machine_installation_core, windows_store_core_is_registered,
 };
 #[cfg(windows)]

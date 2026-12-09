@@ -32,7 +32,8 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    serve_stdio_with_client(input, output, None, None).await
+    serve_stdio_with_client(input, output, None, None, std::future::pending()).await?;
+    Ok(())
 }
 
 /// Run MCP over the caller's streams with the local Core connection.
@@ -45,11 +46,26 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    serve_connected_stdio_until(input, output, config, std::future::pending()).await?;
+    Ok(())
+}
+
+/// Runs STDIO until the streams close or the host requests a normal shutdown.
+pub async fn serve_connected_stdio_until<R, W>(
+    input: R,
+    output: W,
+    config: alcomd_client::ClientConfig,
+    shutdown: impl Future<Output = ()> + Send,
+) -> anyhow::Result<bool>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let config = core_configuration(config);
     let core = alcomd_client::AlcomdClient::connect(config.clone())
         .await
         .map_err(|_| anyhow::anyhow!("MCP Core connection is unavailable"))?;
-    serve_stdio_with_client(input, output, Some(core), Some(config)).await
+    serve_stdio_with_client(input, output, Some(core), Some(config), shutdown).await
 }
 
 fn core_configuration(config: alcomd_client::ClientConfig) -> alcomd_client::ClientConfig {
@@ -61,7 +77,8 @@ async fn serve_stdio_with_client<R, W>(
     output: W,
     client: Option<alcomd_client::AlcomdClient>,
     configuration: Option<alcomd_client::ClientConfig>,
-) -> anyhow::Result<()>
+    shutdown: impl Future<Output = ()> + Send,
+) -> anyhow::Result<bool>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -80,7 +97,7 @@ where
     let transport = stdio_transport::StdioTransport::new(input, output);
     // Start the SDK dispatcher directly so it can serve either lifecycle. STDIO
     // keeps only the selected lifecycle for the duration of its own pipes.
-    serve_directly(
+    let service = serve_directly(
         ProtocolService {
             core: tokio::sync::Mutex::new(client),
             bound,
@@ -93,10 +110,21 @@ where
         },
         transport,
         None,
-    )
-    .waiting()
-    .await?;
-    Ok(())
+    );
+    let cancel = service.cancellation_token();
+    let waiting = service.waiting();
+    tokio::pin!(waiting);
+    tokio::select! {
+        result = &mut waiting => {
+            result?;
+            Ok(false)
+        }
+        () = shutdown => {
+            cancel.cancel();
+            tokio::time::timeout(Duration::from_secs(3), waiting).await??;
+            Ok(true)
+        }
+    }
 }
 
 enum Lifecycle {

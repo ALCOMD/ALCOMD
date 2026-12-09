@@ -6,9 +6,11 @@
 
 **2026-12-09：扩展固有资源停用即撤下，重新启用按声明顺序追加。** Core 清除扩展仓库和模板的登记及位置，并清理已撤下仓库的隐藏仓库和软件包偏好。模板按固有与用户附加分类，仓库 GUI 使用一张表，GUI、CLI、MCP 共用 Core 的统一分页顺序。VRChat Resources 本地候选包恢复六份拆分前的模板身份和内容。[资源合同](exec-plans/extension-resource-registry.md#2026-12-09-扩展资源重新登记与仓库表格)
 
-**2026-12-08：官网 MSI 支持自定义安装目录。** 当前用户及全用户首装都可沿用预填位置，或输入和浏览到安全的新目录或空目录。Windows Installer 保存首装位置供修复、升级和卸载，Core 与包外客户端按实际登记定位。WiX 合成包构建与读回、Windows 目录和安装归属测试通过。[六格式安装合同](exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
+**2026-12-09：官网 EXE 可以安装到现有非空目录。** 交互首装或卸载后的重装只确认一次，随后由 Inno 按安装清单正常写入，包括覆盖同名程序文件。其他文件原样保留。空目录无需确认，静默模式直接写入。[安装合同](exec-plans/M12-full-product-distribution.md#inno-交互冲突处理)
 
-**2026-12-08：官网 EXE 可以安装到现有安全空目录。** 安装预检、目录预留和写入前复核共用目录检查。非空目录和无法安全验证的路径继续拒绝。Windows 目录登记定向测试及 Inno 模板编译通过。[安装合同](exec-plans/M12-full-product-distribution.md#inno-交互冲突处理)
+**2026-12-09：官网 EXE 在覆盖写入前请求相关组件退出。** 原址重装、同包修复和原位升级在写入前检查目标安装的 Core、GUI、CLI 和 MCP。交互确认合并为一次，无法关闭时可在当前向导重试。Windows 定向测试、MCP STDIO 关闭回归及 Inno 脚本编译通过。签名实包覆盖安装待验收。[安装合同](exec-plans/M12-full-product-distribution.md#windows-官网-exe-交互安装和卸载2026-12-07)
+
+**2026-12-08：官网 MSI 支持自定义安装目录。** 当前用户及全用户首装都可沿用预填位置，或输入和浏览到安全的新目录或空目录。Windows Installer 保存首装位置供修复、升级和卸载，Core 与包外客户端按实际登记定位。WiX 合成包构建与读回、Windows 目录和安装归属测试通过。[六格式安装合同](exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
 
 **2026-12-08：六种发行格式的独立安装包更新与卸载保全已统一合同。** MSI 增加同包修复和两范围同版本异包拦截，AppImage 支持直接打开新版离线替换已登记镜像，DEB 增加解包前版本校验，DMG 替换后支持包外客户端直接找到新版 Core。MSIX 沿用系统和商店更新。实包跨版本验收按既有矩阵追踪，macOS 原生验收继续跳过。[六格式安装合同](exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
 

@@ -271,6 +271,9 @@ struct OfflineWindowsUpdateArguments {
 enum WindowsInstallRootAction {
     Check,
     CheckEmpty,
+    CheckPrograms,
+    ClosePrograms,
+    CloseProgramsExceptCore,
     Reserve,
     Release,
 }
@@ -306,6 +309,19 @@ impl UpdateArguments {
             std::path::absolute(&self.replay_directory)?,
         ])
     }
+}
+
+#[cfg(windows)]
+fn report_inno_uninstall_result(result: anyhow::Result<()>) -> anyhow::Result<()> {
+    if let Err(error) = &result
+        && error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ResourceBusy)
+    {
+        eprintln!("{error}");
+        std::process::exit(6);
+    }
+    result
 }
 
 fn main() -> anyhow::Result<()> {
@@ -433,10 +449,12 @@ fn main() -> anyhow::Result<()> {
             arguments.data_dir.as_deref(),
         ),
         #[cfg(windows)]
-        Command::UnregisterInstalledCore(arguments) => alcomd_updater::unregister_installed_core(
-            arguments.source_sha,
-            arguments.data_dir.as_deref(),
-        ),
+        Command::UnregisterInstalledCore(arguments) => {
+            report_inno_uninstall_result(alcomd_updater::unregister_installed_core(
+                arguments.source_sha,
+                arguments.data_dir.as_deref(),
+            ))
+        }
         #[cfg(windows)]
         Command::WindowsInstallRoot {
             action,
@@ -453,6 +471,17 @@ fn main() -> anyhow::Result<()> {
                 }
                 WindowsInstallRootAction::CheckEmpty => {
                     check_empty_windows_installation_directory(machine, &root)?
+                }
+                WindowsInstallRootAction::CheckPrograms
+                | WindowsInstallRootAction::ClosePrograms
+                | WindowsInstallRootAction::CloseProgramsExceptCore => {
+                    if alcomd_updater::windows_install_programs(
+                        &root,
+                        !matches!(action, WindowsInstallRootAction::CheckPrograms),
+                        !matches!(action, WindowsInstallRootAction::CloseProgramsExceptCore),
+                    )? {
+                        std::process::exit(6);
+                    }
                 }
                 WindowsInstallRootAction::Reserve => {
                     reserve_windows_installation_root(machine, &root)?
@@ -516,9 +545,9 @@ fn main() -> anyhow::Result<()> {
             interactive,
         )?),
         #[cfg(windows)]
-        Command::VerifyInstalledUninstall { source_sha } => {
-            alcomd_updater::verify_installed_machine_uninstall(source_sha)
-        }
+        Command::VerifyInstalledUninstall { source_sha } => report_inno_uninstall_result(
+            alcomd_updater::verify_installed_machine_uninstall(source_sha),
+        ),
         #[cfg(windows)]
         Command::CoordinateWindowsScopeSource {
             action,
@@ -604,11 +633,11 @@ fn main() -> anyhow::Result<()> {
             source_sha,
             approved_plan,
             machine,
-        } => alcomd_updater::verify_retired_windows_scope_uninstall(
+        } => report_inno_uninstall_result(alcomd_updater::verify_retired_windows_scope_uninstall(
             source_sha,
             &approved_plan,
             machine,
-        ),
+        )),
         #[cfg(windows)]
         Command::ApplyMachineUpdateWorker {
             transfer,
