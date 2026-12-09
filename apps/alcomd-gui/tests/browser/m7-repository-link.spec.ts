@@ -54,30 +54,40 @@ test("duplicate request headers in a repository link must be corrected before re
     expect(await page.evaluate(() => window.resourceRequests.some(({ method }) => method === "repositories.inspect"))).toBe(false);
 });
 
-test("VCC handling defaults on and saves a narrow preference without using the OS", async ({ page }) => {
+test("association rows have checkboxes and a VCC toggle applies the accepted preference", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=1");
     const card = page.getByRole("region", { name: "Link protocols", exact: true });
     await expect(card).toBeHidden();
     await selectSettingsSection(page, "associations");
-    const enabled = card.getByRole("checkbox", { name: "Handle VCC links", exact: true });
-    const register = card.getByRole("button", { name: "Register ALCOMD for VCC links", exact: true });
+    const enabled = card.getByRole("checkbox", { name: "vcc://", exact: true });
+    const vcc = card.locator(".settings-row").filter({ has: page.getByRole("checkbox", { name: "vcc://", exact: true }) });
     await expect(enabled).toBeChecked();
-    await expect(register).toBeEnabled();
-    await expect(card.getByText("ALCOMD is not registered", { exact: true })).toBeVisible();
-    await expect(card.locator(".settings-row").filter({ has: page.getByText("vcc://", { exact: true }) })).toContainText("Another app is the default");
+    await expect(card.getByRole("checkbox")).toHaveCount(3);
+    await expect(card.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(1);
+    await expect(vcc.getByText("ALCOMD is not registered", { exact: true })).toBeVisible();
+    await expect(vcc).toContainText("Another app is the default");
     const files = page.getByRole("region", { name: "File associations", exact: true });
+    await expect(files.getByRole("checkbox")).toHaveCount(5);
+    await expect(files.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
     await expect(files.locator("dt")).toContainText([".alcomdrepositories", ".alcomdtemplate", ".alcomdextension", ".alcomrepositories", ".alcomtemplate"]);
-    await expect(files.locator("dd")).toHaveText(["No default app", "ALCOMD is the default", "Default app could not be verified", "Another app is the default", "No default app"]);
     await card.getByRole("button", { name: "Open default apps settings", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) => method === "gui_open_default_apps_settings").length)).toBe(1);
+    await card.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
+    const template = files.getByRole("checkbox", { name: "Project template .alcomdtemplate", exact: true });
+    const templateRow = files.locator(".settings-row").filter({ has: page.getByRole("checkbox", { name: "Project template .alcomdtemplate", exact: true }) });
+    await template.uncheck();
+    await expect(templateRow.getByText("ALCOMD is not registered", { exact: true })).toBeVisible();
+    await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
     await enabled.uncheck();
-    await expect(register).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => window.settingsWrites.length)).toBe(1);
-    await expect(enabled).toBeEnabled();
-    await enabled.check();
     await expect.poll(() => page.evaluate(() => window.settingsWrites.length)).toBe(2);
-    await expect(register).toBeEnabled();
+    await expect(enabled).toBeEnabled();
+    await expect(vcc.getByText("ALCOMD is not registered", { exact: true })).toBeVisible();
+    await enabled.check();
+    await expect.poll(() => page.evaluate(() => window.settingsWrites.length)).toBe(3);
+    await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => window.settingsRequests.map(({ update }) => update))).toEqual([
+        { integrations: { handleTemplates: false } },
         { integrations: { handleVccLinks: false } },
         { integrations: { handleVccLinks: true } },
     ]);
@@ -87,11 +97,13 @@ test("platforms with read-only associations still show the local status", async 
     await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=read-only");
     await selectSettingsSection(page, "associations");
     const protocols = page.getByRole("region", { name: "Link protocols", exact: true });
-    const alcom = protocols.locator(".settings-row").filter({ has: page.getByText("alcom://", { exact: true }) });
+    const alcom = protocols.locator(".settings-row").filter({ has: page.getByRole("checkbox", { name: "ALCOM (vrc-get) alcom://", exact: true }) });
     await expect(alcom).toContainText("ALCOM (vrc-get)");
     await expect(alcom).toContainText("Another app is the default");
-    await expect(protocols.getByRole("checkbox", { name: "Handle VCC links" })).toHaveCount(0);
-    await expect(protocols.getByRole("button", { name: "Open default apps settings" })).toHaveCount(0);
+    await expect(protocols.getByRole("checkbox", { name: "vcc://", exact: true })).toBeDisabled();
+    await expect(protocols.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+    await protocols.getByRole("button", { name: "Open default apps settings" }).click();
+    await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) => method === "gui_open_default_apps_settings").length)).toBe(1);
     const files = page.getByRole("region", { name: "File associations", exact: true });
     await expect(files).toContainText("ALCOM repository list");
     await expect(files).toContainText("ALCOM project template");

@@ -942,8 +942,9 @@ fn settings_update(
             fullscreen: Some(settings.fullscreen),
             remember_state: settings.fullscreen.then_some(true),
         }),
-        integrations: Some(app::ConfigIntegrationSettings {
-            handle_vcc_links: settings.handle_vcc_links,
+        integrations: Some(app::ConfigIntegrationUpdate {
+            handle_vcc_links: Some(settings.handle_vcc_links),
+            ..app::ConfigIntegrationUpdate::default()
         }),
         backups: Some(app::ConfigBackupUpdate {
             compression_mode: Some(compression_mode),

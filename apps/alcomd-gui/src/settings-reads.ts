@@ -20,18 +20,22 @@ export interface DesktopAssociation {
     id: string;
     value: string;
     handler: AssociationHandler;
+    registered: boolean | null;
+    manageable: boolean;
 }
 
 export interface DesktopAssociations {
     protocols: DesktopAssociation[];
     files: DesktopAssociation[];
-    canRegisterVcc: boolean;
-    vccRegistered: boolean | null;
     canOpenDefaultApps: boolean;
 }
 
 export function readDesktopAssociations(): Promise<DesktopAssociations> {
     return invoke("gui_desktop_associations");
+}
+
+export function refreshDesktopAssociations(force: boolean): Promise<{ snapshot: DesktopAssociations; registrationFailed: boolean }> {
+    return invoke("gui_refresh_desktop_associations", { force });
 }
 
 export async function readSettingsAssociations(client: GuiRpcClient, canReadUnity: boolean) {

@@ -98,22 +98,23 @@ for (const mode of ["custom", "direct"] as const) {
 }
 
 for (const failure of [false, true]) {
-    test(`VCC registration ${failure ? "reports failure inline" : "updates the registered state"}`, async ({ page }) => {
+    test(`association refresh ${failure ? "reports failure inline" : "repairs the checked registration"}`, async ({ page }) => {
         await page.goto(`/browser-harness.html?route=/settings&vcc-settings-fixture=1${failure ? "&vcc-registration-error=1" : ""}`);
         await selectSettingsSection(page, "associations");
         const region = page.getByRole("region", { name: "Link protocols", exact: true });
-        const register = region.getByRole("button", { name: "Register ALCOMD for VCC links", exact: true });
+        const register = region.getByRole("button", { name: "Refresh", exact: true });
+        const vcc = region.locator(".settings-row").filter({ has: page.getByRole("checkbox", { name: "vcc://", exact: true }) });
         await expect(register).toBeEnabled();
         for (let attempt = 1; attempt <= 2; attempt++) {
             await register.click();
-            await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) => method === "gui_register_vcc_links").length)).toBe(attempt);
+            await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) => method === "gui_refresh_desktop_associations").length)).toBe(attempt);
             await expect(register).toBeEnabled();
-            if (failure) await expect(region.getByRole("alert")).toHaveText("VCC link registration failed.");
+            if (failure) await expect(region.getByRole("alert")).toHaveText("Could not update desktop associations.");
             else {
                 await expect(region.getByRole("alert")).toHaveCount(0);
-                await expect(region.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
+                await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
             }
-            await expect(region.locator(".settings-row").filter({ has: page.getByText("vcc://", { exact: true }) })).toContainText("Another app is the default");
+            await expect(vcc).toContainText("Another app is the default");
             await expect(page.locator(".reminder-floating")).toHaveCount(0);
             await expect(page.getByRole("dialog")).toHaveCount(0);
         }

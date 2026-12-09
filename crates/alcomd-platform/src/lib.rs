@@ -163,7 +163,10 @@ pub use windows_unity_window::{
     focus_unity_window, foreground_process_id,
 };
 #[cfg(windows)]
-pub use windows_url_handler::{default_association_executable, unregister_owned_url_handler};
+pub use windows_url_handler::{
+    default_association_executable, set_user_desktop_association, unregister_owned_url_handler,
+    user_desktop_association_registered,
+};
 
 #[cfg(unix)]
 pub use unix::{

@@ -1,6 +1,6 @@
 import { useGuiWrite } from "./gui-write-attempt";
 import { requestErrorMessage } from "./request-errors";
-import type { ClientCatalogKind, RpcError } from "@alcomd/sdk";
+import type { ClientCatalogKind, IntegrationSettings, RpcError } from "@alcomd/sdk";
 import { Suspense, use, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { StorageDirectoryConflictError, UnityHubConflictError, type SettingsAutosave } from "./settings-autosave";
 
@@ -26,7 +26,7 @@ import { SettingsResetBoundary, SettingsResetButton, isSettingsResetTrigger, use
 import { useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 import { SettingsSection } from "./SettingsSection";
 import { settingsPaths, type SettingsCategory } from "./workspace-paths";
-import { readDesktopAssociations, readSettingsAssociations, readSettingsClients, type AssociationHandler, type DesktopAssociation,
+import { readDesktopAssociations, refreshDesktopAssociations, readSettingsAssociations, readSettingsClients, type AssociationHandler, type DesktopAssociation,
     type DesktopAssociations, type SettingsAssociationsRead, type SettingsClientsRead } from "./settings-reads";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
@@ -100,11 +100,11 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                             onChange={(includeLibrary) => settingsWriter.change({ backups: { includeLibrary } })} />
                     </SettingsSection>
                     <Suspense fallback={<SettingsSection title={t("Desktop associations")}><Progress label={t("Loading")} /></SettingsSection>}>
-                        {associations && <DesktopAssociationSections initialRead={associations}
-                            enabled={settings.integrations.handleVccLinks}
-                            acceptedEnabled={accepted.settings.integrations.handleVccLinks}
+                        {associations && <DesktopAssociationSections client={client} initialRead={associations}
+                            preferences={settings.integrations}
+                            acceptedPreferences={accepted.settings.integrations}
                             disabled={saving.saving || saving.failed}
-                            onChange={(handleVccLinks) => settingsWriter.change({ integrations: { handleVccLinks } })} />}
+                            onChange={(key, enabled) => settingsWriter.change({ integrations: { [key]: enabled } })} />}
                     </Suspense>
                     <div className="settings-unity-group" role="group" aria-label="Unity" hidden={category !== "associations"}>
                         <UnityHubSettingsSection client={client} settingsWriter={settingsWriter} snapshot={snapshot} onInstallationsChanged={() => setUnityGeneration((value) => value + 1)} />
@@ -190,51 +190,68 @@ function NetworkProxySettings({ hidden, proxy, settingsWriter, disabled }: {
     </SettingsSection>;
 }
 
-function DesktopAssociationSections({ initialRead, enabled, acceptedEnabled, disabled, onChange }: {
+function DesktopAssociationSections({ client, initialRead, preferences, acceptedPreferences, disabled, onChange }: {
+    client: GuiRpcClient;
     initialRead: Promise<PageReadResult<SettingsAssociationsRead>>;
-    enabled: boolean; acceptedEnabled: boolean; disabled: boolean; onChange(enabled: boolean): void;
+    preferences: IntegrationSettings;
+    acceptedPreferences: IntegrationSettings;
+    disabled: boolean;
+    onChange(key: keyof IntegrationSettings, enabled: boolean): void;
 }) {
     const { t } = useTranslation();
     const desktop = isTauri();
     const initial = use(initialRead);
     const initialDesktop = initial.kind === "ready" ? use(initial.value.desktop) : undefined;
     const [snapshot, setSnapshot] = useState<DesktopAssociations | undefined>(initialDesktop?.status === "fulfilled" ? initialDesktop.value : undefined);
-    const [revision, setRevision] = useState(0);
     const [readFailed, setReadFailed] = useState(initial.kind === "error" || initialDesktop?.status === "rejected");
     const [feedback, setFeedback] = useState("");
     const [busy, setBusy] = useState(false);
-    const readAt = useRef({ acceptedEnabled, revision });
-    const refresh = useCallback(() => setRevision((value) => value + 1), []);
-    useEffect(() => {
-        if (!desktop || (acceptedEnabled === readAt.current.acceptedEnabled && revision === readAt.current.revision)) return;
-        readAt.current = { acceptedEnabled, revision };
-        let active = true;
-        void readDesktopAssociations().then((value) => {
-            if (!active) return;
-            setSnapshot(value);
+    const accepted = JSON.stringify(acceptedPreferences);
+    const observedPreference = useRef(accepted);
+    const current = useActionScope(client, desktop);
+    const latestRead = useRef(0);
+    const reconcilePending = useRef(false);
+    const refresh = useCallback(async (reconcile: boolean, force = false) => {
+        if (reconcilePending.current) return;
+        const read = ++latestRead.current;
+        if (reconcile) {
+            reconcilePending.current = true;
+            setBusy(true);
+            setFeedback("");
+        }
+        try {
+            const result = reconcile ? await refreshDesktopAssociations(force) : { snapshot: await readDesktopAssociations(), registrationFailed: false };
+            if (!current() || latestRead.current !== read) return;
+            setSnapshot(result.snapshot);
             setReadFailed(false);
-        }, () => {
-            if (!active) return;
-            setSnapshot(undefined);
+            if (result.registrationFailed) setFeedback("Could not update desktop associations.");
+        } catch {
+            if (!current() || latestRead.current !== read) return;
             setReadFailed(true);
-        });
-        return () => { active = false; };
-    }, [acceptedEnabled, desktop, revision]);
+        } finally {
+            if (reconcile) {
+                reconcilePending.current = false;
+                if (current()) setBusy(false);
+            }
+        }
+    }, [current]);
+    useEffect(() => {
+        if (!desktop || busy || accepted === observedPreference.current) return;
+        observedPreference.current = accepted;
+        void refresh(true);
+    }, [accepted, busy, desktop, refresh]);
     useEffect(() => {
         if (!desktop) return;
-        window.addEventListener("focus", refresh);
-        return () => window.removeEventListener("focus", refresh);
+        const focused = () => { void refresh(false); };
+        window.addEventListener("focus", focused);
+        return () => window.removeEventListener("focus", focused);
     }, [desktop, refresh]);
-    const perform = async (action: "register" | "defaultApps") => {
-        setBusy(true);
+    const openDefaultApps = async () => {
         setFeedback("");
         try {
-            await invoke(action === "register" ? "gui_register_vcc_links" : "gui_open_default_apps_settings");
-            if (action === "register") refresh();
+            await invoke("gui_open_default_apps_settings");
         } catch {
-            setFeedback(action === "register" ? "VCC link registration failed." : "Default apps settings could not be opened.");
-        } finally {
-            setBusy(false);
+            setFeedback("Default apps settings could not be opened.");
         }
     };
 
@@ -242,28 +259,42 @@ function DesktopAssociationSections({ initialRead, enabled, acceptedEnabled, dis
         <p className="field-hint">{t("Desktop association status is available in the desktop app.")}</p>
     </SettingsSection>;
 
+    const systemOnly = snapshot !== undefined && [...snapshot.protocols, ...snapshot.files].every((entry) => !entry.manageable);
     return <>
         <SettingsSection title={t("Link protocols")} actions={<>
-            <Button onClick={refresh} type="button" variant="text">{t("Refresh association status")}</Button>
-            {snapshot?.canOpenDefaultApps ? <Button disabled={busy} onClick={() => void perform("defaultApps")} type="button" variant="text">{t("Open default apps settings")}</Button> : null}
+            {!systemOnly || !snapshot?.canOpenDefaultApps ? <Button disabled={disabled || busy} onClick={() => void refresh(true, true)} type="button" variant="text">{t("Refresh")}</Button> : null}
+            {snapshot?.canOpenDefaultApps ? <Button onClick={() => void openDefaultApps()} type="button" variant="text">{t("Open default apps settings")}</Button> : null}
         </>}>
             {snapshot === undefined ? (readFailed
                 ? <p role="alert">{t("Desktop association status could not be read.")}</p>
                 : <p role="status">{t("Checking desktop associations…")}</p>)
-                : <AssociationList entries={snapshot.protocols} vccRegistered={snapshot.vccRegistered} />}
-            {snapshot?.canRegisterVcc ? <div className="settings-row" role="group" aria-label={t("VCC links")}>
-                <Checkbox checked={enabled} disabled={disabled || busy} label={t("Handle VCC links")} onChange={onChange} />
-                {enabled ? <Button disabled={disabled || busy} onClick={() => void perform("register")} type="button">{t("Register ALCOMD for VCC links")}</Button> : null}
-            </div> : null}
+                : <AssociationList entries={snapshot.protocols} preferences={preferences} disabled={disabled || busy} onChange={onChange} />}
+            {readFailed && snapshot !== undefined ? <p role="alert">{t("Desktop association status could not be read.")}</p> : null}
             {feedback === "" ? null : <p role="alert">{t(feedback)}</p>}
         </SettingsSection>
         <SettingsSection title={t("File associations")}>
-            {snapshot === undefined ? null : <AssociationList entries={snapshot.files} />}
+            {snapshot === undefined ? null : <AssociationList entries={snapshot.files} preferences={preferences} disabled={disabled || busy} onChange={onChange} />}
         </SettingsSection>
     </>;
 }
 
-function AssociationList({ entries, vccRegistered }: { entries: DesktopAssociation[]; vccRegistered?: boolean | null }) {
+const associationPreferences: Record<string, keyof IntegrationSettings> = {
+    alcomd: "handleAlcomdLinks",
+    vcc: "handleVccLinks",
+    alcom: "handleAlcomLinks",
+    repositoryList: "handleRepositoryLists",
+    template: "handleTemplates",
+    extension: "handleExtensionPackages",
+    alcomRepositoryList: "handleAlcomRepositoryLists",
+    alcomTemplate: "handleAlcomTemplates",
+};
+
+function AssociationList({ entries, preferences, disabled, onChange }: {
+    entries: DesktopAssociation[];
+    preferences: IntegrationSettings;
+    disabled: boolean;
+    onChange(key: keyof IntegrationSettings, enabled: boolean): void;
+}) {
     const { t } = useTranslation();
     const labels: Record<string, string> = {
         alcom: t("ALCOM (vrc-get)"),
@@ -280,13 +311,19 @@ function AssociationList({ entries, vccRegistered }: { entries: DesktopAssociati
         unknown: t("Default app could not be verified")
     };
     return <dl className="settings-association-list" aria-live="polite">
-        {entries.map(({ id, value, handler }) => <div className="settings-row" key={id}>
-            <dt>{labels[id] === undefined ? null : <span>{labels[id]}</span>} <code>{value}</code></dt>
-            <dd>
-                <span>{handlers[handler]}</span>
-                {id === "vcc" && vccRegistered != null ? <small>{vccRegistered ? t("ALCOMD is registered") : t("ALCOMD is not registered")}</small> : null}
-            </dd>
-        </div>)}
+        {entries.map(({ id, value, handler, registered, manageable }) => {
+            const key = associationPreferences[id];
+            return <div className="settings-row" key={id}>
+                <dt><Checkbox checked={manageable && key !== undefined ? preferences[key] !== false : registered === true}
+                    disabled={disabled || !manageable || key === undefined} label={labels[id] === undefined ? value : `${labels[id]} ${value}`}
+                    onChange={key === undefined ? undefined : (enabled) => onChange(key, enabled)} /></dt>
+                <dd>
+                    <span>{handlers[handler]}</span>
+                    {registered == null ? null : <small>{registered ? t("ALCOMD is registered") : t("ALCOMD is not registered")}</small>}
+                    {manageable ? null : <small>{t("Managed outside ALCOMD")}</small>}
+                </dd>
+            </div>;
+        })}
     </dl>;
 }
 

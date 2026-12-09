@@ -1,15 +1,66 @@
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::repository_links::{registration_available, registration_suppressed};
+use crate::repository_links::{
+    apply_registration, registration_available, registration_suppressed,
+};
 
-const SCHEMES: [&str; 3] = [env!("ALCOMD_URI_SCHEME"), "vcc", "alcom"];
-const EXTENSIONS: [(&str, &str); 5] = [
-    ("repositoryList", env!("ALCOMD_REPOSITORY_LIST_EXTENSION")),
-    ("template", env!("ALCOMD_TEMPLATE_EXTENSION")),
-    ("extension", env!("ALCOMD_EXTENSION_EXTENSION")),
-    ("alcomRepositoryList", "alcomrepositories"),
-    ("alcomTemplate", "alcomtemplate"),
+pub(crate) struct AssociationSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub protocol: bool,
+    pub enabled: fn(&alcomd_protocol::IntegrationSettings) -> bool,
+}
+
+pub(crate) const ASSOCIATIONS: [AssociationSpec; 8] = [
+    AssociationSpec {
+        id: "alcomd",
+        name: env!("ALCOMD_URI_SCHEME"),
+        protocol: true,
+        enabled: |settings| settings.handle_alcomd_links,
+    },
+    AssociationSpec {
+        id: "vcc",
+        name: "vcc",
+        protocol: true,
+        enabled: |settings| settings.handle_vcc_links,
+    },
+    AssociationSpec {
+        id: "alcom",
+        name: "alcom",
+        protocol: true,
+        enabled: |settings| settings.handle_alcom_links,
+    },
+    AssociationSpec {
+        id: "repositoryList",
+        name: env!("ALCOMD_REPOSITORY_LIST_EXTENSION"),
+        protocol: false,
+        enabled: |settings| settings.handle_repository_lists,
+    },
+    AssociationSpec {
+        id: "template",
+        name: env!("ALCOMD_TEMPLATE_EXTENSION"),
+        protocol: false,
+        enabled: |settings| settings.handle_templates,
+    },
+    AssociationSpec {
+        id: "extension",
+        name: env!("ALCOMD_EXTENSION_EXTENSION"),
+        protocol: false,
+        enabled: |settings| settings.handle_extension_packages,
+    },
+    AssociationSpec {
+        id: "alcomRepositoryList",
+        name: "alcomrepositories",
+        protocol: false,
+        enabled: |settings| settings.handle_alcom_repository_lists,
+    },
+    AssociationSpec {
+        id: "alcomTemplate",
+        name: "alcomtemplate",
+        protocol: false,
+        enabled: |settings| settings.handle_alcom_templates,
+    },
 ];
 
 #[derive(Clone, Copy, Serialize)]
@@ -27,38 +78,81 @@ struct Association {
     id: &'static str,
     value: String,
     handler: Handler,
+    registered: Option<bool>,
+    manageable: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopAssociations {
-    protocols: [Association; SCHEMES.len()],
-    files: [Association; EXTENSIONS.len()],
-    can_register_vcc: bool,
-    vcc_registered: Option<bool>,
+    protocols: Vec<Association>,
+    files: Vec<Association>,
     can_open_default_apps: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AssociationRefresh {
+    snapshot: DesktopAssociations,
+    registration_failed: bool,
+}
+
+fn snapshot(app: &AppHandle) -> DesktopAssociations {
+    let manageable = registration_available(app) && !registration_suppressed();
+    let mut protocols = Vec::new();
+    let mut files = Vec::new();
+    for spec in ASSOCIATIONS {
+        let handler = platform::handler(spec.name, spec.protocol);
+        let local = platform::registered(app, spec.name, spec.protocol);
+        let association = Association {
+            id: spec.id,
+            value: if spec.protocol {
+                format!("{}://", spec.name)
+            } else {
+                format!(".{}", spec.name)
+            },
+            handler,
+            registered: if !manageable && matches!(handler, Handler::Alcomd) {
+                Some(true)
+            } else {
+                local
+            },
+            manageable,
+        };
+        if spec.protocol {
+            protocols.push(association);
+        } else {
+            files.push(association);
+        }
+    }
+    DesktopAssociations {
+        protocols,
+        files,
+        can_open_default_apps: cfg!(windows),
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn gui_desktop_associations(
     app: AppHandle,
 ) -> Result<DesktopAssociations, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || snapshot(&app))
+        .await
+        .map_err(|_| "desktop_associations_unavailable")
+}
+
+#[tauri::command]
+pub(crate) async fn gui_refresh_desktop_associations(
+    app: AppHandle,
+    force: bool,
+) -> Result<AssociationRefresh, &'static str> {
     tauri::async_runtime::spawn_blocking(move || {
-        let can_register_vcc = registration_available(&app) && !registration_suppressed();
-        DesktopAssociations {
-            protocols: SCHEMES.map(|scheme| Association {
-                id: scheme,
-                value: format!("{scheme}://"),
-                handler: platform::handler(scheme, true),
-            }),
-            files: EXTENSIONS.map(|(id, extension)| Association {
-                id,
-                value: format!(".{extension}"),
-                handler: platform::handler(extension, false),
-            }),
-            can_register_vcc,
-            vcc_registered: platform::vcc_registered(&app),
-            can_open_default_apps: cfg!(windows),
+        let registration_failed = registration_available(&app)
+            && !registration_suppressed()
+            && apply_registration(&app, force).is_err();
+        AssociationRefresh {
+            snapshot: snapshot(&app),
+            registration_failed,
         }
     })
     .await
@@ -80,7 +174,6 @@ pub(crate) async fn gui_open_default_apps_settings() -> Result<(), &'static str>
 #[cfg(windows)]
 mod platform {
     use tauri::AppHandle;
-    use tauri_plugin_deep_link::DeepLinkExt;
 
     use super::Handler;
 
@@ -112,8 +205,21 @@ mod platform {
         }
     }
 
-    pub(super) fn vcc_registered(app: &AppHandle) -> Option<bool> {
-        app.deep_link().is_registered("vcc").ok()
+    pub(super) fn registered(app: &AppHandle, name: &str, protocol: bool) -> Option<bool> {
+        if alcomd_platform::windows_in_store_package().ok()? {
+            return Some(true);
+        }
+        if !super::registration_available(app) {
+            return None;
+        }
+        let exe = tauri::utils::platform::current_exe().ok()?;
+        alcomd_platform::user_desktop_association_registered(
+            name,
+            protocol,
+            &app.config().identifier,
+            &alcomd_platform::external_filesystem_path(&exe),
+        )
+        .ok()
     }
 }
 
@@ -125,7 +231,6 @@ mod platform {
     use super::Handler;
 
     const DESKTOP_ID: &str = concat!(env!("ALCOMD_LINUX_DESKTOP_ID"), ".desktop");
-    const VCC_DESKTOP_ID: &str = concat!(env!("ALCOMD_LINUX_DESKTOP_ID"), ".vcc.desktop");
 
     pub(super) fn handler(name: &str, protocol: bool) -> Handler {
         let app = if protocol {
@@ -144,7 +249,10 @@ mod platform {
         };
         match app {
             Some(app) => match app.id().as_deref() {
-                Some(id) if id == DESKTOP_ID || (name == "vcc" && id == VCC_DESKTOP_ID) => {
+                Some(id)
+                    if id == DESKTOP_ID
+                        || id == format!("{}.{name}.desktop", env!("ALCOMD_LINUX_DESKTOP_ID")) =>
+                {
                     Handler::Alcomd
                 }
                 Some(_) => Handler::Other,
@@ -154,11 +262,23 @@ mod platform {
         }
     }
 
-    pub(super) fn vcc_registered(app: &AppHandle) -> Option<bool> {
-        let image = app.env().appimage?;
-        let is_registered = gio::DesktopAppInfo::new(VCC_DESKTOP_ID)
-            .is_some_and(|entry| entry.executable() == image);
-        Some(is_registered)
+    pub(super) fn registered(app: &AppHandle, name: &str, protocol: bool) -> Option<bool> {
+        if let Some(image) = app.env().appimage {
+            let id = format!("{}.{name}.desktop", env!("ALCOMD_LINUX_DESKTOP_ID"));
+            return Some(
+                gio::DesktopAppInfo::new(&id).is_some_and(|entry| entry.executable() == image),
+            );
+        }
+        let mime = if protocol {
+            format!("x-scheme-handler/{name}")
+        } else {
+            format!("application/x-{name}")
+        };
+        Some(
+            gio::AppInfo::all_for_type(&mime)
+                .iter()
+                .any(|app| app.id().as_deref() == Some(DESKTOP_ID)),
+        )
     }
 }
 
@@ -215,16 +335,23 @@ mod platform {
         NSURL::URLWithString(&NSString::from_str(&format!("{name}://vpm/addRepo")))
     }
 
-    pub(super) fn vcc_registered(_: &AppHandle) -> Option<bool> {
+    pub(super) fn registered(_: &AppHandle, name: &str, protocol: bool) -> Option<bool> {
         objc2::rc::autoreleasepool(|_| {
+            if !protocol {
+                return None;
+            }
             let workspace = NSWorkspace::sharedWorkspace();
             if !workspace.respondsToSelector(sel!(URLsForApplicationsToOpenURL:)) {
                 return None;
             }
-            let url = scheme_url("vcc")?;
+            let url = scheme_url(name)?;
             let own = NSBundle::mainBundle().bundleURL();
-            let apps = workspace.URLsForApplicationsToOpenURL(&url);
-            Some(apps.iter().any(|app| app == own))
+            Some(
+                workspace
+                    .URLsForApplicationsToOpenURL(&url)
+                    .iter()
+                    .any(|app| app == own),
+            )
         })
     }
 }
@@ -237,7 +364,7 @@ mod platform {
         Handler::Unknown
     }
 
-    pub(super) fn vcc_registered(_: &AppHandle) -> Option<bool> {
+    pub(super) fn registered(_: &AppHandle, _: &str, _: bool) -> Option<bool> {
         None
     }
 }

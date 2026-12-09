@@ -136,12 +136,38 @@ fn global_proxy_accepts_only_uncredentialed_http_authorities() {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ConfigIntegrationSettings {
     pub handle_vcc_links: bool,
+    pub handle_alcomd_links: bool,
+    pub handle_alcom_links: bool,
+    pub handle_repository_lists: bool,
+    pub handle_templates: bool,
+    pub handle_extension_packages: bool,
+    pub handle_alcom_repository_lists: bool,
+    pub handle_alcom_templates: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ConfigIntegrationUpdate {
+    pub handle_vcc_links: Option<bool>,
+    pub handle_alcomd_links: Option<bool>,
+    pub handle_alcom_links: Option<bool>,
+    pub handle_repository_lists: Option<bool>,
+    pub handle_templates: Option<bool>,
+    pub handle_extension_packages: Option<bool>,
+    pub handle_alcom_repository_lists: Option<bool>,
+    pub handle_alcom_templates: Option<bool>,
 }
 
 impl Default for ConfigIntegrationSettings {
     fn default() -> Self {
         Self {
             handle_vcc_links: true,
+            handle_alcomd_links: true,
+            handle_alcom_links: true,
+            handle_repository_lists: true,
+            handle_templates: true,
+            handle_extension_packages: true,
+            handle_alcom_repository_lists: true,
+            handle_alcom_templates: true,
         }
     }
 }
@@ -448,7 +474,7 @@ pub struct ConfigUpdate {
     pub unity: Option<ConfigUnityUpdate>,
     pub paths: Option<ConfigPathUpdate>,
     pub window: Option<ConfigWindowUpdate>,
-    pub integrations: Option<ConfigIntegrationSettings>,
+    pub integrations: Option<ConfigIntegrationUpdate>,
     pub network_proxy: Option<ConfigProxy>,
     pub projects: Option<ConfigProjectUpdate>,
     pub backups: Option<ConfigBackupUpdate>,
@@ -1122,7 +1148,30 @@ fn apply_update(
         }
     }
     if let Some(integrations) = update.integrations {
-        settings.integrations = integrations;
+        if let Some(value) = integrations.handle_vcc_links {
+            settings.integrations.handle_vcc_links = value;
+        }
+        if let Some(value) = integrations.handle_alcomd_links {
+            settings.integrations.handle_alcomd_links = value;
+        }
+        if let Some(value) = integrations.handle_alcom_links {
+            settings.integrations.handle_alcom_links = value;
+        }
+        if let Some(value) = integrations.handle_repository_lists {
+            settings.integrations.handle_repository_lists = value;
+        }
+        if let Some(value) = integrations.handle_templates {
+            settings.integrations.handle_templates = value;
+        }
+        if let Some(value) = integrations.handle_extension_packages {
+            settings.integrations.handle_extension_packages = value;
+        }
+        if let Some(value) = integrations.handle_alcom_repository_lists {
+            settings.integrations.handle_alcom_repository_lists = value;
+        }
+        if let Some(value) = integrations.handle_alcom_templates {
+            settings.integrations.handle_alcom_templates = value;
+        }
     }
     if let Some(proxy) = update.network_proxy {
         settings.network_proxy = match proxy {

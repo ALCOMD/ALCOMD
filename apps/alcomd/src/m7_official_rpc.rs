@@ -89,8 +89,15 @@ pub(super) async fn dispatch(
                     include_library: value.include_library,
                 }),
                 integrations: params.update.integrations.map(|value| {
-                    app::ConfigIntegrationSettings {
+                    app::ConfigIntegrationUpdate {
                         handle_vcc_links: value.handle_vcc_links,
+                        handle_alcomd_links: value.handle_alcomd_links,
+                        handle_alcom_links: value.handle_alcom_links,
+                        handle_repository_lists: value.handle_repository_lists,
+                        handle_templates: value.handle_templates,
+                        handle_extension_packages: value.handle_extension_packages,
+                        handle_alcom_repository_lists: value.handle_alcom_repository_lists,
+                        handle_alcom_templates: value.handle_alcom_templates,
                     }
                 }),
                 network_proxy: params.update.network.map(|network| match network.proxy {
@@ -246,6 +253,16 @@ fn settings_result(
             },
             integrations: rpc::IntegrationSettings {
                 handle_vcc_links: value.settings.integrations.handle_vcc_links,
+                handle_alcomd_links: value.settings.integrations.handle_alcomd_links,
+                handle_alcom_links: value.settings.integrations.handle_alcom_links,
+                handle_repository_lists: value.settings.integrations.handle_repository_lists,
+                handle_templates: value.settings.integrations.handle_templates,
+                handle_extension_packages: value.settings.integrations.handle_extension_packages,
+                handle_alcom_repository_lists: value
+                    .settings
+                    .integrations
+                    .handle_alcom_repository_lists,
+                handle_alcom_templates: value.settings.integrations.handle_alcom_templates,
             },
             network: rpc::NetworkSettings {
                 proxy: match value.settings.network_proxy {

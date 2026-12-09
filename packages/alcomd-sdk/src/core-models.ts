@@ -47,13 +47,15 @@ export interface UnityHubLocation {
 
 export type NetworkProxy = { mode: "system" } | { mode: "direct" } | { mode: "custom"; url: string };
 
+export interface IntegrationSettings { handleVccLinks: boolean; handleAlcomdLinks?: boolean; handleAlcomLinks?: boolean; handleRepositoryLists?: boolean; handleTemplates?: boolean; handleExtensionPackages?: boolean; handleAlcomRepositoryLists?: boolean; handleAlcomTemplates?: boolean; }
+
 export interface OfficialSettings {
     projects: { autoDiscover: boolean };
     backups: { compressionMode: BackupCompressionMode; includeVpmPackages: boolean; includeLibrary: boolean };
     paths: { projectDirectory: string | null; backupDirectory: string | null };
     unity: { hubPath: string | null; defaultLaunchArguments: string[] | null };
     window: { rememberState: boolean; fullscreen: boolean };
-    integrations: { handleVccLinks: boolean };
+    integrations: IntegrationSettings;
     network: { proxy: NetworkProxy };
     appearance: {
         mode: AppearanceMode;
@@ -79,7 +81,7 @@ export interface SettingsUpdate {
     paths?: { projectDirectory?: string | null; backupDirectory?: string | null };
     unity?: { hubPath?: string | null; defaultLaunchArguments?: string[] | null };
     window?: { rememberState?: boolean; fullscreen?: boolean };
-    integrations?: { handleVccLinks: boolean };
+    integrations?: Partial<IntegrationSettings>;
     network?: OfficialSettings["network"];
     appearance?: {
         mode?: AppearanceMode;

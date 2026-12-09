@@ -13,11 +13,14 @@ use windows_sys::Win32::{
         ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE, S_OK,
     },
     System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
-        RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_CREATE_KEY_DISPOSITION, REG_NONE,
+        REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW,
+        RegOpenKeyExW, RegSetValueExW,
     },
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
+        SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
     },
 };
 
@@ -27,6 +30,188 @@ fn wide(value: &str) -> Vec<u16> {
 
 fn missing(status: u32) -> bool {
     matches!(status, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
+}
+
+fn registry_status(status: u32) -> io::Result<()> {
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(status as i32))
+    }
+}
+
+fn write_user_value(key: &str, name: &str, value: Option<&str>) -> io::Result<()> {
+    let key = wide(key);
+    let name = wide(name);
+    let mut handle = null_mut();
+    let mut disposition = 0 as REG_CREATE_KEY_DISPOSITION;
+    // SAFETY: Strings are terminated and the outputs are writable.
+    registry_status(unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            0,
+            null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            null(),
+            &mut handle,
+            &mut disposition,
+        )
+    })?;
+    let handle = ReadOnlyRegistryKey(handle);
+    let data = value.map(wide);
+    let (kind, bytes, size) = match data.as_deref() {
+        Some(data) => (REG_SZ, data.as_ptr().cast(), size_of_val(data) as u32),
+        None => (REG_NONE, null(), 0),
+    };
+    // SAFETY: The key and buffers remain live for the call.
+    registry_status(unsafe { RegSetValueExW(handle.0, name.as_ptr(), 0, kind, bytes, size) })
+}
+
+fn owned_association(name: &str, identifier: &str) -> io::Result<(String, String)> {
+    if name.is_empty()
+        || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        || identifier.is_empty()
+        || !identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let prog_id = format!("{identifier}.{name}");
+    Ok((format!(r"Software\Classes\{prog_id}"), prog_id))
+}
+
+fn association_value(name: &str, protocol: bool, identifier: &str) -> (String, String) {
+    let group = if protocol {
+        "URLAssociations"
+    } else {
+        "FileAssociations"
+    };
+    let value = if protocol {
+        name.to_owned()
+    } else {
+        format!(".{name}")
+    };
+    (
+        format!(r"Software\{identifier}\Capabilities\{group}"),
+        value,
+    )
+}
+
+/// Query the application-owned, current-user association independently of the system default.
+pub fn user_desktop_association_registered(
+    name: &str,
+    protocol: bool,
+    identifier: &str,
+    exe: &Path,
+) -> io::Result<bool> {
+    let (key, prog_id) = owned_association(name, identifier)?;
+    let (capabilities, value_name) = association_value(name, protocol, identifier);
+    if !matches_named_value(&capabilities, &value_name, &prog_id)? {
+        return Ok(false);
+    }
+    class_matches(&key, protocol, identifier, exe)
+}
+
+fn class_matches(key: &str, protocol: bool, identifier: &str, exe: &Path) -> io::Result<bool> {
+    let exe = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let description = if protocol {
+        format!("URL:{identifier} protocol")
+    } else {
+        identifier.to_owned()
+    };
+    Ok(matches_default(key, &description)?
+        && matches_default(
+            &format!(r"{key}\shell\open\command"),
+            &format!("\"{exe}\" \"%1\""),
+        )?)
+}
+
+/// Add or remove an owned candidate without changing UserChoice or another owner's classes.
+pub fn set_user_desktop_association(
+    name: &str,
+    protocol: bool,
+    identifier: &str,
+    display_name: &str,
+    exe: &Path,
+    enabled: bool,
+) -> io::Result<()> {
+    let (key, prog_id) = owned_association(name, identifier)?;
+    let owned = class_matches(&key, protocol, identifier, exe)?;
+    let capabilities = format!(r"Software\{identifier}\Capabilities");
+    let (association, value_name) = association_value(name, protocol, identifier);
+    let open_with = format!(r"Software\Classes\.{name}\OpenWithProgids");
+    if enabled {
+        if !owned && open_read_only(HKEY_CURRENT_USER, &key, 0)?.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let exe = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        if exe.contains('"') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let description = if protocol {
+            format!("URL:{identifier} protocol")
+        } else {
+            identifier.to_owned()
+        };
+        write_user_value(&key, "", Some(&description))?;
+        if protocol {
+            write_user_value(&key, "URL Protocol", Some(""))?;
+        }
+        write_user_value(
+            &format!(r"{key}\shell\open\command"),
+            "",
+            Some(&format!("\"{exe}\" \"%1\"")),
+        )?;
+        if !protocol {
+            write_user_value(&open_with, &prog_id, None)?;
+        }
+        write_user_value(&capabilities, "ApplicationName", Some(display_name))?;
+        write_user_value(&capabilities, "ApplicationDescription", Some(display_name))?;
+        write_user_value(&association, &value_name, Some(&prog_id))?;
+        write_user_value(
+            r"Software\RegisteredApplications",
+            identifier,
+            Some(&capabilities),
+        )?;
+    } else if owned {
+        if matches_named_value(&association, &value_name, &prog_id)? {
+            // SAFETY: The association and value name are NUL-terminated strings.
+            let status = unsafe {
+                RegDeleteKeyValueW(
+                    HKEY_CURRENT_USER,
+                    wide(&association).as_ptr(),
+                    wide(&value_name).as_ptr(),
+                )
+            };
+            if !missing(status) {
+                registry_status(status)?;
+            }
+        }
+        if !protocol {
+            // SAFETY: Both arguments are live, NUL-terminated registry strings.
+            let status = unsafe {
+                RegDeleteKeyValueW(
+                    HKEY_CURRENT_USER,
+                    wide(&open_with).as_ptr(),
+                    wide(&prog_id).as_ptr(),
+                )
+            };
+            if !missing(status) {
+                registry_status(status)?;
+            }
+        }
+        // SAFETY: This verified current-user class is identified by a NUL-terminated string.
+        let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
+        if !missing(status) {
+            registry_status(status)?;
+        }
+    }
+    // SAFETY: This notification uses no item payload.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
+    Ok(())
 }
 
 /// Reads the current shell handler, including the logged-in user's default selection.
@@ -66,7 +251,12 @@ pub fn default_association_executable(
 }
 
 fn matches_default(key: &str, value: &str) -> io::Result<bool> {
+    matches_named_value(key, "", value)
+}
+
+fn matches_named_value(key: &str, name: &str, value: &str) -> io::Result<bool> {
     let key = wide(key);
+    let name = wide(name);
     let expected = wide(value);
     let mut buffer = vec![0_u16; expected.len()];
     let mut bytes =
@@ -76,7 +266,7 @@ fn matches_default(key: &str, value: &str) -> io::Result<bool> {
         RegGetValueW(
             HKEY_CURRENT_USER,
             key.as_ptr(),
-            std::ptr::null(),
+            name.as_ptr(),
             RRF_RT_REG_SZ,
             null_mut(),
             buffer.as_mut_ptr().cast(),

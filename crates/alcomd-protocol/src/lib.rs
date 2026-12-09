@@ -2780,6 +2780,132 @@ impl<'de> Deserialize<'de> for BackupSettingsUpdate {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IntegrationSettings {
     pub handle_vcc_links: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_alcomd_links: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_alcom_links: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_repository_lists: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_templates: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_extension_packages: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_alcom_repository_lists: bool,
+    #[serde(
+        default = "default_association_enabled",
+        skip_serializing_if = "is_association_enabled"
+    )]
+    pub handle_alcom_templates: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IntegrationSettingsUpdate {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_vcc_links: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_alcomd_links: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_alcom_links: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_repository_lists: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_templates: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_extension_packages: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_alcom_repository_lists: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub handle_alcom_templates: Option<bool>,
+}
+
+fn default_association_enabled() -> bool {
+    true
+}
+
+fn deserialize_association_update<'de, D>(
+    deserializer: D,
+) -> Result<Option<IntegrationSettingsUpdate>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let update = IntegrationSettingsUpdate::deserialize(deserializer)?;
+    if update == IntegrationSettingsUpdate::default() {
+        return Err(serde::de::Error::custom(
+            "integrations update must contain an option",
+        ));
+    }
+    Ok(Some(update))
+}
+
+fn is_association_enabled(value: &bool) -> bool {
+    *value
+}
+
+impl Default for IntegrationSettings {
+    fn default() -> Self {
+        Self {
+            handle_vcc_links: true,
+            handle_alcomd_links: true,
+            handle_alcom_links: true,
+            handle_repository_lists: true,
+            handle_templates: true,
+            handle_extension_packages: true,
+            handle_alcom_repository_lists: true,
+            handle_alcom_templates: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3066,10 +3192,10 @@ pub struct SettingsUpdate {
     pub window: Option<WindowSettingsUpdate>,
     #[serde(
         default,
-        deserialize_with = "deserialize_optional_non_null",
+        deserialize_with = "deserialize_association_update",
         skip_serializing_if = "Option::is_none"
     )]
-    pub integrations: Option<IntegrationSettings>,
+    pub integrations: Option<IntegrationSettingsUpdate>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",

@@ -219,6 +219,7 @@ export class SettingsAutosave {
             settings: this.accepted === undefined ? undefined : {
                 ...this.accepted.settings,
                 ...desired,
+                integrations: { ...this.accepted.settings.integrations, ...desired.integrations },
                 projects: { ...this.accepted.settings.projects, ...desired.projects },
                 backups: { ...this.accepted.settings.backups, ...desired.backups },
                 appearance: { ...this.accepted.settings.appearance, ...desired.appearance },
@@ -295,6 +296,7 @@ function merge(first: SettingsUpdate, second: SettingsUpdate): SettingsUpdate {
     const projects = second.projects ?? first.projects;
     return {
         ...first, ...second,
+        ...(first.integrations === undefined && second.integrations === undefined ? {} : { integrations: { ...first.integrations, ...second.integrations } }),
         ...(first.appearance === undefined && second.appearance === undefined ? {} : { appearance: { ...first.appearance, ...second.appearance } }),
         ...(first.unity === undefined && second.unity === undefined ? {} : { unity: { ...first.unity, ...second.unity } }),
         ...(first.window === undefined && second.window === undefined ? {} : { window: { ...first.window, ...second.window } }),
@@ -312,8 +314,9 @@ function difference(intent: SettingsUpdate, accepted: OfficialSettings): Setting
     if (intent.network !== undefined && !sameValue(intent.network, accepted.network)) {
         result.network = intent.network;
     }
-    if (intent.integrations !== undefined && intent.integrations.handleVccLinks !== accepted.integrations.handleVccLinks) {
-        result.integrations = intent.integrations;
+    if (intent.integrations !== undefined) {
+        const integrations = Object.fromEntries(Object.entries(intent.integrations).filter(([key, value]) => value !== (accepted.integrations[key as keyof OfficialSettings["integrations"]] ?? true)));
+        if (Object.keys(integrations).length > 0) result.integrations = integrations;
     }
     if (intent.locale !== undefined && intent.locale !== accepted.locale) result.locale = intent.locale;
     if (intent.window !== undefined) {

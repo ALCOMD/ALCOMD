@@ -155,8 +155,8 @@ pub(super) fn selected_settings(
     beta: bool,
 ) -> Result<alcomd_protocol::SettingsUpdate> {
     use alcomd_protocol::{
-        AppearanceMotion, AppearanceSettingsUpdate, BackupSettingsUpdate, IntegrationSettings,
-        NullableUpdate, SettingsUpdate, WindowSettingsUpdate,
+        AppearanceMotion, AppearanceSettingsUpdate, BackupSettingsUpdate,
+        IntegrationSettingsUpdate, NullableUpdate, SettingsUpdate, WindowSettingsUpdate,
     };
 
     let gui = json::<SettingsSubset>(root, "vrc-get/gui-config.json")?.unwrap_or_default();
@@ -173,9 +173,12 @@ pub(super) fn selected_settings(
             fullscreen: Some(fullscreen),
             ..Default::default()
         }),
-        integrations: gui
-            .use_alcom_for_vcc_protocol
-            .map(|handle_vcc_links| IntegrationSettings { handle_vcc_links }),
+        integrations: gui.use_alcom_for_vcc_protocol.map(|handle_vcc_links| {
+            IntegrationSettingsUpdate {
+                handle_vcc_links: Some(handle_vcc_links),
+                ..IntegrationSettingsUpdate::default()
+            }
+        }),
         appearance: gui.gui_animation.map(|enabled| AppearanceSettingsUpdate {
             motion: Some(if enabled {
                 AppearanceMotion::Full

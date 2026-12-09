@@ -165,10 +165,7 @@ async fn gui_settings_get(
         None => return Err(daemon_unavailable()),
     };
     let settings = finish_call(&mut client, result)?;
-    repository_links::accept_registration_preference(
-        &app,
-        settings.settings.integrations.handle_vcc_links,
-    );
+    repository_links::accept_registration_preference(&app, settings.settings.integrations);
     Ok(settings)
 }
 
@@ -185,10 +182,7 @@ async fn gui_settings_update(
         None => return Err(daemon_unavailable()),
     };
     let settings = finish_call(&mut client, result)?;
-    repository_links::accept_registration_preference(
-        &app,
-        settings.settings.integrations.handle_vcc_links,
-    );
+    repository_links::accept_registration_preference(&app, settings.settings.integrations);
     Ok(settings)
 }
 
@@ -1830,7 +1824,7 @@ pub fn run() {
             window_startup::watch(app.handle().clone());
             Ok(())
         })
-        .manage(repository_links::VccRegistration::default())
+        .manage(repository_links::AssociationRegistration::default())
         .manage(GuiClientState::default())
         .manage(events::EventsClient::default())
         .manage(product_updates::DesktopUpdates::default())
@@ -1856,7 +1850,7 @@ pub fn run() {
             desktop_links::gui_take_desktop_link,
             desktop_associations::gui_desktop_associations,
             desktop_associations::gui_open_default_apps_settings,
-            repository_links::gui_register_vcc_links,
+            desktop_associations::gui_refresh_desktop_associations,
             portable_cli::gui_portable_cli,
             product_updates::gui_product_update,
             selective_import::gui_selective_import,

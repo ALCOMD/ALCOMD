@@ -346,7 +346,7 @@
                     "$ref": "#/$defs/partialBackupsUpdate"
                 },
                 "integrations": {
-                    "$ref": "#/$defs/integrationSettings"
+                    "$ref": "#/$defs/integrationSettingsUpdate"
                 },
                 "network": {
                     "$ref": "#/$defs/networkSettings"
@@ -570,9 +570,17 @@
                 "handle_vcc_links": {
                     "type": "boolean",
                     "default": true
-                }
+                },
+                "handle_alcomd_links": {"type": "boolean", "default": true},
+                "handle_alcom_links": {"type": "boolean", "default": true},
+                "handle_repository_lists": {"type": "boolean", "default": true},
+                "handle_templates": {"type": "boolean", "default": true},
+                "handle_extension_packages": {"type": "boolean", "default": true},
+                "handle_alcom_repository_lists": {"type": "boolean", "default": true},
+                "handle_alcom_templates": {"type": "boolean", "default": true}
             }
         },
+        "integrationSettingsUpdate": {"type": "object", "additionalProperties": false, "minProperties": 1, "properties": {"handleVccLinks": {"type": "boolean"}, "handleAlcomdLinks": {"type": "boolean"}, "handleAlcomLinks": {"type": "boolean"}, "handleRepositoryLists": {"type": "boolean"}, "handleTemplates": {"type": "boolean"}, "handleExtensionPackages": {"type": "boolean"}, "handleAlcomRepositoryLists": {"type": "boolean"}, "handleAlcomTemplates": {"type": "boolean"}}},
         "integrationSettings": {
             "type": "object",
             "additionalProperties": false,
@@ -583,7 +591,14 @@
                 "handleVccLinks": {
                     "type": "boolean",
                     "default": true
-                }
+                },
+                "handleAlcomdLinks": {"type": "boolean", "default": true},
+                "handleAlcomLinks": {"type": "boolean", "default": true},
+                "handleRepositoryLists": {"type": "boolean", "default": true},
+                "handleTemplates": {"type": "boolean", "default": true},
+                "handleExtensionPackages": {"type": "boolean", "default": true},
+                "handleAlcomRepositoryLists": {"type": "boolean", "default": true},
+                "handleAlcomTemplates": {"type": "boolean", "default": true}
             }
         },
         "networkProxy": {

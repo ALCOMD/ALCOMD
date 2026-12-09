@@ -48,6 +48,7 @@ function model() {
                 unityHub: current.unityHub,
                 settings: {
                     ...current.settings, ...update,
+                    integrations: { ...current.settings.integrations, ...update.integrations },
                     projects: { ...current.settings.projects, ...update.projects },
                     backups: { ...current.settings.backups, ...update.backups },
                     appearance: { ...current.settings.appearance, ...update.appearance },

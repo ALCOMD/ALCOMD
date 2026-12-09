@@ -10,6 +10,12 @@ Config1 是 v4 首次发布的设置基线。Core 首次初始化时创建现行
 
 ## 设置形状
 
+### 桌面关联
+
+`integrations` 包含三个协议和五种文件的独立偏好。协议设置为 `handleAlcomdLinks`、`handleVccLinks`、`handleAlcomLinks`。文件设置为 `handleRepositoryLists`、`handleTemplates`、`handleExtensionPackages`、`handleAlcomRepositoryLists`、`handleAlcomTemplates`。默认均开启，七个新增布尔值可省略以表示默认值。局部更新只改变所提交的字段，空对象、`null` 和非布尔值均拒绝。
+
+Core 保存偏好，桌面适配器应用当前平台可管理的关联。刷新复核系统登记并按已保存偏好修正当前用户的登记。应用作为候选加入时，系统继续负责默认应用选择。由软件包或安装范围控制的登记由系统管理。
+
 `packages.hiddenRepositoryPackages` 为设置快照的必填字段，默认 `[]`。
 
 ```json

@@ -1,6 +1,6 @@
 use std::io;
 
-fn desktop_entry(name: &str, image: &str) -> io::Result<String> {
+fn desktop_entry(name: &str, image: &str, mime: &str) -> io::Result<String> {
     if name.chars().any(char::is_control)
         || !image.starts_with('/')
         || image.contains('=')
@@ -17,7 +17,7 @@ fn desktop_entry(name: &str, image: &str) -> io::Result<String> {
         .replace('%', "%%");
     let name = name.replace('\\', r"\\");
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{image}\" %u\nNoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/vcc;\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{image}\" %u\nNoDisplay=true\nTerminal=false\nMimeType={mime};\n"
     ))
 }
 
@@ -27,6 +27,8 @@ pub(super) fn set_registration(
     identifier: &str,
     name: &str,
     image: &std::path::Path,
+    association: &str,
+    mime: &str,
     enabled: bool,
 ) -> io::Result<()> {
     use std::{fs, io::Write};
@@ -37,18 +39,58 @@ pub(super) fn set_registration(
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let path = applications.join(format!("{identifier}.vcc.desktop"));
+    if association.is_empty() || !association.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let path = applications.join(format!("{identifier}.{association}.desktop"));
+    let image = image.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let contents = desktop_entry(name, image, mime)?;
+    let existing = match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && fs::read_to_string(&path)? == contents => true,
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
     if !enabled {
-        match fs::remove_file(&path) {
-            Ok(()) => return update_cache(applications),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        return if existing {
+            fs::remove_file(&path)?;
+            update_cache(applications)
+        } else {
+            Ok(())
+        };
+    }
+    if mime.starts_with("application/") {
+        let mime_root = applications
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .join("mime");
+        let packages = mime_root.join("packages");
+        fs::create_dir_all(&packages)?;
+        let definition = packages.join(format!("{identifier}.{association}.xml"));
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\"><mime-type type=\"{mime}\"><glob pattern=\"*.{association}\"/></mime-type></mime-info>\n"
+        );
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&definition)
+        {
+            Ok(mut file) => file.write_all(xml.as_bytes())?,
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && fs::read_to_string(&definition)? == xml => {}
             Err(error) => return Err(error),
         }
+        if !std::process::Command::new("update-mime-database")
+            .arg(mime_root)
+            .status()?
+            .success()
+        {
+            return Err(io::Error::other("desktop MIME database update failed"));
+        }
     }
-    let image = image.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-    let contents = desktop_entry(name, image)?;
     fs::create_dir_all(applications)?;
-    if !fs::read_to_string(&path).is_ok_and(|existing| existing == contents) {
+    if !existing {
         let temporary = applications.join(format!(".{identifier}.{}.tmp", uuid::Uuid::new_v4()));
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -56,10 +98,10 @@ pub(super) fn set_registration(
             .open(&temporary)?;
         let written = file.write_all(contents.as_bytes());
         drop(file);
-        if let Err(error) = written.and_then(|()| fs::rename(&temporary, path)) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
+        let published =
+            written.and_then(|()| alcomd_platform::publish_path_no_replace(&temporary, &path));
+        let _ = fs::remove_file(&temporary);
+        published?;
     }
     update_cache(applications)
 }
@@ -81,11 +123,15 @@ mod tests {
 
     #[test]
     fn desktop_entry_binds_only_the_vcc_mime_type_and_quotes_the_image() {
-        let contents = desktop_entry("ALCOMD", r#"/home/user/App Files/A% $`"\B.AppImage"#)
-            .expect("valid AppImage path");
+        let contents = desktop_entry(
+            "ALCOMD",
+            r#"/home/user/App Files/A% $`"\B.AppImage"#,
+            "x-scheme-handler/vcc",
+        )
+        .expect("valid AppImage path");
         assert!(contents.contains(r#"Exec="/home/user/App Files/A%% \\$\\`\\"\\\\B.AppImage" %u"#));
         assert!(contents.contains("MimeType=x-scheme-handler/vcc;\n"));
-        assert!(desktop_entry("ALCOMD", "relative.AppImage").is_err());
-        assert!(desktop_entry("ALCOMD", "/tmp/a\nb.AppImage").is_err());
+        assert!(desktop_entry("ALCOMD", "relative.AppImage", "x-scheme-handler/vcc").is_err());
+        assert!(desktop_entry("ALCOMD", "/tmp/a\nb.AppImage", "x-scheme-handler/vcc").is_err());
     }
 }

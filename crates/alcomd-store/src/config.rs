@@ -210,10 +210,28 @@ struct RawWindow {
     fullscreen: bool,
 }
 
+fn default_association_enabled() -> bool {
+    true
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawIntegrations {
     handle_vcc_links: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_alcomd_links: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_alcom_links: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_repository_lists: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_templates: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_extension_packages: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_alcom_repository_lists: bool,
+    #[serde(default = "default_association_enabled")]
+    handle_alcom_templates: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -287,6 +305,13 @@ fn parse_settings(text: &str) -> Result<ConfigSnapshot, ConfigStoreError> {
             },
             integrations: ConfigIntegrationSettings {
                 handle_vcc_links: raw.integrations.handle_vcc_links,
+                handle_alcomd_links: raw.integrations.handle_alcomd_links,
+                handle_alcom_links: raw.integrations.handle_alcom_links,
+                handle_repository_lists: raw.integrations.handle_repository_lists,
+                handle_templates: raw.integrations.handle_templates,
+                handle_extension_packages: raw.integrations.handle_extension_packages,
+                handle_alcom_repository_lists: raw.integrations.handle_alcom_repository_lists,
+                handle_alcom_templates: raw.integrations.handle_alcom_templates,
             },
             network_proxy,
             window: ConfigWindowSettings {
@@ -449,6 +474,32 @@ fn serialize_settings_base(snapshot: &ConfigSnapshot) -> Vec<u8> {
         "\n[integrations]\nhandle_vcc_links = {}\n",
         snapshot.settings.integrations.handle_vcc_links
     ));
+    let integrations = &snapshot.settings.integrations;
+    for (key, enabled) in [
+        ("handle_alcomd_links", integrations.handle_alcomd_links),
+        ("handle_alcom_links", integrations.handle_alcom_links),
+        (
+            "handle_repository_lists",
+            integrations.handle_repository_lists,
+        ),
+        ("handle_templates", integrations.handle_templates),
+        (
+            "handle_extension_packages",
+            integrations.handle_extension_packages,
+        ),
+        (
+            "handle_alcom_repository_lists",
+            integrations.handle_alcom_repository_lists,
+        ),
+        (
+            "handle_alcom_templates",
+            integrations.handle_alcom_templates,
+        ),
+    ] {
+        if !enabled {
+            contents.push_str(&format!("{key} = false\n"));
+        }
+    }
     contents.push_str("\n[network]\n");
     match &snapshot.settings.network_proxy {
         ConfigProxy::System => contents.push_str("proxy_mode = \"system\"\n"),
@@ -2198,7 +2249,7 @@ part",
     }
 
     #[test]
-    fn vcc_opt_out_is_strict_and_durable() {
+    fn desktop_association_opt_out_is_strict_and_durable() {
         let root = temporary_path("config-vcc-links");
         let path = root.join("settings.toml");
         fs::create_dir_all(&root).expect("fixture");
@@ -2211,6 +2262,9 @@ part",
         store.publish(&expected).expect("publish current settings");
         assert_eq!(store.initialize(), Ok(expected.clone()));
         expected.settings.integrations.handle_vcc_links = false;
+        expected.settings.integrations.handle_alcomd_links = false;
+        expected.settings.integrations.handle_templates = false;
+        expected.settings.integrations.handle_alcom_templates = false;
         store.publish(&expected).expect("save opt-out");
         assert_eq!(
             FileConfigStore::new(path.clone()).initialize(),
@@ -2219,6 +2273,7 @@ part",
         for invalid in [
             current.replace(section, ""),
             current.replace("handle_vcc_links = true", "handle_vcc_links = \"true\""),
+            current.replace(section, &format!("{section}handle_templates = \"false\"\n")),
         ] {
             fs::write(&path, &invalid).expect("invalid fixture");
             assert_eq!(store.initialize(), Err(ConfigStoreError::Corrupt));

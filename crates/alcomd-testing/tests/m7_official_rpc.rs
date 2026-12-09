@@ -219,8 +219,10 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
             network: Some(alcomd_protocol::NetworkSettings {
                 proxy: alcomd_protocol::NetworkProxy::Direct {},
             }),
-            integrations: Some(alcomd_protocol::IntegrationSettings {
-                handle_vcc_links: false,
+            integrations: Some(alcomd_protocol::IntegrationSettingsUpdate {
+                handle_vcc_links: Some(false),
+                handle_templates: Some(false),
+                ..alcomd_protocol::IntegrationSettingsUpdate::default()
             }),
             paths: None,
             unity: Some(alcomd_protocol::UnitySettingsUpdate {
@@ -269,6 +271,8 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
     assert_eq!(updated.revision, 2);
     assert!(updated.settings.window.remember_state);
     assert!(!updated.settings.integrations.handle_vcc_links);
+    assert!(!updated.settings.integrations.handle_templates);
+    assert!(updated.settings.integrations.handle_extension_packages);
     assert_eq!(
         updated.settings.network.proxy,
         alcomd_protocol::NetworkProxy::Direct {}

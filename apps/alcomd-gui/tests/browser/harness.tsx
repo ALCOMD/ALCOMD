@@ -776,7 +776,7 @@ class DeterministicGuiClient implements GuiRpcClient {
                 paths: { ...this.settings.settings.paths, ...update.paths },
                 unity: { ...this.settings.settings.unity, ...update.unity },
                 window: { ...this.settings.settings.window, ...update.window },
-                integrations: update.integrations ?? this.settings.settings.integrations,
+                integrations: { ...this.settings.settings.integrations, ...update.integrations },
                 network: update.network ?? this.settings.settings.network,
                 appearance: { ...this.settings.settings.appearance, ...update.appearance },
                 locale: update.locale ?? this.settings.settings.locale,
@@ -1956,35 +1956,38 @@ window.fixtureCore = withBrowserCoreEvents(settingsClient);
 if (query.has("vcc-settings-fixture")) {
     const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
     const readOnly = query.get("vcc-settings-fixture") === "read-only";
-    let vccRegistered = false;
+    const registered = new Map<string, boolean>([["alcomd", true], ["template", true]]);
+    const protocols = [
+        ["alcomd", "alcomd://", "alcomd", "handleAlcomdLinks"],
+        ["vcc", "vcc://", "other", "handleVccLinks"],
+        ["alcom", "alcom://", "other", "handleAlcomLinks"],
+    ] as const;
+    const files = [
+        ["repositoryList", ".alcomdrepositories", "none", "handleRepositoryLists"],
+        ["template", ".alcomdtemplate", "alcomd", "handleTemplates"],
+        ["extension", ".alcomdextension", "unknown", "handleExtensionPackages"],
+        ["alcomRepositoryList", ".alcomrepositories", "other", "handleAlcomRepositoryLists"],
+        ["alcomTemplate", ".alcomtemplate", "none", "handleAlcomTemplates"],
+    ] as const;
     mockWindows("main");
-    mockIPC((command) => {
-        if (command === "gui_desktop_associations") return {
-            protocols: [
-                { id: "alcomd", value: "alcomd://", handler: "alcomd" },
-                { id: "vcc", value: "vcc://", handler: "other" },
-                { id: "alcom", value: "alcom://", handler: "other" }
-            ],
-            files: [
-                { id: "repositoryList", value: ".alcomdrepositories", handler: "none" },
-                { id: "template", value: ".alcomdtemplate", handler: "alcomd" },
-                { id: "extension", value: ".alcomdextension", handler: "unknown" },
-                { id: "alcomRepositoryList", value: ".alcomrepositories", handler: "other" },
-                { id: "alcomTemplate", value: ".alcomtemplate", handler: "none" }
-            ],
-            canRegisterVcc: !readOnly,
-            vccRegistered,
-            canOpenDefaultApps: !readOnly
-        };
+    const row = ([id, value, handler]: (typeof protocols | typeof files)[number]) => ({
+        id, value, handler, registered: registered.get(id) ?? false, manageable: !readOnly,
+    });
+    const snapshot = () => ({ protocols: protocols.map(row), files: files.map(row), canOpenDefaultApps: true });
+    mockIPC(async (command) => {
+        if (command === "gui_desktop_associations") return snapshot();
         if (command === "gui_open_default_apps_settings") {
             window.resourceRequests.push({ method: command, params: {} });
             return undefined;
         }
-        if (command === "gui_register_vcc_links") {
+        if (command === "gui_refresh_desktop_associations") {
             window.resourceRequests.push({ method: command, params: {} });
-            if (query.has("vcc-registration-error")) throw new Error("Fixture registration failed");
-            vccRegistered = true;
-            return undefined;
+            const registrationFailed = !readOnly && query.has("vcc-registration-error");
+            if (!readOnly && !registrationFailed) {
+                const preferences = (await window.fixtureCore.settingsGet()).settings.integrations;
+                for (const [id, , , key] of [...protocols, ...files]) registered.set(id, preferences[key] !== false);
+            }
+            return { snapshot: snapshot(), registrationFailed };
         }
         if (command === "gui_window_state_configure") return undefined;
         throw new Error(`Unexpected native fixture command: ${command}`);

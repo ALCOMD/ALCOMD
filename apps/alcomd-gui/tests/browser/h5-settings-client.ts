@@ -107,7 +107,7 @@ export function withH5SettingsClient(base: GuiRpcClient, query: URLSearchParams)
                         packages: { ...previous.settings.packages, ...update.packages },
                         unity: { ...previous.settings.unity, ...update.unity },
                         window: { ...previous.settings.window, ...update.window },
-                        integrations: update.integrations ?? previous.settings.integrations,
+                        integrations: { ...previous.settings.integrations, ...update.integrations },
                         network: update.network ?? previous.settings.network,
                         locale: update.locale ?? previous.settings.locale
                     }

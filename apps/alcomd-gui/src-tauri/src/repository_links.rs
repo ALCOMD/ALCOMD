@@ -1,26 +1,46 @@
 use std::sync::Mutex;
 
+use alcomd_protocol::IntegrationSettings;
 use tauri::{AppHandle, Manager};
+
+use crate::desktop_associations::ASSOCIATIONS;
 
 #[cfg(any(target_os = "linux", test))]
 #[path = "repository_links/linux.rs"]
 mod linux;
 
 #[derive(Default)]
-pub(crate) struct VccRegistration {
-    desired: Mutex<Option<bool>>,
-    applied: Mutex<Option<bool>>,
+pub(crate) struct AssociationRegistration {
+    desired: Mutex<Option<IntegrationSettings>>,
+    applied: Mutex<Option<IntegrationSettings>>,
 }
 
 pub(crate) fn registration_available(app: &AppHandle) -> bool {
     #[cfg(target_os = "linux")]
     {
         app.env().appimage.is_some()
+            || gio::DesktopAppInfo::new(concat!(env!("ALCOMD_LINUX_DESKTOP_ID"), ".desktop"))
+                .is_some()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
         let _ = app;
-        cfg!(windows)
+        let Ok(exe) = tauri::utils::platform::current_exe().and_then(std::fs::canonicalize) else {
+            return false;
+        };
+        if !matches!(
+            alcomd_platform::windows_managed_installation(&exe),
+            Ok(None | Some((_, Some(false))))
+        ) {
+            return false;
+        }
+        !alcomd_platform::windows_machine_installation_root()
+            .is_ok_and(|root| exe.starts_with(root))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = app;
+        false
     }
 }
 
@@ -32,12 +52,12 @@ pub(crate) fn registration_suppressed() -> bool {
     std::env::var_os("ALCOMD_DISABLE_VCC_REGISTRATION").is_some()
 }
 
-pub(crate) fn accept_registration_preference(app: &AppHandle, enabled: bool) {
-    let registration = app.state::<VccRegistration>();
+pub(crate) fn accept_registration_preference(app: &AppHandle, settings: IntegrationSettings) {
+    let registration = app.state::<AssociationRegistration>();
     let Ok(mut desired) = registration.desired.lock() else {
         return;
     };
-    if desired.replace(enabled) == Some(enabled) {
+    if desired.replace(settings) == Some(settings) {
         return;
     }
     if automatic_registration_allowed(
@@ -48,91 +68,109 @@ pub(crate) fn accept_registration_preference(app: &AppHandle, enabled: bool) {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if apply_registration(&app, false).is_err() {
-                eprintln!("ALCOMD could not apply its VCC link preference");
+                eprintln!("ALCOMD could not apply its desktop association preferences");
             }
         });
     }
 }
 
-fn apply_registration(app: &AppHandle, manual: bool) -> Result<(), &'static str> {
+pub(crate) fn apply_registration(app: &AppHandle, force: bool) -> Result<(), &'static str> {
     if registration_suppressed() || !registration_available(app) {
-        return Err("vcc_registration_unavailable");
+        return Err("desktop_associations_unavailable");
     }
-    let registration = app.state::<VccRegistration>();
+    let registration = app.state::<AssociationRegistration>();
     let mut applied = registration
         .applied
         .lock()
-        .map_err(|_| "vcc_registration_failed")?;
-    let enabled = registration
+        .map_err(|_| "desktop_associations_registration_failed")?;
+    let settings = registration
         .desired
         .lock()
-        .map_err(|_| "vcc_registration_failed")?
-        .ok_or("vcc_registration_unavailable")?;
-    if manual && !enabled {
-        return Err("vcc_registration_unavailable");
-    }
-    if !manual && *applied == Some(enabled) {
+        .map_err(|_| "desktop_associations_unavailable")?
+        .ok_or("desktop_associations_unavailable")?;
+    if !force && *applied == Some(settings) {
         return Ok(());
     }
-    set_registration(app, enabled)?;
-    *applied = Some(enabled);
+    let mut failed = false;
+    for association in ASSOCIATIONS {
+        let enabled = (association.enabled)(&settings);
+        if !force && applied.is_some_and(|previous| (association.enabled)(&previous) == enabled) {
+            continue;
+        }
+        if set_registration(app, association.name, association.protocol, enabled).is_err() {
+            failed = true;
+        }
+    }
+    if failed {
+        return Err("desktop_associations_registration_failed");
+    }
+    *applied = Some(settings);
     Ok(())
 }
 
-fn set_registration(app: &AppHandle, enabled: bool) -> Result<(), &'static str> {
+fn set_registration(
+    app: &AppHandle,
+    name: &str,
+    protocol: bool,
+    enabled: bool,
+) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        use tauri_plugin_deep_link::DeepLinkExt;
-        let links = app.deep_link();
-        if !enabled {
-            let exe =
-                tauri::utils::platform::current_exe().map_err(|_| "vcc_registration_failed")?;
-            return alcomd_platform::unregister_owned_url_handler(
-                "vcc",
-                &app.config().identifier,
-                &alcomd_platform::external_filesystem_path(&exe),
-            )
-            .map_err(|_| "vcc_registration_failed");
-        }
-        if links.is_registered("vcc").unwrap_or(false) {
-            return Ok(());
-        }
-        links.register("vcc").map_err(|_| "vcc_registration_failed")
+        let exe = tauri::utils::platform::current_exe()?;
+        alcomd_platform::set_user_desktop_association(
+            name,
+            protocol,
+            &app.config().identifier,
+            &app.package_info().name,
+            &alcomd_platform::external_filesystem_path(&exe),
+            enabled,
+        )
     }
     #[cfg(target_os = "linux")]
     {
-        let image = app.env().appimage.ok_or("vcc_registration_unavailable")?;
-        let applications = app
-            .path()
-            .data_dir()
-            .map_err(|_| "vcc_registration_failed")?
-            .join("applications");
-        let config = app.config();
-        let name = config
-            .product_name
-            .as_deref()
-            .unwrap_or(&app.package_info().name);
-        linux::set_registration(
-            &applications,
-            &config.identifier,
-            name,
-            std::path::Path::new(&image),
-            enabled,
-        )
-        .map_err(|_| "vcc_registration_failed")
+        use gio::prelude::AppInfoExt;
+        let mime = if protocol {
+            format!("x-scheme-handler/{name}")
+        } else {
+            format!("application/x-{name}")
+        };
+        if let Some(image) = app.env().appimage {
+            let applications = app
+                .path()
+                .data_dir()
+                .map_err(std::io::Error::other)?
+                .join("applications");
+            let config = app.config();
+            let title = config
+                .product_name
+                .as_deref()
+                .unwrap_or(&app.package_info().name);
+            linux::set_registration(
+                &applications,
+                &config.identifier,
+                title,
+                std::path::Path::new(&image),
+                name,
+                &mime,
+                enabled,
+            )
+        } else {
+            let desktop =
+                gio::DesktopAppInfo::new(concat!(env!("ALCOMD_LINUX_DESKTOP_ID"), ".desktop"))
+                    .ok_or(std::io::ErrorKind::NotFound)?;
+            if enabled {
+                desktop.add_supports_type(&mime)
+            } else {
+                desktop.remove_supports_type(&mime)
+            }
+            .map_err(std::io::Error::other)
+        }
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (app, enabled);
-        Err("vcc_registration_unavailable")
+        let _ = (app, name, protocol, enabled);
+        Err(std::io::ErrorKind::Unsupported.into())
     }
-}
-
-#[tauri::command]
-pub(crate) async fn gui_register_vcc_links(app: AppHandle) -> Result<(), &'static str> {
-    tauri::async_runtime::spawn_blocking(move || apply_registration(&app, true))
-        .await
-        .map_err(|_| "vcc_registration_failed")?
 }
 
 #[cfg(test)]
