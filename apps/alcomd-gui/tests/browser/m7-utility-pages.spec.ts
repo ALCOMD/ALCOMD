@@ -408,7 +408,6 @@ test("utility desktop evidence includes the full application window", async ({ p
         ["user-packages", "/resources/user-packages", "Resources"],
         ["templates", "/resources/templates", "Resources"],
         ["settings", "/settings", "Settings"],
-        ["backups", "/projects/00000000-0000-4000-8000-000000000101/backups", "Backups"],
         ["tasks", "/operations", "Tasks"],
         ["task", "/operations/00000000-0000-4000-8000-000000000105", "Operation detail"],
         ["extensions", "/extensions", "Extensions"],
@@ -425,6 +424,10 @@ test("utility desktop evidence includes the full application window", async ({ p
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({ path: `${directory}/${name}.png`, fullPage: false, animations: "disabled" });
     }
+    await openHarness(page, "/projects");
+    await page.getByRole("button", { name: "Backups", exact: true }).first().click();
+    await expect(page.locator("md-dialog[open]").getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${directory}/backups.png`, fullPage: false, animations: "disabled" });
     await page.goto("/browser-harness.html?route=%2Fresources%2Fuser-packages&state=package-user-source");
     await expectHeading(page, "Resources");
     const userPackages = page.getByRole("table", { name: "User Packages", exact: true });

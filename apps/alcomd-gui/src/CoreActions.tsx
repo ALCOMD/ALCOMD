@@ -820,7 +820,7 @@ export function useActionScope(client: GuiRpcClient, active = true) {
     return () => scope.active && holder.current === scope && visible.current;
 }
 
-export function BackupCreatePanel({ client, onAccepted, project }: { client: GuiRpcClient; onAccepted(result: { operationId: string; replayed: boolean }): void; project: ProjectSnapshot }) {
+export function BackupCreatePanel({ client, project }: { client: GuiRpcClient; project: ProjectSnapshot }) {
     const { t } = useTranslation();
     const completeDialog = useUtilityDialogComplete();
     const available = useCapability(capabilities.backupsCreate);
@@ -881,9 +881,10 @@ export function BackupCreatePanel({ client, onAccepted, project }: { client: Gui
         pending.current = true;
         setFeedback({ busy: true });
         try {
-            const result = await client.backupCreate(params);
+            await client.backupCreate(params);
             if (!isCurrent()) return;
-            setFeedback(INITIAL_FEEDBACK); onAccepted(result); completeDialog?.();
+            setFeedback(INITIAL_FEEDBACK);
+            completeDialog?.();
         }
         catch (caught: unknown) { if (isCurrent()) setFeedback({ busy: false, error: safeError(caught) }); }
         finally { pending.current = false; }
@@ -896,6 +897,9 @@ export function BackupCreatePanel({ client, onAccepted, project }: { client: Gui
                 options={backupCompressionOptions(t)} value={options.compressionMode} />
             <Checkbox disabled={feedback.busy || unknown} checked={options.includeVpmPackages} label={t("Keep packages in backups")} onChange={(includeVpmPackages) => setOverrides({ ...overrides, includeVpmPackages })} />
             <Checkbox disabled={feedback.busy || unknown} checked={options.includeLibrary} label={t("Keep Library cache in backups")} onChange={(includeLibrary) => setOverrides({ ...overrides, includeLibrary })} />
+            {destinationPath.trim().length === 0 && backupDirectory !== undefined ? <dl className="dialog-summary">
+                <div><dt>{t("Default backup location")}</dt><dd title={displayPath(backupDirectory)}>{displayPath(backupDirectory)}</dd></div>
+            </dl> : null}
             <div className="project-target-picker">
                 <PathField disabled={feedback.busy || unknown} label={t("Destination")} onInput={setDestinationPath} value={destinationPath} />
                 <Button disabled={feedback.busy || unknown} onClick={() => void chooseDestination()} type="button" variant="tonal">{t("Select")}</Button>

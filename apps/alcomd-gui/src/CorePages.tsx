@@ -39,7 +39,6 @@ import { flushSync } from "react-dom";
 
 import type {
     OfficialSettings,
-    OperationAccepted,
     Operation,
     PackageSourceSelector,
     ProjectCopyPlan,
@@ -272,8 +271,6 @@ export function routePreloadRead(client: GuiRpcClient, events: CoreEvents, path:
         if (detail[1] === "operations" && has(capabilities.operations)) return { scopes: ["operations"], load: () => client.operationGet(id) };
         if (detail[1] === "extensions" && has(capabilities.extensionsLifecycle)) return { scopes: ["extensions"], load: () => client.extensionGet(id) };
     }
-    const backups = /^\/projects\/([0-9a-f-]+)\/backups$/.exec(path);
-    if (backups && has(capabilities.backupsCreate) && has(capabilities.projectsRead)) return { scopes: ["projects"], load: async () => ({ project: (await client.projectGet(backups[1]!)).project }) };
     switch (path) {
         case "/projects": {
             if (!has(capabilities.projectsRead)) return;
@@ -635,6 +632,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
     const canCreateBackups = useCapability(capabilities.backupsCreate);
     const canManageUnity = useCapability(capabilities.unityManage);
     const [argumentsOpen, setArgumentsOpen] = useState(false);
+    const [backupOpen, setBackupOpen] = useState(false);
     const [copyOpen, setCopyOpen] = useState(false);
     const [openingDirectory, setOpeningDirectory] = useState(false);
     const [initializingVpm, setInitializingVpm] = useState(false);
@@ -776,7 +774,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
         <MenuItem disabled={!canReadProjects || !canUseDesktop || openingDirectory} label={t("Open Project Directory")} onClick={() => void openDirectory()} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t) ?? capabilityUnavailableTitle(canUseDesktop, capabilities.desktopActions, t)} />
         <MenuItem disabled={!canCopyProjects || revision === undefined} label={t("Copy Project")} onClick={beginCopy} title={capabilityUnavailableTitle(canCopyProjects, capabilities.projectsCopy, t)} />
         {workspace ? <>
-            <MenuItem disabled={!canCreateBackups} label={t("Backups")} onClick={() => navigate(`/projects/${projectId}/backups`)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} />
+            <MenuItem disabled={!canCreateBackups} label={t("Backups")} onClick={() => setBackupOpen(true)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} />
             <MenuItem className="project-actions-menu-item--danger project-actions-menu-item--danger-group" disabled={!canManageProjects || revision === undefined} label={t("Remove from list")} onClick={beginUnregister} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
             <MenuItem className="project-actions-menu-item--danger" disabled={!canDeleteProjects || revision === undefined} label={t("Delete Project Directory…")} onClick={beginDeleteDirectory} title={capabilityUnavailableTitle(canDeleteProjects, capabilities.projectsDelete, t)} />
         </> : <MenuItem className="project-actions-menu-item--danger" disabled={!canManageProjects || revision === undefined} label={t("Remove Project")} onClick={beginUnregister} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />}
@@ -792,7 +790,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
                 {workspace ? null : needsVpmInitialization
                     ? <Button disabled={!canInitializeVpm || initializingVpm || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={initializeVpm} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
                     : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
-                {workspace ? null : <NavigationButton to={`/projects/${projectId}/backups`} disabled={!canCreateBackups} onClick={() => navigate(`/projects/${projectId}/backups`)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</NavigationButton>}
+                {workspace ? null : <Button aria-haspopup="dialog" disabled={!canCreateBackups} onClick={() => setBackupOpen(true)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</Button>}
                 {launchAction === undefined ? <><IconButton className="project-more-actions" label={t("More actions for {value0}", { value0: projectName(t, locale, project) })} onClick={() => setMenuOpen(true)} ref={menuAnchorRef} type="button">
                     <Icon asset={moreVertIcon} size={24} />
                 </IconButton>
@@ -803,6 +801,7 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
             </div>
             {initializeVpmError && <p role="alert" data-notification-error={initializeVpmError.code}>{t(requestErrorMessage(initializeVpmError.code))}</p>}
             {workspace ? null : unityLaunch.dialogs}
+            {backupOpen ? <UtilityActionDialog onClose={() => setBackupOpen(false)} title={t("Create backup")}><BackupCreatePanel client={client} project={project} /></UtilityActionDialog> : null}
             {workspace && argumentsOpen ? <ProjectLaunchArgumentsDialog client={client} onChanged={onChanged} onClose={() => { setArgumentsOpen(false); window.requestAnimationFrame(() => menuAnchorRef.current?.focus()); }}  projectId={projectId} /> : null}
             <Dialog onClose={() => { if (!deleting) { setConfirmUnregister(false); setDeletePlan(undefined); setRemovalIntent("unregister"); } }} open={confirmUnregister} title={deletePlan === undefined ? removalIntent === "delete" ? t("Preparing permanent deletion…") : workspace ? t("Remove this project from the list?") : t("Remove this project?") : t("Permanently delete project directory?")}>
                 {removalFailure === undefined ? null : removalFailure.error === undefined ? <p role="alert">{removalFailure.message}</p>
@@ -2360,19 +2359,6 @@ export function ProjectUnityPage({ afterMigrationOpen = false, client, navigate,
         return { project, launchConfig, launchOptions, writer };
     }, [client, projectId]);
     return <UtilityWorkspace changes={["projects", "unity"]} title={t("Project Unity")} back={<BackTo label={t("Project packages")} navigate={navigate} path={`/projects/${projectId}/packages`} />} load={load}>{({ project, launchConfig, launchOptions, writer }, refresh) => <><dl className="detail-grid"><Detail label={t("Project Unity version")} value={project.unityVersion} /><Detail label={t("Exact installations")} value={String(launchOptions.exactMatchingInstallations.length)} /><Detail label={t("Writer observation")} value={writer?.state ?? t("Unknown")} /><Detail label={t("Arguments")} value={launchConfig.config.revision === 0 ? t("Use global defaults") : t("{count} arguments", { count: launchConfig.effectiveArguments.length })} /><Detail label={t("Observed")} value={writer === undefined ? "—" : formatTime(t, locale, writer.checkedAtMs)} /></dl><ProjectUnityActions navigate={navigate} afterMigrationOpen={afterMigrationOpen} client={client} launchConfig={launchConfig} launchOptions={launchOptions} onChanged={refresh} project={project} /></>}</UtilityWorkspace>;
-}
-
-export function ProjectBackupsPage({ client, navigate, projectId }: PageProps & { projectId: string }) {
-    const { t, locale } = useTranslation();
-    const [accepted, setAccepted] = useState<OperationAccepted>();
-    const load = useCallback(async () => ({ project: (await client.projectGet(projectId)).project }), [client, projectId]);
-    return <UtilityWorkspace changes={["projects"]} title={t("Backups")} back={<BackTo label={t("Project packages")} navigate={navigate} path={"/projects/" + projectId + "/packages"} />} load={load}
-        action={{ label: t("Create backup"), render: (value) => <BackupCreatePanel client={client} onAccepted={setAccepted} project={value.project} /> }}>
-        {(value) => <>
-            <p>{projectName(t, locale, value.project)}</p>
-            {accepted === undefined ? null : <OperationFollow client={client} key={accepted.operationId} operationId={accepted.operationId} background />}
-        </>}
-    </UtilityWorkspace>;
 }
 
 export function OperationsPage({ client, navigate }: PageProps) {

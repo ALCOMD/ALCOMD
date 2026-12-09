@@ -10,12 +10,16 @@ const restoredProjectId = "00000000-0000-4000-8000-000000000109";
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test("backup creation writes to a selected ZIP and publishes one contextual task", async ({ page }) => {
-    await open(page, "/projects/" + projectId + "/backups", "h3-create=1");
-    await page.getByRole("button", { name: "Create backup", exact: true }).click();
+    await open(page, "/projects", "h3-create=1");
+    await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.getByRole("heading", { name: "Create backup", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
+    expect(await requests(page, "backups.create")).toEqual([]);
     await dialog.getByRole("button", { name: "Select", exact: true }).click();
     await expect(dialog.getByLabel("Destination", { exact: true })).toHaveValue("C:/Outside/Archive.zip");
+    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Create backup", exact: true }).click();
     await expect(dialog.locator(".operation-follow")).toContainText("running");
     expect(await requests(page, "backups.create")).toEqual([{
@@ -114,8 +118,8 @@ test("an unknown restore write reuses the same request and idempotency key", asy
 });
 
 test("an unknown backup creation does not start a second task or label closing as cancellation", async ({ page }) => {
-    await open(page, `/projects/${projectId}/backups`, "h3-backup-create-error=daemon_unavailable");
-    await page.getByRole("button", { name: "Create backup", exact: true }).click();
+    await open(page, "/projects", "h3-backup-create-error=daemon_unavailable");
+    await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("button", { name: "Create backup", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("result of this request is unknown");

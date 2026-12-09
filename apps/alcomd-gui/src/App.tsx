@@ -39,7 +39,7 @@ import { AppNotifications } from "./app-notifications";
 import { AppNotificationOutlet } from "./AppNotifications";
 import { CoreEventsProvider, useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 
-import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, OperationsPage, ProjectBackupsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage, type PackageWorkspaceValue } from "./CorePages";
+import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, OperationsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage, type PackageWorkspaceValue } from "./CorePages";
 import { PortableUiRenderer } from "./PortableUiRenderer";
 import { PageHeader } from "./PageHeader";
 import { PageLoadingState } from "./LoadingState";
@@ -76,7 +76,6 @@ type Route =
     | { kind: "project-detail"; projectId: string }
     | { kind: "project-packages"; projectId: string }
     | { kind: "project-unity"; projectId: string; afterMigrationOpen: boolean }
-    | { kind: "project-backups"; projectId: string }
     | { kind: "resources"; section: ResourceSection }
     | { kind: "repository-detail"; repositoryId: string }
     | { kind: "operations" }
@@ -396,7 +395,6 @@ function RouteLoadingShell({ route }: { route: Route }) {
         : ["project-detail", "project-packages"].includes(route.kind) ? "Project packages"
         : route.kind === "repository-detail" ? "Repository"
         : route.kind === "project-unity" ? "Project Unity"
-        : route.kind === "project-backups" ? "Backups"
         : route.kind === "operations" ? navigationLabels.taskCenter
         : route.kind === "logs" ? navigationLabels.logs
         : route.kind === "operation-detail" ? "Operation detail"
@@ -556,7 +554,6 @@ function RouteContent({
         case "project-detail": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.repositoriesRead]}><ProjectDetailPage {...props} projectId={route.projectId} /></CapabilityRoute>;
         case "project-packages": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.repositoriesRead]}><ProjectPackagesPage {...props} projectId={route.projectId} /></CapabilityRoute>;
         case "project-unity": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.unityRead]}><ProjectUnityPage {...props} afterMigrationOpen={route.afterMigrationOpen} projectId={route.projectId} /></CapabilityRoute>;
-        case "project-backups": return <CapabilityRoute required={[capabilities.projectsRead, capabilities.backupsCreate]}><ProjectBackupsPage {...props} projectId={route.projectId} /></CapabilityRoute>;
         case "resources": {
             switch (route.section) {
                 case "repositories": return <CapabilityRoute required={[capabilities.repositoriesRead]}><RepositoriesPage {...props} /></CapabilityRoute>;
@@ -968,7 +965,6 @@ function readRoute(pathname: string, search = ""): Route {
         if (segments.length === 2) return { kind: "project-detail", projectId: segments[1] };
         if (segments.length === 3 && segments[2] === "packages") return { kind: "project-packages", projectId: segments[1] };
         if (segments.length === 3 && segments[2] === "unity") return { kind: "project-unity", projectId: segments[1], afterMigrationOpen: new URLSearchParams(search).get("afterMigration") === "open" };
-        if (segments.length === 3 && segments[2] === "backups") return { kind: "project-backups", projectId: segments[1] };
     }
     if (segments.length === 3 && `/${segments[0]}/${segments[1]}` === resourcePaths.repositories) return { kind: "repository-detail", repositoryId: segments[2]! };
     if (segments[0] === "operations" && segments.length === 2 && segments[1] !== undefined) return { kind: "operation-detail", operationId: segments[1] };
@@ -985,7 +981,6 @@ function routePath(route: Route): string {
         case "project-detail": return `/projects/${encodeURIComponent(route.projectId)}`;
         case "project-packages": return `/projects/${encodeURIComponent(route.projectId)}/packages`;
         case "project-unity": return `/projects/${encodeURIComponent(route.projectId)}/unity${route.afterMigrationOpen ? "?afterMigration=open" : ""}`;
-        case "project-backups": return `/projects/${encodeURIComponent(route.projectId)}/backups`;
         case "resources": return resourcePaths[route.section];
         case "repository-detail": return repositoryDetailPath(route.repositoryId);
         case "operations": return "/operations";
@@ -1004,8 +999,7 @@ function routeSection(route: Route): string {
     switch (route.kind) {
         case "project-detail":
         case "project-packages":
-        case "project-unity":
-        case "project-backups": return "projects";
+        case "project-unity": return "projects";
         case "resources":
         case "repository-detail": return "resources";
         case "operations":

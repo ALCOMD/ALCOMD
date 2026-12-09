@@ -209,7 +209,6 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
         ["/projects/00000000-0000-4000-8000-000000000101", "<private-project>"],
         ["/projects/00000000-0000-4000-8000-000000000101/packages", "<private-project>"],
         ["/projects/00000000-0000-4000-8000-000000000101/unity", "Project Unity"],
-        ["/projects/00000000-0000-4000-8000-000000000101/backups", "Backups"],
         ["/resources/repositories", "Resources"],
         ["/resources/user-packages", "Resources"],
         ["/resources/repositories/00000000-0000-4000-8000-000000000102", "Repository"],
@@ -461,8 +460,8 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
     await clickDialogAction(page, "Create template", "Save template");
     await expect(page.getByRole("row").filter({ hasText: "com.example.accessibility" })).toBeVisible();
 
-    await openHarness(page, "/projects/00000000-0000-4000-8000-000000000101/backups");
-    await page.getByRole("button", { name: "Create backup", exact: true }).click();
+    await openHarness(page, "/projects");
+    await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     await clickDialogAction(page, "Create backup", "Create backup");
     const backupDialog = page.locator("md-dialog[open]").filter({ has: page.getByRole("heading", { name: "Create backup", exact: true }) });
     await expect(backupDialog.locator(".operation-follow")).toContainText("Create backup");

@@ -85,8 +85,8 @@ test("new backups inherit saved defaults and a one-time override does not rewrit
     await navigation(page, "Projects").click();
     await page.getByRole("button", { name: "Manage", exact: true }).click();
     await selectActionMenuItem(page.getByRole("navigation", { name: "Project actions", exact: true }).getByRole("button", { name: /More actions for/ }), page.getByRole("menuitem", { name: "Backups", exact: true }));
-    await page.getByRole("button", { name: "Create backup", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
+    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
     await expect(dialog.locator("#backup-compression")).toHaveJSProperty("value", "level5");
     await expect(dialog.getByRole("checkbox", { name: "Keep packages in backups", exact: true })).not.toBeChecked();
     await expect(dialog.getByRole("checkbox", { name: "Keep Library cache in backups", exact: true })).toBeChecked();
@@ -109,10 +109,10 @@ test("new backups inherit saved defaults and a one-time override does not rewrit
 });
 
 test("backup defaults read failure cannot create a backup with guessed values", async ({ page }) => {
-    await page.goto(`/browser-harness.html?route=/projects/${projectId}/backups&h3=1&h5-settings=1`);
-    await expect(page.getByRole("heading", { level: 1, name: "Backups", exact: true })).toBeVisible();
+    await page.goto("/browser-harness.html?route=/projects&h3=1&h5-settings=1");
+    await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
     await page.evaluate(() => window.h5Settings.setFailure("settings.get", "permission_denied"));
-    await page.getByRole("button", { name: "Create backup", exact: true }).click();
+    await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await expect(page.getByRole("alert")).toContainText("Backup defaults could not be loaded.");
     await expect(dialog.getByRole("button", { name: "Create backup", exact: true })).toBeDisabled();

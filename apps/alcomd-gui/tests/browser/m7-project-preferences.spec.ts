@@ -64,9 +64,14 @@ for (const width of [1180, 1280, 1440, 1600]) {
         if (overflows) expect(await grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
         else expect(await grid.evaluate((element) => element.scrollTop)).toBe(0);
         const last = cards.last();
-        await last.getByRole("button", { name: "Backups", exact: true }).click();
-        await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000107\/backups$/);
-        await expect(page.getByRole("heading", { name: "Backups", exact: true })).toBeVisible();
+        const projectName = await last.getByRole("heading", { level: 2 }).innerText();
+        const backup = last.getByRole("button", { name: "Backups", exact: true });
+        await backup.click();
+        await expect(page).toHaveURL(/\/projects$/);
+        await expect(page.getByRole("dialog", { name: "Create backup", exact: true })).toBeVisible();
+        await expect(page.locator("md-dialog[open]").locator("strong")).toHaveText(projectName);
+        await page.keyboard.press("Escape");
+        await expect(backup).toBeFocused();
     });
 }
 
@@ -429,7 +434,8 @@ test("Project workspace launch split menu retains launch arguments, backup navig
     await expect(page.getByLabel("Argument 1", { exact: true })).toHaveValue("-saved-from-workspace");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await selectActionMenuItem(arrow, page.getByRole("menuitem", { name: "Backups", exact: true }));
-    await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/backups$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/packages$`));
+    await expect(page.getByRole("dialog", { name: "Create backup", exact: true })).toBeVisible();
 });
 
 test("Project workspace split button keeps unavailable launch and maintenance actions disabled", async ({ page }) => {
