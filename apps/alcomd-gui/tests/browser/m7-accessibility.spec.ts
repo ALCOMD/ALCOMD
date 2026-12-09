@@ -1,4 +1,5 @@
 import { selectSettingsSection } from "./settings-sections";
+import { selectRestoreBackup } from "./restore-project-actions";
 import { selectActionMenuItem } from "./material-menu-actions";
 import { expect, test, type Page } from "@playwright/test";
 import { expectRequestError } from "./request-error-assertions";
@@ -470,7 +471,7 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
     await expect(backupDialog).toHaveCount(0);
 
     await openHarness(page, "/projects");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await page.getByLabel("Project name", { exact: true }).fill("Restored");
     await clickDialogAction(page, "Restore project", "Restore project");
     await expect(page.locator(".operation-follow")).toContainText("Restore project");

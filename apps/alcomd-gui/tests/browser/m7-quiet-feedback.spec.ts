@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { selectActionMenuItem } from "./material-menu-actions";
+import { openRestoreBackupPicker } from "./restore-project-actions";
 
 test("create fast initial reads never expose loading or a false empty state", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects");
@@ -42,10 +43,19 @@ test("create remains editable while its templates are loading", async ({ page })
     await expect(page.getByRole("combobox", { name: "Project template", exact: true })).toBeVisible();
 });
 
-test("cancelling the native ZIP picker leaves the project list unchanged", async ({ page }) => {
+test("cancelling the native ZIP picker preserves the entered path and allows cancelling the entire flow", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects&cancel-backup-picker=1");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
-    await expect.poll(() => page.evaluate(() => window.nativePickerRequests.map(({ kind }) => kind))).toEqual(["backupZip"]);
+    const picker = await openRestoreBackupPicker(page);
+    const file = picker.getByRole("textbox", { name: "Backup", exact: true });
+    await file.fill("C:\\Outside\\Keep This.zip");
+    await picker.getByRole("button", { name: "Select", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.nativePickerRequests)).toEqual([
+        { kind: "backupZip", currentPath: "C:\\Outside\\Keep This.zip" },
+    ]);
+    await expect(file).toHaveValue("C:\\Outside\\Keep This.zip");
+    await expect(picker.getByRole("button", { name: "Confirm", exact: true })).toBeEnabled();
+    await picker.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(picker).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.h3Requests)).toEqual([]);
 });

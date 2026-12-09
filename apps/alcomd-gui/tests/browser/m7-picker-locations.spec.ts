@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { selectActionMenuItem } from "./material-menu-actions";
+import { openRestoreBackupPicker } from "./restore-project-actions";
 import { selectSettingsSection } from "./settings-sections";
 
 const requests = (page: Page) => page.evaluate(() => window.nativePickerRequests);
@@ -40,9 +41,19 @@ test("create sends the edited target directory and cancellation preserves it", a
     expect(await requests(page)).toEqual([{ kind: "directory", currentPath: "D:\\Not Created\\Nested Target" }]);
 });
 
-test("restore opens the ZIP picker in the configured backup directory", async ({ page }) => {
+test("restore shows the shared picker before opening the system ZIP dialog", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    const picker = await openRestoreBackupPicker(page);
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole("button", { name: "Drop a file here or click to select" })).toBeVisible();
+    const confirm = picker.getByRole("button", { name: "Confirm", exact: true });
+    await expect(confirm).toBeDisabled();
+    expect(await requests(page)).toEqual([]);
+    await picker.getByRole("button", { name: "Select", exact: true }).click();
+    await expect(picker.getByRole("textbox", { name: "Backup", exact: true })).toHaveValue("C:/Outside/Unity Project.zip");
+    await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toHaveCount(0);
+    await confirm.click();
+    await expect(picker).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.getByTitle("C:/Outside/Unity Project.zip")).toBeVisible();

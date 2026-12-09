@@ -1,4 +1,5 @@
 import { selectSettingsSection } from "./settings-sections";
+import { selectRestoreBackup } from "./restore-project-actions";
 import { selectActionMenuItem } from "./material-menu-actions";
 import { expect, test } from "@playwright/test";
 import { displayChildPath, displayPath } from "../../src/display-path";
@@ -123,7 +124,7 @@ test("user package source folders use the same UNC display rule", async ({ page 
 
 test("restore formats the Windows destination only for display", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects&windows-paths=1");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     const dialog = page.locator("md-dialog[open]");
     const name = dialog.getByLabel("Project name", { exact: true });
     const destination = dialog.getByLabel("Parent directory", { exact: true });

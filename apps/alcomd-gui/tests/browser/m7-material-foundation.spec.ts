@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { selectRestoreBackup } from "./restore-project-actions";
 import { selectActionMenuItem } from "./material-menu-actions";
 
 test("shared Material foundation renders real controls with React 19 interaction semantics", async ({ page }, testInfo) => {
@@ -284,7 +285,7 @@ test("Projects creation split button groups add and restore with distinct action
     await menuClosed.dispose();
     await expect(toggle).toBeFocused();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await selectActionMenuItem(toggle, page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     await page.locator("md-dialog[open]").getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(toggle).toBeFocused();

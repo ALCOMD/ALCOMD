@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectActionMenuItem } from "./material-menu-actions";
+import { selectRestoreBackup } from "./restore-project-actions";
 import { expectRequestError } from "./request-error-assertions";
 
 test("Projects Create submits without a template and opens the registered project", async ({ page }) => {
@@ -115,7 +115,7 @@ test("creation prefills one compatible Editor but requires a choice for multiple
 test("Projects restores a ZIP outside the default directory and opens the registered project", async ({ page }) => {
     await openHarness(page, "/projects");
 
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.getByTitle("C:/Outside/Unity Project.zip")).toBeVisible();
@@ -141,7 +141,7 @@ test("Create and Restore expose cancellation, missing input, and structured conf
     await expect(page.getByRole("dialog", { name: "Create project" })).toHaveCount(0);
 
     await openHarness(page, "/projects", "empty");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await page.getByLabel("Project name", { exact: true }).fill("");
     await expect(page.locator("md-dialog[open]").getByRole("button", { name: "Restore project", exact: true })).toBeDisabled();
     const restoreDialogBox = await page.getByRole("dialog", { name: "Restore project" }).boundingBox();
@@ -158,7 +158,7 @@ test("Create and Restore expose cancellation, missing input, and structured conf
     await expectRequestError(page.getByRole("alert"), "project_create_target_exists");
 
     await openHarness(page, "/projects", "restore-error");
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options" }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await page.getByLabel("Project name", { exact: true }).fill("Conflict");
     await page.getByRole("button", { name: "Restore project", exact: true }).click();
     await expectRequestError(page.getByRole("alert"), "backup_target_exists");

@@ -1,5 +1,5 @@
 import { selectSettingsSection } from "./settings-sections";
-import { selectActionMenuItem } from "./material-menu-actions";
+import { selectRestoreBackup } from "./restore-project-actions";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectRequestError } from "./request-error-assertions";
 
@@ -224,7 +224,7 @@ async function state(page: Page, state: string) {
 }
 
 async function chooseRestoreZip(page: Page) {
-    await selectActionMenuItem(page.getByRole("button", { name: "More project creation options", exact: true }), page.getByRole("menuitem", { name: "Restore from backup", exact: true }));
+    await selectRestoreBackup(page);
     await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByLabel("Project name", { exact: true }).fill("H3 Restored");

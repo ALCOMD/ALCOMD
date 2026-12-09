@@ -343,8 +343,8 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     const writeRequest = useGuiWrite(client, registerOpen);
     const refreshWrite = useGuiWrite(client);
     const [createOpen, setCreateOpen] = useState(false);
+    const [restorePickerOpen, setRestorePickerOpen] = useState(false);
     const [restoreArchive, setRestoreArchive] = useState<string>();
-    const choosingRestoreArchive = useRef(false);
     const addProjectMenuRef = useRef<HTMLElement>(null);
     const createButtonRef = useRef<HTMLElement>(null);
     const listReadGeneration = useRef(0);
@@ -456,21 +456,6 @@ export function ProjectsPage({ client, navigate }: PageProps) {
         setDescending(nextSort === "added" || nextSort === "modified");
     };
 
-    const chooseRestoreArchive = async () => {
-        if (choosingRestoreArchive.current) return;
-        choosingRestoreArchive.current = true;
-        try {
-            const start = await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
-            if (!current()) return;
-            const archive = await client.selectFile("backupZip", start);
-            if (current() && archive !== undefined) setRestoreArchive(archive);
-        } catch {
-            // The native picker adapter reports selection errors through app notifications.
-        } finally {
-            choosingRestoreArchive.current = false;
-        }
-    };
-
     return <>{(
         <section className="projects-page" ref={root}>
             <PageHeader className="projects-toolbar" title={t(navigationLabels.projects)}>
@@ -483,7 +468,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 </Button>
                 <SplitButton disabled={!canCreate} label={t("Create project")} menuButtonRef={addProjectMenuRef} menuLabel={t("More project creation options")} onClick={() => setCreateOpen(true)} primaryRef={createButtonRef} title={capabilityUnavailableTitle(canCreate, capabilities.projectsCreate, t)}>
                     <MenuItem disabled={!canRegister} label={t("Add existing project")} onClick={() => setRegisterOpen(true)} title={capabilityUnavailableTitle(canRegister, capabilities.projectsRegistry, t)} />
-                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => void chooseRestoreArchive()} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
+                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => setRestorePickerOpen(true)} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
                 </SplitButton>
             </PageHeader>
             {view === "grid" ? (
@@ -547,6 +532,16 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                     window.requestAnimationFrame(() => createButtonRef.current?.focus());
                 }}
                 open={createOpen}
+            />
+            <BackupSelectionDialog
+                client={client}
+                onClose={() => setRestorePickerOpen(false)}
+                onSelected={(archivePath) => {
+                    setRestorePickerOpen(false);
+                    setRestoreArchive(archivePath);
+                }}
+                open={restorePickerOpen}
+                origin={addProjectMenuRef}
             />
             {restoreArchive !== undefined ? <RestoreProjectDialog
                 archivePath={restoreArchive}
@@ -1118,6 +1113,34 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
                 onPathChange={(next) => { setPath(next); setError(undefined); }} />
             {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
         </> : null}
+    </Dialog>;
+}
+
+function BackupSelectionDialog({ client, onClose, onSelected, open, origin }: {
+    client: GuiRpcClient;
+    onClose(): void;
+    onSelected(path: string): void;
+    open: boolean;
+    origin: DialogOrigin;
+}) {
+    const { t } = useTranslation();
+    const current = useActionScope(client, open);
+    const [path, setPath] = useState("");
+    const [choosing, setChoosing] = useState(false);
+
+    useEffect(() => {
+        if (!open) setPath("");
+    }, [open]);
+
+    return <Dialog dismissible={!choosing} onClose={onClose} open={open} returnFocus={origin} title={t("Restore from backup")} actions={<>
+        <DialogCloseButton disabled={choosing} variant="text">{t("Cancel")}</DialogCloseButton>
+        <DialogCloseButton afterClose={() => onSelected(path)} disabled={choosing || path.trim() === ""}>{t("Confirm")}</DialogCloseButton>
+    </>}>
+        {open ? <FilePicker client={client} kind="file" choosePath={async () => {
+            const start = path || await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
+            if (!current()) return undefined;
+            return client.selectFile("backupZip", start);
+        }} label={t("Backup")} value={path} onChoosingChange={setChoosing} onPathChange={setPath} /> : null}
     </Dialog>;
 }
 
