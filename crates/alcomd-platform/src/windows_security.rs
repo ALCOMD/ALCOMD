@@ -5,7 +5,6 @@
 #[cfg(test)]
 use std::ffi::OsString;
 use std::ffi::{OsStr, c_void};
-use std::fs::File;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -16,9 +15,8 @@ use std::time::Duration;
 
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GENERIC_READ,
-    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError,
+    HANDLE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -27,14 +25,11 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
-    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation,
-    GetTokenInformation, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetTokenInformation, INHERIT_ONLY_ACE,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_READ, GetDiskFreeSpaceExW, GetDriveTypeW,
-};
+use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess,
@@ -50,18 +45,6 @@ pub(super) fn is_fixed_drive(root: &OsStr) -> bool {
     let root = wide_null(root);
     // SAFETY: the UTF-16 buffer is NUL-terminated and lives across the call.
     (unsafe { GetDriveTypeW(root.as_ptr()) }) == DRIVE_FIXED
-}
-
-pub(crate) fn available_storage(directory: &Path) -> io::Result<u64> {
-    let directory = wide_process_value(directory.as_os_str())?;
-    let mut available = 0;
-    // SAFETY: the NUL-terminated UTF-16 directory and writable output live across the call.
-    if unsafe { GetDiskFreeSpaceExW(directory.as_ptr(), &mut available, null_mut(), null_mut()) }
-        == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(available)
 }
 
 /// Starts the selected Core in the background without inheriting caller handles.
@@ -472,22 +455,6 @@ fn descriptor_for_sid(sid: &str) -> io::Result<LocalSecurityDescriptor> {
     security_descriptor(&format!("D:P(A;;GA;;;{sid})"))
 }
 
-pub(super) fn create_machine_update_pipe(
-    options: &ServerOptions,
-    endpoint: &str,
-) -> io::Result<NamedPipeServer> {
-    let requester_sid = current_user_sid_string()?;
-    // The standard desktop owns the outbound endpoint. Administrators may
-    // read from it after elevation. The elevated side has no upload endpoint.
-    let descriptor = security_descriptor(&format!(
-        "O:{requester_sid}D:P(A;;GA;;;{requester_sid})(A;;GR;;;BA)"
-    ))?;
-    let mut attributes = machine_file_attributes(&descriptor);
-    // SAFETY: the descriptor and attributes remain alive through creation. The
-    // pipe does not inherit handles or retain the attributes pointer.
-    unsafe { options.create_with_security_attributes_raw(endpoint, (&raw mut attributes).cast()) }
-}
-
 fn security_descriptor(sddl: &str) -> io::Result<LocalSecurityDescriptor> {
     let sddl = wide_null(OsStr::new(sddl));
     let mut descriptor = null_mut();
@@ -507,49 +474,13 @@ fn security_descriptor(sddl: &str) -> io::Result<LocalSecurityDescriptor> {
     Ok(LocalSecurityDescriptor(descriptor))
 }
 
+#[cfg(test)]
 fn machine_file_attributes(descriptor: &LocalSecurityDescriptor) -> SECURITY_ATTRIBUTES {
     SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor.0,
         bInheritHandle: 0,
     }
-}
-
-pub(crate) fn create_machine_directory(path: &Path) -> io::Result<()> {
-    let name = wide_process_value(path.as_os_str())?;
-    // Inherit rights to machine-owned children. Standard users can traverse and read.
-    let descriptor =
-        security_descriptor("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)")?;
-    let attributes = machine_file_attributes(&descriptor);
-    // SAFETY: the name is nul-terminated and attributes and descriptor outlive the Win32 call.
-    if unsafe { CreateDirectoryW(name.as_ptr(), &attributes) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-pub(crate) fn create_machine_record(path: &Path) -> io::Result<File> {
-    let name = wide_process_value(path.as_os_str())?;
-    let descriptor = security_descriptor("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)")?;
-    let attributes = machine_file_attributes(&descriptor);
-    // SAFETY: the name and pointed-to security descriptor live through the call. CREATE_NEW
-    // rejects an existing path. No handles are inherited, and the supplied template is null.
-    let result = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ,
-            &attributes,
-            CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-            null_mut(),
-        )
-    };
-    if result == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: CreateFileW returned a new owned file handle. File closes it once on drop.
-    Ok(unsafe { File::from_raw_handle(result.cast()) })
 }
 
 pub(super) fn validate_current_user_only_dacl(
@@ -585,24 +516,6 @@ pub(super) fn validate_installation_dacl(
     unsafe_access: u32,
     appdata_package_sid: Option<&str>,
 ) -> io::Result<()> {
-    validate_installation_permissions(handle, user_sid, unsafe_access, 0, appdata_package_sid)
-}
-
-pub(super) fn validate_msi_directory_inheritance(
-    handle: HANDLE,
-    user_sid: Option<&str>,
-    unsafe_access: u32,
-) -> io::Result<()> {
-    validate_installation_permissions(handle, user_sid, 0, unsafe_access, None)
-}
-
-fn validate_installation_permissions(
-    handle: HANDLE,
-    user_sid: Option<&str>,
-    unsafe_access: u32,
-    unsafe_inherited_access: u32,
-    appdata_package_sid: Option<&str>,
-) -> io::Result<()> {
     let mut owner = null_mut();
     let (_descriptor, dacl) = open_dacl(handle, SE_FILE_OBJECT, Some(&mut owner))?;
     if owner.is_null() {
@@ -617,25 +530,11 @@ fn validate_installation_permissions(
         let ace_pointer = get_ace(dacl, index)?;
         // SAFETY: the ACE header is part of the live security descriptor.
         let header = unsafe { ace_pointer.cast::<ACE_HEADER>().as_ref() };
-        let flags = u32::from(header.AceFlags);
-        let inherit_only = flags & INHERIT_ONLY_ACE != 0;
-        let inherited = flags & (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) != 0;
-        let current_access = if inherit_only { 0 } else { unsafe_access };
-        let inherited_access = if inherited {
-            unsafe_inherited_access
-        } else {
-            0
-        };
-        if (current_access | inherited_access) == 0 || header.AceType == 1 {
+        if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 || header.AceType == 1 {
             continue;
         }
         let (mask, sid) = allowed_access(ace_pointer, header)?;
-        // An inherit-only CREATOR OWNER placeholder is replaced by the owner
-        // of the file created by Windows Installer, not an ordinary account.
-        if inherit_only && sid == "S-1-3-0" {
-            continue;
-        }
-        if mask & (current_access | inherited_access) != 0
+        if mask & unsafe_access != 0
             && !trusted_installation_sid(&sid, user_sid)
             && Some(sid.as_str()) != appdata_package_sid
         {
@@ -849,27 +748,10 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn msi_inheritance_rejects_inherit_only_access_for_an_untrusted_sid() -> io::Result<()> {
-        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
-
-        let user = current_user_sid_string()?;
-        let creator_owner = acl_fixture(&format!("O:{user}D:P(A;;FA;;;{user})(A;OICIIO;FA;;;CO)"))?;
-        validate_msi_directory_inheritance(creator_owner.0, Some(&user), WRITE_DAC)?;
-        let writable = acl_fixture(&format!("O:{user}D:P(A;;FA;;;{user})(A;OICIIO;FA;;;BU)"))?;
-        validate_installation_dacl(writable.0, Some(&user), WRITE_DAC, None)?;
-        assert_eq!(
-            validate_msi_directory_inheritance(writable.0, Some(&user), WRITE_DAC)
-                .expect_err("untrusted inheritable access must be rejected")
-                .kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        Ok(())
-    }
-
     fn acl_fixture(sddl: &str) -> io::Result<OwnedHandle> {
         use windows_sys::Win32::Storage::FileSystem::{
-            DELETE, FILE_FLAG_DELETE_ON_CLOSE, READ_CONTROL,
+            CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE,
+            READ_CONTROL,
         };
 
         let descriptor = security_descriptor(sddl)?;
@@ -894,7 +776,7 @@ mod tests {
                 null_mut(),
             )
         };
-        if handle == INVALID_HANDLE_VALUE {
+        if handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
         Ok(OwnedHandle(handle))

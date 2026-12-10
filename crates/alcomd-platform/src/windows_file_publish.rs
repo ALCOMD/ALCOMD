@@ -32,19 +32,6 @@ pub(crate) fn publish_path_no_replace(source: &Path, destination: &Path) -> io::
     move_file(source, destination, 0)
 }
 
-/// Replaces a record whose destination identity was checked under an installation lease.
-pub(crate) fn replace_owned_file(source: &Path, destination: &Path) -> io::Result<()> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    move_file(
-        source,
-        destination,
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-    )
-}
-
 fn move_file(source: &Path, destination: &Path, flags: u32) -> io::Result<()> {
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
         let mut value: Vec<u16> = path.as_os_str().encode_wide().collect();

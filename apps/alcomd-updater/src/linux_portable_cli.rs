@@ -6,20 +6,19 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::{
-    distribution::{VerifiedRuntime, format_digest, verify_portable_runtime},
+    distribution::{VerifiedRuntime, format_digest},
     hash_exact,
 };
 use alcomd_platform::{
-    DataConfig, LINUX_CLI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
-    PORTABLE_CLI_LAUNCHER_NAME, PortableCliEntry, PortableCliEntryState,
-    check_linux_core_registration, linux_portable_runtime, linux_portable_runtime_for_version,
-    lock_linux_portable_cli, open_owned_installation_record, publish_path_no_replace,
-    registered_core_executable, sync_directory, validate_installation_record_parent,
+    DataConfig, LINUX_UPDATER_EXECUTABLE_NAME, PORTABLE_CLI_LAUNCHER_NAME, PortableCliEntry,
+    PortableCliEntryState, linux_appimage_integration_directory, lock_linux_portable_cli,
+    open_owned_installation_record, publish_path_no_replace, registered_linux_appimage,
+    sync_directory, validate_installation_record_parent,
 };
 use anyhow::{Context, ensure};
 use serde::Serialize;
 
-use super::RuntimeStage;
+use super::{RuntimeStage, mounted_release};
 
 const LAUNCHER_DIRECTORY: &str = "cli-integration-v1";
 const PROOF: &str = "updater.sha256";
@@ -52,16 +51,12 @@ enum PrivateLauncher {
 /// Manages the optional shell command from the signed and registered AppImage runtime.
 pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStatus> {
     let data = DataConfig::default();
-    let runtime = linux_portable_runtime(&data)?;
+    let (runtime, image, verified) = mounted_release()?;
     let updater = runtime.join(LINUX_UPDATER_EXECUTABLE_NAME);
-    ensure!(
-        std::env::current_exe()? == updater && check_linux_core_registration(&data, &runtime)?,
-        "CLI integration requires this account's installed AppImage"
-    );
-    let verified = verify_portable_runtime(&runtime, &env!("CARGO_PKG_VERSION").parse()?)?;
-    let root = runtime
-        .parent()
-        .context("portable runtime root is missing")?;
+    let root = &linux_appimage_integration_directory(&data)?;
+    let active = || {
+        registered_linux_appimage(&data).map(|selected| selected.as_deref() == Some(image.path()))
+    };
     let _integration_lock = lock_linux_portable_cli(root)?;
     let private = root.join(LAUNCHER_DIRECTORY);
     let launcher = private.join(PORTABLE_CLI_LAUNCHER_NAME);
@@ -73,9 +68,7 @@ pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStat
     let state = inspect_launcher(&private)?;
     match action {
         PortableCliAction::Status => Ok(match (link, state) {
-            (PortableCliEntryState::Owned, PrivateLauncher::Ready)
-                if active_portable_runtime(&data, &runtime).unwrap_or(false) =>
-            {
+            (PortableCliEntryState::Owned, PrivateLauncher::Ready) if active().unwrap_or(false) => {
                 PortableCliStatus::Enabled
             }
             (PortableCliEntryState::Owned, _) => PortableCliStatus::NeedsRepair,
@@ -91,7 +84,7 @@ pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStat
                 });
             }
             ensure!(
-                active_portable_runtime(&data, &runtime)?,
+                active()?,
                 "reopen the AppImage from its current location before enabling CLI integration"
             );
             if state != PrivateLauncher::Ready {
@@ -126,10 +119,6 @@ pub fn portable_cli(action: PortableCliAction) -> anyhow::Result<PortableCliStat
     }
 }
 
-fn active_portable_runtime(data: &DataConfig, runtime: &Path) -> io::Result<bool> {
-    Ok(registered_core_executable(data)?.is_some_and(|core| core.parent() == Some(runtime)))
-}
-
 /// The installed copy of Updater dispatches to the current registered AppImage's CLI.
 pub fn start_portable_cli_if_selected() -> anyhow::Result<()> {
     let executable = std::env::current_exe()?;
@@ -140,10 +129,7 @@ pub fn start_portable_cli_if_selected() -> anyhow::Result<()> {
         return Ok(());
     }
     let data = DataConfig::default();
-    let own_runtime = linux_portable_runtime(&data)?;
-    let own_root = own_runtime
-        .parent()
-        .context("portable runtime root is missing")?;
+    let own_root = linux_appimage_integration_directory(&data)?;
     let expected = own_root
         .join(LAUNCHER_DIRECTORY)
         .join(PORTABLE_CLI_LAUNCHER_NAME);
@@ -151,33 +137,15 @@ pub fn start_portable_cli_if_selected() -> anyhow::Result<()> {
         executable == expected,
         "CLI integration does not belong to this AppImage account"
     );
-    let core = registered_core_executable(&data)
+    let image = registered_linux_appimage(&data)
         .context("reopen the AppImage from its current location to repair CLI integration")?
         .context("open the AppImage to initialize its CLI integration")?;
-    let (runtime, version) = portable_cli_target(&data, &core)?;
-    verify_portable_runtime(runtime, &version.parse()?)?;
-    Err(Command::new(runtime.join(LINUX_CLI_EXECUTABLE_NAME))
+    Err(Command::new(image)
+        .arg("--run-cli")
         .args(std::env::args_os().skip(1))
         .exec())
-    .context("installed portable CLI could not start")
+    .context("could not open the AppImage CLI")
 }
-
-fn portable_cli_target<'a>(
-    data: &DataConfig,
-    core: &'a Path,
-) -> anyhow::Result<(&'a Path, &'a str)> {
-    let runtime = core.parent().context("registered runtime is missing")?;
-    let version = runtime
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("registered runtime version is missing")?;
-    ensure!(
-        runtime == linux_portable_runtime_for_version(data, version)?,
-        "CLI integration cannot use a different product installation"
-    );
-    Ok((runtime, version))
-}
-
 fn inspect_launcher(directory: &Path) -> anyhow::Result<PrivateLauncher> {
     match fs::symlink_metadata(directory) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

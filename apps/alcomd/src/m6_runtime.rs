@@ -130,7 +130,7 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
 
     async fn stop(&self, extension_id: String, reason: ExtensionStopReason) -> Result<(), M6Error> {
         let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || stop_host(&inner, &extension_id, reason))
+        tokio::task::spawn_blocking(move || stop_host(&inner, &extension_id, reason, false))
             .await
             .map_err(|_| internal())?
     }
@@ -183,20 +183,28 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
         Ok(())
     }
 
-    async fn shutdown(&self) -> Result<(), M6Error> {
-        let extension_ids = self
-            .inner
-            .processes
-            .lock()
-            .map_err(|_| internal())?
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        for extension_id in extension_ids {
-            self.stop(extension_id, ExtensionStopReason::DaemonShutdown)
-                .await?;
-        }
-        Ok(())
+    async fn shutdown(&self, installation_maintenance: bool) -> Result<(), M6Error> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let extension_ids = inner
+                .processes
+                .lock()
+                .map_err(|_| internal())?
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            for extension_id in extension_ids {
+                stop_host(
+                    &inner,
+                    &extension_id,
+                    ExtensionStopReason::DaemonShutdown,
+                    installation_maintenance,
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| internal())?
     }
 }
 
@@ -411,6 +419,8 @@ fn start_host(
     let host_resources = context.background_integration.host_resources;
     let integration = BackgroundIntegration::new(context.background_integration);
     let mut processes = inner.processes.lock().map_err(|_| internal())?;
+    #[cfg(windows)]
+    alcomd_platform::ensure_windows_installation_available().map_err(|_| internal())?;
     if let Some(mut existing) = processes.remove(&context.lease.extension_id) {
         terminate(&mut existing.child);
     }
@@ -539,6 +549,7 @@ fn stop_host(
     inner: &RuntimeInner,
     extension_id: &str,
     reason: ExtensionStopReason,
+    installation_maintenance: bool,
 ) -> Result<(), M6Error> {
     let mut process = {
         let mut processes = inner.processes.lock().map_err(|_| internal())?;
@@ -582,7 +593,10 @@ fn stop_host(
             },
         },
     );
-    if !process.entry_only && !(reason == "disabled" && process.cleared_before_disable) {
+    if !(installation_maintenance
+        || process.entry_only
+        || reason == "disabled" && process.cleared_before_disable)
+    {
         let _ = deactivate_guest(inner, &mut process, reason);
     }
     process.daemon_sequence = process
@@ -600,7 +614,14 @@ fn stop_host(
             body: HostMessageBody::Shutdown,
         },
     );
-    wait_or_kill(&mut process.child, Duration::from_millis(2_000));
+    if installation_maintenance {
+        // Closing the channel also lets a host exit if it already lost protocol sync.
+        // A still-running host must remain visible to the installer.
+        drop(process.input);
+        process.child.wait().map_err(|_| internal())?;
+    } else {
+        wait_or_kill(&mut process.child, Duration::from_millis(2_000));
+    }
     Ok(())
 }
 

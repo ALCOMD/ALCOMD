@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use alcomd_platform::{WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PRODUCT_SIDECARS};
 use alcomd_updater::distribution::{
     Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
-    WINDOWS_UPDATE_STAGE_PREFIX, format_digest,
+    format_digest,
 };
 use anyhow::{Context, ensure};
 
@@ -99,92 +98,69 @@ pub(super) fn export(
     );
 
     let mut files = String::new();
-    let mut update_files = String::new();
-    let mut uninstall_files = String::new();
-    let mut destination_checks = String::new();
-    let mut runtime_directories = BTreeSet::new();
-    let mut runtime_file_count = 0;
     for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
         ensure!(
             relative.split('/').all(plain_segment),
             "invalid Inno runtime path"
         );
-        let relative = relative.replace('/', "\\");
-        let installed = format!("runtime\\{version}\\{relative}");
-        add_file(&mut files, &installed)?;
-        writeln!(
-            destination_checks,
-            "  CheckInstallDestination(Root + '\\{installed}');"
-        )?;
-        add_uninstall_file(&mut uninstall_files, &installed)?;
-        writeln!(
-            update_files,
-            "  if not CopyRuntimeFile(Directory, '{relative}') then Exit;"
-        )?;
-        if let Some((directory, _)) = installed.rsplit_once('\\') {
-            runtime_directories.insert(directory.to_owned());
-        }
-        runtime_file_count += 1;
-    }
-    for entry in [
-        format!("{}.exe", product.binaries.cli),
-        WINDOWS_CRT_FILE.into(),
-    ] {
-        let installed = format!("bin\\{entry}");
-        add_file(&mut files, &installed)?;
-        writeln!(
-            destination_checks,
-            "  CheckInstallDestination(Root + '\\{installed}');"
-        )?;
-        writeln!(
-            uninstall_files,
-            "Type: files; Name: \"{{app}}\\{installed}\"; Check: IsRebuiltRegistration"
+        add_file(
+            &mut files,
+            &format!("runtime\\{}", relative.replace('/', "\\")),
         )?;
     }
-    let mut uninstall_directories = String::new();
-    for directory in runtime_directories
-        .iter()
-        .rev()
-        .map(String::as_str)
-        .chain(["bin", "runtime"])
-    {
+    let cli = format!("{}.exe", product.binaries.cli);
+    for entry in [cli.as_str(), WINDOWS_CRT_FILE] {
+        add_file(&mut files, &format!("bin\\{entry}"))?;
+    }
+    let mut check_programs = String::new();
+    for name in super::runtime_binaries(product) {
+        ensure!(plain_segment(name), "invalid Inno program name");
         writeln!(
-            uninstall_directories,
-            "  RemoveEmptyProgramDirectory(Root + '\\{directory}');"
+            check_programs,
+            "  CheckProgramFile(Root, 'runtime\\{name}.exe', Result);"
         )?;
     }
+    writeln!(
+        check_programs,
+        "  CheckProgramFile(Root, 'bin\\{cli}', Result);"
+    )?;
 
     let updater = format!("{}.exe", product.binaries.updater);
-    let cli = format!("{}.exe", product.binaries.cli);
     let gui = format!("{}.exe", product.binaries.gui);
-    let association_executable = format!(r"{{app}}\runtime\{version}\{gui}");
-    let mut association_registry = String::new();
-    for value in super::windows_associations::values(product, &association_executable) {
-        let data = value.data.replace('"', "\"\"");
-        let flags = if value.key == r"Software\RegisteredApplications"
-            || value.key.ends_with(r"\OpenWithProgids")
-        {
-            "uninsdeletevalue"
-        } else {
-            "uninsdeletevalue uninsdeletekeyifempty"
-        };
+    let association_executable = format!(r"{{app}}\runtime\{gui}");
+    let mut associations = super::windows_associations::values(product, &association_executable);
+    let own_protocol = format!(r"Software\Classes\{scheme}");
+    associations.extend([
+        super::windows_associations::Value {
+            key: own_protocol.clone(),
+            name: String::new(),
+            data: format!("URL:{} protocol", product.product.display_name),
+        },
+        super::windows_associations::Value {
+            key: own_protocol.clone(),
+            name: "URL Protocol".into(),
+            data: String::new(),
+        },
+        super::windows_associations::Value {
+            key: format!(r"{own_protocol}\shell\open\command"),
+            name: String::new(),
+            data: format!("\"{association_executable}\" \"%1\""),
+        },
+    ]);
+    let mut association_calls = String::new();
+    for value in associations {
         writeln!(
-            association_registry,
-            "Root: HKA64; Subkey: \"{}\"; ValueType: string; ValueName: \"{}\"; ValueData: \"{data}\"; Flags: {flags}",
-            value.key, value.name
+            association_calls,
+            "  ApplyAssociation(Remove, '{}', '{}', ExpandConstant('{}'));",
+            value.key.replace('\'', "''"),
+            value.name.replace('\'', "''"),
+            value.data.replace('\'', "''"),
         )?;
     }
     let updater_digest = verified
         .file_sha256(&updater)
         .context("Updater missing from verified Inno runtime")?;
-    let gui_digest = verified
-        .file_sha256(&gui)
-        .context("GUI missing from verified Inno runtime")?;
-    let crt_digest = verified
-        .file_sha256(WINDOWS_CRT_FILE)
-        .context("CRT missing from verified Inno runtime")?;
     let mut root_worker_checks = String::new();
-    let mut root_worker_copies = String::new();
     for file in WINDOWS_PRODUCT_SIDECARS {
         if let Some(digest) = verified.file_sha256(file) {
             write!(
@@ -192,19 +168,21 @@ pub(super) fn export(
                 " and\n    PlainFileMatches(Directory + '\\{file}', '{}')",
                 format_digest(digest)
             )?;
-            writeln!(
-                root_worker_copies,
-                "  if not FileCopy(Runtime + '\\{file}', InstallRootWorker + '\\{file}', True) then Exit;"
-            )?;
         }
     }
     let script = include_str!("inno.iss")
-        .replace("@LANGUAGES@", include_str!("inno-languages.iss").trim_end())
-        .replace("@SCOPE_CODE@", include_str!("inno-scope.iss").trim_end())
         .replace(
-            "@PROTOCOL_CODE@",
-            include_str!("inno-protocol.iss").trim_end(),
+            "@LANGUAGES@",
+            include_str!("inno-languages.iss")
+                .trim_start_matches('\u{feff}')
+                .trim_end(),
         )
+        .replace(
+            "@INTEGRATION_CODE@",
+            include_str!("inno-integration.iss").trim_end(),
+        )
+        .replace("@ASSOCIATION_CALLS@", association_calls.trim_end())
+        .replace("@CHECK_PROGRAMS@", check_programs.trim_end())
         .replace(
             "@WEBVIEW2_CODE@",
             include_str!("inno-webview2.iss").trim_end(),
@@ -214,14 +192,11 @@ pub(super) fn export(
             include_str!("inno-uninstall-data.iss").trim_end(),
         )
         .replace("@ROOT_WORKER_CHECKS@", &root_worker_checks)
-        .replace("@ROOT_WORKER_COPIES@", root_worker_copies.trim_end())
         .replace("@APP_ID@", app_id)
         .replace("@APP_NAME@", &product.product.display_name)
         .replace("@APP_AUMID@", &product.identity.windows_aumid)
         .replace("@APP_PUBLISHER@", &product.product.publisher_name)
         .replace("@HOMEPAGE_URL@", homepage)
-        .replace("@URI_SCHEME@", scheme)
-        .replace("@GUI_DIGEST@", &format_digest(gui_digest))
         .replace("@APP_VERSION@", &version)
         .replace("@FILE_VERSION@", &file_version)
         .replace("@FAMILY_NAME@", &product.product.family_name)
@@ -230,31 +205,10 @@ pub(super) fn export(
         .replace("@BLANK_TEMPLATE_DIGEST@", blank_template)
         .replace("@INSTALL_DIRECTORY@", &product.identity.install_directory)
         .replace("@GUI_NAME@", &product.binaries.gui)
-        .replace("@CLI_FILE@", &cli)
         .replace("@UPDATER_FILE@", &updater)
         .replace("@UPDATER_DIGEST@", &format_digest(updater_digest))
-        .replace("@CRT_FILE@", WINDOWS_CRT_FILE)
-        .replace("@CRT_DIGEST@", &format_digest(crt_digest))
-        .replace("@SOURCE_SHA@", &candidate.source_commit)
-        .replace("@MANIFEST_NAME@", MANIFEST_NAME)
-        .replace("@UPDATE_STAGE_PREFIX@", WINDOWS_UPDATE_STAGE_PREFIX)
         .replace("@UNINSTALL_REQUEST@", WINDOWS_INNO_UNINSTALL_REQUEST)
-        .replace("@RUNTIME_FILE_COUNT@", &runtime_file_count.to_string())
-        .replace(
-            "@MANIFEST_DIGEST@",
-            &format_digest(&verified.manifest_sha256),
-        )
-        .replace("@UPDATE_FILES@", update_files.trim_end())
-        .replace("@DESTINATION_CHECKS@", destination_checks.trim_end())
-        .replace("@UNINSTALL_FILES@", uninstall_files.trim_end())
-        .replace("@ASSOCIATION_REGISTRY@", association_registry.trim_end())
-        .replace("@UNINSTALL_DIRECTORIES@", uninstall_directories.trim_end())
         .replace("@FILES@", files.trim_end());
-    publish_file(
-        layout,
-        "active-runtime-v1",
-        format!("{version}\n").as_bytes(),
-    )?;
     publish_file(layout, "LICENSE", include_bytes!("../../../LICENSE"))?;
     publish_file(
         layout,
@@ -283,13 +237,6 @@ fn add_file(list: &mut String, relative: &str) -> std::fmt::Result {
         .expect("package file has a directory");
     writeln!(
         list,
-        "Source: \"{relative}\"; DestDir: \"{{app}}\\{parent}\"; Flags: ignoreversion; Check: IsFreshInstallation"
-    )
-}
-
-fn add_uninstall_file(list: &mut String, relative: &str) -> std::fmt::Result {
-    writeln!(
-        list,
-        "Type: files; Name: \"{{app}}\\{relative}\"; Check: IsUpdateInstallation"
+        "Source: \"{relative}\"; DestDir: \"{{app}}\\{parent}\"; Flags: ignoreversion overwritereadonly"
     )
 }

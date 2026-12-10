@@ -35,16 +35,26 @@ test("cancels the transfer without sending an installation request", async ({ pa
     expect(await actions(page)).toEqual(["check", "download", "cancel"]);
 });
 
-test("resumes an interrupted update only after restart confirmation", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=%2Fabout&state=ready&product-update-fixture=recovery");
+test("opens the verified Inno installer without a second confirmation and can retry", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fabout&state=ready&product-update-fixture=inno");
     const updates = page.getByRole("region", { name: "Product updates" });
-    await expect(updates.getByRole("status")).toHaveText("An interrupted update is ready to resume.");
-    await updates.getByRole("button", { name: "Resume and restart" }).click();
-    const confirmation = page.locator('md-dialog[open][data-aria-label="Resume and restart"]');
-    await confirmation.getByRole("button", { name: "Cancel" }).click();
-    await expect(confirmation).toHaveCount(0);
-    expect(await actions(page)).toEqual([]);
-    await updates.getByRole("button", { name: "Resume and restart" }).click();
-    await confirmation.getByRole("button", { name: "Resume and restart" }).click();
-    await expect.poll(() => actions(page)).toEqual(["resume"]);
+    await updates.getByRole("button", { name: "Check for updates" }).click();
+    await updates.getByRole("button", { name: "Download update" }).click();
+    const open = updates.getByRole("button", { name: "Open installer" });
+    await open.click();
+    await expect(updates.getByRole("status")).toHaveText("Continue or cancel in the ALCOMD installer.");
+    await expect(page.locator("md-dialog[open]")).toHaveCount(0);
+    expect(await actions(page)).toEqual(["check", "download", "install"]);
+    await expect(open).toBeVisible();
+    await open.click();
+    expect(await actions(page)).toEqual(["check", "download", "install", "install"]);
+});
+
+test("offers only the Microsoft Store update action for a Store package", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=%2Fabout&state=ready&product-update-fixture=store");
+    const updates = page.getByRole("region", { name: "Product updates" });
+    await expect(updates.getByRole("status")).toHaveText("Microsoft Store manages updates for this installation.");
+    await expect(updates.getByRole("button")).toHaveCount(1);
+    await updates.getByRole("button", { name: "Open Microsoft Store updates" }).click();
+    expect(await actions(page)).toEqual(["openStore"]);
 });

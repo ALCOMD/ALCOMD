@@ -17,7 +17,6 @@ use super::{
 
 pub(super) const WIX_VERSION: &str = "7.0.1";
 pub(super) const AUTHORING: &str = "product.wxs";
-const ACTIVE_RUNTIME: &str = "active-runtime-v1";
 const PREFLIGHT_BINARY: &str = "preflight.exe";
 
 #[derive(Clone, Copy)]
@@ -81,11 +80,6 @@ pub(super) fn export(
         copy_component(&runtime.join(relative), &path)?;
         verified.verify_copy(relative, &path)?;
     }
-    publish_file(
-        layout,
-        ACTIVE_RUNTIME,
-        format!("{}\n", candidate.version).as_bytes(),
-    )?;
     let source = authoring(product, candidate, verified, release.is_none())?;
     publish_file(layout, AUTHORING, source.as_bytes())
 }
@@ -121,7 +115,7 @@ pub(super) fn verify_asset(
         "WiX could not read back the assembled MSI"
     );
 
-    let runtime = layout.join("runtime").join(candidate.version.to_string());
+    let runtime = layout.join("runtime");
     let verified = readback.variant.verify(&runtime, candidate)?;
     let files = contents.join("File");
     for (index, relative) in verified
@@ -145,10 +139,6 @@ pub(super) fn verify_asset(
             verified.verify_copy(relative, &files.join(format!("StableFile{index}")))?;
         }
     }
-    verify_same_file(
-        &layout.join(ACTIVE_RUNTIME),
-        &files.join("ActiveRuntimeSelector"),
-    )?;
     verify_same_file(
         &layout.join(PREFLIGHT_BINARY),
         &contents.join("Binary/ALCOMDPreflight"),
@@ -177,7 +167,7 @@ fn authoring(
     let mut runtime_components = String::new();
     let mut references = String::new();
     let mut binary_ids = BTreeMap::new();
-    let runtime_version = xml(&candidate.version.to_string());
+    let mut license_components = String::new();
     for (index, relative) in verified
         .files()
         .chain([MANIFEST_NAME, SIGNATURE_NAME])
@@ -189,12 +179,17 @@ fn authoring(
             !relative.is_empty()
                 && relative
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-/".contains(&byte)),
             "unsupported MSI runtime path"
         );
-        let source = format!("runtime\\{runtime_version}\\{}", xml(relative));
+        let (name, components) = if let Some(name) = relative.strip_prefix("licenses/") {
+            (format!("licenses\\{name}"), &mut license_components)
+        } else {
+            (relative.to_owned(), &mut runtime_components)
+        };
+        let source = format!("runtime\\{}", xml(&name));
         writeln!(
-            runtime_components,
+            components,
             r#"                <Component Id="{component_id}" Guid="*" Bitness="always64">
                     <File Id="{file_id}" Source="{source}" KeyPath="yes" />
                 </Component>"#
@@ -265,7 +260,7 @@ fn authoring(
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
     <Package Name="{display}" Manufacturer="{publisher}" Version="{version}"
         UpgradeCode="{upgrade_code}" Scope="perUserOrMachine" InstallerVersion="500">
-        <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of {display} is already installed." />
+        <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of {display} is already installed." />
         <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
         <!-- WindowsBuild can report 9600 on Windows 11. Read the OS build from the native HKLM view. -->
         <Launch Condition="Installed OR (VersionNT64 AND MsiNTProductType = 1 AND ALCOMD_OS_BUILD &gt;= 22000)"
@@ -287,14 +282,11 @@ fn authoring(
 
         <StandardDirectory Id="ProgramFiles64Folder">
             <Directory Id="ALCOMDROOT" Name="{install_name}">
-                <Component Id="ActiveRuntime" Guid="*" Bitness="always64">
-                    <File Id="ActiveRuntimeSelector" Source="{ACTIVE_RUNTIME}" KeyPath="yes" />
-                </Component>
                 <Component Id="DesktopAssociations" Guid="*" Bitness="always64">
 {association_registry}                </Component>
                 <Directory Id="RuntimeContainer" Name="runtime">
-                    <Directory Id="RuntimeVersion" Name="{runtime_version}">
-{runtime_components}                    </Directory>
+{runtime_components}                    <Directory Id="RuntimeLicenses" Name="licenses">
+{license_components}                    </Directory>
                 </Directory>
                 <Directory Id="StableBin" Name="bin">
 {stable_components}                </Directory>
@@ -302,13 +294,12 @@ fn authoring(
         </StandardDirectory>
         <StandardDirectory Id="ProgramMenuFolder">
             <Component Id="DesktopShortcut" Guid="*" Bitness="always64">
-                <Shortcut Id="LaunchALCOMD" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="RuntimeVersion" />
+                <Shortcut Id="LaunchALCOMD" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="RuntimeContainer" />
                 <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
                 <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" Type="string" Value="[ALCOMDROOT]" />
             </Component>
         </StandardDirectory>
         <Feature Id="Product" Title="{display}" Level="1" AllowAbsent="no">
-            <ComponentRef Id="ActiveRuntime" />
             <ComponentRef Id="DesktopAssociations" />
             <ComponentRef Id="DesktopShortcut" />
 {references}        </Feature>
@@ -372,7 +363,7 @@ fn authoring(
             </Dialog>
             <Dialog Id="SelectInstallDirectory" Width="360" Height="141" Title="{display} Setup">
                 <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="29"
-                    Text="Choose where to install {display}. Use a new folder or an existing empty folder." />
+                    Text="Choose where to install {display}. Existing unrelated files will be kept." />
                 <Control Id="Path" Type="PathEdit" X="16" Y="54" Width="259" Height="18" Property="ALCOMDROOT" />
                 <Control Id="Browse" Type="PushButton" X="285" Y="52" Width="61" Height="23" Text="Browse…">
                     <Publish Event="SpawnDialog" Value="BrowseInstallDirectory" />

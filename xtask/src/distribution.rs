@@ -57,6 +57,12 @@ struct Arguments {
     /// Development MSIX identity JSON containing name, publisher, publisherDisplayName and packageFamilyName.
     #[arg(long, requires = "msix_identity_action", conflicts_with = "fixture")]
     msix_identity: Option<PathBuf>,
+    /// Monotonically increasing Windows revision for same-version MSIX development packages.
+    #[arg(long, requires = "package_action", value_parser = clap::value_parser!(u16).range(1..))]
+    msix_dev_revision: Option<u16>,
+    /// Reviewed macOS Sparkle packaging inputs (JSON, no secrets).
+    #[arg(long, requires = "package_action", conflicts_with = "fixture")]
+    dmg_sparkle: Option<PathBuf>,
     /// Static installer-only MSI preflight executable from the same candidate.
     #[arg(long, requires_all = ["package_action", "msi_preflight_sha256"], conflicts_with = "fixture")]
     msi_preflight: Option<PathBuf>,
@@ -159,6 +165,10 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         let output = std::path::absolute(args.output.context("package output is required")?)?;
         let format = args.format.context("package format is required")?;
         ensure!(
+            args.msix_dev_revision.is_none() || format == package::Format::Msix,
+            "the MSIX development revision is only valid for MSIX packaging"
+        );
+        ensure!(
             args.msi_preflight.is_none() || format == package::Format::Msi,
             "the preflight executable is only valid for MSI packaging"
         );
@@ -175,7 +185,21 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
         };
         #[cfg(windows)]
         let msix_fixture_identity;
+        ensure!(
+            args.dmg_sparkle.is_none() || format == package::Format::Dmg,
+            "Sparkle inputs are only valid for DMG packaging"
+        );
+        let sparkle = args
+            .dmg_sparkle
+            .as_deref()
+            .map(dmg::SparkleInputs::read)
+            .transpose()?;
         let variant = match format {
+            package::Format::Dmg if !args.fixture => package::Variant::Dmg(
+                sparkle
+                    .as_ref()
+                    .context("DMG requires reviewed Sparkle update inputs")?,
+            ),
             package::Format::Msi if args.fixture => package::Variant::Msi(None),
             package::Format::Msi => package::Variant::Msi(Some(msi::ReleaseInputs {
                 preflight: msi_preflight
@@ -191,6 +215,7 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
                     package::Variant::Msix {
                         identity: &msix_fixture_identity,
                         fixture: true,
+                        development_revision: args.msix_dev_revision,
                     }
                 }
                 #[cfg(not(windows))]
@@ -202,6 +227,7 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
                 identity: reviewed_msix
                     .context("MSIX requires a reviewed Partner Center identity")?,
                 fixture: false,
+                development_revision: args.msix_dev_revision,
             },
             _ if args.fixture => package::Variant::Fixture,
             _ => package::Variant::Release {
@@ -413,6 +439,72 @@ mod tests {
     }
 
     #[test]
+    fn inno_authoring_uses_native_maintenance_and_stable_layout() -> anyhow::Result<()> {
+        let (source, candidate) = fixture(Target::Windows)?;
+        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
+        let verified = verify_fixture(
+            source.path(),
+            &candidate,
+            &SigningKey::from_bytes(&FIXTURE_KEY).verifying_key(),
+        )?;
+        let layout = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let runtime = layout.path().join("runtime");
+        let bin = layout.path().join("bin");
+        fs::create_dir(&runtime)?;
+        fs::create_dir(&bin)?;
+        for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
+            fs::copy(source.path().join(relative), runtime.join(relative))?;
+        }
+        fs::write(runtime.join(WINDOWS_CRT_FILE), b"compile-only test DLL")?;
+        fs::copy(runtime.join(WINDOWS_CRT_FILE), bin.join(WINDOWS_CRT_FILE))?;
+        let cli = format!("{}.exe", product.binaries.cli);
+        fs::copy(runtime.join(&cli), bin.join(&cli))?;
+        inno::export(layout.path(), &product, &candidate, &verified)?;
+        let script = fs::read_to_string(layout.path().join("alcomd.iss"))?;
+        assert!(script.contains("UsePreviousPrivileges=yes"));
+        assert!(script.contains("UsePreviousAppDir=yes"));
+        assert!(script.contains("Flags: ignoreversion overwritereadonly"));
+        assert!(script.contains("skipifsilent runasoriginaluser"));
+        assert!(script.contains("if RemoveLocalData then FinishLocalDataCleanup;"));
+        assert!(script.contains("if ImpersonateLoggedOnUser(Token) then"));
+        for removed in [
+            "active-runtime-v1",
+            "PrepareOfflineUpdate",
+            "IsRepairInstallation",
+            "UninstallRegistrationUnverified",
+            "LocalDataCleanupReady",
+            "ALCOMDRetireScope",
+        ] {
+            assert!(
+                !script.contains(removed),
+                "obsolete Inno transaction: {removed}"
+            );
+        }
+        for binary in runtime_binaries(&product) {
+            assert!(script.contains(&format!("CheckProgramFile(Root, 'runtime\\{binary}.exe'")));
+        }
+        for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
+            assert!(script.contains(&format!("URLAssociations', '{protocol}'")));
+        }
+        for extension in product.formats.desktop_extensions() {
+            assert!(script.contains(&format!("FileAssociations', '.{extension}'")));
+        }
+        if let Some(iscc) = std::env::var_os("ALCOMD_TEST_ISCC") {
+            let output = std::process::Command::new(iscc)
+                .current_dir(alcomd_platform::external_filesystem_path(layout.path()).as_ref())
+                .args(["/Qp", "alcomd.iss"])
+                .output()?;
+            ensure!(
+                output.status.success(),
+                "Inno template compilation failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn msi_layout_has_dual_scope_and_precise_preflight_actions() -> anyhow::Result<()> {
         let (source, candidate) = fixture(Target::Windows)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
@@ -428,13 +520,15 @@ mod tests {
             package::Format::Msi,
             variant,
         )?;
-        let copied = layout.join("runtime").join(candidate.version.to_string());
+        let copied = layout.join("runtime");
         assert_eq!(variant.verify(&copied, &candidate)?.manifest_sha256, sha256);
         let source = fs::read_to_string(layout.join(msi::AUTHORING))?;
         assert!(source.contains("Scope=\"perUserOrMachine\""));
         assert!(source.contains(&product.identity.windows_msi_upgrade_code));
         assert!(source.contains("Name=\"ALCOMD MSI\""));
-        assert!(source.contains("Schedule=\"afterInstallInitialize\""));
+        assert!(
+            source.contains("Schedule=\"afterInstallInitialize\" AllowSameVersionUpgrades=\"yes\"")
+        );
         assert!(
             source.contains("VersionNT64 AND MsiNTProductType = 1 AND ALCOMD_OS_BUILD &gt;= 22000")
         );
@@ -466,10 +560,8 @@ mod tests {
             source.contains("Id=\"MSIINSTALLPERUSER\"")
                 || source.contains("Property=\"MSIINSTALLPERUSER\"")
         );
-        assert_eq!(
-            fs::read(layout.join("active-runtime-v1"))?,
-            format!("{}\n", candidate.version).into_bytes(),
-        );
+        assert!(!layout.join("active-runtime-v1").exists());
+        assert!(!source.contains("ActiveRuntimeSelector"));
         assert!(source.contains(&product.binaries.importer));
         assert!(source.contains(r#"Key="Software\RegisteredApplications""#));
         for extension in product.formats.desktop_extensions() {
@@ -567,6 +659,7 @@ mod tests {
         let variant = package::Variant::Msix {
             identity: &identity,
             fixture: true,
+            development_revision: Some(17),
         };
         let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let layout = stage.path().join("msix-layout");
@@ -687,9 +780,14 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
 
             let fixture = format!("{}-dist-fixture", product.product.technical_name);
-            let runtime_path = format!("usr/lib/{fixture}/runtime/{}", candidate.version);
-            for tree in [deb.join("deb-root"), appimage.join("AppDir")] {
-                let runtime = tree.join(&runtime_path);
+            let runtime_root = format!("usr/lib/{fixture}/runtime");
+            for runtime in [
+                deb.join("deb-root").join(&runtime_root),
+                appimage
+                    .join("AppDir")
+                    .join(&runtime_root)
+                    .join(candidate.version.to_string()),
+            ] {
                 for (file, mode) in [
                     (runtime.clone(), 0o755),
                     (runtime.join(&product.binaries.cli), 0o755),

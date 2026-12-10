@@ -109,14 +109,24 @@ impl Identity {
     }
 }
 
-pub(super) fn msix_version(version: &semver::Version) -> anyhow::Result<String> {
+pub(super) fn msix_version(
+    version: &semver::Version,
+    development_revision: Option<u16>,
+) -> anyhow::Result<String> {
     ensure!(
         (1..=65535).contains(&version.major) && version.minor <= 65535 && version.patch <= 65535,
         "MSIX product version parts must fit in unsigned 16-bit fields"
     );
+    ensure!(
+        development_revision.is_none_or(|revision| revision != 0 && !version.pre.is_empty()),
+        "the MSIX development revision requires a prerelease version"
+    );
     Ok(format!(
-        "{}.{}.{}.0",
-        version.major, version.minor, version.patch
+        "{}.{}.{}.{}",
+        version.major,
+        version.minor,
+        version.patch,
+        development_revision.unwrap_or_default()
     ))
 }
 
@@ -125,6 +135,7 @@ pub(super) fn export(
     product: &ProductConfig,
     candidate: &Candidate,
     identity: &Identity,
+    development_revision: Option<u16>,
 ) -> anyhow::Result<()> {
     let destination = layout.join(PACKAGE_DIRECTORY);
     let assets = destination.join("Assets");
@@ -135,7 +146,7 @@ pub(super) fn export(
     publish_file(
         &destination,
         MANIFEST,
-        manifest(product, candidate, identity)?.as_bytes(),
+        manifest(product, candidate, identity, development_revision)?.as_bytes(),
     )
 }
 
@@ -192,12 +203,13 @@ fn manifest(
     product: &ProductConfig,
     candidate: &Candidate,
     identity: &Identity,
+    development_revision: Option<u16>,
 ) -> anyhow::Result<String> {
     let name = xml(&identity.name);
     let publisher = xml(&identity.publisher);
     let display = xml(&product.product.family_name);
     let publisher_display = xml(&identity.publisher_display_name);
-    let version = msix_version(&candidate.version)?;
+    let version = msix_version(&candidate.version, development_revision)?;
     let runtime = format!("runtime\\{}", xml(&candidate.version.to_string()));
     let gui = format!("{runtime}\\{}.exe", xml(&product.binaries.gui));
     let cli = format!("{runtime}\\{}.exe", xml(&product.binaries.cli));
@@ -355,6 +367,19 @@ mod tests {
     use alcomd_updater::distribution::Target;
 
     #[test]
+    fn development_revision_orders_equal_display_versions_without_changing_store_version()
+    -> anyhow::Result<()> {
+        let prerelease = "4.1.2-beta.7".parse()?;
+        assert_eq!(msix_version(&prerelease, Some(17))?, "4.1.2.17");
+        assert_eq!(msix_version(&prerelease, Some(18))?, "4.1.2.18");
+        assert!(msix_version(&prerelease, Some(0)).is_err());
+        let stable = "4.1.2".parse()?;
+        assert_eq!(msix_version(&stable, None)?, "4.1.2.0");
+        assert!(msix_version(&stable, Some(18)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn manifest_uses_the_frozen_store_publisher_display_name() -> anyhow::Result<()> {
         let product: ProductConfig = toml::from_str(include_str!("../../../alcomd.product.toml"))?;
         let candidate = Candidate {
@@ -365,7 +390,7 @@ mod tests {
         let identity = &product.windows_msix;
         #[cfg(windows)]
         identity.validate(false)?;
-        let source = manifest(&product, &candidate, identity)?;
+        let source = manifest(&product, &candidate, identity, None)?;
         for extension in product.formats.desktop_extensions() {
             assert!(source.contains(&format!("<uap:FileType>.{extension}</uap:FileType>")));
         }

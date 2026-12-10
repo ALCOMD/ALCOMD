@@ -181,35 +181,6 @@ pub(crate) fn registered_package_names(family: &str) -> io::Result<Vec<String>> 
         .collect()
 }
 
-/// The current registered package payload path for placement checks.
-pub(crate) fn registered_store_runtime() -> io::Result<Option<PathBuf>> {
-    let packages = windows_store_registered_package_names()?;
-    let package = match packages.as_slice() {
-        [] => return Ok(None),
-        [package] => package,
-        _ => return Err(invalid_identity()),
-    };
-    let directory = std::fs::read_dir(package_install_directory(package)?.join("runtime"))?;
-    let mut runtime = None;
-    for entry in directory {
-        let entry = entry?;
-        let name = entry.file_name();
-        let version = name
-            .to_str()
-            .and_then(|name| name.parse::<semver::Version>().ok())
-            .filter(|version| version.major == 4 && version.build.is_empty())
-            .ok_or_else(invalid_identity)?;
-        if Some(version.to_string().as_str()) != name.to_str()
-            || runtime.is_some()
-            || !entry.file_type()?.is_dir()
-        {
-            return Err(invalid_identity());
-        }
-        runtime = Some(crate::resolve_plain_storage_directory(&entry.path())?.0);
-    }
-    runtime.ok_or_else(invalid_identity).map(Some)
-}
-
 pub(crate) fn package_install_directory(package: &str) -> io::Result<PathBuf> {
     let package = wide_input(package)?;
     string_query(|size, value| {

@@ -1,18 +1,19 @@
+#[cfg(target_os = "linux")]
 use std::ffi::OsString;
-#[cfg(windows)]
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use alcomd_platform::DataConfig;
+use alcomd_updater::product_update::{
+    AvailableUpdate, InstalledProductUpdater, StagedUpdate, UpdateFormat,
+    prepare_desktop_update_storage,
+};
+#[cfg(target_os = "linux")]
 use alcomd_updater::{
     Channel,
-    product_update::{
-        AvailableUpdate, InstalledProductUpdater, StagedUpdate, UpdateFormat,
-        desktop_update_failed, desktop_update_storage_location, prepare_desktop_update_storage,
-    },
+    product_update::{desktop_update_failed, desktop_update_storage_location},
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewWindow, async_runtime};
@@ -25,6 +26,8 @@ struct Session {
     activity: Activity,
     generation: u64,
     task: Option<async_runtime::JoinHandle<()>>,
+    #[cfg(windows)]
+    installer: Option<std::process::Child>,
 }
 
 #[derive(Default)]
@@ -37,6 +40,7 @@ enum Activity {
     Downloading,
     Ready(StagedUpdate),
     Failed,
+    #[cfg(target_os = "linux")]
     Restarting,
 }
 
@@ -48,7 +52,7 @@ pub(crate) enum UpdateAction {
     Download,
     Cancel,
     Install,
-    Resume,
+    OpenStore,
 }
 
 #[derive(Serialize)]
@@ -58,13 +62,24 @@ pub(crate) enum UpdateStatus {
     Idle,
     Checking,
     Current,
-    Available { version: String, bytes: u64 },
+    Available {
+        version: String,
+        bytes: u64,
+    },
     Downloading,
-    Ready { version: String },
+    Ready {
+        version: String,
+        installer: bool,
+    },
     Failed,
+    #[cfg(target_os = "linux")]
     InstallFailed,
-    Recovery,
+    #[cfg(target_os = "linux")]
     Restarting,
+    #[cfg(windows)]
+    InstallerOpen,
+    #[cfg(windows)]
+    MicrosoftStore,
 }
 
 impl Activity {
@@ -80,17 +95,21 @@ impl Activity {
             Self::Downloading => UpdateStatus::Downloading,
             Self::Ready(staged) => UpdateStatus::Ready {
                 version: staged.verified.version().to_string(),
+                installer: staged.verified.acceptance().stream.format == UpdateFormat::Inno,
             },
             Self::Failed => UpdateStatus::Failed,
+            #[cfg(target_os = "linux")]
             Self::Restarting => UpdateStatus::Restarting,
         }
     }
 }
 
 struct Installation {
+    #[cfg(target_os = "linux")]
     updater: PathBuf,
     format: UpdateFormat,
-    recovery: bool,
+    #[cfg(windows)]
+    inno: alcomd_platform::WindowsInnoInstallation,
 }
 
 const UPDATE_UNAVAILABLE: &str = "product_update_unavailable";
@@ -106,29 +125,36 @@ pub(crate) fn gui_product_update(
     if window.label() != "main" {
         return Err(UPDATE_UNAVAILABLE);
     }
+    #[cfg(windows)]
+    if alcomd_platform::windows_in_store_package().map_err(|_| UPDATE_UNAVAILABLE)? {
+        if matches!(action, UpdateAction::OpenStore) {
+            open::that("ms-windows-store://downloadsandupdates").map_err(|_| UPDATE_UNAVAILABLE)?;
+        }
+        return Ok(UpdateStatus::MicrosoftStore);
+    }
     let Some(installation) = installed().map_err(|_| UPDATE_UNAVAILABLE)? else {
         return Ok(UpdateStatus::Unsupported);
     };
     let mut session = updates.0.lock().map_err(|_| UPDATE_UNAVAILABLE)?;
+    #[cfg(target_os = "linux")]
     if matches!(session.activity, Activity::Restarting) {
         return Ok(UpdateStatus::Restarting);
     }
-    if installation.recovery {
-        if matches!(action, UpdateAction::Resume) {
-            start_updater(
-                &installation,
-                &["resume-installed-update".into(), "--desktop".into()],
-            )
-            .map_err(|_| UPDATE_UNAVAILABLE)?;
-            session.activity = Activity::Restarting;
-            app.exit(0);
-            return Ok(UpdateStatus::Restarting);
+    #[cfg(windows)]
+    if let Some(installer) = session.installer.as_mut() {
+        if installer
+            .try_wait()
+            .map_err(|_| UPDATE_UNAVAILABLE)?
+            .is_none()
+        {
+            return Ok(UpdateStatus::InstallerOpen);
         }
-        return Ok(UpdateStatus::Recovery);
+        session.installer = None;
     }
 
     match action {
         UpdateAction::Status => {}
+        UpdateAction::OpenStore => return Err(UPDATE_UNAVAILABLE),
         UpdateAction::Cancel => {
             if let Some(task) = session.task.take() {
                 session.generation = session.generation.wrapping_add(1);
@@ -167,37 +193,58 @@ pub(crate) fn gui_product_update(
             let Activity::Ready(staged) = &session.activity else {
                 return Err(UPDATE_UNAVAILABLE);
             };
-            let storage = desktop_update_storage_location().map_err(|_| UPDATE_UNAVAILABLE)?;
-            let command = match installation.format {
-                UpdateFormat::Inno => "apply-installed-update",
-                UpdateFormat::Appimage => "apply-portable-update",
-                UpdateFormat::Dmg => return Err(UPDATE_UNAVAILABLE),
-            };
-            let channel = match staged.verified.acceptance().stream.channel {
-                Channel::Stable => "stable",
-                Channel::Beta => "beta",
-            };
-            start_updater(
-                &installation,
-                &[
-                    command.into(),
-                    "--desktop".into(),
-                    "--channel".into(),
-                    channel.into(),
-                    "--envelope".into(),
-                    staged.envelope_path.as_os_str().into(),
-                    "--asset".into(),
-                    staged.path.as_os_str().into(),
-                    "--replay-directory".into(),
-                    storage.into_os_string(),
-                ],
-            )
-            .map_err(|_| UPDATE_UNAVAILABLE)?;
-            session.activity = Activity::Restarting;
-            app.exit(0);
+            #[cfg(windows)]
+            {
+                let (updater, storage) = prepare(&installation)?;
+                session.installer = Some(
+                    updater
+                        .launch_windows_installer(
+                            staged,
+                            &storage,
+                            &installation.inno.registered_root,
+                            installation.inno.all_users,
+                        )
+                        .map_err(|error| {
+                            eprintln!("Could not start the ALCOMD installer: {error:#}");
+                            UPDATE_UNAVAILABLE
+                        })?,
+                );
+                return Ok(UpdateStatus::InstallerOpen);
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let storage = desktop_update_storage_location().map_err(|_| UPDATE_UNAVAILABLE)?;
+                let channel = match staged.verified.acceptance().stream.channel {
+                    Channel::Stable => "stable",
+                    Channel::Beta => "beta",
+                };
+                start_updater(
+                    &installation,
+                    &[
+                        "--alcomd-apply-update".into(),
+                        "--desktop".into(),
+                        "--channel".into(),
+                        channel.into(),
+                        "--envelope".into(),
+                        staged.envelope_path.as_os_str().into(),
+                        "--asset".into(),
+                        staged.path.as_os_str().into(),
+                        "--replay-directory".into(),
+                        storage.into_os_string(),
+                    ],
+                )
+                .map_err(|_| UPDATE_UNAVAILABLE)?;
+                session.activity = Activity::Restarting;
+                app.exit(0);
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
+            {
+                let _ = staged;
+                return Err(UPDATE_UNAVAILABLE);
+            }
         }
-        UpdateAction::Resume => return Err(UPDATE_UNAVAILABLE),
     }
+    #[cfg(target_os = "linux")]
     if matches!(session.activity, Activity::Idle) && desktop_update_failed().unwrap_or(false) {
         return Ok(UpdateStatus::InstallFailed);
     }
@@ -243,60 +290,14 @@ fn prepare(
 
 #[cfg(windows)]
 fn installed() -> io::Result<Option<Installation>> {
-    use alcomd_platform::{
-        WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME,
-        open_owned_installation_record, open_windows_machine_installation_record,
-        windows_current_user_installation_root, windows_installation_runtime,
-        windows_installation_updater, windows_machine_installation_root,
-        windows_machine_runtime_updater, windows_managed_installation,
-    };
-
-    let entry = std::env::current_exe()?;
-    if windows_managed_installation(&entry)?.is_some() {
-        // Windows Installer or Microsoft Store owns the installed binaries.
-        return Ok(None);
-    }
-    let Ok(runtime) = windows_installation_runtime(&entry) else {
-        return Ok(None);
-    };
-    let Some(root) = runtime.parent().and_then(std::path::Path::parent) else {
-        return Ok(None);
-    };
-    let machine = windows_machine_installation_root().is_ok_and(|expected| expected == root);
-    if !machine && !windows_current_user_installation_root().is_ok_and(|expected| expected == root)
-    {
-        return Ok(None);
-    }
-    let intent = root.join(WINDOWS_UPDATE_INTENT_RECORD);
-    let recovery = match fs::symlink_metadata(&intent) {
-        Ok(_) if machine => {
-            open_windows_machine_installation_record(&intent)?;
-            true
-        }
-        Ok(_) => {
-            open_owned_installation_record(&intent)?;
-            true
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
-    };
-    let updater = if recovery && machine {
-        windows_machine_runtime_updater(&runtime)?
-    } else if recovery {
-        let updater = runtime.join(WINDOWS_UPDATER_EXECUTABLE_NAME);
-        open_owned_installation_record(&updater)?;
-        updater
-    } else {
-        let Some(updater) = windows_installation_updater(&entry)? else {
-            return Ok(None);
-        };
-        updater
-    };
-    Ok(Some(Installation {
-        updater,
-        format: UpdateFormat::Inno,
-        recovery,
-    }))
+    alcomd_platform::windows_native_inno_installation(&std::env::current_exe()?).map(
+        |installation| {
+            installation.map(|inno| Installation {
+                inno,
+                format: UpdateFormat::Inno,
+            })
+        },
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -309,7 +310,6 @@ fn installed() -> io::Result<Option<Installation>> {
         updater.map(|updater| Installation {
             updater,
             format: UpdateFormat::Appimage,
-            recovery: false,
         })
     })
 }
@@ -319,19 +319,13 @@ fn installed() -> io::Result<Option<Installation>> {
     Ok(None)
 }
 
+#[cfg(target_os = "linux")]
 fn start_updater(installation: &Installation, arguments: &[OsString]) -> io::Result<()> {
     let working_directory = installation
         .updater
         .parent()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let arguments = arguments.iter().map(OsString::as_os_str);
-    #[cfg(windows)]
-    return alcomd_platform::start_core_process(
-        &installation.updater,
-        arguments,
-        Some(working_directory),
-    );
-    #[cfg(not(windows))]
     std::process::Command::new(&installation.updater)
         .args(arguments)
         .current_dir(working_directory)

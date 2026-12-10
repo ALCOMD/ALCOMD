@@ -13,33 +13,21 @@ use sha2::{Digest, Sha256};
 pub mod distribution;
 pub mod product_update;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 mod command;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 pub(crate) use command::run_command;
-#[cfg(windows)]
-pub(crate) use command::run_command_with_exit_code;
 #[cfg(target_os = "linux")]
 mod linux_portable;
 #[cfg(target_os = "linux")]
 pub use linux_portable::{
-    PortableCliAction, PortableCliStatus, apply_portable_update, portable_cli,
-    resume_portable_update, start_portable, start_portable_cli_if_selected,
+    PortableCliAction, PortableCliStatus, apply_portable_update, portable_cli, start_portable,
+    start_portable_cli_if_selected,
 };
 #[cfg(windows)]
 mod windows_installation;
 #[cfg(windows)]
-pub use windows_installation::{
-    ScopeDestinationAction, ScopeSourceAction, WindowsInstallScope, WindowsScopePlanArguments,
-    apply_installed_update, apply_machine_update_worker, complete_windows_scope_account,
-    coordinate_windows_scope_destination, coordinate_windows_scope_source,
-    finish_offline_windows_update, preflight_inno_installation, prepare_offline_windows_update,
-    register_installed_core, remove_retired_windows_scope, request_windows_machine_scope_source,
-    resume_installed_update, resume_machine_update_worker, stage_installed_update,
-    unregister_installed_core, verify_core_installation, verify_installed_machine_uninstall,
-    verify_retired_windows_scope_uninstall, windows_install_programs,
-    windows_scope_plan_fingerprint, with_windows_desktop_restart,
-};
+pub use windows_installation::{verify_core_installation, windows_install_programs};
 
 /// Verifies the signature of Core's package before registration or serving.
 #[cfg(target_os = "linux")]
@@ -50,12 +38,8 @@ pub fn verify_core_installation(executable: &Path) -> anyhow::Result<bool> {
     let data = alcomd_platform::DataConfig::default();
     let runtime = alcomd_platform::linux_installation_runtime(&core, &data)?;
     let version = env!("CARGO_PKG_VERSION").parse()?;
-    if runtime == alcomd_platform::linux_portable_runtime(&data)? {
-        distribution::verify_portable_runtime(&runtime, &version)
-    } else {
-        distribution::verify_installed_release(&runtime, distribution::Target::Linux, &version)
-    }
-    .context("Linux installed product payload did not verify")?;
+    distribution::verify_installed_release(&runtime, distribution::Target::Linux, &version)
+        .context("Linux installed product payload did not verify")?;
     Ok(true)
 }
 

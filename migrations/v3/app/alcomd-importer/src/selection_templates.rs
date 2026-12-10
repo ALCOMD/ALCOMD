@@ -90,6 +90,8 @@ pub(super) fn run(
         approved == digest,
         "source no longer matches the approved selection"
     );
+    #[cfg(windows)]
+    alcomd_platform::ensure_windows_installation_available()?;
     let automatic_stage = staging.is_none() && !archives.is_empty();
     let default_stage = automatic_stage
         .then(|| default_staging(&digest))

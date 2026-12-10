@@ -110,8 +110,17 @@ fn run(request: Request) -> Result<ResultValue, &'static str> {
         return Err(UNAVAILABLE);
     }
 
-    let data = alcomd_platform::DataConfig::default();
-    let core = alcomd_platform::registered_core_executable(&data)
+    #[cfg(any(windows, target_os = "linux"))]
+    let core = {
+        let executable = std::env::current_exe().map_err(|_| INVALID_PACKAGE)?;
+        #[cfg(windows)]
+        let core = alcomd_platform::windows_installation_core(&executable);
+        #[cfg(target_os = "linux")]
+        let core = alcomd_platform::linux_installation_core(&executable);
+        core.map_err(|_| INVALID_PACKAGE)?.ok_or(INVALID_PACKAGE)?
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let core = alcomd_platform::registered_core_executable(&alcomd_platform::DataConfig::default())
         .map_err(|_| INVALID_PACKAGE)?
         .ok_or(INVALID_PACKAGE)?;
     let runtime = core.parent().ok_or(INVALID_PACKAGE)?;
@@ -127,16 +136,6 @@ fn run(request: Request) -> Result<ResultValue, &'static str> {
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     return Err(UNAVAILABLE);
 
-    #[cfg(target_os = "linux")]
-    let verified = if runtime
-        == alcomd_platform::linux_portable_runtime(&data).map_err(|_| INVALID_PACKAGE)?
-    {
-        alcomd_updater::distribution::verify_portable_runtime(runtime, &version)
-    } else {
-        verify_installed_release(runtime, target, &version)
-    }
-    .map_err(|_| INVALID_PACKAGE)?;
-    #[cfg(not(target_os = "linux"))]
     let verified =
         verify_installed_release(runtime, target, &version).map_err(|_| INVALID_PACKAGE)?;
     let relative = verified.binary("importer").ok_or(INVALID_PACKAGE)?;

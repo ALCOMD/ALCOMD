@@ -1541,24 +1541,15 @@ fn spawn_daemon(config: &ClientConfig) -> Result<Option<DaemonProcess>, ClientEr
 #[cfg(windows)]
 fn windows_store_activation_selected() -> io::Result<bool> {
     use alcomd_platform::{
-        WindowsInstallChannel, windows_check_install_conflicts, windows_in_store_package,
-        windows_store_core_is_registered, windows_store_registered_package_names,
+        WindowsInstallChannel, windows_require_clear_installation,
+        windows_store_registered_package_names,
     };
-
-    if windows_store_registered_package_names()?.len() != 1 {
+    let installed = windows_store_registered_package_names()?;
+    if installed.is_empty() {
         return Ok(false);
     }
-    let blocked = !windows_check_install_conflicts(WindowsInstallChannel::Msix, None)?.is_empty();
-    if blocked
-        && (windows_in_store_package()?
-            || windows_store_core_is_registered(&DataConfig::default())?)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "uninstall the other ALCOMD version before starting the Store installation",
-        ));
-    }
-    Ok(!blocked)
+    windows_require_clear_installation(WindowsInstallChannel::Msix, None, false)?;
+    Ok(installed.len() == 1)
 }
 
 fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
@@ -1582,8 +1573,7 @@ fn daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
 
 fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError> {
     #[cfg(target_os = "macos")]
-    if !config.require_installation
-        && config.data_directory.is_none()
+    if config.data_directory.is_none()
         && config.runtime_directory.is_none()
         && let Some(core) = alcomd_platform::macos_installation_core(
             &std::env::current_exe().map_err(ClientError::StartDaemon)?,
@@ -1603,70 +1593,26 @@ fn implicit_daemon_command(config: &ClientConfig) -> Result<Command, ClientError
         .clone()
         .map(DataConfig::isolated)
         .unwrap_or_default();
-    #[cfg(windows)]
+    #[cfg(target_os = "linux")]
     if config.data_directory.is_none()
         && config.runtime_directory.is_none()
-        && let Some(core) =
-            alcomd_platform::windows_msi_core_executable(&data).map_err(ClientError::StartDaemon)?
+        && let Some(image) =
+            alcomd_platform::registered_linux_appimage(&data).map_err(ClientError::StartDaemon)?
     {
-        return installation_daemon_command(&core);
+        let mut command = Command::new(image);
+        command.arg("--start-core");
+        return Ok(command);
     }
-    #[cfg(windows)]
-    let official_core = if !config.require_installation
-        && config.data_directory.is_none()
-        && config.runtime_directory.is_none()
-    {
-        alcomd_platform::windows_installation_core(
-            &std::env::current_exe().map_err(ClientError::StartDaemon)?,
-        )
-        .map_err(ClientError::StartDaemon)?
-    } else {
-        None
-    };
     match alcomd_platform::registered_core_executable(&data) {
-        Ok(Some(daemon)) => {
-            let mut command = Command::new(&daemon);
-            command.current_dir(daemon.parent().ok_or(ClientError::DaemonPathUnavailable)?);
-            Ok(command)
-        }
-        #[cfg(windows)]
-        Ok(None) | Err(_) if official_core.is_some() => installation_daemon_command(
-            official_core
-                .as_deref()
-                .ok_or(ClientError::DaemonPathUnavailable)?,
-        ),
+        Ok(Some(daemon)) => installation_daemon_command(&daemon),
         Ok(None) => unregistered_daemon_command(config, &data),
-        #[cfg(windows)]
-        Err(error)
-            if error.kind() == io::ErrorKind::WouldBlock
-                && config.data_directory.is_none()
-                && config.runtime_directory.is_none() =>
-        {
-            let core = alcomd_platform::windows_retired_machine_installation_core(&data)
-                .map_err(ClientError::StartDaemon)?
-                .ok_or(ClientError::StartDaemon(error))?;
-            installation_daemon_command(&core)
-        }
-        #[cfg(target_os = "linux")]
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::InvalidData | io::ErrorKind::NotFound
-            ) && config.data_directory.is_none()
-                && config.runtime_directory.is_none() =>
-        {
-            let core = alcomd_platform::linux_deb_replacement_core(&data)
-                .map_err(ClientError::StartDaemon)?
-                .ok_or(ClientError::StartDaemon(error))?;
-            installation_daemon_command(&core)
-        }
         Err(error) => Err(ClientError::StartDaemon(error)),
     }
 }
 
 fn unregistered_daemon_command(
     config: &ClientConfig,
-    data: &DataConfig,
+    _data: &DataConfig,
 ) -> Result<Command, ClientError> {
     let development = if config.require_installation {
         None
@@ -1680,22 +1626,7 @@ fn unregistered_daemon_command(
         }
         Some(command)
     };
-    if config.data_directory.is_none() && config.runtime_directory.is_none() {
-        let core = discover_installed_core(data).map_err(ClientError::StartDaemon)?;
-        if let Some(core) = core {
-            return installation_daemon_command(&core);
-        }
-    }
     development.ok_or(ClientError::DaemonPathUnavailable)
-}
-
-fn discover_installed_core(_data: &DataConfig) -> io::Result<Option<PathBuf>> {
-    #[cfg(windows)]
-    return alcomd_platform::windows_inno_core_executable(_data);
-    #[cfg(target_os = "linux")]
-    return alcomd_platform::linux_deb_core_executable();
-    #[cfg(target_os = "macos")]
-    return alcomd_platform::macos_external_core_executable();
 }
 
 fn default_daemon_command() -> Result<Command, ClientError> {

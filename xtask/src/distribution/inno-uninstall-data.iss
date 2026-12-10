@@ -1,9 +1,62 @@
-var
-  RemoveLocalData, LocalDataCleanupReady: Boolean;
+const
+  ProcessQueryLimitedInformation = $1000;
+  CleanupTokenAccess = $000E; // TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE
+  TokenElevationClass = 20;
+  LocalAppDataFolder = $001C;
+  FolderPathCapacity = 260; // SHGetFolderPathW requires MAX_PATH characters
 
-function LocalProductData: String;
+var
+  RemoveLocalData: Boolean;
+
+function GetShellWindow: Integer;
+  external 'GetShellWindow@user32.dll stdcall uninstallonly';
+function GetWindowThreadProcessId(Window: Integer; var ProcessId: Cardinal): Cardinal;
+  external 'GetWindowThreadProcessId@user32.dll stdcall uninstallonly';
+function OpenProcess(Access: Cardinal; InheritHandle: Boolean; ProcessId: Cardinal): Integer;
+  external 'OpenProcess@kernel32.dll stdcall uninstallonly';
+function OpenProcessToken(Process: Integer; Access: Cardinal; var Token: Integer): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall uninstallonly';
+function GetTokenInformation(Token: Integer; InformationClass: Cardinal;
+  var Value: Cardinal; Length: Cardinal; var ReturnedLength: Cardinal): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall uninstallonly';
+function ImpersonateLoggedOnUser(Token: Integer): Boolean;
+  external 'ImpersonateLoggedOnUser@advapi32.dll stdcall uninstallonly';
+function RevertToSelf: Boolean;
+  external 'RevertToSelf@advapi32.dll stdcall uninstallonly';
+procedure ExitProcess(Code: Cardinal);
+  external 'ExitProcess@kernel32.dll stdcall uninstallonly';
+function GetCleanupFolder(Window, Folder, Token: Integer; Flags: Cardinal; Buffer: String): Integer;
+  external 'SHGetFolderPathW@shell32.dll stdcall uninstallonly';
+
+function OpenDesktopUserToken: Integer;
+var Window, Process, Token: Integer; ProcessId, Elevated, ReturnedLength: Cardinal;
 begin
-  Result := ExpandConstant('{localappdata}\@DATA_DIRECTORY@\data');
+  Result := 0;
+  Window := GetShellWindow;
+  if (Window = 0) or (GetWindowThreadProcessId(Window, ProcessId) = 0) then Exit;
+  Process := OpenProcess(ProcessQueryLimitedInformation, False, ProcessId);
+  if Process = 0 then Exit;
+  try
+    if not OpenProcessToken(Process, CleanupTokenAccess, Token) then Exit;
+    if GetTokenInformation(Token, TokenElevationClass, Elevated, 4, ReturnedLength) and
+      (Elevated = 0) then
+      Result := Token
+    else
+      CloseWindowsHandle(Token);
+  finally
+    CloseWindowsHandle(Process);
+  end;
+end;
+
+function LocalProductData(Token: Integer): String;
+var Folder: String; Terminator: Integer;
+begin
+  Result := '';
+  SetLength(Folder, FolderPathCapacity);
+  if GetCleanupFolder(0, LocalAppDataFolder, Token, 0, Folder) <> 0 then Exit;
+  Terminator := Pos(#0, Folder);
+  if Terminator > 1 then
+    Result := AddBackslash(Copy(Folder, 1, Terminator - 1)) + '@DATA_DIRECTORY@\data';
 end;
 
 function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
@@ -34,7 +87,10 @@ begin
     DescriptionLabel.Parent := Page;
     DescriptionLabel.AutoSize := False;
     DescriptionLabel.WordWrap := True;
-    DescriptionLabel.SetBounds(0, ScaleY(8), Page.ClientWidth, ScaleY(64));
+    if CheckCaption = '' then
+      DescriptionLabel.SetBounds(0, ScaleY(8), Page.ClientWidth, Page.ClientHeight - ScaleY(8))
+    else
+      DescriptionLabel.SetBounds(0, ScaleY(8), Page.ClientWidth, ScaleY(64));
     DescriptionLabel.Caption := Description;
     CheckBox := TNewCheckBox.Create(Page);
     CheckBox.Parent := Page;
@@ -84,10 +140,7 @@ procedure InitializeUninstallProgressForm;
 var
   KeepLocalData: Boolean;
 begin
-  // A machine uninstall may run under a different account's elevated token.
-  if UninstallSilent or IsAdminInstallMode or
-    (ExpandConstant('{param:ALCOMDRetireScope|}') <> '') or EntryIsMissing(LocalProductData) then
-    Exit;
+  if UninstallSilent then Exit;
   KeepLocalData := True;
   if not ShowUninstallStep(CustomMessage('UninstallDataTitle'), CustomMessage('UninstallDataDescription'),
     CustomMessage('UninstallKeepData'), KeepLocalData) then
@@ -99,10 +152,7 @@ function ManagedDataDirectory(Parent, Name: String): Boolean;
 begin
   Result := False;
   if Parent = '' then
-    Result := (Name = 'config') or (Name = 'extensions') or (Name = 'package-cache') or
-      (Name = 'templates') or (Name = 'unity-migration-recovery') or (Name = 'user-package-staging')
-  else if Parent = '\extensions' then
-    Result := (Name = 'packages') or (Name = 'staging') or (Name = 'backups') or (Name = 'source-cache')
+    Result := (Name = 'config') or (Name = 'package-cache') or (Name = 'templates')
   else if Parent = '\package-cache' then
     Result := (Name = 'sha256') or (Name = 'incoming')
   else if Parent = '\package-cache\sha256' then
@@ -136,7 +186,7 @@ begin
   end;
 end;
 
-function ManagedDataTree(Root, Relative: String; var Remaining: Integer; Remove: Boolean): Boolean;
+function RemoveManagedData(Root, Relative: String; var Remaining: Integer): Boolean;
 var
   Directory, Name: String;
   Entry: TFindRec;
@@ -145,64 +195,70 @@ begin
   Directory := Root + Relative;
   if not PlainDirectoryChain(Directory, False) or not FindFirst(Directory + '\*', Entry) then
     Exit;
+  Result := True;
   try
     repeat
       Name := Entry.Name;
       if (Name <> '.') and (Name <> '..') then begin
         Remaining := Remaining - 1;
-        if (Remaining < 0) or (Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0) then
+        if Remaining < 0 then begin
+          Result := False;
           Exit;
-        if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
-          if not ManagedDataDirectory(Relative, Name) or
-            not ManagedDataTree(Root, Relative + '\' + Name, Remaining, Remove) then
-            Exit;
-        end else begin
-          if not ManagedDataFile(Directory, Relative, Name) then
-            Exit;
-          if Remove and (not PlainDirectoryChain(Directory, False) or
-            not PlainFile(Directory + '\' + Name) or not DeleteFile(Directory + '\' + Name)) then
-            Exit;
+        end;
+        if Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT = 0 then begin
+          if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
+            if ManagedDataDirectory(Relative, Name) and
+              not RemoveManagedData(Root, Relative + '\' + Name, Remaining) then
+              Result := False;
+          end else if ManagedDataFile(Directory, Relative, Name) and
+            (not PlainDirectoryChain(Directory, False) or
+              not PlainFile(Directory + '\' + Name) or not DeleteFile(Directory + '\' + Name)) then
+            Result := False;
         end;
       end;
     until not FindNext(Entry);
-    Result := True;
   finally
     FindClose(Entry);
   end;
-  if Result and Remove then
-    Result := PlainDirectoryChain(Directory, False) and RemoveDir(Directory);
+  if PlainDirectoryChain(Directory, False) then
+    RemoveDir(Directory);
+end;
+
+function CleanLocalData(Token: Integer): Boolean;
+var Root: String; Remaining: Integer;
+begin
+  Result := False;
+  Root := LocalProductData(Token);
+  if Root = '' then Exit;
+  Remaining := 100000;
+  Result := EntryIsMissing(Root) or RemoveManagedData(Root, '', Remaining);
 end;
 
 procedure FinishLocalDataCleanup;
-var
-  Root, Detached: String;
-  Remaining: Integer;
+var Token: Integer; Cleaned: Boolean;
 begin
-  Root := LocalProductData;
-  if EntryIsMissing(Root) then
-    Exit;
-  Remaining := 100000;
-  // Treat backups, pending work, installed extension data and unrecognized content
-  // as ambiguous. Inspect everything before making a change to the account's data.
-  if not PlainDirectoryChain(Root, False) or not PlainFile(Root + '\state.db') or
-    not ManagedDataTree(Root, '', Remaining, False) then begin
-    SuppressibleMsgBox(CustomMessage('DataCleanupKept'), mbInformation, MB_OK, IDOK);
-    Exit;
+  Cleaned := False;
+  try
+    if not IsAdminInstallMode then
+      Cleaned := CleanLocalData(0)
+    else begin
+      Token := OpenDesktopUserToken;
+      if Token <> 0 then
+        try
+          // Resolve and change only the desktop user's data, with that user's access.
+          if ImpersonateLoggedOnUser(Token) then
+            try
+              Cleaned := CleanLocalData(Token);
+            finally
+              if not RevertToSelf then ExitProcess(1);
+            end;
+        finally
+          CloseWindowsHandle(Token);
+        end;
+    end;
+  except
+    Log('Local data cleanup failed: ' + GetExceptionMessage);
   end;
-  Detached := GenerateUniqueName(AddBackslash(ExtractFileDir(Root)), '.data-removal');
-  if (Detached = '') or not RenameFile(Root, Detached) then begin
+  if not Cleaned then
     SuppressibleMsgBox(CustomMessage('DataCleanupFailed'), mbInformation, MB_OK, IDOK);
-    Exit;
-  end;
-  Remaining := 100000;
-  if not ManagedDataTree(Detached, '', Remaining, False) then begin
-    if RenameFile(Detached, Root) then
-      SuppressibleMsgBox(CustomMessage('DataCleanupKept'), mbInformation, MB_OK, IDOK)
-    else
-      SuppressibleMsgBox(CustomMessage('DataCleanupFailed') + #13#10 + Detached, mbInformation, MB_OK, IDOK);
-    Exit;
-  end;
-  Remaining := 100000;
-  if not ManagedDataTree(Detached, '', Remaining, True) then
-    SuppressibleMsgBox(CustomMessage('DataCleanupFailed') + #13#10 + Detached, mbInformation, MB_OK, IDOK);
 end;

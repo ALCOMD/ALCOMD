@@ -2030,8 +2030,9 @@ const productUpdateFixture = query.get("product-update-fixture");
 if (productUpdateFixture !== null) {
     const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
     mockWindows("main");
-    let state: { state: string; version?: string; bytes?: number } = {
-        state: productUpdateFixture === "recovery" ? "recovery" : "idle",
+    const ready = { state: "ready", version: "4.0.0-alpha.1", installer: productUpdateFixture === "inno" };
+    let state: { state: string; version?: string; bytes?: number; installer?: boolean } = {
+        state: productUpdateFixture === "store" ? "microsoftStore" : "idle",
     };
     mockIPC((command, args) => {
         if (command === "gui_portable_cli") return "unsupported";
@@ -2047,14 +2048,18 @@ if (productUpdateFixture !== null) {
             case "download":
                 state = productUpdateFixture === "cancel"
                     ? { state: "downloading" }
-                    : { state: "ready", version: "4.0.0-alpha.1" };
+                    : ready;
                 return { state: "downloading" };
             case "cancel":
                 state = { state: "idle" };
                 break;
             case "install":
-            case "resume":
-                state = { state: "restarting" };
+                if (ready.installer) {
+                    state = { state: "installerOpen" };
+                    window.setTimeout(() => { state = ready; }, 750);
+                } else {
+                    state = { state: "restarting" };
+                }
                 break;
         }
         return state;

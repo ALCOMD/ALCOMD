@@ -5,8 +5,6 @@ use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{AtFlags, RenameFlags, fstat, fsync, renameat_with, statat};
-use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 
 use crate::core_installation::open_protected_file;
@@ -26,7 +24,7 @@ pub struct PortableImage {
 impl PortableImage {
     pub fn open(path: &Path) -> io::Result<Self> {
         validate_absolute_path(path)?;
-        let file = File::from(open_protected_file(path, true, true)?);
+        let (file, _) = crate::open_plain_file(path)?;
         let identity = PortableImageIdentity::of(&file)?;
         if identity.size == 0 {
             return Err(invalid_origin());
@@ -47,74 +45,20 @@ impl PortableImage {
         self.identity.size
     }
 
-    /// Opens a replaceable AppImage owned by this account, in an account-owned directory.
-    pub fn open_for_update(path: &Path) -> io::Result<Self> {
-        let image = Self::open(path)?;
-        if image.identity.uid != geteuid().as_raw() {
-            return Err(untrusted_update());
-        }
-        update_parent(path)?;
-        Ok(image)
-    }
-
-    /// Checks a protected, account-owned destination for a newly staged AppImage.
-    pub fn check_destination(path: &Path) -> io::Result<()> {
-        validate_absolute_path(path)?;
-        update_parent(path).map(drop)
-    }
-
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Rechecks the two anchored names, exchanges them atomically and syncs both directories.
-    pub fn exchange_for_update(&self, other: &Self) -> io::Result<()> {
-        let left_directory = update_parent(&self.path)?;
-        let right_directory = update_parent(&other.path)?;
-        let left_name = self.path.file_name().ok_or_else(invalid_origin)?;
-        let right_name = other.path.file_name().ok_or_else(invalid_origin)?;
-        let left_stat = statat(&left_directory, left_name, AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(io::Error::from)?;
-        let right_stat = statat(&right_directory, right_name, AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(io::Error::from)?;
-        if self.identity == other.identity
-            || self.identity.device != other.identity.device
-            || PortableImageIdentity::from_stat(&left_stat) != self.identity
-            || PortableImageIdentity::from_stat(&right_stat) != other.identity
+    /// Replaces only the selected image after rechecking the two file identities.
+    pub fn replace_with(&self, candidate: &Self) -> io::Result<()> {
+        if Self::open(&self.path)?.identity != self.identity
+            || Self::open(&candidate.path)?.identity != candidate.identity
+            || self.identity == candidate.identity
         {
             return Err(changed_image());
         }
-        renameat_with(
-            &left_directory,
-            left_name,
-            &right_directory,
-            right_name,
-            RenameFlags::EXCHANGE,
-        )
-        .map_err(io::Error::from)?;
-        fsync(&right_directory).map_err(io::Error::from)?;
-        fsync(&left_directory).map_err(io::Error::from)
+        std::fs::rename(&candidate.path, &self.path)
     }
-}
-
-fn update_parent(path: &Path) -> io::Result<rustix::fd::OwnedFd> {
-    let parent = path.parent().ok_or_else(invalid_origin)?;
-    let directory = crate::unix::open_protected_directory_chain(parent)?;
-    let stat = fstat(&directory).map_err(io::Error::from)?;
-    if stat.st_uid != geteuid().as_raw()
-        || stat.st_mode & 0o022 != 0
-        || stat.st_mode & 0o300 != 0o300
-    {
-        return Err(untrusted_update());
-    }
-    Ok(directory)
-}
-
-fn untrusted_update() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        "AppImage is not owned by this account",
-    )
 }
 
 /// The origin of a verified portable runtime installed for the current user.
@@ -150,22 +94,6 @@ impl PortableImageIdentity {
             ctime_seconds: metadata.ctime(),
             ctime_nanoseconds: metadata.ctime_nsec(),
         })
-    }
-
-    fn from_stat(stat: &rustix::fs::Stat) -> Self {
-        Self {
-            uid: stat.st_uid,
-            device: stat.st_dev,
-            inode: stat.st_ino,
-            size: stat.st_size.cast_unsigned(),
-            ctime_seconds: stat.st_ctime,
-            ctime_nanoseconds: stat.st_ctime_nsec.cast_signed(),
-        }
-    }
-
-    fn same_object(self, other: Self) -> bool {
-        (self.uid, self.device, self.inode, self.size)
-            == (other.uid, other.device, other.inode, other.size)
     }
 }
 
@@ -224,24 +152,6 @@ impl PortableOrigin {
         Ok(())
     }
 
-    /// Proves the exact entry is absent in its protected, account-owned directory.
-    pub(super) fn owned_image_is_absent(&self) -> io::Result<bool> {
-        if self.file_identity.uid != geteuid().as_raw() {
-            return Ok(false);
-        }
-        let directory = update_parent(&self.app_image_path)?;
-        // A missing mount must not look like a removed image.
-        if fstat(&directory).map_err(io::Error::from)?.st_dev != self.file_identity.device {
-            return Ok(false);
-        }
-        let name = self.app_image_path.file_name().ok_or_else(invalid_origin)?;
-        match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Err(rustix::io::Errno::NOENT) => Ok(true),
-            Ok(_) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     pub fn payload_manifest_sha256(&self) -> &str {
         &self.payload_manifest_sha256
     }
@@ -252,11 +162,6 @@ impl PortableOrigin {
 
     pub fn image_sha256(&self) -> &str {
         &self.app_image_sha256
-    }
-
-    /// Tests the recorded inode after an atomic exchange has legitimately changed its ctime.
-    pub fn identifies_image(&self, image: &PortableImage) -> bool {
-        self.file_identity.same_object(image.identity)
     }
 
     fn parse(bytes: &[u8]) -> io::Result<Self> {
@@ -376,7 +281,6 @@ mod tests {
         assert_eq!(origin.app_image_sha256, image_digest);
         assert_eq!(origin.payload_manifest_sha256(), manifest_digest);
         origin.revalidate().expect("same file identity");
-        assert!(!origin.owned_image_is_absent().expect("present image"));
 
         let moved = directory.0.join("moved.AppImage");
         fs::rename(&path, &moved).expect("move image fixture");
@@ -384,24 +288,9 @@ mod tests {
             origin.revalidate().expect_err("missing image").kind(),
             io::ErrorKind::NotFound
         );
-        assert!(origin.owned_image_is_absent().expect("retired image"));
         symlink(&moved, &path).expect("substitute a symbolic link");
         assert!(origin.revalidate().is_err());
-        assert!(
-            !origin
-                .owned_image_is_absent()
-                .expect("linked name is present")
-        );
         fs::remove_file(&path).expect("remove fixture link");
-        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o500))
-            .expect("make directory read-only");
-        let unsafe_parent = origin.owned_image_is_absent();
-        fs::set_permissions(&directory.0, fs::Permissions::from_mode(0o700))
-            .expect("restore directory mode");
-        assert_eq!(
-            unsafe_parent.expect_err("unsafe parent").kind(),
-            io::ErrorKind::PermissionDenied
-        );
         write_image(&path);
         assert_eq!(
             origin.revalidate().expect_err("replacement image").kind(),
@@ -411,7 +300,8 @@ mod tests {
     }
 
     #[test]
-    fn atomic_exchange_preserves_both_images_and_refuses_replaced_stage() -> io::Result<()> {
+    fn atomic_replacement_updates_only_selected_image_and_refuses_replaced_stage() -> io::Result<()>
+    {
         let directory = TestDirectory::new();
         let active = directory.0.join("便携 测试.AppImage");
         let stage = directory.0.join("stage");
@@ -420,25 +310,22 @@ mod tests {
         write_image(&active);
         write_image(&staged);
         fs::write(&staged, b"next portable fixture")?;
-        let old = PortableImage::open_for_update(&active)?;
+        let old = PortableImage::open(&active)?;
         let original = PortableOrigin::bind(&old, &"a".repeat(64), &"b".repeat(64))?;
-        let stale = PortableImage::open_for_update(&staged)?;
+        let stale = PortableImage::open(&staged)?;
         let untouched = stage.join("unknown.AppImage");
         fs::rename(&staged, &untouched)?;
         write_image(&staged);
-        assert!(old.exchange_for_update(&stale).is_err());
+        assert!(old.replace_with(&stale).is_err());
         assert_eq!(fs::read(&active)?, b"portable image fixture");
         assert_eq!(fs::read(&untouched)?, b"next portable fixture");
         fs::remove_file(&staged)?;
         fs::rename(untouched, &staged)?;
-        let next = PortableImage::open_for_update(&staged)?;
-        let candidate = PortableOrigin::bind(&next, &"c".repeat(64), &"d".repeat(64))?;
-        old.exchange_for_update(&next)?;
+        let next = PortableImage::open(&staged)?;
+        old.replace_with(&next)?;
         assert!(original.revalidate().is_err());
-        assert!(original.identifies_image(&PortableImage::open_for_update(&staged)?));
-        assert!(candidate.identifies_image(&PortableImage::open_for_update(&active)?));
         assert_eq!(fs::read(&active)?, b"next portable fixture");
-        assert_eq!(fs::read(&staged)?, b"portable image fixture");
+        assert!(!staged.exists());
         Ok(())
     }
 

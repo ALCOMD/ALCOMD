@@ -67,10 +67,6 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
             if entry.file_name() == "config" {
                 continue;
             }
-            #[cfg(target_os = "linux")]
-            if alcomd_platform::linux_portable_runtime_is_known(&data, &entry.path())? {
-                continue;
-            }
             if entry.path() == registration
                 && alcomd_platform::registered_core_executable(&data)?.is_some()
             {
@@ -287,33 +283,13 @@ pub async fn register_installation<F>(
 where
     F: Future<Output = ()>,
 {
-    #[cfg(target_os = "linux")]
-    use alcomd_platform::{
-        check_linux_core_registration as check_registration,
-        publish_linux_core_registration as publish_registration,
-    };
-    #[cfg(target_os = "macos")]
-    use alcomd_platform::{
-        check_macos_core_registration as check_registration,
-        macos_installation_runtime as installation_runtime,
-        publish_macos_core_registration as publish_registration,
-    };
-    #[cfg(windows)]
-    use alcomd_platform::{
-        check_windows_core_registration as check_registration,
-        publish_windows_core_registration as publish_registration,
-        windows_installation_runtime as installation_runtime,
-    };
-
     let executable = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
-    let runtime = alcomd_platform::linux_installation_runtime(&executable, &data)?;
-    #[cfg(any(windows, target_os = "macos"))]
-    let runtime = installation_runtime(&executable)?;
-    let already_registered = check_registration(&data, &runtime)?;
-    if already_registered && serve_until.is_none() {
-        return Ok(());
-    }
+    alcomd_platform::linux_installation_runtime(&executable, &data)?;
+    #[cfg(target_os = "macos")]
+    alcomd_platform::macos_installation_runtime(&executable)?;
+    #[cfg(windows)]
+    alcomd_platform::windows_installation_runtime(&executable)?;
     let (listener, applications) = initialize_daemon_with_directories(
         IpcConfig::default(),
         data.clone(),
@@ -321,7 +297,6 @@ where
     )
     .await?;
     recover_startup_credentials(&applications).await?;
-    publish_registration(&data, &runtime)?;
     if verified_official_payload {
         // The official runtime has already been verified. A damaged or read-only
         // display catalog must never prevent product initialization or direct use.
@@ -691,6 +666,7 @@ where
         &applications.m2,
         &applications.m6,
         idle_shutdown::STARTUP_GRACE,
+        false,
     );
     tokio::pin!(idle);
     tokio::pin!(shutdown);
@@ -705,7 +681,7 @@ where
                         if requested != uninstalling {
                             uninstalling = requested;
                             stop_admitting.send_replace(requested);
-                            idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
+                            idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
                         }
                     }
                     Err(error) if !uninstall_probe_reported => {
@@ -726,14 +702,14 @@ where
             result = connections.join_next(), if !connections.is_empty() => {
                 let _ = result;
                 if connections.is_empty() {
-                    idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
+                    idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
                 }
             }
             () = &mut idle, if connections.is_empty() => {
                 if discovery_tasks.is_empty() && repository_refresh_tasks.is_empty() {
                     break;
                 }
-                idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE));
+                idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
             }
             _ = discovery_tick.tick(), if !uninstalling => discovery_requested = true,
             () = applications.repository_refresh_requested.notified(), if !uninstalling && repository_refresh_tasks.is_empty() => {
@@ -764,7 +740,7 @@ where
                 }
             }
             _ = discovery_tasks.join_next(), if !discovery_tasks.is_empty() => {}
-            _ = runtime_tick.tick() => {
+            _ = runtime_tick.tick(), if !uninstalling => {
                 applications
                     .m6
                     .maintain_runtime(current_time_ms().map_err(bind_as_io)?)
@@ -796,7 +772,7 @@ where
     let _ = applications.client_catalog.flush().await;
     applications
         .m6
-        .shutdown_runtime()
+        .shutdown_runtime(uninstalling)
         .await
         .map_err(|_| io::Error::other("Extension runtime shutdown failed"))?;
     Ok(())

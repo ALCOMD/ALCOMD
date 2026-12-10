@@ -14,6 +14,126 @@ pub(super) const VOLUME_ROOT: &str = "DmgRoot";
 const INFO_PLIST: &str = "Contents/Info.plist";
 const ICON_NAME: &str = "icon.icns";
 const ICON_PATH: &str = "Contents/Resources/icon.icns";
+const SPARKLE_FRAMEWORK: &str = "Contents/Frameworks/Sparkle.framework";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SparkleInputs {
+    archive: PathBuf,
+    archive_sha256: String,
+    feed_url: String,
+    public_ed_key: String,
+    bundle_build: u32,
+}
+
+impl SparkleInputs {
+    pub(super) fn read(path: &Path) -> anyhow::Result<Self> {
+        let path = std::path::absolute(path)?;
+        let (file, _) = alcomd_platform::open_plain_file(&path)?;
+        let mut bytes = Vec::new();
+        file.take(8_193).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 8_192, "Sparkle configuration is too large");
+        let mut inputs: Self = serde_json::from_slice(&bytes)?;
+        if inputs.archive.is_relative() {
+            inputs.archive = path
+                .parent()
+                .context("Sparkle config has no parent")?
+                .join(inputs.archive);
+        }
+        inputs.validate()?;
+        Ok(inputs)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        let key = self.public_ed_key.as_bytes();
+        ensure!(
+            key.len() == 44
+                && key[43] == b'='
+                && key[..43]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(b))
+                && b"AEIMQUYcgkosw048".contains(&key[42]),
+            "Sparkle requires a canonical 32-byte base64 Ed25519 public key"
+        );
+        let feed = self
+            .feed_url
+            .strip_prefix("https://")
+            .context("Sparkle appcast must use HTTPS")?;
+        let (host, path) = feed
+            .split_once('/')
+            .context("Sparkle appcast requires a host and path")?;
+        ensure!(
+            !host.is_empty()
+                && !path.is_empty()
+                && host.split('.').all(|part| !part.is_empty()
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                && self
+                    .feed_url
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !b"\\#".contains(&b)),
+            "invalid Sparkle appcast URL"
+        );
+        ensure!(
+            self.bundle_build > 0,
+            "Sparkle requires a positive, increasing bundle build number"
+        );
+        Ok(())
+    }
+
+    pub(super) fn install(&self, bundle: &Path) -> anyhow::Result<()> {
+        ensure!(cfg!(target_os = "macos"), "bundle Sparkle on macOS");
+        let temp = tempfile::tempdir_in(bundle.parent().context("bundle has no parent")?)?;
+        let local = temp.path().join("reviewed-sparkle.tar");
+        copy_component(&self.archive, &local)?;
+        super::native_package::verify_pin(&local, &self.archive_sha256)?;
+        let extracted = temp.path().join("contents");
+        fs::create_dir(&extracted)?;
+        // macOS bsdtar's default secure extraction rejects '..', absolute paths
+        // escaping the extraction root, and paths traversing archive-created links.
+        run(
+            Command::new("/usr/bin/tar")
+                .args(["-xf"])
+                .arg(&local)
+                .arg("-C")
+                .arg(&extracted),
+            "extract pinned Sparkle archive",
+        )?;
+        let framework = extracted.join("Sparkle.framework");
+        ensure!(
+            fs::symlink_metadata(&framework)?.file_type().is_dir(),
+            "expected Sparkle.framework at archive root"
+        );
+        verify_framework(&framework)?;
+        fs::create_dir(bundle.join("Contents/Frameworks"))?;
+        fs::rename(framework, bundle.join(SPARKLE_FRAMEWORK))?;
+        copy_component(
+            &extracted.join("LICENSE"),
+            &bundle.join("Contents/Resources/Sparkle-LICENSE"),
+        )?;
+        for (key, action, value) in [
+            ("CFBundleVersion", "-replace", self.bundle_build.to_string()),
+            ("SUFeedURL", "-insert", self.feed_url.clone()),
+            ("SUPublicEDKey", "-insert", self.public_ed_key.clone()),
+        ] {
+            run(
+                Command::new("/usr/bin/plutil")
+                    .args([action, key, "-string", &value])
+                    .arg(bundle.join(INFO_PLIST)),
+                "set Sparkle bundle metadata",
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn verify_framework(framework: &Path) -> anyhow::Result<()> {
+    run(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(framework),
+        "verify sealed Sparkle framework",
+    )
+}
 
 pub(super) fn bundle_path(volume_parent: &Path, product: &ProductConfig) -> PathBuf {
     volume_parent
@@ -21,16 +141,9 @@ pub(super) fn bundle_path(volume_parent: &Path, product: &ProductConfig) -> Path
         .join(format!("{}.app", product.identity.install_directory))
 }
 
-pub(super) fn runtime_path(
-    volume_parent: &Path,
-    product: &ProductConfig,
-    version: &semver::Version,
-) -> PathBuf {
-    bundle_path(volume_parent, product)
-        .join("Contents/Resources/runtime")
-        .join(version.to_string())
+pub(super) fn runtime_path(volume_parent: &Path, product: &ProductConfig) -> PathBuf {
+    bundle_path(volume_parent, product).join("Contents/Resources/runtime")
 }
-
 pub(super) fn gui_entry(bundle: &Path, product: &ProductConfig) -> PathBuf {
     bundle.join("Contents/MacOS").join(&product.binaries.gui)
 }
@@ -242,9 +355,7 @@ pub(super) fn verify_image(
     let checked = (|| -> anyhow::Result<()> {
         let source_bundle = bundle_path(layout, product);
         let bundle = mountpoint.join(source_bundle.file_name().context("missing bundle name")?);
-        let runtime = bundle
-            .join("Contents/Resources/runtime")
-            .join(candidate.version.to_string());
+        let runtime = bundle.join("Contents/Resources/runtime");
         let verified = variant.verify(&runtime, candidate)?;
         ensure!(
             verified.manifest_sha256 == manifest,
@@ -267,7 +378,12 @@ pub(super) fn verify_image(
                 );
             }
         }
-        for relative in [INFO_PLIST, ICON_PATH] {
+        let mut sealed_files = vec![INFO_PLIST, ICON_PATH];
+        if let Variant::Dmg(_) = variant {
+            verify_framework(&bundle.join(SPARKLE_FRAMEWORK))?;
+            sealed_files.push("Contents/Resources/Sparkle-LICENSE");
+        }
+        for relative in sealed_files {
             let expected = fs::read(source_bundle.join(relative))?;
             let (file, _) = alcomd_platform::open_plain_file(&bundle.join(relative))?;
             let mut actual = Vec::new();
@@ -306,6 +422,29 @@ fn run(command: &mut Command, step: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparkle_requires_https_canonical_key_and_increasing_build() -> anyhow::Result<()> {
+        let mut inputs = SparkleInputs {
+            archive: PathBuf::from("Sparkle.tar.xz"),
+            archive_sha256: "a".repeat(64),
+            feed_url: "https://updates.example.invalid/alcomd.xml".into(),
+            public_ed_key: format!("{}=", "A".repeat(43)),
+            bundle_build: 17,
+        };
+        inputs.validate()?;
+        inputs.bundle_build = 0;
+        assert!(inputs.validate().is_err());
+        inputs.bundle_build = 17;
+        inputs.public_ed_key.replace_range(42..43, "B");
+        assert!(inputs.validate().is_err());
+        inputs.public_ed_key.replace_range(42..43, "A");
+        inputs.feed_url = "https://updates.example.invalid@other.invalid/alcomd.xml".into();
+        assert!(inputs.validate().is_err());
+        inputs.feed_url = "http://updates.example.invalid/alcomd.xml".into();
+        assert!(inputs.validate().is_err());
+        Ok(())
+    }
 
     #[test]
     fn bundle_metadata_preserves_launch_services_declarations() -> anyhow::Result<()> {

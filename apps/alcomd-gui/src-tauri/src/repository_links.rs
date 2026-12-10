@@ -28,14 +28,10 @@ pub(crate) fn registration_available(app: &AppHandle) -> bool {
         let Ok(exe) = tauri::utils::platform::current_exe().and_then(std::fs::canonicalize) else {
             return false;
         };
-        if !matches!(
+        matches!(
             alcomd_platform::windows_managed_installation(&exe),
-            Ok(None | Some((_, Some(false))))
-        ) {
-            return false;
-        }
-        !alcomd_platform::windows_machine_installation_root()
-            .is_ok_and(|root| exe.starts_with(root))
+            Ok(None | Some((alcomd_platform::WindowsInstallChannel::Msi, _)))
+        )
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {

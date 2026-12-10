@@ -12,13 +12,6 @@ pub fn linux_filesystem_is_full(path: &Path) -> io::Result<bool> {
     Ok(available.f_bavail == 0 || (available.f_files != 0 && available.f_favail == 0))
 }
 
-/// Reports the bytes available to the calling Windows account on this directory's volume.
-#[cfg(windows)]
-pub fn windows_available_storage(path: &Path) -> io::Result<u64> {
-    validate_path_text(path)?;
-    crate::windows::available_storage(path)
-}
-
 /// Resolves platform defaults without creating directories or inspecting project data.
 pub fn default_storage_directories() -> io::Result<(PathBuf, PathBuf)> {
     let home = home_directory()?;
@@ -66,14 +59,29 @@ fn validate_bounded_path(path: &Path, max_bytes: usize) -> io::Result<()> {
 /// Opens a regular file without following a link at the leaf and identifies the open object.
 #[cfg(windows)]
 pub fn open_plain_file(path: &Path) -> io::Result<(std::fs::File, Vec<u8>)> {
+    open_windows_plain_file(path, false)
+}
+
+/// Opens a release asset for reading and denies write/delete sharing until it is dropped.
+#[cfg(windows)]
+pub fn hold_windows_release_asset(path: &Path) -> io::Result<std::fs::File> {
+    open_windows_plain_file(path, true).map(|(file, _)| file)
+}
+
+#[cfg(windows)]
+fn open_windows_plain_file(path: &Path, hold: bool) -> io::Result<(std::fs::File, Vec<u8>)> {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
 
     validate_path_text(path)?;
-    let file = std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    options
         .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    if hold {
+        options.share_mode(FILE_SHARE_READ);
+    }
+    let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || is_link_or_reparse(&metadata) {
         return Err(invalid("file must be a plain regular file"));
@@ -653,6 +661,25 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    #[cfg(windows)]
+    #[test]
+    fn held_release_asset_can_be_read_but_not_replaced_or_overwritten() -> io::Result<()> {
+        let root = fixture();
+        std::fs::create_dir(&root)?;
+        let asset = root.join("更新 test.exe");
+        let renamed = root.join("renamed.exe");
+        std::fs::write(&asset, b"verified installer bytes")?;
+        let held = hold_windows_release_asset(&asset)?;
+        assert_eq!(std::fs::read(&asset)?, b"verified installer bytes");
+        assert!(std::fs::rename(&asset, &renamed).is_err());
+        assert!(std::fs::write(&asset, b"different bytes").is_err());
+        drop(held);
+        std::fs::rename(&asset, &renamed)?;
+        assert_eq!(std::fs::read(&renamed)?, b"verified installer bytes");
+        std::fs::remove_file(renamed)?;
+        std::fs::remove_dir(root)
+    }
 
     #[cfg(unix)]
     #[test]

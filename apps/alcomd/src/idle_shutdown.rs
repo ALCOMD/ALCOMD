@@ -11,16 +11,17 @@ pub(super) async fn wait(
     application: &M2Application,
     extensions: &M6ExtensionApplication,
     grace: Duration,
+    installation_maintenance: bool,
 ) {
     tokio::time::sleep(grace).await;
     let mut reported_error = false;
     loop {
         let active_work = match application.has_unfinished_operations().await {
-            Ok(false) => extensions
+            Ok(false) if !installation_maintenance => extensions
                 .has_scoped_background_work()
                 .await
                 .map_err(|error| error.to_string()),
-            Ok(true) => Ok(true),
+            Ok(active) => Ok(active),
             Err(error) => Err(error.to_string()),
         };
         match active_work {

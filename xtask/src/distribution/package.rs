@@ -31,9 +31,11 @@ pub(super) enum Variant<'a> {
         identity: Option<&'a msix::Identity>,
     },
     Msi(Option<msi::ReleaseInputs<'a>>),
+    Dmg(&'a super::dmg::SparkleInputs),
     Msix {
         identity: &'a msix::Identity,
         fixture: bool,
+        development_revision: Option<u16>,
     },
 }
 
@@ -143,14 +145,18 @@ pub(super) fn export(
     };
     let linux_root = format!("usr/lib/{package}/runtime/{version}");
     let runtime = match format {
-        Format::Inno | Format::Msi => layout.join("runtime").join(&version),
+        Format::Inno if !for_fixture => layout.join("runtime"),
+        Format::Msi => layout.join("runtime"),
+        Format::Inno => layout.join("runtime").join(&version),
         Format::Msix => layout
             .join(msix::PACKAGE_DIRECTORY)
             .join("runtime")
             .join(&version),
-        Format::Dmg => super::dmg::runtime_path(layout, product, &candidate.version),
+        Format::Dmg => super::dmg::runtime_path(layout, product),
         Format::Appimage => layout.join("AppDir").join(&linux_root),
-        Format::Deb => layout.join("deb-root").join(&linux_root),
+        Format::Deb => layout
+            .join("deb-root")
+            .join(format!("usr/lib/{package}/runtime")),
     };
     fs::create_dir_all(&runtime)?;
     for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
@@ -168,8 +174,13 @@ pub(super) fn export(
     let manifest_digest = format_digest(&verified.manifest_sha256);
     if let Variant::Msi(preflight) = variant {
         msi::export(layout, &runtime, product, candidate, &verified, preflight)?;
-    } else if let Variant::Msix { identity, .. } = variant {
-        msix::export(layout, product, candidate, identity)?;
+    } else if let Variant::Msix {
+        identity,
+        development_revision,
+        ..
+    } = variant
+    {
+        msix::export(layout, product, candidate, identity, development_revision)?;
     } else if for_fixture {
         match format {
             Format::Inno => export_inno(layout, &fixture, &version)?,
@@ -193,7 +204,11 @@ pub(super) fn export(
                     candidate.target,
                     super::runtime_binaries(product).map(|binary| runtime.join(binary)),
                 )?;
+                let Variant::Dmg(sparkle) = variant else {
+                    anyhow::bail!("DMG requires reviewed Sparkle inputs");
+                };
                 super::dmg::export(root, layout, &runtime, product, candidate, &verified)?;
+                sparkle.install(&super::dmg::bundle_path(layout, product))?;
             }
             Format::Appimage => export_product_appimage(root, layout, product, &linux_root)?,
             Format::Deb => export_product_deb(
@@ -229,13 +244,6 @@ pub(super) fn export(
             let tree = layout.join("deb-root");
             let launcher = (!for_fixture).then(|| tree.join("usr/bin").join(&product.binaries.cli));
             set_unix_package_modes(&tree, &runtime, product, launcher.as_deref())?;
-            if !for_fixture {
-                use std::os::unix::fs::PermissionsExt as _;
-                fs::set_permissions(
-                    tree.join("DEBIAN/preinst"),
-                    fs::Permissions::from_mode(0o755),
-                )?;
-            }
         }
     }
 
@@ -457,7 +465,7 @@ fn export_product_deb(
     let applications = tree.join("usr/share/applications");
     fs::create_dir_all(&applications)?;
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName={display}\nExec=/usr/lib/{package}/runtime/{version}/{gui} %u\nIcon={desktop_id}\nCategories=Development;\nMimeType={mime_types}\n"
+        "[Desktop Entry]\nType=Application\nName={display}\nExec=/usr/lib/{package}/runtime/{gui} %u\nIcon={desktop_id}\nCategories=Development;\nMimeType={mime_types}\n"
     );
     publish_file(
         &applications,
@@ -477,41 +485,7 @@ fn export_product_deb(
         "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0, desktop-file-utils, shared-mime-info\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
         deb_version(version)
     );
-    publish_deb_control(layout, &control)?;
-    let preinst = deb_preinst(package, version, &format_digest(&verified.manifest_sha256));
-    publish_file(&tree.join("DEBIAN"), "preinst", preinst.as_bytes())
-}
-
-fn deb_preinst(package: &str, version: &semver::Version, expected_digest: &str) -> String {
-    // dpkg supplies the existing version before unpacking overwrites any files. On removal the
-    // package manager owns the program files only. No maintenance script enters account data.
-    format!(
-        r#"#!/bin/sh
-set -eu
-
-[ "$1" = upgrade ] || exit 0
-
-if dpkg --compare-versions "$2" gt "$3"; then
-    printf '%s\n' '{package}: downgrading an installed package is unsupported.' >&2
-    exit 1
-fi
-
-if [ "${{2#*~}}" = "$2" ] && [ "${{3#*~}}" != "$3" ]; then
-    printf '%s\n' '{package}: a prerelease cannot upgrade a stable installation. Remove the stable package with your package manager before switching. User data is kept.' >&2
-    exit 1
-fi
-
-if dpkg --compare-versions "$2" eq "$3"; then
-    manifest="${{DPKG_ROOT:-}}/usr/lib/{package}/runtime/{version}/{MANIFEST_NAME}"
-    if [ -f "$manifest" ] && [ ! -L "$manifest" ] &&
-        checksum=$(sha256sum < "$manifest") && [ "${{checksum%% *}}" = '{expected_digest}' ]; then
-        exit 0
-    fi
-    printf '%s\n' '{package}: cannot verify the same installed payload. Remove the old package with your package manager and try again. User data is kept.' >&2
-    exit 1
-fi
-"#
-    )
+    publish_deb_control(layout, &control)
 }
 
 fn publish_deb_control(layout: &Path, control: &str) -> anyhow::Result<()> {
@@ -524,55 +498,42 @@ fn publish_deb_control(layout: &Path, control: &str) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn deb_preinst_accepts_native_upgrade_and_exact_repair() -> anyhow::Result<()> {
-        use std::process::Command;
-
-        match Command::new("dpkg").arg("--version").output() {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            result => assert!(result?.status.success()),
-        }
-
-        let root = tempfile::tempdir()?;
-        let script = root.path().join("preinst");
-        let runtime = root.path().join("usr/lib/alcomd/runtime/4.0.0");
-        let manifest = runtime.join(MANIFEST_NAME);
-        fs::create_dir_all(&runtime)?;
-        fs::write(&manifest, b"hello")?;
-        let version = "4.0.0".parse()?;
-        let digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-        fs::write(&script, deb_preinst("alcomd", &version, digest))?;
-        let run = |arguments: &[&str]| {
-            Command::new("sh")
-                .arg(&script)
-                .args(arguments)
-                .env("DPKG_ROOT", root.path())
-                .output()
+    fn product_deb_layout_is_owned_by_dpkg_without_maintenance_scripts() -> anyhow::Result<()> {
+        let root = crate::workspace_root();
+        let product: ProductConfig = toml::from_str(include_str!("../../../alcomd.product.toml"))?;
+        let candidate = Candidate {
+            target: Target::Linux,
+            version: product.product.version.parse()?,
+            source_commit: "0".repeat(40),
         };
-
-        assert!(run(&["install"])?.status.success());
-        assert!(run(&["install", "4.0.0-1", "4.0.0-1"])?.status.success());
-        assert!(
-            run(&["upgrade", "4.0.0~beta.3-1", "4.0.0-1"])?
-                .status
-                .success()
-        );
-        assert!(
-            run(&["upgrade", "4.0.0~beta.3-1", "4.0.1~beta.1-1"])?
-                .status
-                .success()
-        );
-        assert!(!run(&["upgrade", "4.0.1-1", "4.0.0-1"])?.status.success());
-        let rejected = run(&["upgrade", "4.0.0-1", "4.0.1~beta.1-1"])?;
-        assert!(!rejected.status.success());
-        assert!(String::from_utf8(rejected.stderr)?.contains("stable installation"));
-        assert!(run(&["upgrade", "4.0.0-1", "4.0.0-1"])?.status.success());
-
-        fs::write(&manifest, b"different payload")?;
-        let rejected = run(&["upgrade", "4.0.0-1", "4.0.0-1"])?;
-        assert!(!rejected.status.success());
-        assert!(String::from_utf8(rejected.stderr)?.contains("Remove the old package"));
+        let layout = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let tree = layout.path().join("deb-root");
+        let package = &product.product.technical_name;
+        let runtime = tree.join(format!("usr/lib/{package}/runtime"));
+        fs::create_dir_all(&runtime)?;
+        super::super::create_fixture(&runtime, &product, &candidate)?;
+        let verified = Variant::Fixture.verify(&runtime, &candidate)?;
+        export_product_deb(
+            &root,
+            layout.path(),
+            &runtime,
+            &product,
+            &candidate.version,
+            &verified,
+        )?;
+        assert_eq!(fs::read_dir(tree.join("DEBIAN"))?.count(), 1);
+        assert!(tree.join("DEBIAN/control").is_file());
+        assert!(tree.join("usr/bin").join(&product.binaries.cli).is_file());
+        let desktop = fs::read_to_string(
+            tree.join("usr/share/applications")
+                .join(format!("{}.desktop", product.identity.linux_desktop_id)),
+        )?;
+        assert!(desktop.contains(&format!(
+            "Exec=/usr/lib/{package}/runtime/{} %u\n",
+            product.binaries.gui
+        )));
+        assert!(!desktop.contains(&candidate.version.to_string()));
         Ok(())
     }
 

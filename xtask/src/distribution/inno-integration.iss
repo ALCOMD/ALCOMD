@@ -1,0 +1,173 @@
+function EnvironmentKey: String;
+begin
+  if IsAdminInstallMode then
+    Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+  else
+    Result := 'Environment';
+end;
+
+function ReadPath(var Value: String; var Kind: Cardinal): Boolean;
+var Hive, Size: Cardinal; Status: Integer;
+begin
+  if IsAdminInstallMode then Hive := HKEY_LOCAL_MACHINE else Hive := HKEY_CURRENT_USER;
+  Value := ''; Kind := 0; Size := 0;
+  Status := ReadRegistryValueType(Hive, EnvironmentKey, 'Path', $10000006, Kind, 0, Size);
+  Result := Status = 2;
+  if Result then begin Kind := 0; Exit; end;
+  Result := (Status = 0) and (Size <= 65534) and
+    RegQueryStringValue(HKA64, EnvironmentKey, 'Path', Value);
+end;
+
+function WritePath(Value: String; Kind: Cardinal): Boolean;
+begin
+  case Kind of
+    0: Result := RegDeleteValue(HKA64, EnvironmentKey, 'Path');
+    1: Result := RegWriteStringValue(HKA64, EnvironmentKey, 'Path', Value);
+    2: Result := RegWriteExpandStringValue(HKA64, EnvironmentKey, 'Path', Value);
+  else
+    Result := False;
+  end;
+end;
+
+function ContainsPathEntry(Value, Entry: String): Boolean;
+var Delimiter: Integer; Candidate: String;
+begin
+  Value := Value + ';';
+  Result := False;
+  while Value <> '' do begin
+    Delimiter := Pos(';', Value);
+    Candidate := Trim(Copy(Value, 1, Delimiter - 1));
+    Delete(Value, 1, Delimiter);
+    if (Length(Candidate) >= 2) and (Candidate[1] = '"') and
+      (Candidate[Length(Candidate)] = '"') then
+      Candidate := Copy(Candidate, 2, Length(Candidate) - 2);
+    if CompareText(RemoveBackslashUnlessRoot(Candidate), Entry) = 0 then begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function InstallCliPath: Boolean;
+var Entry, Value, Receipt: String; Kind: Cardinal;
+begin
+  Result := False;
+  Entry := ExpandConstant('{app}\bin');
+  if (Pos(';', Entry) <> 0) or (Pos('%', Entry) <> 0) or not ReadPath(Value, Kind) then Exit;
+  if ContainsPathEntry(Value, Entry) then begin Result := True; Exit; end;
+  if Kind = 0 then begin Receipt := 'missing|' + Entry; Kind := 2; end
+  else Receipt := 'existing|' + Entry;
+  if Value <> '' then Value := Value + ';';
+  Value := Value + Entry;
+  if Length(Value) > 32766 then Exit;
+  if not RegWriteStringValue(HKA64, IntegrationKey, 'PathOwner', Receipt) then Exit;
+  Result := WritePath(Value, Kind);
+  if not Result then RegDeleteValue(HKA64, IntegrationKey, 'PathOwner');
+end;
+
+procedure RemoveCliPath;
+var Entry, Value, Receipt, Token: String; Kind: Cardinal; Position: Integer;
+begin
+  Entry := ExpandConstant('{app}\bin');
+  if not RegQueryStringValue(HKA64, IntegrationKey, 'PathOwner', Receipt) or
+    ((Receipt <> 'missing|' + Entry) and (Receipt <> 'existing|' + Entry)) then Exit;
+  if not ReadPath(Value, Kind) then begin Log('Cannot read the current PATH; leaving it unchanged.'); Exit; end;
+  Value := ';' + Value + ';';
+  Token := ';' + Entry + ';';
+  Position := Pos(Token, Value);
+  if (Position <> 0) and (Pos(Token, Copy(Value, Position + Length(Token) - 1, Length(Value))) = 0) then begin
+    Delete(Value, Position, Length(Token) - 1);
+    Value := Copy(Value, 2, Length(Value) - 2);
+    if (Value = '') and (Receipt = 'missing|' + Entry) then Kind := 0;
+    if not WritePath(Value, Kind) then Log('Could not remove the ALCOMD PATH entry.');
+  end;
+  RegDeleteValue(HKA64, IntegrationKey, 'PathOwner');
+end;
+
+procedure PublishShortcut(Receipt, Candidate, Destination: String);
+var Digest: String;
+begin
+  if not PlainFile(Candidate) then Exit;
+  if not EntryIsMissing(Destination) and
+    (not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Digest) or
+     not PlainFileMatches(Destination, Digest)) then Exit;
+  if not FileCopy(Candidate, Destination, EntryIsMissing(Destination)) then begin
+    Log('Could not install shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
+    Exit;
+  end;
+  RegWriteStringValue(HKA64, IntegrationKey, Receipt, Lowercase(GetSHA256OfFile(Candidate)));
+end;
+
+procedure RemoveShortcut(Receipt, Destination: String);
+var Digest: String;
+begin
+  if not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Digest) then Exit;
+  if PlainFileMatches(Destination, Digest) and not DeleteFile(Destination) then begin
+    Log('Could not remove shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
+    Exit;
+  end;
+  RegDeleteValue(HKA64, IntegrationKey, Receipt);
+end;
+
+procedure ApplyAssociation(Remove: Boolean; Key, Name, Value: String);
+var Current: String;
+begin
+  if Remove then begin
+    if RegQueryStringValue(HKA64, Key, Name, Current) and (Current = Value) then begin
+      if not RegDeleteValue(HKA64, Key, Name) then Log('Could not remove association value: ' + Key + '\' + Name);
+      RegDeleteKeyIfEmpty(HKA64, Key);
+    end;
+  end else if not RegValueExists(HKA64, Key, Name) then begin
+    if not RegWriteStringValue(HKA64, Key, Name, Value) then Log('Could not register association value: ' + Key + '\' + Name);
+  end;
+end;
+
+procedure ReconcileAssociations(Remove: Boolean);
+begin
+@ASSOCIATION_CALLS@
+  NotifyAssociations($08000000, 0, 0, 0);
+end;
+
+function StartMenuLink: String;
+begin
+  Result := ExpandConstant('{autoprograms}\@APP_NAME@.lnk');
+end;
+
+function DesktopLink: String;
+begin
+  Result := ExpandConstant('{autodesktop}\@APP_NAME@.lnk');
+end;
+
+procedure InstallIntegration;
+var Owner: String;
+begin
+  if RegQueryStringValue(HKA64, IntegrationKey, 'Root', Owner) and
+    (CompareText(Owner, ExpandConstant('{app}')) <> 0) then Exit;
+  if not RegWriteStringValue(HKA64, IntegrationKey, 'Root', ExpandConstant('{app}')) then begin
+    Log('Could not record integration ownership. Existing integration was left unchanged.');
+    Exit;
+  end;
+  CliPathAvailable := InstallCliPath;
+  if not CliPathAvailable then Log(CustomMessage('CliPathInstallFailed'));
+  if not WizardNoIcons then begin
+    PublishShortcut('StartMenu', ExpandConstant('{tmp}\product-start-menu.lnk'), StartMenuLink);
+    if WizardIsTaskSelected('desktopicon') then
+      PublishShortcut('Desktop', ExpandConstant('{tmp}\product-desktop.lnk'), DesktopLink)
+    else
+      RemoveShortcut('Desktop', DesktopLink);
+  end;
+  ReconcileAssociations(False);
+end;
+
+procedure RemoveIntegration;
+var Owner: String;
+begin
+  if not RegQueryStringValue(HKA64, IntegrationKey, 'Root', Owner) or
+    (CompareText(Owner, ExpandConstant('{app}')) <> 0) then Exit;
+  RemoveCliPath;
+  RemoveShortcut('StartMenu', StartMenuLink);
+  RemoveShortcut('Desktop', DesktopLink);
+  ReconcileAssociations(True);
+  RegDeleteValue(HKA64, IntegrationKey, 'Root');
+  RegDeleteKeyIfEmpty(HKA64, IntegrationKey);
+end;

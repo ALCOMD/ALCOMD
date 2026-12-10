@@ -33,45 +33,26 @@ pub use core_installation::{
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
-    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, check_linux_core_registration,
-    check_linux_portable_update_registration, linux_deb_core_executable,
-    linux_deb_replacement_core, linux_installation_core, linux_installation_runtime,
-    linux_portable_runtime, linux_portable_runtime_for_version, linux_portable_runtime_is_known,
-    linux_portable_update_updater, publish_linux_core_registration,
-    publish_linux_portable_update_registration, registered_linux_portable_runtime,
+    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, linux_appimage_integration_directory,
+    linux_deb_core_executable, linux_installation_core, linux_installation_runtime,
+    linux_mounted_appimage_runtime, linux_portable_update_updater, registered_linux_appimage,
     require_unprivileged_linux_installation,
 };
 #[cfg(target_os = "macos")]
 pub use core_installation::{
-    MACOS_GUI_EXECUTABLE_NAME, check_macos_core_registration, macos_external_core_executable,
-    macos_installation_core, macos_installation_runtime, publish_macos_core_registration,
+    MACOS_GUI_EXECUTABLE_NAME, macos_external_core_executable, macos_installation_core,
+    macos_installation_runtime,
 };
 #[cfg(windows)]
 pub use core_installation::{
-    WINDOWS_ACTIVE_RUNTIME_RECORD, WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME,
-    WINDOWS_INSTALLATION_ROOT_RECORD, WINDOWS_SCOPE_TRANSITION_RECORD,
-    WINDOWS_UPDATE_INTENT_RECORD, WINDOWS_UPDATER_EXECUTABLE_NAME, WindowsInnoUninstallWatch,
-    WindowsInstallationUpdate, WindowsScopeRegistrationTransfer, WindowsScopeTransitionSource,
-    check_empty_windows_installation_directory, check_windows_core_registration,
-    create_windows_machine_installation_directory, create_windows_machine_installation_record,
-    hold_windows_installation, open_windows_machine_installation_record,
-    publish_windows_core_registration, release_windows_installation_root,
-    remove_windows_core_registration, reserve_windows_installation_root,
-    validate_windows_installation_root, validate_windows_machine_installation_record_parent,
-    wait_for_windows_inno_shutdown, windows_current_user_installation_root,
-    windows_inno_core_executable, windows_inno_uninstall_watch, windows_installation_core,
+    WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
+    WindowsInnoInstallation, WindowsInnoUninstallWatch, WindowsInstalledProcess,
+    ensure_windows_installation_available, hold_windows_installation,
+    wait_for_windows_inno_shutdown, windows_inno_uninstall_watch, windows_installation_core,
     windows_installation_directory_has_files, windows_installation_runtime,
-    windows_installation_updater, windows_installed_executables_in_use,
-    windows_machine_installation_root, windows_machine_runtime_updater,
-    windows_manage_installed_executables, windows_managed_installation,
-    windows_msi_core_executable, windows_retired_machine_installation_core,
-    windows_store_core_is_registered,
+    windows_installed_executables, windows_managed_installation, windows_native_inno_installation,
 };
-#[cfg(windows)]
-pub use core_installation::{
-    WINDOWS_SCOPE_DESTINATION_COMMIT_RECORD, WINDOWS_SCOPE_DESTINATION_RECORD,
-    WindowsScopeTransitionDestination,
-};
+
 pub use credential_vault::{delete_credential, read_credential, write_credential};
 pub use external_path::external_filesystem_path;
 #[cfg(target_os = "linux")]
@@ -81,10 +62,10 @@ pub use linux_portable_cli::{
 };
 #[cfg(target_os = "linux")]
 pub use linux_portable_origin::{PORTABLE_ORIGIN_FILE, PortableImage, PortableOrigin};
+#[cfg(windows)]
+pub use storage_directories::hold_windows_release_asset;
 #[cfg(target_os = "linux")]
 pub use storage_directories::linux_filesystem_is_full;
-#[cfg(windows)]
-pub use storage_directories::windows_available_storage;
 pub use storage_directories::{PlainFileForDeletion, open_plain_file_for_deletion};
 pub use storage_directories::{
     default_storage_directories, normalize_storage_directory, open_plain_file,
@@ -158,7 +139,7 @@ pub use windows_install_conflicts::{
     WindowsMsiInstallation, windows_check_install_conflicts, windows_inno_installation,
     windows_msi_installs, windows_require_clear_installation,
     windows_require_clear_installation_for_ui, windows_require_msi_maintenance,
-    windows_show_install_conflict, windows_show_install_conflict_and_wait,
+    windows_show_install_conflict,
 };
 #[cfg(windows)]
 pub use windows_unity_window::{
@@ -187,10 +168,8 @@ pub use windows::{
 };
 #[cfg(windows)]
 pub use windows::{
-    WindowsElevatedProcess, WindowsMachineUpdateInput, WindowsMachineUpdateOutput,
-    confirm_windows_installation, notify_windows_installation, prepare_windows_machine_update,
-    read_windows_installation_registry_string, receive_windows_machine_update,
-    start_elevated_windows_program, windows_process_is_elevated,
+    confirm_windows_installation, notify_windows_installation,
+    read_windows_installation_registry_string, windows_process_is_elevated,
 };
 
 /// Verifies the Windows trust chain and the exact organization of an executable's signer.

@@ -29,7 +29,7 @@ export const productUpdateMessages: TranslationTable = {
     "Downloading the signed update…": { "zh-CN": "正在下载已签名的更新…", "ja-JP": "署名済みの更新をダウンロードしています…" },
     "Version {version} is ready to install.": { "zh-CN": "版本 {version} 已准备好安装。", "ja-JP": "バージョン {version} をインストールできます。" },
     "Install and restart": { "zh-CN": "安装并重启", "ja-JP": "インストールして再起動" },
-    "Resume and restart": { "zh-CN": "恢复并重启", "ja-JP": "更新を再開して再起動" },
+    "Open installer": { "zh-CN": "打开安装程序", "ja-JP": "セットアップを開く" },
     "ALCOMD will close to complete the update. Close any other ALCOMD clients before continuing.": {
         "zh-CN": "ALCOMD 将退出以完成更新。请先关闭其他 ALCOMD 客户端。",
         "ja-JP": "更新を完了するため ALCOMD を終了します。続行する前に、ほかの ALCOMD クライアントを閉じてください。",
@@ -39,6 +39,8 @@ export const productUpdateMessages: TranslationTable = {
         "zh-CN": "更新未能完成。请关闭其他 ALCOMD 客户端，再检查更新并重试。",
         "ja-JP": "更新を完了できませんでした。ほかの ALCOMD クライアントを閉じて、もう一度更新を確認してください。",
     },
-    "An interrupted update is ready to resume.": { "zh-CN": "有一项中断的更新可以恢复。", "ja-JP": "中断された更新を再開できます。" },
+    "Continue or cancel in the ALCOMD installer.": { "zh-CN": "请在 ALCOMD 安装程序中继续或取消。", "ja-JP": "ALCOMD セットアップで続行するか、キャンセルしてください。" },
+    "Open Microsoft Store updates": { "zh-CN": "打开 Microsoft Store 更新页", "ja-JP": "Microsoft Store の更新を開く" },
+    "Microsoft Store manages updates for this installation.": { "zh-CN": "此安装由 Microsoft Store 管理更新。", "ja-JP": "このインストールの更新は Microsoft Store が管理します。" },
     "Restarting to complete the update…": { "zh-CN": "正在重启以完成更新…", "ja-JP": "更新を完了するため再起動しています…" },
 };

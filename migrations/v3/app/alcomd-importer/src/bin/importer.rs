@@ -39,9 +39,7 @@ enum Command {
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
-    let result = match arguments.command {
-        Command::Select(arguments) => selection::run(arguments),
-    };
+    let result = run(arguments.command);
     match result {
         Ok(value) => {
             if serde_json::to_writer(io::stdout().lock(), &value).is_err() {
@@ -58,5 +56,13 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run(command: Command) -> anyhow::Result<serde_json::Value> {
+    #[cfg(windows)]
+    alcomd_platform::ensure_windows_installation_available()?;
+    match command {
+        Command::Select(arguments) => selection::run(arguments),
     }
 }

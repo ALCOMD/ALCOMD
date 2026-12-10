@@ -626,10 +626,11 @@ mod tests {
             fs::DirBuilder::new().mode(0o700).create(&path)?;
         }
         #[cfg(windows)]
-        fs::create_dir(&path)?;
-        let stage = Stage::open(&path, "fixture.exe")?;
+        fs::create_dir(&path).context("create signed-envelope fixture directory")?;
+        let stage = Stage::open(&path, "fixture.exe").context("open signed-envelope fixture")?;
         let body = b"{ \"manifest\": \"a\", \"signature\": \"b\" }\n";
-        let envelope = publish_signed_envelope(&stage, body)?;
+        let envelope =
+            publish_signed_envelope(&stage, body).context("publish signed-envelope fixture")?;
         assert_eq!(fs::read(&envelope)?, body);
         assert_eq!(publish_signed_envelope(&stage, body)?, envelope);
         fs::write(&envelope, b"tampered")?;

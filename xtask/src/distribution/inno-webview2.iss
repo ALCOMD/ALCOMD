@@ -44,7 +44,7 @@ begin
     Exit;
   Log('Microsoft Edge WebView2 Evergreen Runtime is unavailable for the selected installation scope.');
   Result := CustomMessage('WebView2Required');
-  if WizardSilent or CommittingUpdate then
+  if WizardSilent then
     Exit;
   if SuppressibleMsgBox(Result + #13#10#13#10 + CustomMessage('WebView2Download'),
     mbConfirmation, MB_YESNO, IDNO) <> IDYES then

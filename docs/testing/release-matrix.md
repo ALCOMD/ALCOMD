@@ -1,6 +1,6 @@
 # 4.0.0 发布测试矩阵
 
-状态：产品、打包与平台技术基线已由 A-024/A-025 批准。M12 本轮工程范围已验收，公开发行待批准。
+状态：产品、打包与平台技术基线已由 A-024/A-025 批准。2026-12-10 原生安装生命周期重构仍在验收，沿用下文历史证据作为基线。新候选的通过、失败及未执行项见 [M12 本轮取证](../exec-plans/M12-full-product-distribution.md#实施切片和取证)。
 
 2026-11-28 按所有者决定，M12 工程收尾使用 Windows 11 与 Ubuntu 22.04 的原生发行件证据。Windows 两种安装范围和 Ubuntu DEB、AppImage 均通过 `807b55b6` 的隔离 v3 迁移清理对账。Win10 和 macOS 原生测试跳过，Win11 剩余桌面用例延期，均记为未执行。公开 4.0.0 暂缓，仍按 A-017 放行。实施顺序、签名和生产放行见 [M12 实施计划](../exec-plans/M12-full-product-distribution.md)。
 
@@ -25,7 +25,7 @@ ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri �
 | Linux x86_64 | AppImage | `ALCOMD_4.0.0_linux_x86_64.AppImage` | 是 |
 | Linux amd64 | DEB | `ALCOMD_4.0.0_linux_amd64.deb` | 是 |
 
-官网 EXE 和 MSI 各用一个文件提供当前用户和全用户安装。签名文件、更新压缩包和更新清单是辅助资产。
+官网 EXE 和 MSI 各用一个文件提供当前用户和全用户安装。对应的签名和更新清单作为辅助资产交付。
 
 WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。WinGet 的 `msstore` 源按正式 Store ID 获取商店版。分别验收安装、更新、卸载和渠道选择。[WinGet 验收合同](../exec-plans/M12-full-product-distribution.md#winget)
 
@@ -33,23 +33,21 @@ WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。W
 
 ## Windows 安装范围矩阵
 
-现有双向范围转换用例属于 Inno。新增 MSI 支持同范围升级与修复，跨范围交接走显式卸载和重装。商店版在首次激活前检查其他 v4 入口，三个渠道均核对卸载后资料保全和包外 IPC。
+官网 EXE 和 MSI 都支持原范围升级与修复。跨范围通过系统卸载与重装显式切换。商店版在首次激活前检查其他 v4 入口，三个渠道均核对卸载后资料保全和包外 IPC。
 
 | 场景 | 预期行为 |
 |---|---|
 | 当前用户默认安装 | 不提升；安装至 `%LOCALAPPDATA%\Programs\ALCOMD\`；只写用户 PATH |
 | 所有用户显式安装 | 仅在用户选择后请求 UAC；安装至 `%ProgramFiles%\ALCOMD\`；只写系统 PATH |
-| 当前用户转所有用户 | 检测旧范围，受控迁移后移除旧用户 PATH 与安装登记，不允许双实例 |
-| 所有用户转当前用户 | 检测旧范围，受控迁移后移除旧系统 PATH 与安装登记，不允许双实例 |
+| 当前用户转所有用户 | 在系统卸载原范围并默认保留资料，再选择全用户安装，核对旧用户 PATH 与登记已撤下 |
+| 所有用户转当前用户 | 在系统卸载原范围并默认保留资料，再选择当前用户安装，核对旧系统 PATH 与登记已撤下 |
 | 多用户 | 用户数据与全局程序文件隔离，非安装用户不得继承错误的用户级状态 |
 | 自定义路径 | 所有写入、升级、卸载和恢复均使用解析后的真实安装根，不能退回默认路径 |
 
 安装布局必须只公开 `bin/alcomd-cli.exe`；`runtime/` 中的 daemon、GUI、MCP、扩展宿主、
 和 Updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
 
-Inno Setup 只负责部署、卸载登记、快捷方式、协议/文件关联、CLI 入口和调用 Updater；不得
-解析 v3 数据库、修改 Unity 项目或实现业务迁移。Windows 完整产品更新由 `alcomd-updater` 与经过 ALCOMD 应用层签名/摘要验证的完整 Inno Setup 包共同完成；当前
-不要求 Authenticode。
+Windows 官网 EXE 的安装、修复、覆盖、升级和卸载由 Inno Setup 执行。应用内更新校验完整新版 EXE 的应用层签名和摘要，并按原安装范围和目录启动它。手动打开同一份 EXE 使用相同的部署入口。Windows 实包复验需核对双范围、由另一管理员提供 UAC 凭据时的登录用户资料、同版本异构建替换、损坏组件后的修复和卸载。Windows Authenticode 按 A-025 为可选项。
 
 Windows 正式测试 Windows 10 22H2 与 Windows 11，不增加主动拒绝更旧版本的应用级检查。
 WebView2 Evergreen Runtime 必须覆盖已安装、缺失后在线 Bootstrapper、离线 Standalone

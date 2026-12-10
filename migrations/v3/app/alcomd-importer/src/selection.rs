@@ -174,6 +174,8 @@ pub(super) fn run(arguments: Arguments) -> Result<Value> {
         approved == digest,
         "source no longer matches the approved selection"
     );
+    #[cfg(windows)]
+    alcomd_platform::ensure_windows_installation_available()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

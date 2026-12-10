@@ -12,7 +12,7 @@ use rustix::process::geteuid;
 
 use crate::{
     DataConfig, LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
-    check_linux_core_registration, linux_portable_runtime,
+    linux_mounted_appimage_runtime,
 };
 
 pub const LINUX_CLI_EXECUTABLE_NAME: &str = env!("ALCOMD_CLI_NAME");
@@ -144,20 +144,18 @@ pub fn lock_linux_portable_cli(directory: &Path) -> io::Result<OwnedFd> {
 /// The original image may be absent when removing the optional integration.
 pub fn linux_portable_cli_updater(
     entry_point: &Path,
-    data: &DataConfig,
+    _data: &DataConfig,
 ) -> io::Result<Option<PathBuf>> {
-    let runtime = linux_portable_runtime(data)?;
-    if entry_point != runtime.join(LINUX_GUI_EXECUTABLE_NAME)
-        || !check_linux_core_registration(data, &runtime)?
-    {
+    let Some(runtime) = linux_mounted_appimage_runtime(entry_point)? else {
+        return Ok(None);
+    };
+    if entry_point != runtime.join(LINUX_GUI_EXECUTABLE_NAME) {
         return Ok(None);
     }
-    crate::core_installation::validate_core_executable(entry_point)?;
     let updater = runtime.join(LINUX_UPDATER_EXECUTABLE_NAME);
-    crate::core_installation::validate_core_executable(&updater)?;
+    crate::open_plain_file(&updater)?;
     Ok(Some(updater))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

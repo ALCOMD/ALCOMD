@@ -22,33 +22,26 @@ mod known_folder;
 #[path = "windows_local_ipc.rs"]
 mod local_ipc;
 pub(crate) use local_ipc::executable_path;
-#[path = "windows_machine_update_io.rs"]
-mod machine_update_io;
+#[path = "windows_installation_ui.rs"]
+mod installation_ui;
 #[path = "windows_security.rs"]
 mod security;
 
-pub(crate) use machine_update_io::start_elevated_windows_uninstaller;
-pub use machine_update_io::{
-    WindowsElevatedProcess, WindowsMachineUpdateInput, WindowsMachineUpdateOutput,
-    confirm_windows_installation, notify_windows_installation, prepare_windows_machine_update,
-    read_windows_installation_registry_string, receive_windows_machine_update,
-    start_elevated_windows_program, windows_process_is_elevated,
+pub use installation_ui::{
+    confirm_windows_installation, notify_windows_installation,
+    read_windows_installation_registry_string, windows_process_is_elevated,
 };
-pub(crate) use security::available_storage;
 
 pub use file_identity::{WindowsFileIdentity, file_identity, file_link_count};
 pub(crate) use file_identity::{file_identity_from_file, is_volume_root};
-pub(crate) use file_publish::{
-    delete_open_file, lock_file_byte, publish_path_no_replace, replace_owned_file,
-};
-pub(crate) use known_folder::{ComInitializationGuard, program_files_64_directory};
+pub(crate) use file_publish::{delete_open_file, lock_file_byte, publish_path_no_replace};
+pub(crate) use known_folder::ComInitializationGuard;
 pub use local_ipc::connect_verified_local_pipe;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
 pub use security::{
     CoreProcess, spawn_core_process, spawn_packaged_core_process, start_core_process,
     start_packaged_core_process,
 };
-pub(crate) use security::{create_machine_directory, create_machine_record};
 
 /// Returns the SID from the calling process's Windows account token.
 pub fn windows_current_account_sid() -> io::Result<String> {

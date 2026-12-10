@@ -265,6 +265,58 @@ impl InstalledProductUpdater {
         .await
     }
 
+    /// Hands a freshly reverified complete EXE to Inno as the current, unprivileged user.
+    /// Windows Setup owns consent, old-process shutdown and every installed file write.
+    #[cfg(windows)]
+    pub fn launch_windows_installer(
+        &self,
+        staged: &StagedUpdate,
+        replay_directory: &Path,
+        installation_root: &Path,
+        all_users: bool,
+    ) -> anyhow::Result<std::process::Child> {
+        use std::io::Read as _;
+
+        ensure!(
+            self.stream.format == UpdateFormat::Inno,
+            "not an Inno update"
+        );
+        ensure!(
+            !alcomd_platform::windows_process_is_elevated()?,
+            "open the desktop application without administrator privileges to launch the update"
+        );
+        let (storage, _) = alcomd_platform::resolve_plain_storage_directory(replay_directory)?;
+        let asset = storage.join(staged.verified.asset().name());
+        let verified_asset = alcomd_platform::hold_windows_release_asset(&asset)?;
+        let (envelope, _) = alcomd_platform::open_plain_file(&staged.envelope_path)?;
+        let mut body = Vec::new();
+        envelope
+            .take((MAX_UPDATE_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut body)?;
+        let hosts = [self.host()?];
+        let request = self.request(&hosts);
+        ensure!(
+            verify_update(&body, &request)?.acceptance() == staged.verified.acceptance(),
+            "the staged Inno update no longer matches the approved download"
+        );
+        verify_and_record_update(&storage, &body, &request, &asset)?;
+        let directory = alcomd_platform::external_filesystem_path(installation_root);
+        let mut directory_arg = std::ffi::OsString::from("/DIR=");
+        directory_arg.push(directory.as_os_str());
+        let result = std::process::Command::new(&asset)
+            .current_dir(&storage)
+            .arg(if all_users {
+                "/ALLUSERS"
+            } else {
+                "/CURRENTUSER"
+            })
+            .arg(directory_arg)
+            .spawn()
+            .context("Windows could not start the verified Inno installation package");
+        drop(verified_asset);
+        result
+    }
+
     fn host(&self) -> anyhow::Result<&str> {
         self.origin
             .host_str()
@@ -280,56 +332,6 @@ impl InstalledProductUpdater {
             previous: None,
         }
     }
-}
-
-/// Accepts the exact envelope bytes a Windows installation transaction will retain.
-#[cfg(windows)]
-pub fn accept_windows_product_update(
-    bytes: &[u8],
-    asset: &std::path::Path,
-    replay_directory: &std::path::Path,
-    channel: Channel,
-    installed_version: &Version,
-) -> anyhow::Result<(VerifiedUpdate, i64)> {
-    with_windows_update_request(channel, installed_version, |request| {
-        verify_and_record_update(replay_directory, bytes, request, asset)
-    })
-}
-
-/// Records a verified all-users update in a machine-owned Windows replay journal.
-#[cfg(windows)]
-pub fn accept_windows_machine_product_update(
-    bytes: &[u8],
-    asset: &std::path::Path,
-    replay_directory: &std::path::Path,
-    channel: Channel,
-    installed_version: &Version,
-) -> anyhow::Result<VerifiedUpdate> {
-    with_windows_update_request(channel, installed_version, |request| {
-        replay::verify_and_record_machine_update(replay_directory, bytes, request, asset)
-    })
-    .map(|(update, _)| update)
-}
-
-/// Verifies the signed declaration before an administrator receives its bounded asset.
-#[cfg(windows)]
-pub fn verify_fresh_windows_product_update(
-    bytes: &[u8],
-    channel: Channel,
-    installed_version: &Version,
-) -> anyhow::Result<(VerifiedUpdate, i64)> {
-    with_windows_update_request(channel, installed_version, |request| {
-        verify_update(bytes, request)
-    })
-}
-
-#[cfg(windows)]
-fn with_windows_update_request(
-    channel: Channel,
-    installed_version: &Version,
-    verify: impl FnOnce(&UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate>,
-) -> anyhow::Result<(VerifiedUpdate, i64)> {
-    with_update_request(UpdateFormat::Inno, channel, installed_version, verify)
 }
 
 /// Durably accepts a signed AppImage update before the portable replacement.
@@ -349,7 +351,7 @@ pub fn accept_portable_product_update(
     )
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn with_update_request(
     format: UpdateFormat,
     channel: Channel,
@@ -375,77 +377,6 @@ fn with_update_request(
     Ok((update, now.timestamp_micros()))
 }
 
-/// Rechecks only the signed update previously accepted into a durable Windows transaction.
-#[cfg(windows)]
-pub fn reverify_interrupted_windows_update(
-    bytes: &[u8],
-    acceptance: AcceptedUpdate,
-    accepted_at: i64,
-    installed_version: &Version,
-) -> anyhow::Result<VerifiedUpdate> {
-    reverify_interrupted_update(
-        UpdateFormat::Inno,
-        bytes,
-        acceptance,
-        accepted_at,
-        installed_version,
-    )
-}
-
-/// Rechecks the exact signed update retained in the portable transaction.
-#[cfg(target_os = "linux")]
-pub fn reverify_interrupted_portable_update(
-    bytes: &[u8],
-    acceptance: AcceptedUpdate,
-    accepted_at: i64,
-    installed_version: &Version,
-) -> anyhow::Result<VerifiedUpdate> {
-    reverify_interrupted_update(
-        UpdateFormat::Appimage,
-        bytes,
-        acceptance,
-        accepted_at,
-        installed_version,
-    )
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn reverify_interrupted_update(
-    format: UpdateFormat,
-    bytes: &[u8],
-    acceptance: AcceptedUpdate,
-    accepted_at: i64,
-    installed_version: &Version,
-) -> anyhow::Result<VerifiedUpdate> {
-    ensure!(
-        acceptance.stream.target == format.target() && acceptance.stream.format == format,
-        "interrupted update has the wrong target or format"
-    );
-    let origin = product_update_origin()?;
-    let host = origin
-        .host_str()
-        .context("missing product update origin host")?;
-    let now = DateTime::from_timestamp_micros(accepted_at)
-        .context("invalid product update acceptance time")?;
-    let update = verify_update(
-        bytes,
-        &UpdateRequest {
-            stream: acceptance.stream,
-            installed_version,
-            allowed_asset_hosts: &[host],
-            now,
-            previous: Some(acceptance),
-        },
-    )?;
-    ensure!(
-        update.acceptance() == acceptance,
-        "interrupted update does not match the accepted manifest"
-    );
-    Ok(update)
-}
-
-/// Verifies the body of a successful JSON response with the embedded release key.
-///
 /// A caller handling HTTP 204 keeps its previous replay state without calling this function.
 pub fn verify_update(bytes: &[u8], request: &UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate> {
     verify_update_with_key(bytes, request, &release_trust()?)

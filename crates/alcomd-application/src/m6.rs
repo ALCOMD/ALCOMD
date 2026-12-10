@@ -741,7 +741,10 @@ pub trait M6RuntimeAdapter: Clone + Send + Sync + 'static {
         &self,
         lease: ExtensionInstanceLease,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
-    fn shutdown(&self) -> impl Future<Output = Result<(), M6Error>> + Send;
+    fn shutdown(
+        &self,
+        installation_maintenance: bool,
+    ) -> impl Future<Output = Result<(), M6Error>> + Send;
 }
 
 pub trait M6Store: Clone + Send + Sync + 'static {
@@ -1511,8 +1514,8 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
         Ok(())
     }
 
-    pub async fn shutdown_runtime(&self) -> Result<(), M6Error> {
-        self.runtime.shutdown().await
+    pub async fn shutdown_runtime(&self, installation_maintenance: bool) -> Result<(), M6Error> {
+        self.runtime.shutdown(installation_maintenance).await
     }
 
     pub async fn has_scoped_background_work(&self) -> Result<bool, M6Error> {

@@ -22,7 +22,6 @@ pub use alcomd_platform::{PRODUCT_PAYLOAD_MANIFEST_NAME as MANIFEST_NAME, WINDOW
 pub const SIGNATURE_NAME: &str = "product-payload.sig";
 pub const SIGNATURE_DOMAIN: &[u8] = b"ALCOMD product payload v1\0";
 pub const WINDOWS_CRT_COMPANION_FILE: &str = "vcruntime140_1.dll";
-pub const WINDOWS_UPDATE_STAGE_PREFIX: &str = ".update-";
 /// Installation-root sibling used by a verified, inactive Windows bridge.
 const LICENSE: &str = "LICENSE";
 const NOTICES: &str = "THIRD_PARTY_NOTICES.md";
@@ -143,7 +142,7 @@ pub fn verify_release(root: &Path, candidate: &Candidate) -> anyhow::Result<Veri
         Some(&candidate.source_commit),
         Purpose::Release,
         &release_trust()?,
-        None,
+        RuntimeTree::Exact,
     )
 }
 
@@ -161,30 +160,27 @@ pub fn verify_installed_release(
         None,
         Purpose::Release,
         &release_trust()?,
-        None,
+        RuntimeTree::Installed,
     )
 }
 
-/// Verifies the signed payload and its origin record in a persistent AppImage runtime.
+/// Checks every byte and the exact directory layout extracted from a signed image asset.
 #[cfg(target_os = "linux")]
-pub fn verify_portable_runtime(root: &Path, version: &Version) -> anyhow::Result<VerifiedRuntime> {
-    let origin = alcomd_platform::PortableOrigin::read(root)?;
-    let verified = verify(
+pub fn verify_extracted_release(
+    root: &Path,
+    target: Target,
+    version: &Version,
+) -> anyhow::Result<VerifiedRuntime> {
+    verify(
         root,
-        Target::Linux,
+        target,
         version,
         None,
         Purpose::Release,
         &release_trust()?,
-        Some(alcomd_platform::PORTABLE_ORIGIN_FILE),
-    )?;
-    ensure!(
-        format_digest(&verified.manifest_sha256) == origin.payload_manifest_sha256(),
-        "portable origin does not belong to the verified runtime"
-    );
-    Ok(verified)
+        RuntimeTree::Exact,
+    )
 }
-
 pub struct VerifiedRuntime {
     pub manifest_sha256: [u8; 32],
     file_digests: BTreeMap<String, [u8; 32]>,
@@ -241,7 +237,7 @@ pub fn verify_fixture(
         Some(&candidate.source_commit),
         Purpose::Fixture,
         key,
-        None,
+        RuntimeTree::Exact,
     )
 }
 
@@ -313,6 +309,12 @@ fn prepare(
     Ok(bytes)
 }
 
+enum RuntimeTree {
+    Exact,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    Installed,
+}
+
 fn verify(
     root: &Path,
     target: Target,
@@ -320,7 +322,7 @@ fn verify(
     source_commit: Option<&str>,
     purpose: Purpose,
     key: &VerifyingKey,
-    local_record: Option<&str>,
+    tree: RuntimeTree,
 ) -> anyhow::Result<VerifiedRuntime> {
     let (root, identity) = alcomd_platform::resolve_plain_storage_directory(root)?;
     let bytes = read_limited(&root.join(MANIFEST_NAME), MANIFEST_LIMIT)?;
@@ -335,10 +337,30 @@ fn verify(
         key,
     )?;
     let product: Product = toml::from_str(PRODUCT)?;
-    let mut observed = observe(&root)?;
-    if let Some(record) = local_record {
-        ensure!(observed.remove(record), "missing local installation record");
-    }
+    let observed = match tree {
+        RuntimeTree::Exact => observe(&root)?,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        RuntimeTree::Installed => {
+            let mut observed = BTreeSet::from([MANIFEST_NAME.into(), SIGNATURE_NAME.into()]);
+            for file in &payload.files {
+                ensure!(
+                    crate::valid_relative(&file.path),
+                    "invalid installed payload path"
+                );
+                let path = root.join(&file.path);
+                let parent = path
+                    .parent()
+                    .context("installed payload file has no parent")?;
+                let (resolved, _) = alcomd_platform::resolve_plain_storage_directory(parent)?;
+                ensure!(
+                    resolved.starts_with(&root),
+                    "installed payload path escapes its runtime"
+                );
+                observed.insert(file.path.clone());
+            }
+            observed
+        }
+    };
     let content_paths = observed
         .iter()
         .filter(|path| ![MANIFEST_NAME, SIGNATURE_NAME].contains(&path.as_str()))
@@ -544,4 +566,70 @@ pub fn format_digest(bytes: &[u8]) -> String {
         write!(formatted, "{byte:02x}").expect("writing to a String cannot fail");
     }
     formatted
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+mod tests {
+    use std::fs;
+
+    use ed25519_dalek::{Signer, SigningKey};
+
+    use super::*;
+
+    #[test]
+    fn installed_runtime_ignores_unrelated_files_but_not_changed_program_bytes()
+    -> anyhow::Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("alcomd-installed-payload-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        let result = (|| -> anyhow::Result<()> {
+            let product: Product = toml::from_str(PRODUCT)?;
+            let candidate = Candidate {
+                target: Target::Windows,
+                version: "4.0.0".parse()?,
+                source_commit: "0".repeat(40),
+            };
+            let mut pe = [0; 90];
+            pe[..2].copy_from_slice(b"MZ");
+            pe[60] = 64;
+            pe[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+            pe[88..90].copy_from_slice(&[0x0b, 0x02]);
+            for role in RUNTIME_BINARY_ROLES {
+                fs::write(root.join(format!("{}.exe", product.binaries[*role])), pe)?;
+            }
+            fs::write(root.join(LICENSE), b"license")?;
+            fs::write(root.join(NOTICES), b"notice")?;
+            let manifest = prepare_fixture(&root, &candidate)?;
+            let key = SigningKey::from_bytes(&[17; 32]);
+            let mut signed = SIGNATURE_DOMAIN.to_vec();
+            signed.extend_from_slice(&manifest);
+            fs::write(root.join(MANIFEST_NAME), manifest)?;
+            fs::write(
+                root.join(SIGNATURE_NAME),
+                format_digest(&key.sign(&signed).to_bytes()),
+            )?;
+            let verify_mode = |mode| {
+                verify(
+                    &root,
+                    candidate.target,
+                    &candidate.version,
+                    Some(&candidate.source_commit),
+                    Purpose::Fixture,
+                    &key.verifying_key(),
+                    mode,
+                )
+            };
+            verify_mode(RuntimeTree::Exact)?;
+            fs::write(root.join("用户保留.txt"), b"keep me")?;
+            assert!(verify_mode(RuntimeTree::Exact).is_err());
+            verify_mode(RuntimeTree::Installed)?;
+            pe[5] = 1;
+            fs::write(root.join(format!("{}.exe", product.binaries["daemon"])), pe)?;
+            assert!(verify_mode(RuntimeTree::Installed).is_err());
+            assert_eq!(fs::read(root.join("用户保留.txt"))?, b"keep me");
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
 }
