@@ -93,7 +93,7 @@ async fn project_catalog_parity() {
         ($name:literal, $params:expr) => {{
             let result = call(&connection, &mut trace, $name, $params)
                 .await
-                .expect("call named tool");
+                .unwrap_or_else(|error| panic!("call {}: {error}", $name));
             assert_ne!(
                 result.is_error,
                 Some(true),
@@ -216,7 +216,7 @@ async fn project_catalog_parity() {
     );
     let candidates = success!(
         "query_project_candidates",
-        json!({"project_id":id,"expected_revision":favorite["project"]["content_revision"],"view":{"kind":"versions","package_id":"com.example.parity","source":{"kind":"user_package","user_package_id":source_id}}})
+        json!({"project_id":id,"expected_content_revision":favorite["project"]["content_revision"],"view":{"kind":"versions","package_id":"com.example.parity","source":{"kind":"user_package","user_package_id":source_id}}})
     );
     assert_eq!(candidates["items"][0]["version"], "1.0.0", "{candidates}");
     let package = success!(

@@ -353,7 +353,7 @@ async fn https_repository_registry_confirmation_and_replay() {
         call(
             &writer,
             &mut trace,
-            "inspect_repository_file",
+            "inspect_repository_import",
             json!({"path":list_path}),
         )
         .await
@@ -372,10 +372,21 @@ async fn https_repository_registry_confirmation_and_replay() {
     assert_eq!(prepared["items"][0]["name"], "M8 VPM fixture");
     assert_eq!(prepared["items"][0]["status"], "ready");
     assert_eq!(prepared["items"][0]["package_count"], 1);
+    let package_page = data(
+        call(
+            &writer,
+            &mut trace,
+            "list_repository_import_packages",
+            json!({"preview_id":prepared["preview_id"],"line":1,"offset":0}),
+        )
+        .await
+        .expect("read packages from the reviewed repository"),
+    );
+    assert_eq!(package_page["packages"], json!(["com.example.m8.https"]));
     let mut apply =
         json!({"preview_id":prepared["preview_id"],"idempotency_key":"apply-reviewed-file"});
     assert!(
-        call(&writer, &mut trace, "import_repository_file", apply.clone())
+        call(&writer, &mut trace, "apply_repository_import", apply.clone())
             .await
             .is_err()
     );
@@ -388,14 +399,14 @@ async fn https_repository_registry_confirmation_and_replay() {
     );
     apply["confirm"] = json!(true);
     let applied = data(
-        call(&writer, &mut trace, "import_repository_file", apply.clone())
+        call(&writer, &mut trace, "apply_repository_import", apply.clone())
             .await
             .expect("apply the confirmed repository file preview"),
     );
     assert_eq!(applied["items"], json!([{"line":1,"status":"added"}]));
     assert_eq!(
         data(
-            call(&writer, &mut trace, "import_repository_file", apply)
+            call(&writer, &mut trace, "apply_repository_import", apply)
                 .await
                 .expect("read back the original import receipt")
         ),
