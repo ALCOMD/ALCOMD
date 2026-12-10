@@ -257,10 +257,16 @@ fn visible_action_gate_separates_m7_completeness_from_m11_release_blockers() {
         ])
     );
     assert!(!CURRENT_PROJECTS_UI.contains("disabled label={t(\"Open Project Directory\")}"));
-    assert!(CURRENT_PROJECTS_UI.contains("label={t(\"Copy Project\")} onClick={beginCopy}"));
-    assert!(CURRENT_PROJECTS_UI.contains("setCopyOpen(true)"));
-    assert!(CURRENT_PROJECTS_UI.contains("<CopyProjectDialog"));
-    assert!(CURRENT_PROJECTS_UI.contains("onClose={() => setCopyOpen(false)}"));
+    assert!(
+        CURRENT_PROJECTS_UI
+            .contains("label={t(\"Copy Project\")} onClick={() => selectAction(\"copy\")}")
+    );
+    assert!(CURRENT_PROJECTS_UI.contains("select({ action, project, trigger })"));
+    assert!(CURRENT_PROJECTS_UI.contains("if (action === \"copy\") return <CopyProjectDialog"));
+    assert!(
+        CURRENT_PROJECTS_UI
+            .contains("<CopyProjectDialog client={client} onClose={close} project={project}")
+    );
     for implemented in ["favorite", "remove-directory"] {
         assert!(
             gate["contractFirstProposals"]
