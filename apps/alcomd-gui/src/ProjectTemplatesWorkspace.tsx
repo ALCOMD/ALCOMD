@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AcceptedOperationProgress, operationRequestOutcomeUnknown, useAcceptedOperations, useActionScope } from "./CoreActions";
 import { capabilities, useCapability } from "./capabilities";
 import { DesktopList, TableLoading } from "./DesktopList";
-import { DialogCloseButton, Button, Checkbox, Dialog, Icon, IconButton, Menu, MenuItem, PathField, Select, TextField, type DialogOrigin } from "./Material";
+import { adjacentActionTriggers, DialogCloseButton, Button, Checkbox, Dialog, Icon, IconButton, Menu, MenuItem, PathField, restoreDialogFocus, Select, TextField } from "./Material";
 import { FilePicker } from "./FilePicker";
 import { PagedItems } from "./PagedItems";
 import { SplitButton } from "./SplitButton";
@@ -37,14 +37,14 @@ const sourceLabels = {
 
 export function ImportDesktopTemplate({ client, path, onClose }: { client: GuiRpcClient; path: string; onClose(): void }) {
     const events = useCoreEvents();
-    return <TemplateDialog client={client} open origin={{ current: null }} initialPath={path}
+    return <TemplateDialog client={client} open initialPath={path}
         selection={{ kind: "save", source: "file" }} catalog={{ templates: [] }}
         onChanged={() => events?.invalidate("templates", true)} onClose={onClose} />;
 }
 
 export function ProjectTemplatesWorkspace({ client, navigation }: { client: GuiRpcClient; navigation: ReactNode }) {
     const { t } = useTranslation();
-    const [selection, setSelection] = useState<(Selection & { origin: DialogOrigin; key: number; closed: boolean })>();
+    const [selection, setSelection] = useState<(Selection & { trigger: HTMLElement | null; fallback: (HTMLElement | null)[]; key: number })>();
     const session = useRef(0);
     const createButton = useRef<HTMLElement>(null);
     const createMenu = useRef<HTMLElement>(null);
@@ -53,7 +53,7 @@ export function ProjectTemplatesWorkspace({ client, navigation }: { client: GuiR
     useEffect(() => { setSelection(undefined); }, [client]);
 
     function select(next: Selection, origin: HTMLElement | null) {
-        setSelection({ ...next, key: ++session.current, closed: false, origin: { get current() { return origin?.isConnected ? origin : createButton.current; } } });
+        setSelection({ ...next, key: ++session.current, trigger: origin, fallback: adjacentActionTriggers(origin, "tr", ".template-row-menu") });
     }
 
     return <UtilityWorkspace table loading={<TableLoading label={t("Templates")} headers={[t("Template name"), t("Template ID"), t("Template source"), t("Actions")]} />} changes={["templates"]} title={t(navigationLabels.resources)} navigation={navigation} load={load}
@@ -89,9 +89,12 @@ export function ProjectTemplatesWorkspace({ client, navigation }: { client: GuiR
                 client={client}
                 key={selection.key}
                 onChanged={refresh}
-                onClose={() => setSelection((current) => current?.key === selection.key && !current.closed ? { ...current, closed: true } : current)}
-                open={!selection.closed}
-                origin={selection.origin}
+                onClose={(removed) => {
+                    if (session.current !== selection.key) return;
+                    setSelection(undefined);
+                    restoreDialogFocus(removed ? null : selection.trigger, [...selection.fallback, createButton.current]);
+                }}
+                open
                 selection={selection}
                 catalog={value}
             />}
@@ -109,9 +112,9 @@ function TemplateRowActions({ onSelect, template }: { onSelect(selection: Select
         onSelect(selection, anchor.current);
     }
     return <div className="card-actions">
-        <IconButton aria-expanded={open} label={t("More actions for {name}", { name: template.name })}
+        <IconButton className="template-row-menu" aria-expanded={open} label={t("More actions for {name}", { name: template.name })}
             onClick={() => setOpen(true)} ref={anchor} type="button"><Icon asset={moreVertIcon} size={24} /></IconButton>
-        <Menu anchorRef={anchor} onClose={() => setOpen(false)} open={open}>
+        <Menu anchorRef={anchor} onClose={() => setOpen(false)} open={open} unmountWhenClosed>
             <MenuItem label={t("View template")} onClick={() => select({ kind: "view", template })} />
             {canEdit ? <MenuItem disabled={template.locked} label={t("Edit template")} onClick={() => select({ kind: "edit", template })} /> : null}
             <MenuItem label={t("Export template")} onClick={() => select({ kind: "export", template })} />
@@ -121,17 +124,18 @@ function TemplateRowActions({ onSelect, template }: { onSelect(selection: Select
     </div>;
 }
 
-function TemplateDialog({ client, onChanged, onClose, open, origin, selection, catalog, initialPath }: {
+function TemplateDialog({ client, onChanged, onClose, open: requestedOpen, selection, catalog, initialPath }: {
     client: GuiRpcClient;
     onChanged(): void;
-    onClose(): void;
+    onClose(removed?: boolean): void;
     open: boolean;
-    origin: DialogOrigin;
     selection: Selection;
     catalog: ProjectTemplatesListResult;
     initialPath?: string;
 }) {
     const { t } = useTranslation();
+    const [removed, setRemoved] = useState(false);
+    const open = requestedOpen && !removed;
     const canReadDetail = useCapability(capabilities.templateEdit);
     const record = selection.template;
     const [source, setSource] = useState<SourceKind>(selection.kind === "save" ? selection.source : "manual");
@@ -256,7 +260,7 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
                 if (submitted.request.kind === "remove") {
                     await client.projectTemplatesRemove({ ...submitted.request.params, idempotencyKey: submitted.idempotencyKey });
                     attempt.current = undefined;
-                    if (current()) { onChanged(); onClose(); }
+                    if (current()) { onChanged(); setRemoved(true); }
                     return;
                 }
                 accepted = submitted.request.kind === "save"
@@ -303,7 +307,7 @@ function TemplateDialog({ client, onChanged, onClose, open, origin, selection, c
     </fieldset>;
 
     return <>
-        <Dialog dismissible={!busy && !choosing} onClose={onClose} open={open} returnFocus={origin} title={t(title)} wide={selection.kind !== "save" || source !== "file"}
+        <Dialog dismissible={!busy && !choosing} onClose={() => onClose(removed)} open={open} title={t(title)} wide={selection.kind !== "save" || source !== "file"}
             actions={importing ? <>
                 <DialogCloseButton disabled={busy || choosing} variant="text">{t("Cancel")}</DialogCloseButton>
                 <Button disabled={submitDisabled} onClick={submit} type="button">{t("Confirm")}</Button>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { selectActionMenuItem } from "./material-menu-actions";
+import { observeActionMenuLifecycle, selectActionMenuItem } from "./material-menu-actions";
 import { expectRequestError } from "./request-error-assertions";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
@@ -85,10 +85,7 @@ test("Projects grid retains shared launch, directory, copy review and removal ca
     await page.keyboard.press("Enter");
     await expect.poll(() => page.evaluate(() => window.unityRequests.filter((request) => request.method === "unity.launch").length)).toBe(1);
     const more = card.getByRole("button", { name: "More actions for Avatar Studio", exact: true });
-    const lifecycle = await card.locator("md-menu.project-actions-menu").evaluateHandle((element) => ({
-        opened: new Promise<void>((resolve) => element.addEventListener("opened", () => resolve(), { once: true })),
-        closed: new Promise<void>((resolve) => element.addEventListener("closed", () => resolve(), { once: true }))
-    }));
+    const lifecycle = await observeActionMenuLifecycle(more);
     try {
         await more.click();
         await lifecycle.evaluate((events) => events.opened);
@@ -312,7 +309,7 @@ test("Project workspace Open Unity uses the exact 0/1/many flow", async ({ page 
     await page.getByRole("navigation", { name: "Project actions" }).getByRole("button", { name: "Open Unity" }).click();
     const chooser = page.locator("md-dialog[open]");
     await chooser.getByRole("combobox", { name: "Unity installation for this launch" }).click();
-    await page.getByRole("option", { name: "Unity 2022.3.22f1 · x86_64" }).nth(1).click();
+    await page.getByRole("option", { name: "2022.3.22f1 · x86_64 · <private-editor-two>", exact: true }).click();
     await chooser.getByRole("button", { name: "Open Unity" }).click();
     await expect.poll(() => page.evaluate(() => window.unityRequests.filter((request) => request.method === "unity.launch").length)).toBe(1);
 });

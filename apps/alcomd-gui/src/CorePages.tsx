@@ -34,7 +34,7 @@ import {
     viewGridIcon,
     viewListIcon
 } from "@alcomd/ui/icons";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import type {
@@ -65,7 +65,10 @@ import {
     ProjectLaunchArgumentsDialog,
     ProjectUnityActions,
     ProjectUnityWorkspaceActions,
+    RepositoryActionButtons,
+    RepositoryActionDialog,
     RepositoryActions,
+    type RepositoryAction,
     useActionScope,
 } from "./CoreActions";
 import { DesktopList, TableLoading, type DesktopListColumn } from "./DesktopList";
@@ -87,13 +90,13 @@ import "./ExtensionWorkspace.css";
 import { SettingsWorkspace } from "./SettingsWorkspace";
 import { PagedItems } from "./PagedItems";
 import type { GuiRpcClient } from "./rpc";
-import { DialogCloseButton, Button, Checkbox, Dialog, FilterPopover, Icon, IconButton, Menu, MenuItem, RefreshButton, SearchField, SegmentedButtons, Select, Switch, TextField, type DialogOrigin } from "./Material";
+import { adjacentActionTriggers, DialogCloseButton, Button, Checkbox, Dialog, FilterPopover, Icon, IconButton, Menu, MenuItem, RefreshButton, restoreDialogFocus, SearchField, SegmentedButtons, Select, Switch, TextField, type DialogOrigin } from "./Material";
 import { SplitButton } from "./SplitButton";
 import { RepositoryOrderControl, useRepositoryDrag } from "./RepositoryOrderControl";
 import { RepositoryToolbar } from "./RepositoryListDialog";
 import { isIntrinsicRepository, repositoryDisplayName } from "./repository-display";
 import { localizedDisplayText } from "./localized-display";
-import { useProjectUnityLaunch, type ProjectUnityLaunchAction } from "./ProjectUnityLaunch";
+import { ProjectUnityDialog, useProjectUnityLaunch, type ProjectUnityLaunchAction, type ProjectUnitySelection } from "./ProjectUnityLaunch";
 import { ProjectTemplatesWorkspace } from "./ProjectTemplatesWorkspace";
 import { CreateProjectDialog, RestoreProjectDialog } from "./ProjectCreationDialogs";
 import { capabilities, capabilityUnavailableTitle, useCapability, useCapabilityState, useReconnect } from "./capabilities";
@@ -340,8 +343,12 @@ export function ProjectsPage({ client, navigate }: PageProps) {
     const writeRequest = useGuiWrite(client, registerOpen);
     const refreshWrite = useGuiWrite(client);
     const [createOpen, setCreateOpen] = useState(false);
-    const [restorePickerOpen, setRestorePickerOpen] = useState(false);
-    const [restoreArchive, setRestoreArchive] = useState<string>();
+    const [projectDialog, setProjectDialog] = useState<(ProjectDialogRequest & { fallback: (HTMLElement | null)[] })>();
+    const selectProjectDialog = (request: ProjectDialogRequest) => {
+        const fallback = adjacentActionTriggers(request.trigger, "tr, .project-card", ".project-more-actions");
+        setProjectDialog((active) => active ?? { ...request, fallback });
+    };
+    const [restoreOpen, setRestoreOpen] = useState(false);
     const addProjectMenuRef = useRef<HTMLElement>(null);
     const createButtonRef = useRef<HTMLElement>(null);
     const listReadGeneration = useRef(0);
@@ -465,7 +472,7 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 </Button>
                 <SplitButton disabled={!canCreate} label={t("Create project")} menuButtonRef={addProjectMenuRef} menuLabel={t("More project creation options")} onClick={() => setCreateOpen(true)} primaryRef={createButtonRef} title={capabilityUnavailableTitle(canCreate, capabilities.projectsCreate, t)}>
                     <MenuItem disabled={!canRegister} label={t("Add existing project")} onClick={() => setRegisterOpen(true)} title={capabilityUnavailableTitle(canRegister, capabilities.projectsRegistry, t)} />
-                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => setRestorePickerOpen(true)} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
+                    <MenuItem disabled={!canRestore} label={t("Restore from backup")} onClick={() => setRestoreOpen(true)} title={capabilityUnavailableTitle(canRestore, capabilities.backupsRestore, t)} />
                 </SplitButton>
             </PageHeader>
             {view === "grid" ? (
@@ -502,9 +509,14 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                         <p>{search.length === 0 ? t("Register an existing Unity project from the toolbar.") : t("Change the search text to see other projects.")}</p>
                     </section>
                 ) : null}
-                {(projects.length > 0 || state.loading) && view === "list" ? <ProjectsTable loading={state.loading && !state.loaded} loadingDeadline={loadingDeadline} client={client} descending={descending} navigate={navigate} onChanged={() => void refresh()} onProjectChanged={updateProject} onSort={updateSort} projects={projects} sort={sort} /> : null}
-                {projects.length > 0 && view === "grid" ? <ScrollArea className="projects-grid">{projects.map((project) => <ProjectCard client={client} key={project.projectId ?? project.rootPath} onChanged={updateProject} onRefresh={() => void refresh()} project={project} navigate={navigate} />)}</ScrollArea> : null}
+                {(projects.length > 0 || state.loading) && view === "list" ? <ProjectsTable loading={state.loading && !state.loaded} loadingDeadline={loadingDeadline} client={client} descending={descending} navigate={navigate} onChanged={() => void refresh()} onDialog={selectProjectDialog} onProjectChanged={updateProject} onSort={updateSort} projects={projects} sort={sort} /> : null}
+                {projects.length > 0 && view === "grid" ? <ScrollArea className="projects-grid">{projects.map((project) => <ProjectCard client={client} key={project.projectId ?? project.rootPath} onChanged={updateProject} onDialog={selectProjectDialog} onRefresh={() => void refresh()} project={project} navigate={navigate} />)}</ScrollArea> : null}
             </div>
+            {projectDialog === undefined ? null : <ProjectActionDialog key={`${projectDialog.project.projectId}:${projectDialog.action}`} client={client} navigate={navigate} request={projectDialog} workspace={false} onChanged={() => void refresh()}
+                onClose={(removed, restore = true) => {
+                    setProjectDialog(undefined);
+                    if (restore) restoreDialogFocus(removed ? null : projectDialog.trigger, [...projectDialog.fallback, createButtonRef.current, addProjectMenuRef.current]);
+                }} />}
             <DirectorySelectionDialog
                 client={client}
                 defaultDirectory="projectDirectory"
@@ -530,30 +542,17 @@ export function ProjectsPage({ client, navigate }: PageProps) {
                 }}
                 open={createOpen}
             />
-            <BackupSelectionDialog
+            {restoreOpen ? <RestoreProjectDialog
                 client={client}
-                onClose={() => setRestorePickerOpen(false)}
-                onSelected={(archivePath) => {
-                    setRestorePickerOpen(false);
-                    setRestoreArchive(archivePath);
-                }}
-                open={restorePickerOpen}
-                origin={addProjectMenuRef}
-            />
-            {restoreArchive !== undefined ? <RestoreProjectDialog
-                archivePath={restoreArchive}
-                client={client}
-                onViewOperation={(operationId) => navigate(`/operations/${operationId}`)}
+                onViewOperation={(operationId) => { setRestoreOpen(false); navigate(`/operations/${operationId}`); }}
                 onCompleted={(projectId) => {
-
-                    setRestoreArchive(undefined);
+                    setRestoreOpen(false);
                     void refresh().then(() => navigate(`/projects/${projectId}`));
                 }}
                 onClose={() => {
-                    setRestoreArchive(undefined);
-                    window.requestAnimationFrame(() => addProjectMenuRef.current?.focus());
+                    setRestoreOpen(false);
+                    restoreDialogFocus(addProjectMenuRef.current);
                 }}
-                open
             /> : null}
         </section>
     )}</>;
@@ -566,6 +565,7 @@ function ProjectsTable({
     descending,
     navigate,
     onChanged,
+    onDialog,
     onProjectChanged,
     onSort,
     projects,
@@ -577,6 +577,7 @@ function ProjectsTable({
     descending: boolean;
     navigate(path: string): void;
     onChanged(): void;
+    onDialog(request: ProjectDialogRequest): void;
     onProjectChanged(project: ProjectSnapshot): void;
     onSort(sort: ProjectListSort): void;
     projects: ProjectSnapshot[];
@@ -604,88 +605,52 @@ function ProjectsTable({
             project.unityVersion || t("Unknown"),
             formatRegistered(t, locale, project.registeredAtMs),
             formatModified(t, locale, project.lastModifiedAtMs),
-            id === undefined ? <span className="project-unregistered">{t("Unregistered")}</span> : <ProjectRowActions client={client} navigate={navigate} onChanged={onChanged} onProjectChanged={onProjectChanged} project={project} />
+            id === undefined ? <span className="project-unregistered">{t("Unregistered")}</span> : <ProjectRowActions client={client} navigate={navigate} onChanged={onChanged} onDialog={onDialog} onProjectChanged={onProjectChanged} project={project} />
         ] };
     })} />;
 }
 
-function ProjectRowActions({ client, context = "row", launchAction, navigate, onChanged, onCopyCompleted, onProjectChanged, onRemoved, project }: {
+function ProjectRowActions({ client, context = "row", launchAction, navigate, onChanged, onProjectChanged, onRemoved, onDialog, project }: {
     client: GuiRpcClient;
     context?: "row" | "workspace" | "card";
     launchAction?: ProjectUnityLaunchAction;
     navigate(path: string): void;
     onChanged(): void;
-    onCopyCompleted?(projectId: string): void;
     onProjectChanged(project: ProjectSnapshot): void;
     onRemoved?(): void;
+    onDialog?(request: ProjectDialogRequest): void;
     project: ProjectSnapshot;
 }) {
     const { t, locale } = useTranslation();
     const current = useActionScope(client);
-    const [removalFailure, setRemovalFailure] = useState<{ message: string; error?: RpcError }>();
     const canReadProjects = useCapability(capabilities.projectsRead);
     const canUseDesktop = useCapability(capabilities.desktopActions);
-    const canManageProjects = useCapability(capabilities.projectsRegistry);
     const canInitializeVpm = useCapability(capabilities.projectsInitializeVpm);
     const canCopyProjects = useCapability(capabilities.projectsCopy);
-    const canDeleteProjects = useCapability(capabilities.projectsDelete);
     const canCreateBackups = useCapability(capabilities.backupsCreate);
     const canManageUnity = useCapability(capabilities.unityManage);
-    const [argumentsOpen, setArgumentsOpen] = useState(false);
-    const [backupOpen, setBackupOpen] = useState(false);
-    const [copyOpen, setCopyOpen] = useState(false);
     const [openingDirectory, setOpeningDirectory] = useState(false);
     const [initializingVpm, setInitializingVpm] = useState(false);
     const [initializeVpmError, setInitializeVpmError] = useState<RpcError>();
     const [menuOpen, setMenuOpen] = useState(false);
-    const [removalIntent, setRemovalIntent] = useState<"unregister" | "delete">("unregister");
-    const [unregistering, setUnregistering] = useState(false);
-    const [confirmUnregister, setConfirmUnregister] = useState(false);
-    const writeRequest = useGuiWrite(client, confirmUnregister, project.projectId);
-    const [deletePlan, setDeletePlan] = useState<ProjectDeletePlan>();
-    const [deleteConfirmation, setDeleteConfirmation] = useState("");
-    const [deleting, setDeleting] = useState(false);
-    const [deleteOperation, setDeleteOperation] = useState<Operation>();
     const menuAnchorRef = useRef<HTMLElement>(null);
     const projectId = project.projectId;
     const revision = project.revision;
     const workspace = context === "workspace";
-    const needsVpmInitialization = project.vpmManifest === "missing";
-    const unityLaunch = useProjectUnityLaunch({ client, navigate, onLaunchSettled: onChanged, project });
-    const { icon: unityLaunchIcon, label: unityLaunchLabel, ...unityLaunchButton } = unityLaunch.action;
-
-    const observeDeletion = useCallback((next: Operation) => {
-        setDeleteOperation(next);
-        if (next.state === "succeeded") {
-            setConfirmUnregister(false);
-            setDeletePlan(undefined);
-
-            if (onRemoved !== undefined) onRemoved();
-            else onChanged();
-        } else if (["failed", "cancelled"].includes(next.state)) {
-            setDeleting(false);
-            setRemovalFailure({ message: t("Unable to delete project directory: {value0}", { value0: next.errorCode === undefined ? humanize(t, next.state) : t(requestErrorMessage(next.errorCode)) }), error: next.errorCode === undefined ? undefined : { code: next.errorCode, message: "", diagnosticId: next.diagnosticId } });
-        }
-    }, [onChanged, onRemoved,  t]);
-    if (projectId === undefined) return null;
-
-    const unregister = async () => {
-        if (revision === undefined) return;
-        setRemovalFailure(undefined);
-        setUnregistering(true);
-        try {
-            await writeRequest("projectUnregister", projectId, revision);
-            if (!current()) return;
-            setConfirmUnregister(false);
-
-            if (onRemoved !== undefined) onRemoved();
-            else onChanged();
-        } catch (caught: unknown) {
-            if (current()) setRemovalFailure({ error: safeError(t, locale, caught), message: t("Unable to unregister project: {value0}", { value0: t(requestErrorMessage(safeError(t, locale, caught).code)) }) });
-        } finally {
-            setUnregistering(false);
-        }
+    const [localDialog, setLocalDialog] = useState<ProjectDialogRequest>();
+    const select = onDialog ?? ((request: ProjectDialogRequest) => setLocalDialog((active) => active ?? request));
+    const selectAction = (action: ProjectDialogAction, trigger: HTMLElement | null = menuAnchorRef.current) => {
+        setMenuOpen(false);
+        select({ action, project, trigger });
     };
+    const canManageProjects = useCapability(capabilities.projectsRegistry);
+    const canDeleteProjects = useCapability(capabilities.projectsDelete);
+    const writeRequest = useGuiWrite(client, project.projectId);
+    const needsVpmInitialization = project.vpmManifest === "missing";
+    const unityLaunch = useProjectUnityLaunch({ client, navigate, onLaunchSettled: onChanged, project,
+        onSelect: (unity) => select({ action: "unity", project, trigger: unity.trigger, unity }) });
+    if (projectId === undefined) return null;
+    const { icon: unityLaunchIcon, label: unityLaunchLabel, ...unityLaunchButton } = unityLaunch.action;
 
     const initializeVpm = async () => {
         if (initializingVpm || revision === undefined) return;
@@ -713,13 +678,125 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
         }
     };
 
-    const beginCopy = () => {
-        setMenuOpen(false);
-        setCopyOpen(true);
+    const menuItems = <>
+        {workspace ? <MenuItem disabled={!canManageUnity} label={t("Edit launch arguments")} onClick={() => selectAction("arguments")} title={capabilityUnavailableTitle(canManageUnity, capabilities.unityManage, t)} /> : null}
+        <MenuItem disabled={!canReadProjects || !canUseDesktop || openingDirectory} label={t("Open Project Directory")} onClick={() => void openDirectory()} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t) ?? capabilityUnavailableTitle(canUseDesktop, capabilities.desktopActions, t)} />
+        <MenuItem disabled={!canCopyProjects || revision === undefined} label={t("Copy Project")} onClick={() => selectAction("copy")} title={capabilityUnavailableTitle(canCopyProjects, capabilities.projectsCopy, t)} />
+        {workspace ? <>
+            <MenuItem disabled={!canCreateBackups} label={t("Backups")} onClick={() => selectAction("backup")} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} />
+            <MenuItem className="project-actions-menu-item--danger project-actions-menu-item--danger-group" disabled={!canManageProjects || revision === undefined} label={t("Remove from list")} onClick={() => selectAction("remove")} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
+            <MenuItem className="project-actions-menu-item--danger" disabled={!canDeleteProjects || revision === undefined} label={t("Delete Project Directory…")} onClick={() => selectAction("delete")} title={capabilityUnavailableTitle(canDeleteProjects, capabilities.projectsDelete, t)} />
+        </> : <MenuItem className="project-actions-menu-item--danger" disabled={!canManageProjects || revision === undefined} label={t("Remove Project")} onClick={() => selectAction("remove")} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />}
+    </>;
+    return <>{(
+        <>
+            <div className={workspace ? "project-row-actions project-workspace-more-actions" : context === "card" ? "project-row-actions project-row-actions--card" : "project-row-actions"}>
+                {workspace ? null : <ProjectFavoriteButton client={client} onChanged={onProjectChanged} onRefresh={onChanged} project={project} />}
+                {workspace ? null : <Button {...unityLaunchButton} className="project-open-unity-action" type="button">
+                    {unityLaunchIcon}
+                    {unityLaunchLabel}
+                </Button>}
+                {workspace ? null : needsVpmInitialization
+                    ? <Button disabled={!canInitializeVpm || initializingVpm || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={initializeVpm} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
+                    : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
+                {workspace ? null : <Button aria-haspopup="dialog" disabled={!canCreateBackups} onClick={(event) => selectAction("backup", event.currentTarget)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</Button>}
+                {launchAction === undefined ? <><IconButton className="project-more-actions" label={t("More actions for {value0}", { value0: projectName(t, locale, project) })} onClick={() => setMenuOpen(true)} ref={menuAnchorRef} type="button">
+                    <Icon asset={moreVertIcon} size={24} />
+                </IconButton>
+                <Menu anchorRef={menuAnchorRef} className="project-actions-menu" onClose={() => setMenuOpen(false)} open={menuOpen} unmountWhenClosed>
+                    {menuItems}
+                </Menu>
+                </> : <SplitButton {...launchAction} menuButtonRef={menuAnchorRef} menuLabel={t("More actions for {value0}", { value0: projectName(t, locale, project) })}>{menuItems}</SplitButton>}
+            </div>
+            {initializeVpmError && <p role="alert" data-notification-error={initializeVpmError.code}>{t(requestErrorMessage(initializeVpmError.code))}</p>}
+            {localDialog === undefined ? null : <ProjectActionDialog client={client} navigate={navigate} request={localDialog} workspace={workspace} onChanged={onChanged}
+                onClose={(removed, restore = true) => {
+                    setLocalDialog(undefined);
+                    if (removed && onRemoved !== undefined) onRemoved();
+                    else if (restore) restoreDialogFocus(localDialog.trigger);
+                }} />}
+        </>
+    )}</>;
+}
+
+type ProjectDialogAction = "copy" | "remove" | "delete" | "backup" | "arguments";
+type ProjectDialogRequest = { project: ProjectSnapshot; trigger: HTMLElement | null }
+    & ({ action: ProjectDialogAction } | { action: "unity"; unity: ProjectUnitySelection });
+
+function ProjectActionDialog({ client, navigate, request, workspace, onChanged, onClose }: {
+    client: GuiRpcClient;
+    navigate(path: string): void;
+    request: ProjectDialogRequest;
+    workspace: boolean;
+    onChanged(): void;
+    onClose(removed: boolean, restoreFocus?: boolean): void;
+}) {
+    const { t } = useTranslation();
+    const { action, project } = request;
+    const close = () => onClose(false);
+    if (action === "unity") return <ProjectUnityDialog client={client} navigate={navigate} onClose={(restore) => onClose(false, restore)}
+        onLaunchSettled={onChanged} project={project} selection={request.unity} />;
+    if (action === "copy") return <CopyProjectDialog client={client} onClose={close} project={project} />;
+    if (action === "backup") return <UtilityActionDialog onClose={close} title={t("Create backup")}><BackupCreatePanel client={client} project={project} /></UtilityActionDialog>;
+    if (action === "arguments") return project.projectId === undefined ? null : <ProjectLaunchArgumentsDialog client={client} onChanged={onChanged} onClose={close} projectId={project.projectId} />;
+    return <ProjectRemovalDialog client={client} action={action} project={project} workspace={workspace} onChanged={onChanged} onClose={onClose} />;
+}
+
+function ProjectRemovalDialog({ action, client, onChanged, onClose, project, workspace }: {
+    action: "remove" | "delete";
+    client: GuiRpcClient;
+    onChanged(): void;
+    onClose(removed: boolean): void;
+    project: ProjectSnapshot;
+    workspace: boolean;
+}) {
+    const { t, locale } = useTranslation();
+    const { projectId, revision } = project;
+    const removed = useRef(false);
+    const canManageProjects = useCapability(capabilities.projectsRegistry);
+    const canDeleteProjects = useCapability(capabilities.projectsDelete);
+    const [removalFailure, setRemovalFailure] = useState<{ message: string; error?: RpcError }>();
+    const [removalIntent, setRemovalIntent] = useState<"unregister" | "delete">(action === "delete" ? "delete" : "unregister");
+    const [unregistering, setUnregistering] = useState(false);
+    const [confirmUnregister, setConfirmUnregister] = useState(true);
+    const writeRequest = useGuiWrite(client, confirmUnregister, project.projectId);
+    const [deletePlan, setDeletePlan] = useState<ProjectDeletePlan>();
+    const [deleteConfirmation, setDeleteConfirmation] = useState("");
+    const [deleting, setDeleting] = useState(false);
+    const [deleteOperation, setDeleteOperation] = useState<Operation>();
+    const current = useActionScope(client, confirmUnregister);
+
+    const observeDeletion = useCallback((next: Operation) => {
+        setDeleteOperation(next);
+        if (next.state === "succeeded") {
+            setConfirmUnregister(false);
+            setDeletePlan(undefined);
+
+            removed.current = true;
+        } else if (["failed", "cancelled"].includes(next.state)) {
+            setDeleting(false);
+            setRemovalFailure({ message: t("Unable to delete project directory: {value0}", { value0: next.errorCode === undefined ? humanize(t, next.state) : t(requestErrorMessage(next.errorCode)) }), error: next.errorCode === undefined ? undefined : { code: next.errorCode, message: "", diagnosticId: next.diagnosticId } });
+        }
+    }, [t]);
+    const unregister = async () => {
+        if (projectId === undefined || revision === undefined) return;
+        setRemovalFailure(undefined);
+        setUnregistering(true);
+        try {
+            await writeRequest("projectUnregister", projectId, revision);
+            if (!current()) return;
+            setConfirmUnregister(false);
+
+            removed.current = true;
+        } catch (caught: unknown) {
+            if (current()) setRemovalFailure({ error: safeError(t, locale, caught), message: t("Unable to unregister project: {value0}", { value0: t(requestErrorMessage(safeError(t, locale, caught).code)) }) });
+        } finally {
+            setUnregistering(false);
+        }
     };
 
     const planDelete = async () => {
-        if (revision === undefined) return;
+        if (projectId === undefined || revision === undefined) return;
         setRemovalFailure(undefined);
         setDeleting(true);
         try {
@@ -734,129 +811,72 @@ function ProjectRowActions({ client, context = "row", launchAction, navigate, on
         }
     };
 
-    const beginUnregister = () => {
-        setMenuOpen(false);
-        setRemovalFailure(undefined);
-        setRemovalIntent("unregister");
-        setDeletePlan(undefined);
-        setConfirmUnregister(true);
-    };
-
-    const beginDeleteDirectory = () => {
-        setMenuOpen(false);
-        setRemovalFailure(undefined);
-        setRemovalIntent("delete");
-        setDeletePlan(undefined);
-        setConfirmUnregister(true);
-        void planDelete();
-    };
-
     const applyDelete = async () => {
         if (deletePlan === undefined || deleteConfirmation !== deletePlan.normalizedLeaf) return;
         setRemovalFailure(undefined);
         setDeleting(true);
         try {
-            const result = await client.projectApplyDeleteDirectory(deletePlan.planId, deletePlan.projectRevision);
+            await client.projectApplyDeleteDirectory(deletePlan.planId, deletePlan.projectRevision);
             if (!current()) return;
             setConfirmUnregister(false);
             setDeleting(false);
             setDeletePlan(undefined);
             onChanged();
-
         } catch (caught: unknown) {
             setDeleting(false);
             if (current()) setRemovalFailure({ error: safeError(t, locale, caught), message: t("Unable to delete project directory: {value0}", { value0: t(requestErrorMessage(safeError(t, locale, caught).code)) }) });
         }
     };
 
-    const menuItems = <>
-        {workspace ? <MenuItem disabled={!canManageUnity} label={t("Edit launch arguments")} onClick={() => setArgumentsOpen(true)} title={capabilityUnavailableTitle(canManageUnity, capabilities.unityManage, t)} /> : null}
-        <MenuItem disabled={!canReadProjects || !canUseDesktop || openingDirectory} label={t("Open Project Directory")} onClick={() => void openDirectory()} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t) ?? capabilityUnavailableTitle(canUseDesktop, capabilities.desktopActions, t)} />
-        <MenuItem disabled={!canCopyProjects || revision === undefined} label={t("Copy Project")} onClick={beginCopy} title={capabilityUnavailableTitle(canCopyProjects, capabilities.projectsCopy, t)} />
-        {workspace ? <>
-            <MenuItem disabled={!canCreateBackups} label={t("Backups")} onClick={() => setBackupOpen(true)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} />
-            <MenuItem className="project-actions-menu-item--danger project-actions-menu-item--danger-group" disabled={!canManageProjects || revision === undefined} label={t("Remove from list")} onClick={beginUnregister} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />
-            <MenuItem className="project-actions-menu-item--danger" disabled={!canDeleteProjects || revision === undefined} label={t("Delete Project Directory…")} onClick={beginDeleteDirectory} title={capabilityUnavailableTitle(canDeleteProjects, capabilities.projectsDelete, t)} />
-        </> : <MenuItem className="project-actions-menu-item--danger" disabled={!canManageProjects || revision === undefined} label={t("Remove Project")} onClick={beginUnregister} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} />}
-    </>;
-    return <>{(
-        <>
-            <div className={workspace ? "project-row-actions project-workspace-more-actions" : context === "card" ? "project-row-actions project-row-actions--card" : "project-row-actions"}>
-                {workspace ? null : <ProjectFavoriteButton client={client} onChanged={onProjectChanged} onRefresh={onChanged} project={project} />}
-                {workspace ? null : <Button {...unityLaunchButton} className="project-open-unity-action" type="button">
-                    {unityLaunchIcon}
-                    {unityLaunchLabel}
-                </Button>}
-                {workspace ? null : needsVpmInitialization
-                    ? <Button disabled={!canInitializeVpm || initializingVpm || revision === undefined || project.directoryState === "missing" || project.directoryState === "unavailable"} onClick={initializeVpm} title={capabilityUnavailableTitle(canInitializeVpm, capabilities.projectsInitializeVpm, t) ?? t("Create an empty VPM manifest. Existing packages stay as they are.")} type="button" variant="tonal">{t("Migrate")}</Button>
-                    : <NavigationButton to={`/projects/${projectId}`} disabled={!canReadProjects} onClick={() => navigate(`/projects/${projectId}`)} title={capabilityUnavailableTitle(canReadProjects, capabilities.projectsRead, t)} type="button" variant="tonal">{t("Manage")}</NavigationButton>}
-                {workspace ? null : <Button aria-haspopup="dialog" disabled={!canCreateBackups} onClick={() => setBackupOpen(true)} title={capabilityUnavailableTitle(canCreateBackups, capabilities.backupsCreate, t)} type="button" variant="tonal">{t("Backups")}</Button>}
-                {launchAction === undefined ? <><IconButton className="project-more-actions" label={t("More actions for {value0}", { value0: projectName(t, locale, project) })} onClick={() => setMenuOpen(true)} ref={menuAnchorRef} type="button">
-                    <Icon asset={moreVertIcon} size={24} />
-                </IconButton>
-                <Menu anchorRef={menuAnchorRef} className="project-actions-menu" onClose={() => setMenuOpen(false)} open={menuOpen}>
-                    {menuItems}
-                </Menu>
-                </> : <SplitButton {...launchAction} menuButtonRef={menuAnchorRef} menuLabel={t("More actions for {value0}", { value0: projectName(t, locale, project) })}>{menuItems}</SplitButton>}
-            </div>
-            {initializeVpmError && <p role="alert" data-notification-error={initializeVpmError.code}>{t(requestErrorMessage(initializeVpmError.code))}</p>}
-            {workspace ? null : unityLaunch.dialogs}
-            {backupOpen ? <UtilityActionDialog onClose={() => setBackupOpen(false)} title={t("Create backup")}><BackupCreatePanel client={client} project={project} /></UtilityActionDialog> : null}
-            {workspace && argumentsOpen ? <ProjectLaunchArgumentsDialog client={client} onChanged={onChanged} onClose={() => { setArgumentsOpen(false); window.requestAnimationFrame(() => menuAnchorRef.current?.focus()); }}  projectId={projectId} /> : null}
-            <Dialog onClose={() => { if (!deleting) { setConfirmUnregister(false); setDeletePlan(undefined); setRemovalIntent("unregister"); } }} open={confirmUnregister} title={deletePlan === undefined ? removalIntent === "delete" ? t("Preparing permanent deletion…") : workspace ? t("Remove this project from the list?") : t("Remove this project?") : t("Permanently delete project directory?")}>
-                {removalFailure === undefined ? null : removalFailure.error === undefined ? <p role="alert">{removalFailure.message}</p>
-                    : <div role="alert" data-notification-error={removalFailure.error.code}><p>{t((removalFailure.message) ?? requestErrorMessage((removalFailure.error).code))}</p><code>{(removalFailure.error).code}</code>{removalFailure.error.diagnosticId === undefined ? null : <p><code>{removalFailure.error.diagnosticId}</code></p>}</div>}
-                {deletePlan === undefined && removalIntent === "unregister" ? <>
-                    <p>{workspace ? t("Remove the ALCOMD registration for this project?") : t("Choose whether to remove only the ALCOMD registration or permanently delete the local Unity project directory.")}</p>
-                    <p>{t("Removing from the list does not delete files.")}</p>
-                    <div className={workspace ? "dialog-actions" : "dialog-actions dialog-actions--split"}>
-                        <DialogCloseButton disabled={unregistering || deleting} variant="text">{t("Cancel")}</DialogCloseButton>
-                        <Button disabled={!canManageProjects || unregistering || deleting || revision === undefined} onClick={() => void unregister()} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} type="button" variant="tonal">
-                            {t("Remove from list")}
-                        </Button>
-                        {workspace ? null : <Button className="material-button--danger" disabled={!canDeleteProjects || unregistering || deleting || revision === undefined} onClick={() => { setRemovalIntent("delete"); void planDelete(); }} title={capabilityUnavailableTitle(canDeleteProjects, capabilities.projectsDelete, t)} type="button" variant="text">{t("Delete Project Directory…")}</Button>}
-                    </div>
-                </> : deletePlan === undefined ? <>
-                    <p>{t("Loading the destructive review. No files have been changed.")}</p>
-                    <div className="dialog-actions"><DialogCloseButton disabled={deleting} variant="text">{t("Cancel")}</DialogCloseButton></div>
-                </> : <>
-                    <p><strong>{t("This permanently deletes local files and does not use the Recycle Bin or Trash.")}</strong></p>
-                    <p>{t("No automatic backup will be created. This is different from removing the project from the list.")}</p>
-                    <p className="project-delete-path"><code>{displayPath(deletePlan.canonicalRootPath)}</code></p>
-                    <p>{t("Unity writer observation: ")}<strong>{humanize(t, deletePlan.writerEvidence.state)}</strong>.</p>
-                    <TextField aria-label={t("Confirm project directory name")} label={t("Type {value0} to confirm", { value0: deletePlan.normalizedLeaf })} onInput={setDeleteConfirmation} required value={deleteConfirmation} />
-                    {deleteOperation === undefined ? null : <>
-                        <p>{t("Operation: ")}<code>{deleteOperation.operationId}</code> · {humanize(t, deleteOperation.state)}</p>
-                        <OperationFollow client={client} operationId={deleteOperation.operationId} onSnapshot={setDeleteOperation} onTerminal={observeDeletion} onReadError={(error) => {
-                            if (error) setRemovalFailure({ error, message: t("Unable to follow project deletion: {value0}", { value0: t(requestErrorMessage(error.code)) }) });
-                        }}>{() => null}</OperationFollow>
-                    </>}
-                    <div className="dialog-actions">
-                        <Button disabled={deleting} onClick={() => { setDeletePlan(undefined); setDeleteConfirmation(""); }} type="button" variant="text">{t("Back")}</Button>
-                        <Button className="material-button--danger" disabled={deleting || deleteConfirmation !== deletePlan.normalizedLeaf} onClick={() => void applyDelete()} type="button" variant="text">
-                            {t("Permanently delete")}
-                        </Button>
-                    </div>
-                </>}
-            </Dialog>
-            <CopyProjectDialog
-                client={client}
-                onCompleted={(targetProjectId) => {
-                    if (onCopyCompleted !== undefined) onCopyCompleted(targetProjectId);
-                    else {
+    const initialPlan = useRef(false);
+    const prepare = useEffectEvent(() => void planDelete());
+    useEffect(() => {
+        if (action === "delete" && !initialPlan.current) {
+            initialPlan.current = true;
+            prepare();
+        }
+    }, [action]);
 
-                        onChanged();
-                    }
-                }}
-                onClose={() => setCopyOpen(false)}
-                open={copyOpen}
-                project={project}
-            />
-        </>
-    )}</>;
+    return <Dialog dismissible={!deleting && !unregistering} onClose={() => { if (removed.current) onChanged(); onClose(removed.current); }} open={confirmUnregister} title={deletePlan === undefined ? removalIntent === "delete" ? t("Preparing permanent deletion…") : workspace ? t("Remove this project from the list?") : t("Remove this project?") : t("Permanently delete project directory?")}>
+        {removalFailure === undefined ? null : removalFailure.error === undefined ? <p role="alert">{removalFailure.message}</p>
+            : <div role="alert" data-notification-error={removalFailure.error.code}><p>{t((removalFailure.message) ?? requestErrorMessage((removalFailure.error).code))}</p><code>{(removalFailure.error).code}</code>{removalFailure.error.diagnosticId === undefined ? null : <p><code>{removalFailure.error.diagnosticId}</code></p>}</div>}
+        {deletePlan === undefined && removalIntent === "unregister" ? <>
+            <p>{workspace ? t("Remove the ALCOMD registration for this project?") : t("Choose whether to remove only the ALCOMD registration or permanently delete the local Unity project directory.")}</p>
+            <p>{t("Removing from the list does not delete files.")}</p>
+            <div className={workspace ? "dialog-actions" : "dialog-actions dialog-actions--split"}>
+                <DialogCloseButton disabled={unregistering || deleting} variant="text">{t("Cancel")}</DialogCloseButton>
+                <Button disabled={!canManageProjects || unregistering || deleting || revision === undefined} onClick={() => void unregister()} title={capabilityUnavailableTitle(canManageProjects, capabilities.projectsRegistry, t)} type="button" variant="tonal">
+                    {t("Remove from list")}
+                </Button>
+                {workspace ? null : <Button className="material-button--danger" disabled={!canDeleteProjects || unregistering || deleting || revision === undefined} onClick={() => { setRemovalIntent("delete"); void planDelete(); }} title={capabilityUnavailableTitle(canDeleteProjects, capabilities.projectsDelete, t)} type="button" variant="text">{t("Delete Project Directory…")}</Button>}
+            </div>
+        </> : deletePlan === undefined ? <>
+            <p>{t("Loading the destructive review. No files have been changed.")}</p>
+            <div className="dialog-actions"><DialogCloseButton disabled={deleting} variant="text">{t("Cancel")}</DialogCloseButton></div>
+        </> : <>
+            <p><strong>{t("This permanently deletes local files and does not use the Recycle Bin or Trash.")}</strong></p>
+            <p>{t("No automatic backup will be created. This is different from removing the project from the list.")}</p>
+            <p className="project-delete-path"><code>{displayPath(deletePlan.canonicalRootPath)}</code></p>
+            <p>{t("Unity writer observation: ")}<strong>{humanize(t, deletePlan.writerEvidence.state)}</strong>.</p>
+            <TextField aria-label={t("Confirm project directory name")} label={t("Type {value0} to confirm", { value0: deletePlan.normalizedLeaf })} onInput={setDeleteConfirmation} required value={deleteConfirmation} />
+            {deleteOperation === undefined ? null : <>
+                <p>{t("Operation: ")}<code>{deleteOperation.operationId}</code> · {humanize(t, deleteOperation.state)}</p>
+                <OperationFollow client={client} operationId={deleteOperation.operationId} onSnapshot={setDeleteOperation} onTerminal={observeDeletion} onReadError={(error) => {
+                    if (error) setRemovalFailure({ error, message: t("Unable to follow project deletion: {value0}", { value0: t(requestErrorMessage(error.code)) }) });
+                }}>{() => null}</OperationFollow>
+            </>}
+            <div className="dialog-actions">
+                <Button disabled={deleting} onClick={() => { setDeletePlan(undefined); setDeleteConfirmation(""); }} type="button" variant="text">{t("Back")}</Button>
+                <Button className="material-button--danger" disabled={deleting || deleteConfirmation !== deletePlan.normalizedLeaf} onClick={() => void applyDelete()} type="button" variant="text">
+                    {t("Permanently delete")}
+                </Button>
+            </div>
+        </>}
+    </Dialog>;
 }
 
-function CopyProjectDialog({ client, onCompleted, onClose, open, project }: { client: GuiRpcClient; onCompleted(targetProjectId: string): void; onClose(): void; open: boolean; project: ProjectSnapshot }) {
+function CopyProjectDialog({ client, onClose, project }: { client: GuiRpcClient; onClose(): void; project: ProjectSnapshot }) {
+    const [open, setOpen] = useState(true);
     const { t, locale } = useTranslation();
     const { directory: targetParent, setDirectory: setTargetParent, error: directoryError, projectTarget } = useProjectDirectory(client, open);
     const [targetLeaf, setTargetLeaf] = useState("");
@@ -913,8 +933,8 @@ function CopyProjectDialog({ client, onCompleted, onClose, open, project }: { cl
         setBusy(true);
         setError(undefined);
         try {
-            const accepted = await client.projectApplyCopy(plan.planId, plan.sourceProjectRevision);
-            onClose();
+            await client.projectApplyCopy(plan.planId, plan.sourceProjectRevision);
+            if (current()) setOpen(false);
         } catch (caught: unknown) {
             setError(safeError(t, locale, caught));
         } finally {
@@ -996,7 +1016,7 @@ function StateSizedLabel({ current, labels }: { current: string; labels: readonl
     );
 }
 
-function ProjectCard({ client, onChanged, onRefresh, project, navigate }: { client: GuiRpcClient; onChanged(project: ProjectSnapshot): void; onRefresh(): void; project: ProjectSnapshot; navigate(path: string): void }) {
+function ProjectCard({ client, onChanged, onDialog, onRefresh, project, navigate }: { client: GuiRpcClient; onChanged(project: ProjectSnapshot): void; onDialog(request: ProjectDialogRequest): void; onRefresh(): void; project: ProjectSnapshot; navigate(path: string): void }) {
     const { t, locale } = useTranslation();
     const id = project.projectId;
     const name = projectName(t, locale, project);
@@ -1020,7 +1040,7 @@ function ProjectCard({ client, onChanged, onRefresh, project, navigate }: { clie
             </div>
             <p className="project-card-dates" title={dates}>{dates}</p>
             <footer className="project-card-actions">
-                {id === undefined ? <span className="project-unregistered">{t("Unregistered")}</span> : <ProjectRowActions client={client} context="card" navigate={navigate} onChanged={onRefresh} onProjectChanged={onChanged} project={project} />}
+                {id === undefined ? <span className="project-unregistered">{t("Unregistered")}</span> : <ProjectRowActions client={client} context="card" navigate={navigate} onChanged={onRefresh} onDialog={onDialog} onProjectChanged={onChanged} project={project} />}
             </footer>
         </article>
     );
@@ -1066,7 +1086,8 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
     title: string;
 }) {
     const { t } = useTranslation();
-    const current = useActionScope(client, open);
+    const [completed, setCompleted] = useState(false);
+    const current = useActionScope(client, open && !completed);
     const pending = useRef(false);
     const [path, setPath] = useState("");
     const [busy, setBusy] = useState(false);
@@ -1075,6 +1096,7 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
 
     useEffect(() => {
         if (open) return;
+        setCompleted(false);
         setPath("");
         setError(undefined);
     }, [open]);
@@ -1088,7 +1110,7 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
             await onConfirm(path);
             if (!current()) return;
             onChanged();
-            onClose();
+            setCompleted(true);
         } catch (caught) {
             if (current()) setError(normalizeRequestError(caught));
         } finally {
@@ -1097,7 +1119,7 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
         }
     };
 
-    return <Dialog dismissible={!busy && !choosing} onClose={onClose} open={open} returnFocus={origin} title={title} actions={<>
+    return <Dialog dismissible={!busy && !choosing} onClose={onClose} open={open && !completed} returnFocus={origin} title={title} actions={<>
         <DialogCloseButton disabled={busy || choosing} variant="text">{t("Cancel")}</DialogCloseButton>
         <Button disabled={busy || choosing || path.trim() === ""} onClick={() => void confirm()} type="button">{t("Confirm")}</Button>
     </>}>
@@ -1112,34 +1134,6 @@ function DirectorySelectionDialog({ client, defaultDirectory, label, onChanged, 
                 onPathChange={(next) => { setPath(next); setError(undefined); }} />
             {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
         </> : null}
-    </Dialog>;
-}
-
-function BackupSelectionDialog({ client, onClose, onSelected, open, origin }: {
-    client: GuiRpcClient;
-    onClose(): void;
-    onSelected(path: string): void;
-    open: boolean;
-    origin: DialogOrigin;
-}) {
-    const { t } = useTranslation();
-    const current = useActionScope(client, open);
-    const [path, setPath] = useState("");
-    const [choosing, setChoosing] = useState(false);
-
-    useEffect(() => {
-        if (!open) setPath("");
-    }, [open]);
-
-    return <Dialog dismissible={!choosing} onClose={onClose} open={open} returnFocus={origin} title={t("Restore from backup")} actions={<>
-        <DialogCloseButton disabled={choosing} variant="text">{t("Cancel")}</DialogCloseButton>
-        <DialogCloseButton afterClose={() => onSelected(path)} disabled={choosing || path.trim() === ""}>{t("Confirm")}</DialogCloseButton>
-    </>}>
-        {open ? <FilePicker client={client} kind="file" choosePath={async () => {
-            const start = path || await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
-            if (!current()) return undefined;
-            return client.selectFile("backupZip", start);
-        }} label={t("Backup")} value={path} onChoosingChange={setChoosing} onPathChange={setPath} /> : null}
     </Dialog>;
 }
 
@@ -1372,8 +1366,6 @@ function PackageRowMoreMenu({ canPlan, client, onAction, row }: {
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
-    // Keep a first-opened menu connected through Material's closed callbacks.
-    const [contentMounted, setContentMounted] = useState(false);
     const anchorRef = useRef<HTMLElement>(null);
     const openLink = async (kind: "documentation" | "changelog") => {
         const url = row.links?.[kind];
@@ -1385,14 +1377,14 @@ function PackageRowMoreMenu({ canPlan, client, onAction, row }: {
     };
     return <>{(
         <>
-            <IconButton className="package-more-actions" label={t("More actions for {value0}", { value0: row.displayName })} onClick={() => { setContentMounted(true); setOpen(true); }} ref={anchorRef} type="button">
+            <IconButton className="package-more-actions" label={t("More actions for {value0}", { value0: row.displayName })} onClick={() => setOpen(true)} ref={anchorRef} type="button">
                 <Icon asset={moreVertIcon} size={24} />
             </IconButton>
-            {contentMounted ? <Menu anchorRef={anchorRef} className="package-actions-menu" onClose={() => setOpen(false)} open={open}>
+            <Menu anchorRef={anchorRef} className="package-actions-menu" onClose={() => setOpen(false)} open={open} unmountWhenClosed>
                 <MenuItem disabled={row.installedVersion === undefined || !canPlan} label={t("Reinstall")} onClick={() => { setOpen(false); onAction("reinstall", anchorRef); }} title={capabilityUnavailableTitle(canPlan, capabilities.packagesPlan, t)} />
                 <MenuItem disabled={row.links?.changelog === undefined} label={t("Changelog")} onClick={() => void openLink("changelog")} />
                 <MenuItem disabled={row.links?.documentation === undefined} label={t("Documentation")} onClick={() => void openLink("documentation")} />
-            </Menu> : null}
+            </Menu>
         </>
     )}</>;
 }
@@ -1903,7 +1895,6 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                                 launchAction={launchAction}
                                 navigate={navigate}
                                 onChanged={refresh}
-                                onCopyCompleted={(targetProjectId) => navigate(`/projects/${targetProjectId}`)}
                                 onProjectChanged={() => refresh()}
                                 onRemoved={() => navigate("/projects")}
                                 project={project}
@@ -2045,8 +2036,17 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const { t, locale } = useTranslation();
     const writeRequest = useGuiWrite(client, orderFingerprint);
     const display = usePackageDisplaySettings(client, settings, onChanged);
-    const [selectedId, setSelectedId] = useState<string>();
-    const selected = selectedId === undefined ? undefined : repositories.find((repository) => repository.repositoryId === selectedId);
+    const [selection, setSelection] = useState<{ action: RepositoryAction | "browse"; repository: RepositorySnapshot; trigger: HTMLElement; fallback: (HTMLElement | null)[] }>();
+    const select = (action: RepositoryAction | "browse", repository: RepositorySnapshot, trigger: HTMLElement) => {
+        const fallback = adjacentActionTriggers(trigger, "tr", ".repository-browse");
+        fallback.push(trigger.closest(".utility-workspace")?.querySelector<HTMLElement>(".alcomd-split-button-primary") ?? null);
+        setSelection((active) => active ?? { action, repository, trigger, fallback });
+    };
+    const close = (removed = false) => {
+        if (selection === undefined) return;
+        setSelection(undefined);
+        restoreDialogFocus(removed ? null : selection.trigger, selection.fallback);
+    };
     const failure = display.error ?? error;
     const canManage = useCapability(capabilities.repositoriesRegistry);
     const current = useActionScope(client);
@@ -2123,8 +2123,8 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
                         <strong lang="">{name}</strong>,
                         <><span title={source}>{source}</span>{provider === undefined ? null : <small className="repository-provider" title={provider}>{provider}</small>}</>,
                         <div className="card-actions">
-                            <IconButton disabled={repository.repositoryId === undefined} label={t("Browse packages")} onClick={() => setSelectedId(repository.repositoryId)} title={t("Browse packages")} type="button"><Icon asset={packagesIcon} /></IconButton>
-                            <RepositoryActions client={client} onChanged={onChanged} repository={repository} />
+                            <IconButton className="repository-browse" disabled={repository.repositoryId === undefined} label={t("Browse packages")} onClick={(event) => select("browse", repository, event.currentTarget)} title={t("Browse packages")} type="button"><Icon asset={packagesIcon} /></IconButton>
+                            <RepositoryActionButtons repository={repository} onSelect={(action, trigger) => select(action, repository, trigger)} />
                             {reorderable && id !== undefined ? <RepositoryOrderControl
                                 label={t("Reorder {name}", { name })}
                                 busy={moving}
@@ -2138,8 +2138,11 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
                 };
             })}
         />}
-        {selected === undefined || selectedId === undefined ? null : <RepositoryBrowser key={selectedId} client={client} repository={selected} onChanged={onChanged}
-            dialog={{ title: repositoryDisplayName(selected, locale, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}
+        {selection === undefined ? null : selection.action === "browse" ? <RepositoryBrowser key={selection.repository.repositoryId} client={client}
+            repository={repositories.find(({ repositoryId }) => repositoryId === selection.repository.repositoryId) ?? selection.repository} onChanged={onChanged}
+            dialog={{ title: repositoryDisplayName(selection.repository, locale, t("Repository packages")), onClose: close }} />
+            : <RepositoryActionDialog key={`${selection.repository.repositoryId}:${selection.action}`} action={selection.action} client={client} onChanged={onChanged}
+                onClose={close} repository={selection.repository} />}
     </>;
 }
 
@@ -2254,6 +2257,16 @@ function UserPackageManager({ client, onChanged, packages }: { client: GuiRpcCli
     const [busy, setBusy] = useState<string>();
     const pending = useRef(false);
     const [removing, setRemoving] = useState<UserPackageRecord>();
+    const [removed, setRemoved] = useState(false);
+    const removalOrigin = useRef<{ trigger: HTMLElement; fallback: (HTMLElement | null)[] }>(null);
+    const closeRemoval = () => {
+        const origin = removalOrigin.current;
+        removalOrigin.current = null;
+        setRemoving(undefined);
+        setRemoved(false);
+        setError(undefined);
+        if (origin !== null) restoreDialogFocus(removed ? null : origin.trigger, origin.fallback);
+    };
     const writeRequest = useGuiWrite(client, removing);
     const [selected, setSelected] = useState<string>();
     const detailsOrigin = useRef<HTMLElement>(null);
@@ -2285,8 +2298,7 @@ function UserPackageManager({ client, onChanged, packages }: { client: GuiRpcCli
         try {
             await writeRequest("userPackageRemove", item.userPackageId, item.revision);
             if (!current()) return;
-            setRemoving(undefined);
-
+            setRemoved(true);
             onChanged();
         } catch (caught: unknown) {
             if (current()) setError(safeError(t, locale, caught));
@@ -2295,12 +2307,18 @@ function UserPackageManager({ client, onChanged, packages }: { client: GuiRpcCli
             pending.current = false;
         }
     };
-    return <section className="user-packages">{packages.length === 0 ? <RouteState kind="empty" title={t("No User Packages enrolled")} detail={t("Enroll a package folder to make it available as a source. Removing enrollment never deletes the source folder.")} /> : <UtilityTable label={t("User Packages")} headers={[t("Package"), t("Version"), t("Source"), t("Actions")]} rows={packages.map((item) => ({ key: item.userPackageId, cells: [<><strong>{item.displayName ?? item.packageId}</strong><small>{item.packageId}</small></>, item.version, <span title={item.userPackageId}>{t("Local / User Package")}<small>{t("revision ")}{item.revision}</small></span>, <div className="card-actions"><Button disabled={busy !== undefined} onClick={() => {  detailsOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setSelected(item.userPackageId); }} type="button" variant="text">{t("Details")}</Button><RefreshButton disabled={busy !== undefined} onClick={() => refresh(item)} refreshing={busy === "refresh:" + item.userPackageId} /><IconButton disabled={busy !== undefined} label={busy === "remove:" + item.userPackageId ? t("Removing…") : t("Remove enrollment")} onClick={() => {  setError(undefined); setRemoving(item); }} title={t("Remove enrollment")} type="button"><Icon asset={closeIcon} /></IconButton></div>] }))} />}
+    return <section className="user-packages">{packages.length === 0 ? <RouteState kind="empty" title={t("No User Packages enrolled")} detail={t("Enroll a package folder to make it available as a source. Removing enrollment never deletes the source folder.")} /> : <UtilityTable label={t("User Packages")} headers={[t("Package"), t("Version"), t("Source"), t("Actions")]} rows={packages.map((item) => ({ key: item.userPackageId, cells: [<><strong>{item.displayName ?? item.packageId}</strong><small>{item.packageId}</small></>, item.version, <span title={item.userPackageId}>{t("Local / User Package")}<small>{t("revision ")}{item.revision}</small></span>, <div className="card-actions"><Button className="user-package-details" disabled={busy !== undefined} onClick={(event) => { detailsOrigin.current = event.currentTarget; setSelected(item.userPackageId); }} type="button" variant="text">{t("Details")}</Button><RefreshButton disabled={busy !== undefined} onClick={() => refresh(item)} refreshing={busy === "refresh:" + item.userPackageId} /><IconButton disabled={busy !== undefined} label={busy === "remove:" + item.userPackageId ? t("Removing…") : t("Remove enrollment")} onClick={({ currentTarget }) => {
+                    const fallback = adjacentActionTriggers(currentTarget, "tr", ".user-package-details");
+                    fallback.push(currentTarget.closest(".utility-workspace")?.querySelector<HTMLElement>(".utility-workspace-actions md-filled-button") ?? null);
+                    removalOrigin.current = { trigger: currentTarget, fallback };
+                    setError(undefined);
+                    setRemoving(item);
+                }} title={t("Remove enrollment")} type="button"><Icon asset={closeIcon} /></IconButton></div>] }))} />}
         <Dialog onClose={() => setSelected(undefined)} open={selected !== undefined} returnFocus={detailsOrigin} title={t("User Package details")}>
             {selected === undefined ? null : <UserPackageDetails client={client} userPackageId={selected} />}
             <div className="dialog-actions"><DialogCloseButton variant="text">{t("Close")}</DialogCloseButton></div>
         </Dialog>
-        {removing === undefined ? null : <Dialog open dismissible={busy === undefined} title={t("Remove User Package?")} onClose={() => { if (busy === undefined) { setRemoving(undefined); setError(undefined); } }}>
+        {removing === undefined ? null : <Dialog open={!removed} dismissible={busy === undefined} title={t("Remove User Package?")} onClose={closeRemoval}>
         <p><Translated message="Remove {name} ({version}) from your package sources?" values={{ name: <strong>{removing.displayName ?? removing.packageId}</strong>, version: removing.version }} /></p><p>{t("The source folder will stay on disk.")}</p>
         {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
         <div className="dialog-actions"><DialogCloseButton disabled={busy !== undefined} variant="text">{t("Cancel")}</DialogCloseButton><Button disabled={busy !== undefined} onClick={() => void remove(removing)} type="button">{t("Remove enrollment")}</Button></div>

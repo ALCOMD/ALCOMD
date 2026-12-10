@@ -8,6 +8,7 @@ import { DialogCloseButton, Button, Dialog, PathField, Select, TextField } from 
 import { AcceptedOperationProgress, OperationFollow, operationRequestOutcomeUnknown, operationResultProjectId, useAcceptedOperations, useActionScope } from "./CoreActions";
 import { useCoreEvents, useWorkspaceInvalidation } from "./core-events-ui";
 import { capabilities, useCapability } from "./capabilities";
+import { FilePicker } from "./FilePicker";
 import { LoadingState } from "./LoadingState";
 import type { GuiRpcClient } from "./rpc";
 import { useTranslation } from "./i18n";
@@ -262,24 +263,25 @@ export function CreateProjectDialog({ client, onChanged, onClose, onCompleted, o
     </>;
 }
 
-export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted, onViewOperation, open }: ProjectDialogProps & {
-    archivePath: string;
+export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOperation }: Omit<ProjectDialogProps, "open"> & {
     onViewOperation?(operationId: string): void;
 }) {
     const { t } = useTranslation();
-    const writeRequest = useGuiWrite(client, open);
-    const [projectName, setProjectName] = useState(() => {
-        const parts = archivePath.split(archivePath.startsWith("/") ? "/" : /[\\/]/);
-        return parts.at(-1)?.replace(/\.zip$/i, "") ?? "";
-    });
-    const { directory: targetParent, setDirectory: setTargetParent, error: directoryError, projectTarget } = useProjectDirectory(client, open);
+    const [path, setPath] = useState("");
+    const [archivePath, setArchivePath] = useState<string>();
+    const [choosing, setChoosing] = useState(false);
+    const [configuredArchive, setConfiguredArchive] = useState<string>();
+    const details = useRef<HTMLDivElement>(null);
+    const writeRequest = useGuiWrite(client, archivePath);
+    const [projectName, setProjectName] = useState("");
+    const { directory: targetParent, setDirectory: setTargetParent, error: directoryError, projectTarget } = useProjectDirectory(client, configuredArchive !== undefined);
     const [operationId, setOperationId] = useState<string>();
     const [operation, setOperation] = useState<Operation>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<RpcError>();
     const inFlight = useRef(false);
     const attempt = useRef<BackupRestoreParams | undefined>(undefined);
-    const isCurrent = useActionScope(client, open);
+    const isCurrent = useActionScope(client);
     const canRestore = useCapability(capabilities.backupsRestore);
     const outcomeUnknown = operationRequestOutcomeUnknown(error);
     const terminal = operation !== undefined && !ACTIVE_OPERATION_STATES.has(operation.state);
@@ -288,6 +290,10 @@ export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted
     const name = projectName.trim();
     const validName = name !== "" && name !== "." && name !== ".." && !/[\\/:]/.test(name);
     const ready = outcomeUnknown || (validName && targetParent.trim() !== "");
+
+    useEffect(() => {
+        if (archivePath !== undefined && operationId === undefined) details.current?.querySelector<HTMLElement>("md-outlined-text-field")?.focus();
+    }, [archivePath, operationId]);
 
     const chooseParent = async () => {
         if (inFlight.current || outcomeUnknown) return;
@@ -310,7 +316,7 @@ export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted
     };
 
     const restore = async () => {
-        if (!canRestore || inFlight.current || !ready) return;
+        if (archivePath === undefined || !canRestore || inFlight.current || !ready) return;
         const target = projectTarget(name);
         const params = outcomeUnknown ? attempt.current : {
             archivePath,
@@ -348,8 +354,27 @@ export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted
         }
     };
 
-    return <Dialog dismissible={!busy} onClose={onClose} open={open} title={t("Restore project")}>
-        <div className="project-create-flow">
+    const confirmArchive = () => {
+        if (path.trim() === "" || choosing) return;
+        if (configuredArchive !== path) {
+            const parts = path.split(path.startsWith("/") ? "/" : /[\\/]/);
+            setProjectName(parts.at(-1)?.replace(/\.zip$/i, "") ?? "");
+            setConfiguredArchive(path);
+        }
+        setArchivePath(path);
+        setError(undefined);
+    };
+
+    return <Dialog dismissible={!busy && !choosing} onClose={onClose} open title={t(archivePath === undefined ? "Restore from backup" : "Restore project")}
+        actions={archivePath === undefined ? <>
+            <DialogCloseButton disabled={choosing} variant="text">{t("Cancel")}</DialogCloseButton>
+            <Button disabled={choosing || path.trim() === ""} onClick={confirmArchive} type="button">{t("Confirm")}</Button>
+        </> : undefined}>
+        {archivePath === undefined ? <FilePicker client={client} kind="file" choosePath={async () => {
+            const start = path || await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
+            if (!isCurrent()) return undefined;
+            return client.selectFile("backupZip", start);
+        }} label={t("Backup")} value={path} onChoosingChange={setChoosing} onPathChange={setPath} /> : <div className="project-create-flow" ref={details}>
             {operationId === undefined ? <>
                 <TextField disabled={busy || outcomeUnknown} label={t("Project name")} onInput={(value) => { setProjectName(value); setError(undefined); }} value={projectName} />
                 <div className="project-target-picker">
@@ -360,6 +385,7 @@ export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted
                 {directoryError === undefined ? null : <div role="alert"><strong>{t("Default project location could not be loaded.")}</strong><p>{t(requestErrorMessage(directoryError.code))}</p><code>{directoryError.code}</code>{directoryError.diagnosticId === undefined ? null : <p><code>{directoryError.diagnosticId}</code></p>}</div>}
                 <div className="dialog-actions">
                     <DialogCloseButton disabled={busy} variant="text">{t("Cancel")}</DialogCloseButton>
+                    <Button disabled={busy || outcomeUnknown} onClick={() => setArchivePath(undefined)} type="button" variant="text">{t("Back")}</Button>
                     <Button disabled={!canRestore || busy || !ready} onClick={() => void restore()} type="button">{t(outcomeUnknown ? "Retry" : "Restore project")}</Button>
                 </div>
             </> : <>
@@ -367,13 +393,13 @@ export function RestoreProjectDialog({ archivePath, client, onClose, onCompleted
                 {operation?.state === "succeeded" ? <p>{t("Task completed.")}</p> : null}
                 <div className="dialog-actions">
                     {operation === undefined || terminal ? null : <Button disabled={busy || operation.state === "cancelling"} onClick={() => void cancelOperation()} type="button" variant="text">{t("Cancel restore")}</Button>}
-                    {onViewOperation === undefined ? null : <Button onClick={() => onViewOperation(operationId)} type="button" variant="text">{t("View operation")}</Button>}
-                    {restored === undefined ? null : <Button onClick={() => onCompleted(restored)} type="button">{t("Open project")}</Button>}
+                    {onViewOperation === undefined ? null : <DialogCloseButton afterClose={() => onViewOperation(operationId)} variant="text">{t("View operation")}</DialogCloseButton>}
+                    {restored === undefined ? null : <DialogCloseButton afterClose={() => onCompleted(restored)}>{t("Open project")}</DialogCloseButton>}
                     <DialogCloseButton disabled={busy}>{t(terminal ? "Close" : "Minimize")}</DialogCloseButton>
                 </div>
             </>}
             {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}{outcomeUnknown ? t("The result of this request is unknown. Check Tasks and refresh before reviewing it again.") : null}</div>}
-        </div>
+        </div>}
     </Dialog>;
 }
 

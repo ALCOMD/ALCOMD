@@ -30,7 +30,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "./i18n";
 import { LocalPageReadContext } from "./PageRead";
 import { usePreloadIntent, useRoutePreload } from "./Preload";
-import { registerDialogSurface } from "./dialog-surface";
+import { currentDialogSurface, registerDialogSurface } from "./dialog-surface";
 
 type MaterialElement = HTMLElement & {
     anchorElement?: HTMLElement | null;
@@ -68,6 +68,25 @@ export function useDialogActive() {
 
 export interface DialogOrigin {
     readonly current: HTMLElement | null;
+}
+
+export function adjacentActionTriggers(trigger: HTMLElement | null, rows: string, action: string) {
+    const row = trigger?.closest(rows);
+    const siblings = Array.from(row?.parentElement?.children ?? []);
+    const index = row == null ? -1 : siblings.indexOf(row);
+    return index < 0 ? [] : [...siblings.slice(index + 1), ...siblings.slice(0, index).reverse()]
+        .map((item) => item.querySelector<HTMLElement>(action));
+}
+
+export function restoreDialogFocus(trigger: HTMLElement | null, fallback: readonly (HTMLElement | null)[] = []) {
+    window.requestAnimationFrame(async () => {
+        const target = [trigger, ...fallback].find((item): item is MaterialElement =>
+            item !== null && item.isConnected && !(item as MaterialElement).disabled && item.getAttribute("aria-disabled") !== "true");
+        if (target === undefined) return;
+        await target.updateComplete;
+        const surface = currentDialogSurface();
+        if (target.isConnected && !target.disabled && (surface === undefined || surface.contains(target))) target.focus();
+    });
 }
 
 export function Icon({ asset, className, size = 24, slot }: { asset: IconAsset; className?: string; size?: IconSize; slot?: string }) {
@@ -292,26 +311,37 @@ export const NavigationListItem = forwardRef(function NavigationListItem(
     } as MaterialProps, children);
 });
 
-export function Menu({ anchorRef, children, className, onClose, open }: { anchorRef: { current: HTMLElement | null }; children: ReactNode; className?: string; onClose(): void; open: boolean }) {
+export function Menu({ anchorRef, children, className, onClose, open, unmountWhenClosed = false }: { anchorRef: { current: HTMLElement | null }; children: ReactNode; className?: string; onClose(): void; open: boolean; unmountWhenClosed?: boolean }) {
+    const [retained, setRetained] = useState(false);
+    const mounted = !unmountWhenClosed || open || retained;
     const quick = useSyncExternalStore(subscribeMotion, reducedMotion);
     const ref = useRef<MaterialElement>(null);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const element = ref.current;
         if (element === null) return;
         element.anchorElement = anchorRef.current;
-        if (open && !element.open) element.show?.();
+        if (open && !element.open) {
+            if (unmountWhenClosed) setRetained(true);
+            element.show?.();
+        }
         if (!open && element.open) element.close?.();
-    }, [anchorRef, open]);
-    useEffect(() => {
+    }, [anchorRef, mounted, open, unmountWhenClosed]);
+    const notifyClose = useEffectEvent(onClose);
+    useLayoutEffect(() => {
         const element = ref.current;
         if (element === null) return;
         // A previous closing animation can finish after a new show().
-        const close = () => { if (!element.open) onClose(); };
-        const closing = () => onClose();
+        const close = () => {
+            if (element.open) return;
+            setRetained(false);
+            notifyClose();
+        };
+        const closing = () => notifyClose();
         element.addEventListener("closing", closing);
         element.addEventListener("closed", close);
         return () => { element.removeEventListener("closing", closing); element.removeEventListener("closed", close); };
-    }, [onClose]);
+    }, [mounted]);
+    if (!mounted) return null;
     return createElement(materialElements.menu, {
         anchorCorner: "end-end",
         "data-menu-kind": "actions",
@@ -945,6 +975,12 @@ function observeDialogSize(dialog: HTMLDialogElement, content: HTMLElement) {
 }
 
 export function Dialog({ actions, headlineActions, children, onClose, open, title, wide = false, dismissible = true, returnFocus, returnFocusReady = true }: { actions?: ReactNode; headlineActions?: ReactNode; children: ReactNode; onClose(): void; open: boolean; title: string; wide?: boolean; dismissible?: boolean; returnFocus?: DialogOrigin; returnFocusReady?: boolean }) {
+    const [previousOpen, setPreviousOpen] = useState(open);
+    const [mounted, setMounted] = useState(open);
+    if (previousOpen !== open) {
+        setPreviousOpen(open);
+        if (open) setMounted(true);
+    }
     const quick = useSyncExternalStore(subscribeMotion, reducedMotion);
     const ref = useRef<MaterialElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
@@ -971,6 +1007,7 @@ export function Dialog({ actions, headlineActions, children, onClose, open, titl
         closing.current = false;
         lastOpenView.current = undefined;
         setClosingView(undefined);
+        setMounted(false);
         if (returnFocus !== undefined) setRestoreFocus(true);
         complete();
     });
@@ -1035,13 +1072,13 @@ export function Dialog({ actions, headlineActions, children, onClose, open, titl
             element.removeEventListener("closed", closed);
             element.removeEventListener("cancel", cancel);
         };
-    }, []);
+    }, [mounted]);
     useLayoutEffect(() => {
         const element = ref.current;
         if (element === null) return;
         if (open) element.open = true;
         else requestClose();
-    }, [open, requestClose]);
+    }, [mounted, open, requestClose]);
     useEffect(() => {
         if (open) {
             if (restoreFocus) setRestoreFocus(false);
@@ -1062,6 +1099,7 @@ export function Dialog({ actions, headlineActions, children, onClose, open, titl
         });
         return () => { active = false; };
     }, [open, restoreFocus, returnFocus, returnFocusReady]);
+    if (!mounted) return null;
     return createPortal(
         <DialogCloseContext.Provider value={{ requestClose, isActive: () => ref.current?.open === true && !closing.current && closeRequest.current === undefined }}>{createElement(
             materialElements.dialog,

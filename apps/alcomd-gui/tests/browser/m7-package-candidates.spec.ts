@@ -161,7 +161,15 @@ for (const entry of ["primary Install", "primary Update", "version menu"]) {
                 request.view.kind === "summary" && Boolean(request.view.sources?.length)))).toBe(false);
         }
         await expect(row).not.toContainText("Evidence unavailable");
-        const opened = await page.locator("md-dialog").filter({ hasText: "Packages are up to date" }).evaluateHandle((element) => ({ event: new Promise<void>((resolve) => element.addEventListener("opened", () => resolve(), { once: true })) }));
+        await expect(page.locator("md-dialog")).toHaveCount(0);
+        const opened = await page.locator("body").evaluateHandle((body) => ({ event: new Promise<void>((resolve) => {
+            const openedDialog = (event: Event) => {
+                if (!(event.target instanceof Element) || !event.target.matches("md-dialog")) return;
+                body.removeEventListener("opened", openedDialog, true);
+                resolve();
+            };
+            body.addEventListener("opened", openedDialog, true);
+        }) }));
         await page.evaluate(() => window.resumePackagePlan?.());
         await opened.evaluate(({ event }) => event);
         await opened.dispose();

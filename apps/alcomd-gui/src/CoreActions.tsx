@@ -23,7 +23,7 @@ import type {
 } from "./core-models";
 import type { GuiRpcClient } from "./rpc";
 import { cancelIcon, closeIcon, editIcon, moreVertIcon } from "@alcomd/ui/icons";
-import { DialogCloseButton, LoadingButton, Button, Checkbox, Dialog as MaterialDialog, Icon, IconButton, PathField, Progress, Select, TextField, useDialogActive, type DialogOrigin } from "./Material";
+import { DialogCloseButton, LoadingButton, Button, Checkbox, Dialog as MaterialDialog, Icon, IconButton, PathField, Progress, Select, TextField, useDialogActive, type DialogOrigin, restoreDialogFocus } from "./Material";
 import { LoadingState, useDelayedPending } from "./LoadingState";
 import { useProjectUnityLaunch, useUnityWindowAction, type ProjectUnityLaunchAction } from "./ProjectUnityLaunch";
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
@@ -172,16 +172,47 @@ export function RegisterRepositoryPanel({ client, onChanged, initial }: ActionPr
     </ActionSection>;
 }
 
+export type RepositoryAction = "manage" | "remove";
+
+export function RepositoryActionButtons({ repository, onSelect }: {
+    repository: RepositorySnapshot;
+    onSelect(action: RepositoryAction, trigger: HTMLElement): void;
+}) {
+    const { t } = useTranslation();
+    const available = useCapability(capabilities.repositoriesRegistry);
+    const ready = repository.repositoryId !== undefined && repository.revision !== undefined;
+    return <div className="repository-row-actions">
+        <IconButton disabled={isIntrinsicRepository(repository) || !available || !ready} label={t("Manage repository")} onClick={(event) => onSelect("manage", event.currentTarget)} title={t("Manage repository")} type="button"><Icon asset={editIcon} /></IconButton>
+        <IconButton className="material-button--danger" disabled={repository.actions?.canRemove !== true || !available || !ready} label={t("Remove")} onClick={(event) => onSelect("remove", event.currentTarget)} title={t("Remove repository")} type="button"><Icon asset={cancelIcon} /></IconButton>
+    </div>;
+}
+
 export function RepositoryActions({ client, onChanged, repository }: ActionProps & { repository: RepositorySnapshot }) {
+    const [selection, setSelection] = useState<{ action: RepositoryAction; trigger: HTMLElement; repository: RepositorySnapshot }>();
+    return <>
+        <RepositoryActionButtons repository={repository} onSelect={(action, trigger) => setSelection({ action, trigger, repository })} />
+        {selection === undefined ? null : <RepositoryActionDialog client={client} onChanged={onChanged} repository={selection.repository}
+            action={selection.action} onClose={() => {
+                setSelection(undefined);
+                restoreDialogFocus(selection.trigger);
+            }} />}
+    </>;
+}
+
+export function RepositoryActionDialog({ action, client, onChanged, onClose, repository }: ActionProps & {
+    action: RepositoryAction;
+    onClose(removed: boolean): void;
+    repository: RepositorySnapshot;
+}) {
     const { t, locale } = useTranslation();
 
-    const current = useActionScope(client);
+    const [open, setOpen] = useState(true);
+    const current = useActionScope(client, open);
     const available = useCapability(capabilities.repositoriesRegistry);
-    const [confirmRemove, setConfirmRemove] = useState(false);
-    const [managing, setManaging] = useState(false);
-    const [nameDraft, setNameDraft] = useState<{ revision: number; initial: string; value: string }>();
+    const removed = useRef(false);
+    const [name, setName] = useState(repository.displayName ?? "");
     const [authentication, setAuthentication] = useState(EMPTY_REPOSITORY_AUTH);
-    const writeRequest = useGuiWrite(client, managing || confirmRemove, authentication);
+    const writeRequest = useGuiWrite(client, open, authentication);
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
     const pending = useRef<"remove" | "credentials" | "name" | undefined>(undefined);
     const ready = repository.repositoryId !== undefined && repository.revision !== undefined;
@@ -189,26 +220,14 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
     const canEdit = !isIntrinsicRepository(repository);
     const canEditAuthentication = repository.actions?.canEditAuthentication === true;
     const savingSettings = feedback.busy && (pending.current === "credentials" || pending.current === "name");
-    const openManagement = () => {
-        if (!canEdit || repository.revision === undefined) return;
-        const value = repository.displayName ?? "";
-        setNameDraft({ revision: repository.revision, initial: value, value });
-        setManaging(true);
-    };
-    const closeManagement = () => {
-        setManaging(false);
-        setNameDraft(undefined);
-        setAuthentication(EMPTY_REPOSITORY_AUTH);
-        setFeedback(INITIAL_FEEDBACK);
-    };
     const saveName = async () => {
         if (!canEdit || !available || pending.current || repository.repositoryId === undefined
-            || nameDraft === undefined || nameDraft.value === nameDraft.initial) return;
+            || repository.revision === undefined || name === (repository.displayName ?? "")) return;
         pending.current = "name";
         setFeedback({ busy: true });
         try {
-            await writeRequest("repositorySetDisplayName", repository.repositoryId, nameDraft.revision, nameDraft.value || null);
-            if (current()) { closeManagement(); onChanged?.(); }
+            await writeRequest("repositorySetDisplayName", repository.repositoryId, repository.revision, name || null);
+            if (current()) { setOpen(false); onChanged?.(); }
         } catch (caught: unknown) {
             if (current()) {
                 const error = safeError(caught);
@@ -226,7 +245,7 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
             const credentials = clear ? null : repositoryCredentials(authentication);
             if (credentials === undefined) return;
             await writeRequest("repositorySetCredentials", repository.repositoryId!, repository.revision!, credentials);
-            if (current()) { closeManagement(); onChanged?.(); }
+            if (current()) { setOpen(false); onChanged?.(); }
         } catch (caught: unknown) {
             if (current()) setFeedback({ busy: false, error: safeError(caught) });
         } finally { pending.current = undefined; }
@@ -238,8 +257,8 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
         try {
             await writeRequest("repositoryUnregister", repository.repositoryId!, repository.revision!);
             if (!current()) return;
-            setFeedback(INITIAL_FEEDBACK);
-            setConfirmRemove(false); onChanged?.();
+            removed.current = true;
+            setOpen(false); onChanged?.();
         } catch (caught: unknown) {
             if (!current()) return;
             const error = safeError(caught);
@@ -247,17 +266,14 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
         }
         finally { pending.current = undefined; }
     };
-    return <div className="repository-row-actions">
-        <IconButton disabled={!canEdit || !available || !ready || feedback.busy} label={t("Manage repository")} onClick={openManagement} title={t("Manage repository")} type="button"><Icon asset={editIcon} /></IconButton>
-        <IconButton className="material-button--danger" disabled={!canRemove || !available || !ready || feedback.busy} label={t("Remove")} onClick={() => { setFeedback(INITIAL_FEEDBACK); setConfirmRemove(true); }} title={t("Remove repository")} type="button"><Icon asset={cancelIcon} /></IconButton>
-        <MaterialDialog open={managing} title={t("Manage repository")} dismissible={!savingSettings} onClose={closeManagement}>
-            {nameDraft === undefined ? null : <form onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+    return action === "manage" ? <MaterialDialog open={open} title={t("Manage repository")} dismissible={!savingSettings} onClose={() => onClose(false)}>
+            <form onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
                 <TextField disabled={feedback.busy} label={t("Display name")}
-                    onInput={(value) => setNameDraft({ ...nameDraft, value })}
+                    onInput={(value) => setName(value)}
                     placeholder={repositoryDefaultName(repository, locale, t("Repository"))}
-                    supportingText={t("Leave blank to use the default name.")} value={nameDraft.value} />
-                <Button disabled={feedback.busy || nameDraft.value === nameDraft.initial} type="submit">{t("Save name")}</Button>
-            </form>}
+                    supportingText={t("Leave blank to use the default name.")} value={name} />
+                <Button disabled={feedback.busy || name === (repository.displayName ?? "")} type="submit">{t("Save name")}</Button>
+            </form>
             {canEditAuthentication ? <>
                 <h3>{t("Repository authentication")}</h3>
                 {repository.credentialsConfigured ? <p>{t("Uses authentication")}</p> : null}
@@ -271,13 +287,11 @@ export function RepositoryActions({ client, onChanged, repository }: ActionProps
                 {canEditAuthentication ? <Button disabled={feedback.busy || authentication.headers.length === 0 || !readyRepositoryHeaders(authentication)}
                     onClick={() => void changeAuthentication(false)} type="button">{t("Save")}</Button> : null}
             </div>
-        </MaterialDialog>
-        <MaterialDialog open={confirmRemove} title={t("Remove this repository?")} dismissible={!feedback.busy} onClose={() => { setConfirmRemove(false); setFeedback(INITIAL_FEEDBACK); }}>
+        </MaterialDialog> : <MaterialDialog open={open} title={t("Remove this repository?")} dismissible={!feedback.busy} onClose={() => onClose(removed.current)}>
             <p><Translated message="Remove {name} from your sources?" values={{ name: <strong lang="">{repositoryDisplayName(repository, locale, t("this repository"))}</strong> }} /></p><p>{t("Packages already installed in projects stay installed.")}</p>
             <MutationFeedback client={client} feedback={feedback} />
             <div className="dialog-actions"><DialogCloseButton disabled={feedback.busy} variant="text">{t("Cancel")}</DialogCloseButton><Button className="material-button--danger" disabled={feedback.busy || !available} onClick={() => void remove()} type="button">{t("Remove repository")}</Button></div>
-        </MaterialDialog>
-    </div>;
+        </MaterialDialog>;
 }
 
 export interface PackageActionSelection {
@@ -305,12 +319,17 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
     const [operationFinished, setOperationFinished] = useState(false);
     const [confirmUnity, setConfirmUnity] = useState(false);
     useEffect(() => onBusyChanged?.(confirmUnity || feedback.busy || plan !== undefined || (feedback.operationId !== undefined && !operationFinished)), [confirmUnity, feedback.busy, feedback.operationId, onBusyChanged, operationFinished, plan]);
+    const live = useActionScope(client);
+    const selectionKey = useRef(selection?.key);
+    selectionKey.current = selection?.key;
     const handledSelectionKey = useRef<number | undefined>(undefined);
     const revision = project.contentRevision;
     const projectId = project.projectId;
     const prepareChanges = useCallback(async (action: PackageActionSelection["action"], selectedPackageId: string, selectedVersion = "", selectedSource?: PackageSourceSelector, includePrerelease?: boolean, allowUnityIncompatible = false) => {
         if (revision === undefined || projectId === undefined) return;
+        const current = () => live() && selectionKey.current === selection?.key;
         if (!canPlan) {
+            setConfirmUnity(false);
             setFeedback({ busy: false, error: { code: "capability_required", message: t("The connected daemon did not negotiate {capability}.", { capability: capabilities.packagesPlan }) } });
             return;
         }
@@ -322,6 +341,7 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
             if (selection?.candidateSnapshot && !removalOnly) {
                 const ids = selection.intents?.map((intent) => intent.packageId) ?? (selectedPackageId ? [selectedPackageId] : undefined);
                 const evidence = await queryCandidates(client, { projectId, expectedRevision: revision, expectedSnapshot: selection.candidateSnapshot, view: { kind: "summary", ...(ids ? { packageIds: ids } : {}) }, limit: 1 });
+                if (!current()) return;
                 if (!evidence.catalogComplete) throw { code: "package_catalog_incomplete" };
             }
             let result: PackagePlan;
@@ -344,9 +364,13 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
                 const params = { projectId, expectedRevision: revision, packageId: selectedPackageId, ...(includePrerelease === undefined ? {} : { includePrerelease }), ...(allowUnityIncompatible ? { allowUnityIncompatible: true } : {}), ...(selectedVersion.length === 0 ? {} : { versionRange: selectedVersion }), ...(selectedSource === undefined ? {} : { source: selectedSource }) };
                 result = action === "upgrade" ? await client.packagePlanUpgrade(params) : await client.packagePlanInstall(params);
             }
+            if (!current()) return;
             setPlan(result);
+            setConfirmUnity(false);
             setFeedback({ busy: false });
         } catch (caught: unknown) {
+            if (!current()) return;
+            setConfirmUnity(false);
             if (safeError(caught).code === "package_candidate_evidence_stale") onEvidenceStale?.();
             setFeedback({ busy: false, error: safeError(caught) });
         }
@@ -375,6 +399,7 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
     };
     const closeChanges = () => {
         if (feedback.busy) return;
+        setConfirmUnity(false);
         setPlan(undefined);
         setFeedback((current) => ({ ...current, error: undefined }));
     };
@@ -390,13 +415,17 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
     </>;
     return (
         <>
-            <MaterialDialog onClose={() => setConfirmUnity(false)} open={confirmUnity} returnFocus={selection?.origin} returnFocusReady={returnFocusReady} title={t("Use incompatible version?")}>
-                <p>{t("{package} {version} does not support this project's Unity version. Continuing may prevent the project from working correctly.", { package: packageName(selection?.packageId ?? ""), version: selection?.version?.replace(/^=/, "") ?? "" })}</p>
-                <div className="dialog-actions"><DialogCloseButton variant="text">{t("Cancel")}</DialogCloseButton><DialogCloseButton afterClose={() => {
-                    if (selection) void prepareChanges(selection.action, selection.packageId, selection.version, selection.source, selection.includePrerelease, true);
-                }}>{t("Continue with this version")}</DialogCloseButton></div>
-            </MaterialDialog>
-            <MaterialDialog actions={reviewActions} dismissible={!feedback.busy} onClose={closeChanges} open={plan !== undefined || feedback.error !== undefined} returnFocus={selection?.origin} returnFocusReady={returnFocusReady && feedback.operationId === undefined} title={plan === undefined && feedback.error !== undefined ? t("Could not prepare package changes") : hasChanges ? t("Apply package changes?") : t("Packages are up to date")}>
+            <MaterialDialog actions={confirmUnity ? undefined : reviewActions} dismissible={!feedback.busy} onClose={closeChanges}
+                open={confirmUnity || plan !== undefined || feedback.error !== undefined} returnFocus={selection?.origin}
+                returnFocusReady={returnFocusReady && feedback.operationId === undefined}
+                title={t(confirmUnity ? "Use incompatible version?" : plan === undefined && feedback.error !== undefined ? "Could not prepare package changes" : hasChanges ? "Apply package changes?" : "Packages are up to date")}>
+                {confirmUnity ? <>
+                    <p>{t("{package} {version} does not support this project's Unity version. Continuing may prevent the project from working correctly.", { package: packageName(selection?.packageId ?? ""), version: selection?.version?.replace(/^=/, "") ?? "" })}</p>
+                    <div className="dialog-actions"><DialogCloseButton disabled={feedback.busy} variant="text">{t("Cancel")}</DialogCloseButton>
+                        <Button disabled={feedback.busy} onClick={() => {
+                            if (selection) void prepareChanges(selection.action, selection.packageId, selection.version, selection.source, selection.includePrerelease, true);
+                        }} type="button">{t("Continue with this version")}</Button></div>
+                </> : null}
                 {plan === undefined ? null : hasChanges ? (
                     <div className="package-plan-review">
                         <p>{t("Review the changes ALCOMD will make to this project.")}</p>
@@ -500,9 +529,18 @@ export function ProjectLaunchArgumentsDialog({ client, launchConfig, onChanged, 
     </MaterialDialog>;
 }
 
-function Unity6MigrationDialog({ client, initialPlan, project, onClose, onFinished }: {
+function Unity6MigrationDialog({ onClose, ...review }: Omit<Parameters<typeof Unity6MigrationReview>[0], "onBusyChange"> & { onClose(): void }) {
+    const { t } = useTranslation();
+    const [busy, setBusy] = useState(false);
+    return <ModalDialog open dismissible={!busy} onClose={onClose} title={t("Review Unity migration")}>
+        <Unity6MigrationReview {...review} onBusyChange={setBusy} />
+    </ModalDialog>;
+}
+
+function Unity6MigrationReview({ client, initialPlan, project, onBusyChange, onFinished }: {
     client: GuiRpcClient; initialPlan: ProjectUnityMigrationPlan; project: ProjectSnapshot;
-    onClose(): void; onFinished(id: string): void;
+    onBusyChange(busy: boolean): void;
+    onFinished(id: string): void;
 }) {
     const { t } = useTranslation();
     const write = useGuiWrite(client, initialPlan.planId);
@@ -527,7 +565,7 @@ function Unity6MigrationDialog({ client, initialPlan, project, onClose, onFinish
     const advance = async () => {
         if (pending.current || project.revision === undefined) return;
         pending.current = true;
-        setBusy(true); setError(undefined);
+        setBusy(true); onBusyChange(true); setError(undefined);
         try {
             if (!inPlace && copyPlan === undefined) {
                 setCopyPlan((await write("projectPlanCopy", initialPlan.projectId, project.revision, { kind: "absolute", parentPath: parent, name: leaf })).plan);
@@ -551,10 +589,10 @@ function Unity6MigrationDialog({ client, initialPlan, project, onClose, onFinish
                 }
             }
         } catch (caught: unknown) { setError(safeError(caught)); }
-        finally { pending.current = false; setBusy(false); }
+        finally { pending.current = false; setBusy(false); onBusyChange(false); }
     };
     const action = needsReview ? "Review migration" : inPlace || reviewedMigration ? "Apply reviewed plan" : copyComplete ? "Review migration" : copyPlan ? "Copy project" : "Review copy";
-    return <ModalDialog open dismissible={!busy} onClose={onClose} title={t("Review Unity migration")}>
+    return <>
         {copy === undefined && migration === undefined && <Select label={t("Migration target")} disabled={busy}
             value={inPlace ? "original" : "copy"} onChange={(value) => { setInPlace(value === "original"); setCopyPlan(undefined); setReviewedMigration(undefined); setError(undefined); }}
             options={[{ value: "copy", label: t("Migrate a copy") }, { value: "original", label: t("Upgrade in place") }]} />}
@@ -572,10 +610,10 @@ function Unity6MigrationDialog({ client, initialPlan, project, onClose, onFinish
         {done && <p>{t("Complete the VRChat SDK Upgrade Wizard in Unity.")}</p>}
         {error && <p role="alert">{t(requestErrorMessage(error.code))} <code>{error.code}</code></p>}
         <div className="dialog-actions"><DialogCloseButton disabled={busy} variant="tonal">{t("Close")}</DialogCloseButton>
-            {done ? <Button type="button" onClick={() => onFinished(selected.projectId)}>{t("Open project details")}</Button> :
+            {done ? <DialogCloseButton afterClose={() => onFinished(selected.projectId)}>{t("Open project details")}</DialogCloseButton> :
                 <Button type="button" disabled={busy || (migration !== undefined && !needsReview) || (!inPlace && (!leaf.trim() || (copy !== undefined && !copyComplete)))} onClick={() => void advance()}>{t(action)}</Button>}
         </div>
-    </ModalDialog>;
+    </>;
 }
 
 export function ProjectUnityActions({ afterMigrationOpen = false, navigate, client, launchConfig, launchOptions, project, onChanged }: ActionProps & { navigate(path: string): void; afterMigrationOpen?: boolean; launchConfig: ProjectUnityLaunchConfigResult; launchOptions: UnityLaunchOptionsResult; project: ProjectSnapshot }) {
@@ -709,11 +747,12 @@ export function ProjectUnityWorkspaceActions({ client, launchOptions, navigate, 
     const { t } = useTranslation();
     const canMigrate = useCapability(capabilities.projectsUnityMigration);
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
-    const unityLaunch = useProjectUnityLaunch({ client, initialOptions: launchOptions, navigate, onLaunchSettled: onChanged, project });
+    const unityLaunch = useProjectUnityLaunch({ client, navigate, onLaunchSettled: onChanged, project });
     const [migrationVersion, setMigrationVersion] = useState<string>();
     const writeRequest = useGuiWrite(client, project.projectId, migrationVersion);
     const [migrationInstallationId, setMigrationInstallationId] = useState("");
     const [migrationChooserOpen, setMigrationChooserOpen] = useState(false);
+    const [unity6Busy, setUnity6Busy] = useState(false);
     const [migrationPlan, setMigrationPlan] = useState<ProjectUnityMigrationPlan>();
     const [submitted, setSubmitted] = useState(false);
     const pending = useRef(false);
@@ -741,7 +780,7 @@ export function ProjectUnityWorkspaceActions({ client, launchOptions, navigate, 
             setFeedback({ busy: false });
         } catch (caught: unknown) {
             if (!isCurrent()) return;
-            setMigrationVersion(undefined);
+            if (!migrationChooserOpen) setMigrationVersion(undefined);
             setFeedback({ busy: false, error: safeError(caught) });
         } finally { pending.current = false; }
     };
@@ -787,21 +826,26 @@ export function ProjectUnityWorkspaceActions({ client, launchOptions, navigate, 
             />
             {renderLaunch({ ...unityLaunch.action, disabled: unityLaunch.action.disabled || feedback.busy })}
             {unityLaunch.dialogs}
-            <ModalDialog dismissible={!feedback.busy} onClose={() => { setMigrationChooserOpen(false); setMigrationVersion(undefined); setFeedback(INITIAL_FEEDBACK); }} open={migrationChooserOpen} title={t("Choose Unity {version} installation", { version: migrationVersion ?? "" })}>
-                <Select label={t("Target Unity installation")} onChange={setMigrationInstallationId} options={[{ label: t("Choose an installation"), value: "" }, ...migrationInstallations.map((item) => ({ label: `${migrationVersion} · ${item.architecture}`, value: item.installationId }))]} value={migrationInstallationId} />
-                {feedback.error === undefined ? null : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage((feedback.error).code))}</p><code>{(feedback.error).code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}</div>}
-                <div className="dialog-actions">
-                    <DialogCloseButton variant="tonal">{t("Cancel")}</DialogCloseButton>
-                    <Button disabled={migrationInstallationId.length === 0 || feedback.busy} onClick={() => void planMigration(migrationInstallationId)} type="button">{t("Review migration")}</Button>
-                </div>
+            <ModalDialog dismissible={!feedback.busy && !unity6Busy}
+                onClose={() => { setMigrationPlan(undefined); setMigrationChooserOpen(false); setMigrationVersion(undefined); setFeedback(INITIAL_FEEDBACK); }}
+                open={migrationChooserOpen || migrationPlan !== undefined}
+                title={migrationChooserOpen ? t("Choose Unity {version} installation", { version: migrationVersion ?? "" }) : t("Review Unity migration")}>
+                {migrationChooserOpen ? <>
+                    <Select label={t("Target Unity installation")} onChange={setMigrationInstallationId} disabled={feedback.busy} options={[{ label: t("Choose an installation"), value: "" }, ...migrationInstallations.map((item) => ({ label: `${migrationVersion} · ${item.architecture}`, value: item.installationId }))]} value={migrationInstallationId} />
+                    {feedback.error === undefined ? null : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage(feedback.error.code))}</p><code>{feedback.error.code}</code></div>}
+                    <div className="dialog-actions">
+                        <DialogCloseButton disabled={feedback.busy} variant="tonal">{t("Cancel")}</DialogCloseButton>
+                        <Button disabled={migrationInstallationId.length === 0 || feedback.busy} onClick={() => void planMigration(migrationInstallationId)} type="button">{t("Review migration")}</Button>
+                    </div>
+                </> : migrationPlan === undefined ? null : migrationPlan.targetSdkVersion !== undefined ? <Unity6MigrationReview key={migrationPlan.planId}
+                    client={client} initialPlan={migrationPlan} onBusyChange={setUnity6Busy} project={project}
+                    onFinished={(id) => { setMigrationPlan(undefined); onChanged(); navigate("/projects/" + encodeURIComponent(id) + "/packages"); }} />
+                    : <PlanReview applyDisabled={(submitted && !operationRequestOutcomeUnknown(feedback.error)) || !migrationPlan.classification.supportedForApply} busy={feedback.busy} onApply={applyMigration}
+                        onBack={migrationInstallations.length > 1 ? () => { setMigrationPlan(undefined); setMigrationChooserOpen(true); } : undefined}>
+                        <dl className="dialog-summary"><div><dt>{t("From")}</dt><dd>{migrationPlan.sourceUnityVersion}</dd></div><div><dt>{t("To")}</dt><dd>{migrationPlan.targetUnityVersion}</dd></div><div><dt>{t("Classification")}</dt><dd>{t(humanize(migrationPlan.classification.kind))}</dd></div><div><dt>{t("Supported")}</dt><dd>{migrationPlan.classification.supportedForApply ? t("Yes") : t("No")}</dd></div></dl>
+                        {feedback.error === undefined ? null : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage(feedback.error.code))}</p><code>{feedback.error.code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}{submitted && operationRequestOutcomeUnknown(feedback.error) ? t("The result of this request is unknown.") : undefined}</div>}
+                    </PlanReview>}
             </ModalDialog>
-            {migrationPlan?.targetSdkVersion === undefined ? null : <Unity6MigrationDialog key={migrationPlan.planId}
-                client={client} initialPlan={migrationPlan} project={project} onClose={() => setMigrationPlan(undefined)}
-                onFinished={(id) => { setMigrationPlan(undefined); onChanged?.(); navigate("/projects/" + encodeURIComponent(id) + "/packages"); }} />}
-            <PlanDialog applyDisabled={(submitted && !operationRequestOutcomeUnknown(feedback.error)) || migrationPlan?.classification.supportedForApply === false} busy={feedback.busy} onApply={applyMigration} onClose={() => { setMigrationPlan(undefined); setMigrationVersion(undefined); setFeedback(INITIAL_FEEDBACK); }} open={migrationPlan !== undefined && migrationPlan.targetSdkVersion === undefined} title={t("Review Unity migration")}>
-                {migrationPlan === undefined ? null : <dl className="dialog-summary"><div><dt>{t("From")}</dt><dd>{migrationPlan.sourceUnityVersion}</dd></div><div><dt>{t("To")}</dt><dd>{migrationPlan.targetUnityVersion}</dd></div><div><dt>{t("Classification")}</dt><dd>{t(humanize(migrationPlan.classification.kind))}</dd></div><div><dt>{t("Supported")}</dt><dd>{migrationPlan.classification.supportedForApply ? t("Yes") : t("No")}</dd></div></dl>}
-                {feedback.error === undefined ? null : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage((feedback.error).code))}</p><code>{(feedback.error).code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}{submitted && operationRequestOutcomeUnknown(feedback.error) ? t("The result of this request is unknown.") : undefined}</div>}
-            </PlanDialog>
 
         </>
     );
@@ -1174,8 +1218,20 @@ function ActionSection({ children, title }: { children: ReactNode; title: string
 }
 
 function PlanDialog({ applyDisabled = false, busy, children, onApply, onClose, open, title }: { applyDisabled?: boolean; busy: boolean; children: ReactNode; onApply(): Promise<void>; onClose(): void; open: boolean; title: string }) {
+    return <ModalDialog dismissible={!busy} open={open} title={title} onClose={onClose}>
+        <PlanReview applyDisabled={applyDisabled} busy={busy} onApply={onApply}>{children}</PlanReview>
+    </ModalDialog>;
+}
+
+function PlanReview({ applyDisabled, busy, children, onApply, onBack }: {
+    applyDisabled?: boolean;
+    busy: boolean;
+    children: ReactNode;
+    onApply(): void;
+    onBack?(): void;
+}) {
     const { t } = useTranslation();
-    return <ModalDialog dismissible={!busy} open={open} title={title} onClose={onClose}>{children}<p className="risk-summary">{t("The daemon will revalidate this frozen plan. A stale plan fails instead of being silently replaced.")}</p><div className="dialog-actions"><DialogCloseButton disabled={busy} variant="tonal">{t("Discard plan")}</DialogCloseButton><Button data-dialog-initial-focus disabled={busy || applyDisabled} onClick={() => void onApply()} type="button">{t("Apply reviewed plan")}</Button></div></ModalDialog>;
+    return <>{children}<p className="risk-summary">{t("The daemon will revalidate this frozen plan. A stale plan fails instead of being silently replaced.")}</p><div className="dialog-actions"><DialogCloseButton disabled={busy} variant="tonal">{t("Discard plan")}</DialogCloseButton>{onBack === undefined ? null : <Button disabled={busy} onClick={onBack} type="button" variant="text">{t("Back")}</Button>}<Button data-dialog-initial-focus disabled={busy || applyDisabled} onClick={() => void onApply()} type="button">{t("Apply reviewed plan")}</Button></div></>;
 }
 
 function ModalDialog({ children, dismissible = true, onClose, open, title }: { children: ReactNode; dismissible?: boolean; onClose(): void; open: boolean; title: string }) {

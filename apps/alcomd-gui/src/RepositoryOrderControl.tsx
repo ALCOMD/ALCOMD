@@ -145,7 +145,7 @@ export function RepositoryOrderControl({ label, busy, focusAfterMove, up, down, 
             title={label}
             type="button"
         ><span aria-hidden="true" /></IconButton>
-        <Menu anchorRef={anchor} open={open} onClose={() => setOpen(false)}>
+        <Menu anchorRef={anchor} open={open} onClose={() => setOpen(false)} unmountWhenClosed>
             <MenuItem disabled={busy || up === undefined} label={t("Move up")} onClick={() => { setOpen(false); up?.(); }} />
             <MenuItem disabled={busy || down === undefined} label={t("Move down")} onClick={() => { setOpen(false); down?.(); }} />
         </Menu>

@@ -218,7 +218,14 @@ test("an old closed event cannot close an action menu that has already reopened"
 });
 
 async function menuTransition(menu: Locator, event: "opened" | "closed", action: () => Promise<void>) {
-    const pending = await menu.evaluateHandle((element, name) => ({ done: new Promise<void>((resolve) => element.addEventListener(name, () => resolve(), { once: true })) }), event);
+    const pending = await menu.page().locator("body").evaluateHandle((element, name) => ({ done: new Promise<void>((resolve) => {
+        const listener = (current: Event) => {
+            if (!(current.target instanceof Element) || !current.target.matches('md-menu[data-menu-kind="actions"]')) return;
+            element.removeEventListener(name, listener, true);
+            resolve();
+        };
+        element.addEventListener(name, listener, true);
+    }) }), event);
     try { await action(); await pending.evaluate(({ done }) => done); }
     finally { await pending.dispose(); }
 }

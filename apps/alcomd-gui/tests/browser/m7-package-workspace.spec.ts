@@ -442,6 +442,8 @@ test("User Package management lists, refreshes and removes only the enrollment",
     await expect(page.getByRole("dialog", { name: "Remove User Package?" })).toBeVisible();
     await page.locator("md-dialog[open]").getByRole("button", { name: "Remove enrollment", exact: true }).click();
     await expect(page.getByText("No User Packages enrolled")).toBeVisible();
+    await expect(page.locator("md-dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Enroll folder", exact: true })).toBeFocused();
 });
 
 async function openHarness(page: Page, state: string) {

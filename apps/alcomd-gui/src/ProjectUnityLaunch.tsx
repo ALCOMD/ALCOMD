@@ -6,7 +6,7 @@ import type { RpcError } from "@alcomd/sdk";
 import { flipToFrontIcon, playArrowIcon, taskCenterIcon } from "@alcomd/ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { DialogCloseButton, Button, ButtonProgress, Dialog, Icon, Select } from "./Material";
+import { DialogCloseButton, Button, ButtonProgress, Dialog, Icon, restoreDialogFocus, Select } from "./Material";
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
 import type { ProjectSnapshot, UnityLaunchOptionsResult } from "./core-models";
 import { normalizeRpcError, type GuiRpcClient } from "./rpc";
@@ -64,103 +64,130 @@ export function useUnityWindowAction(client: GuiRpcClient, project: ProjectSnaps
     return { action, windowIsActive };
 }
 
-export function useProjectUnityLaunch({ client, initialOptions, navigate, onLaunchSettled, project }: {
+export type ProjectUnitySelection = {
+    kind: "missing" | "choose";
+    options: UnityLaunchOptionsResult;
+    trigger: HTMLElement | null;
+};
+
+export function useProjectUnityLaunch({ client, navigate, onLaunchSettled, onSelect, project }: {
     client: GuiRpcClient;
-    initialOptions?: UnityLaunchOptionsResult;
     navigate(path: string): void;
     onLaunchSettled?(): void;
+    onSelect?(selection: ProjectUnitySelection): void;
     project: ProjectSnapshot;
 }) {
     const { t } = useTranslation();
     const writeRequest = useGuiWrite(client, project.projectId);
     const canLaunch = useCapability(capabilities.unityLaunch);
-    const canMigrate = useCapability(capabilities.projectsUnityMigration);
     const [busy, setBusy] = useState(false);
-    const [dialog, setDialog] = useState<"missing" | "choose">();
-    const [options, setOptions] = useState(initialOptions);
-    const [installationId, setInstallationId] = useState("");
-    const [error, setError] = useState<RpcError>();
+    const [selection, setSelection] = useState<ProjectUnitySelection>();
     const pending = useRef(false);
     const generation = useRef(0);
-    const trigger = useRef<HTMLElement | null>(null);
-    const projectId = project.projectId;
-    const revision = project.revision;
+    const { projectId, revision } = project;
 
     useEffect(() => {
-        setBusy(false); setDialog(undefined); setInstallationId(""); setError(undefined);
+        setBusy(false);
+        setSelection(undefined);
         return () => { generation.current += 1; pending.current = false; };
     }, [client, projectId, revision]);
-    const run = async (task: (current: number) => Promise<void>) => {
+
+    const open = async () => {
         if (!canLaunch || projectId === undefined || revision === undefined || pending.current) return;
+        const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         const current = generation.current;
-        pending.current = true; setBusy(true); setError(undefined);
-        try { await task(current); }
-        catch (caught: unknown) {
-            if (current === generation.current && dialog === "choose") setError(normalizeRpcError(caught));
-        } finally {
-            if (current === generation.current) { pending.current = false; setBusy(false); }
-        }
-    };
-    const launch = async (snapshot: UnityLaunchOptionsResult, selected: string, current: number) => {
-        if (projectId === undefined) return;
+        pending.current = true;
+        setBusy(true);
         try {
-            await writeRequest("unityLaunch", projectId, selected, snapshot.projectRevision);
+            const options = await withActionNotification(client, "Open Unity", () => client.unityLaunchOptions(projectId, revision), false);
             if (current !== generation.current) return;
-            setDialog(undefined); setInstallationId("");
+            if (options.exactMatchingInstallations.length === 1) {
+                try {
+                    await writeRequest("unityLaunch", projectId, options.exactMatchingInstallations[0]!.installationId, options.projectRevision);
+                } finally {
+                    if (current === generation.current) onLaunchSettled?.();
+                }
+            } else {
+                const next: ProjectUnitySelection = { kind: options.exactMatchingInstallations.length === 0 ? "missing" : "choose", options, trigger };
+                (onSelect ?? setSelection)(next);
+            }
+        } catch {
+            // The action notification reports failures to read options or open Unity.
         } finally {
-            if (current === generation.current) onLaunchSettled?.();
+            if (current === generation.current) {
+                pending.current = false;
+                setBusy(false);
+            }
         }
     };
-    const open = () => {
-        if (pending.current) return;
-        if (document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
-        void run(async (current) => {
-            if (projectId === undefined || revision === undefined) return;
-            const snapshot = await withActionNotification(client, "Open Unity", () => client.unityLaunchOptions(projectId, revision), false);
-            if (current !== generation.current) return;
-            setOptions(snapshot); setInstallationId("");
-            if (snapshot.exactMatchingInstallations.length === 1) {
-                await launch(snapshot, snapshot.exactMatchingInstallations[0]!.installationId, current);
-            } else if (snapshot.exactMatchingInstallations.length === 0) {
-                setDialog("missing");
-            } else {
-                setDialog("choose");
-            }
-        });
-    };
-    const confirm = () => {
-        if (options === undefined || !options.exactMatchingInstallations.some((item) => item.installationId === installationId)) return;
-        void run((current) => launch(options, installationId, current));
-    };
-    const close = () => { if (!pending.current) { setDialog(undefined); setInstallationId(""); setError(undefined); } };
-    const closed = (kind: NonNullable<typeof dialog>) => {
-        if (dialog !== undefined && dialog !== kind) return;
-        close();
-        window.requestAnimationFrame(() => { if (trigger.current?.isConnected) trigger.current.focus(); });
-    };
-    const desktop = useUnityWindowAction(client, project, open,
+    const desktop = useUnityWindowAction(client, project, () => void open(),
         !canLaunch || projectId === undefined || revision === undefined,
         busy, capabilityUnavailableTitle(canLaunch, capabilities.unityLaunch, t));
-
     return {
         busy,
         action: desktop.action,
-        dialogs: <>
-            <Dialog onClose={() => closed("missing")} open={dialog === "missing"} title={t("Unity installation required")}>
-                <p>{t("This project requires Unity {version}. No exact matching Unity installation was found.", { version: options?.projectUnityVersion ?? project.unityVersion })}</p>
-                <div className="dialog-actions">
-                    <DialogCloseButton variant="tonal">{t("Cancel")}</DialogCloseButton>
-                    <DialogCloseButton disabled={!canMigrate} afterClose={() => { close(); navigate(`/projects/${projectId}/unity?afterMigration=open`); }} title={capabilityUnavailableTitle(canMigrate, capabilities.projectsUnityMigration, t)}>{t("Migrate Project…")}</DialogCloseButton>
-                </div>
-            </Dialog>
-            <Dialog dismissible={!busy} onClose={() => closed("choose")} open={dialog === "choose"} title={t("Choose Unity for this launch")}>
-                <Select disabled={busy} label={t("Unity installation for this launch")} onChange={(value) => { setInstallationId(value); setError(undefined); }} options={[{ label: t("Choose an installation"), value: "" }, ...(options?.exactMatchingInstallations ?? []).map((item) => ({ label: `Unity ${item.unityVersion} · ${item.architecture} · ${displayPath(item.executablePath)}`, value: item.installationId }))]} value={installationId} />
-                {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
-                <div className="dialog-actions">
-                    <DialogCloseButton disabled={busy} variant="tonal">{t("Cancel")}</DialogCloseButton>
-                    <Button disabled={!canLaunch || installationId.length === 0 || busy || desktop.windowIsActive} onClick={confirm} type="button">{t("Open Unity")}</Button>
-                </div>
-            </Dialog>
-        </>
+        dialogs: selection === undefined ? null : <ProjectUnityDialog client={client} navigate={navigate} onLaunchSettled={onLaunchSettled}
+            onClose={(restore = true) => { setSelection(undefined); if (restore) restoreDialogFocus(selection.trigger); }} project={project} selection={selection} />
     };
+}
+
+export function ProjectUnityDialog({ client, navigate, onClose, onLaunchSettled, project, selection }: {
+    client: GuiRpcClient;
+    navigate(path: string): void;
+    onClose(restoreFocus?: boolean): void;
+    onLaunchSettled?(): void;
+    project: ProjectSnapshot;
+    selection: ProjectUnitySelection;
+}) {
+    const { t } = useTranslation();
+    const canLaunch = useCapability(capabilities.unityLaunch);
+    const canMigrate = useCapability(capabilities.projectsUnityMigration);
+    const [open, setOpen] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [installationId, setInstallationId] = useState("");
+    const [error, setError] = useState<RpcError>();
+    const pending = useRef(false);
+    const active = useRef(false);
+    useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+    const { projectId } = project;
+    const { options } = selection;
+    const writeRequest = useGuiWrite(client, projectId, installationId);
+    const { windowIsActive } = useUnityWindowAction(client, project, () => {}, true, busy);
+
+    const confirm = async () => {
+        if (!canLaunch || projectId === undefined || pending.current || windowIsActive
+            || !options.exactMatchingInstallations.some((item) => item.installationId === installationId)) return;
+        pending.current = true;
+        setBusy(true);
+        setError(undefined);
+        try {
+            await writeRequest("unityLaunch", projectId, installationId, options.projectRevision);
+            if (active.current) setOpen(false);
+        } catch (caught: unknown) {
+            if (active.current) setError(normalizeRpcError(caught));
+        } finally {
+            pending.current = false;
+            if (active.current) {
+                setBusy(false);
+                onLaunchSettled?.();
+            }
+        }
+    };
+
+    if (selection.kind === "missing") return <Dialog onClose={() => onClose()} open title={t("Unity installation required")}>
+        <p>{t("This project requires Unity {version}. No exact matching Unity installation was found.", { version: options.projectUnityVersion })}</p>
+        <div className="dialog-actions">
+            <DialogCloseButton variant="tonal">{t("Cancel")}</DialogCloseButton>
+            <DialogCloseButton disabled={!canMigrate} afterClose={() => { onClose(false); navigate(`/projects/${projectId}/unity?afterMigration=open`); }} title={capabilityUnavailableTitle(canMigrate, capabilities.projectsUnityMigration, t)}>{t("Migrate Project…")}</DialogCloseButton>
+        </div>
+    </Dialog>;
+
+    return <Dialog dismissible={!busy} onClose={() => onClose()} open={open} title={t("Choose Unity for this launch")}>
+        <Select disabled={busy} label={t("Unity installation for this launch")} onChange={(value) => { setInstallationId(value); setError(undefined); }} options={[{ label: t("Choose an installation"), value: "" }, ...options.exactMatchingInstallations.map((item) => ({ label: `${item.unityVersion} · ${item.architecture} · ${displayPath(item.executablePath)}`, value: item.installationId }))]} value={installationId} />
+        {error === undefined ? null : <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
+        <div className="dialog-actions">
+            <DialogCloseButton disabled={busy} variant="text">{t("Cancel")}</DialogCloseButton>
+            <Button disabled={!canLaunch || installationId.length === 0 || busy || windowIsActive} onClick={() => void confirm()} type="button">{t("Open Unity")}</Button>
+        </div>
+    </Dialog>;
 }

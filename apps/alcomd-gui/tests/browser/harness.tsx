@@ -803,6 +803,8 @@ class DeterministicGuiClient implements GuiRpcClient {
             await new Promise<void>((resolve, reject) => { window.resumeProjectsList = (code) => code === undefined ? resolve() : reject({ code }); });
         }
         const page = (projects: ProjectSnapshot[]) => projectListPage(projects, cursor, view, expectedViewSequence, this.mode === "favorite-pages");
+        if (query.has("dialog-many-projects")) return this.value(page(Array.from({ length: 66 }, (_, index) =>
+            project(`02000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, `Project ${String(index + 1).padStart(2, "0")}`))));
         if (query.has("auto-projects")) {
             const projects = [project(), ...window.autoDiscoveryProjects].map((item) => item.projectId !== undefined && this.projectFavorites.has(item.projectId)
                 ? { ...item, favorite: this.projectFavorites.get(item.projectId)!, revision: 3 } : item);
