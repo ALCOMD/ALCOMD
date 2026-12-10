@@ -8,6 +8,7 @@ import type {
 /** Execution semantics for supported native RPC methods. */
 export const SDK_METHODS = {
     "backups.create": "write",
+    "backups.createDefaults": "read",
     "backups.restore": "write",
     "clients.catalog.declare": "write",
     "clients.catalog.list": "read",
@@ -121,6 +122,12 @@ export type BackupCreateParams = {
     destinationPath?: string;
     idempotencyKey: string;
 };
+export type BackupCreateDefaultsParams = { projectId: string };
+export type BackupCreateDefaultsResult = {
+    backupDirectory: string;
+    fileName: string;
+    options: Types.SettingsGetResult["settings"]["backups"];
+};
 export type BackupRestoreParams = {
     archivePath: string;
     projectName?: string;
@@ -218,6 +225,7 @@ type NativeRepositoriesListResult = Omit<Types.RepositoriesListResult, "reposito
 /** The wire DTOs accepted and returned by Core over native RPC v1. */
 export interface NativeRpcMethods {
     "backups.create": { params: BackupCreateParams; result: Types.OperationAccepted };
+    "backups.createDefaults": { params: BackupCreateDefaultsParams; result: BackupCreateDefaultsResult };
     "backups.restore": { params: BackupRestoreParams; result: Types.OperationAccepted };
     "clients.catalog.declare": { params: ClientCatalogDeclareParams; result: ClientCatalogDeclareResult };
     "clients.catalog.list": { params: ClientCatalogListParams; result: ClientCatalogListResult };

@@ -4,9 +4,10 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use alcomd_application::{
-    BackupArchiveEvidence, BackupCancellation, BackupCompression, BackupCreateRequest,
-    BackupDestination, BackupRestoreRequest, M5BackupAdapter, M5BackupError, M5BackupErrorCode,
-    OperationId, ProjectId, ProjectRecord, ResourceKey, RestoredProject, StagedBackupRestore,
+    BackupArchiveEvidence, BackupCancellation, BackupCompression, BackupCreateDefaults,
+    BackupCreateRequest, BackupDefaults, BackupDestination, BackupRestoreRequest, M5BackupAdapter,
+    M5BackupError, M5BackupErrorCode, OperationId, ProjectId, ProjectRecord, ResourceKey,
+    RestoredProject, StagedBackupRestore,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -129,14 +130,35 @@ fn archive_file_name(project: &ProjectRecord, created_at_ms: u64) -> Result<Stri
         .and_then(chrono::DateTime::from_timestamp_millis)
         .ok_or_else(internal)?
         .with_timezone(&chrono::Local);
-    Ok(format!(
-        "{name}-{}.zip",
-        timestamp.format("%Y-%m-%dT%H-%M-%S%.3f")
-    ))
+    let file_name = format!("{name}-{}.zip", timestamp.format("%Y-%m-%dT%H-%M-%S"));
+    Ok(if valid_archive_file_name(&file_name) {
+        file_name
+    } else {
+        // A valid project leaf can still start with a reserved archive prefix or device stem.
+        format!("_{file_name}")
+    })
 }
 
 impl M5BackupAdapter for BackupEngine {
     type Inventory = BackupInventory;
+
+    fn create_defaults(
+        &self,
+        project: &ProjectRecord,
+        defaults: BackupDefaults,
+        created_at_ms: u64,
+    ) -> Result<BackupCreateDefaults, M5BackupError> {
+        Ok(BackupCreateDefaults {
+            backup_directory: match defaults.directory {
+                Some(directory) => directory,
+                None => path_text(&self.root)?,
+            },
+            file_name: archive_file_name(project, created_at_ms)?,
+            compression_mode: defaults.compression_mode,
+            include_vpm_packages: defaults.include_vpm_packages,
+            include_library: defaults.include_library,
+        })
+    }
 
     async fn prepare_destination(
         &self,
@@ -146,6 +168,7 @@ impl M5BackupAdapter for BackupEngine {
     ) -> Result<BackupDestination, M5BackupError> {
         let root = self.root.clone();
         tokio::task::spawn_blocking(move || {
+            let default_directory = directory.map(PathBuf::from).unwrap_or(root);
             let (directory, file_name) = if let Some(value) = destination_path {
                 let path = Path::new(&value);
                 let file_name = path
@@ -164,13 +187,10 @@ impl M5BackupAdapter for BackupEngine {
                     Some(file_name.to_owned()),
                 )
             } else {
-                (
-                    PathBuf::from(directory.unwrap_or_else(|| root.to_string_lossy().into_owned())),
-                    None,
-                )
+                (default_directory.clone(), None)
             };
-            if file_name.is_none()
-                && create_default_directory
+            if create_default_directory
+                && directory == default_directory
                 && !directory
                     .try_exists()
                     .map_err(|cause| restore_unsafe().with_source(cause))?
@@ -2096,6 +2116,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn named_backup_can_create_the_product_default_directory_only() {
+        let case = scratch();
+        let default_directory = case.join("backups");
+        let engine = BackupEngine::new(default_directory.clone()).expect("engine");
+        let other_directory = case.join("other");
+        let other_archive = path_text(&other_directory.join("Named.zip")).expect("archive path");
+        assert!(
+            engine
+                .prepare_destination(None, Some(other_archive), true)
+                .await
+                .is_err()
+        );
+        assert!(!other_directory.exists());
+
+        let archive = path_text(&default_directory.join("Named.zip")).expect("archive path");
+        assert!(
+            engine
+                .prepare_destination(None, Some(archive.clone()), false)
+                .await
+                .is_err()
+        );
+        let prepared = engine
+            .prepare_destination(None, Some(archive), true)
+            .await
+            .expect("named backup in the new default directory");
+        assert_eq!(prepared.file_name.as_deref(), Some("Named.zip"));
+        assert!(default_directory.is_dir());
+        std::fs::remove_dir_all(case).expect("cleanup case");
+    }
+
+    #[tokio::test]
     async fn archive_rejects_existing_or_replaced_target_and_cancellation_leaves_no_partial() {
         let (root, project) = fixture();
         let case = scratch();
@@ -2182,11 +2233,27 @@ mod tests {
         let (root, mut project) = fixture();
         project.observation.root_path = format!("root/{}工程", "α".repeat(100));
         let name = archive_file_name(&project, 1).expect("friendly name");
+        assert_eq!(name, archive_file_name(&project, 999).expect("same second"));
+        assert_ne!(
+            name,
+            archive_file_name(&project, 1_000).expect("next second")
+        );
+        let seconds = name
+            .strip_suffix(".zip")
+            .and_then(|stem| stem.rsplit('-').next())
+            .expect("time suffix");
+        assert_eq!(seconds.len(), 2);
+        assert!(seconds.bytes().all(|byte| byte.is_ascii_digit()));
         assert!(name.len() <= 255);
         assert!(name.starts_with('α'));
         assert!(valid_archive_file_name("用户 归档.zip"));
         assert!(!valid_archive_file_name("unsafe/path.zip"));
         assert!(!valid_archive_file_name("NUL.zip"));
+        for leaf in [".alcomd-project", "AUX.project"] {
+            project.observation.root_path = format!("root/{leaf}");
+            let archive = archive_file_name(&project, 1).expect("friendly name");
+            assert!(archive.starts_with('_') && valid_archive_file_name(&archive));
+        }
         std::fs::remove_dir_all(root).expect("cleanup fixture");
     }
 }

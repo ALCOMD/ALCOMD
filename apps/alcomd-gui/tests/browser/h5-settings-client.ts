@@ -78,6 +78,9 @@ export function withH5SettingsClient(base: GuiRpcClient, query: URLSearchParams)
             issues: [], revision: 1, refreshedAtMs: 1_700_000_000_000 };
     }
     const methods: Partial<GuiRpcClient> = {
+        backupCreateDefaults(params) {
+            return response("backups.createDefaults", params, () => base.backupCreateDefaults(params));
+        },
         settingsGet() {
             return response("settings.get", {}, async () => { await initialize(); return current!; });
         },

@@ -426,7 +426,11 @@ test("utility desktop evidence includes the full application window", async ({ p
     }
     await openHarness(page, "/projects");
     await page.getByRole("button", { name: "Backups", exact: true }).first().click();
-    await expect(page.locator("md-dialog[open]").getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
+    const backupDialog = page.locator("md-dialog[open]");
+    await expect(backupDialog.getByRole("textbox", { name: "Save location", exact: true })).toHaveValue("C:\\Fixture\\Backups");
+    await expect(backupDialog.getByRole("textbox", { name: "File name", exact: true })).toHaveValue(/\.zip$/);
+    await expect(backupDialog.locator('[slot="actions"]')).toHaveCount(0);
+    await expect(backupDialog.locator(".dialog-actions").getByRole("button", { name: "Create backup", exact: true })).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: `${directory}/backups.png`, fullPage: false, animations: "disabled" });
     await page.goto("/browser-harness.html?route=%2Fresources%2Fuser-packages&state=package-user-source");
     await expectHeading(page, "Resources");

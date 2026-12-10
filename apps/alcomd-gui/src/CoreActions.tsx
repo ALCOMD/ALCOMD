@@ -1,5 +1,5 @@
 import { useGuiWrite } from "./gui-write-attempt";
-import type { BackupCreateParams } from "@alcomd/sdk";
+import type { BackupCreateDefaultsResult, BackupCreateParams } from "@alcomd/sdk";
 import { requestErrorMessage } from "./request-errors";
 import { useCoreEvents } from "./core-events-ui";
 import { Translated, useTranslation } from "./i18n";
@@ -11,7 +11,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import type {
     ExtensionPlan,
     Operation,
-    OfficialSettings,
     PackagePlan,
     PackageMutation,
     PackageSourceSelector,
@@ -27,7 +26,7 @@ import { DialogCloseButton, LoadingButton, Button, Checkbox, Dialog as MaterialD
 import { LoadingState, useDelayedPending } from "./LoadingState";
 import { useProjectUnityLaunch, useUnityWindowAction, type ProjectUnityLaunchAction } from "./ProjectUnityLaunch";
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
-import { displayPath, displayChildPath } from "./display-path";
+import { childPath, displayPath, displayChildPath } from "./display-path";
 import { backupCompressionOptions } from "./backup-compression";
 import { isIntrinsicRepository, repositoryDefaultName, repositoryDisplayName } from "./repository-display";
 import { localizedDisplayText } from "./localized-display";
@@ -864,60 +863,73 @@ export function useActionScope(client: GuiRpcClient, active = true) {
     return () => scope.active && holder.current === scope && visible.current;
 }
 
-export function BackupCreatePanel({ client, project }: { client: GuiRpcClient; project: ProjectSnapshot }) {
+export function BackupCreateDialog({ client, onClose, project }: { client: GuiRpcClient; onClose(): void; project: ProjectSnapshot }) {
     const { t } = useTranslation();
-    const completeDialog = useUtilityDialogComplete();
     const available = useCapability(capabilities.backupsCreate);
-    const [defaults, setDefaults] = useState<OfficialSettings["backups"]>();
-    const [overrides, setOverrides] = useState<Partial<OfficialSettings["backups"]>>({});
-    const options = defaults === undefined ? undefined : { ...defaults, ...overrides };
-    const [backupDirectory, setBackupDirectory] = useState<string>();
-    const [destinationPath, setDestinationPath] = useState("");
+    const projectId = project.projectId;
+    const [defaults, setDefaults] = useState<BackupCreateDefaultsResult>();
+    const [overrides, setOverrides] = useState<Partial<BackupCreateDefaultsResult["options"]>>({});
+    const options = defaults === undefined ? undefined : { ...defaults.options, ...overrides };
+    const [fileNameOverride, setFileNameOverride] = useState<string>();
+    const fileName = fileNameOverride ?? defaults?.fileName ?? "";
+    const [directoryOverride, setDirectoryOverride] = useState<string>();
+    const directory = directoryOverride ?? defaults?.backupDirectory ?? "";
+    const [completed, setCompleted] = useState(false);
+    const name = fileName.trim();
+    const onlyFileName = !name.includes("/") && !name.includes("\\");
+    const zipName = name.toLowerCase().endsWith(".zip") ? name : name + ".zip";
     const attempt = useRef<BackupCreateParams | undefined>(undefined);
     const [readGeneration, setReadGeneration] = useState(0);
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
+    const [choosing, setChoosing] = useState(false);
     const showLoading = useDelayedPending(options === undefined && feedback.error === undefined);
-    const unknown = operationRequestOutcomeUnknown(feedback.error);
+    const unknown = attempt.current !== undefined && operationRequestOutcomeUnknown(feedback.error);
+    const editingDisabled = feedback.busy || choosing || unknown;
     const pending = useRef(false);
     const isCurrent = useActionScope(client);
-    useUtilityDialogBusy(feedback.busy);
     useEffect(() => {
         let active = true;
         setDefaults(undefined);
         setOverrides({});
+        setFileNameOverride(undefined);
+        setDirectoryOverride(undefined);
+        if (projectId === undefined) {
+            setFeedback({ busy: false, error: safeError({ code: "project_not_registered" }) });
+            return;
+        }
         setFeedback(INITIAL_FEEDBACK);
-        void client.settingsGet().then((snapshot) => {
-            if (active) {
-                setDefaults(snapshot.settings.backups);
-                setBackupDirectory(snapshot.directories.backupDirectory);
-            }
+        void client.backupCreateDefaults({ projectId }).then((snapshot) => {
+            if (active) setDefaults(snapshot);
         }).catch((caught: unknown) => { if (active) setFeedback({ busy: false, error: safeError(caught) }); });
         return () => { active = false; };
-    }, [client, readGeneration]);
-    const chooseDestination = async () => {
+    }, [client, projectId, readGeneration]);
+    const chooseDirectory = async () => {
         if (pending.current || unknown) return;
         pending.current = true;
-        setFeedback({ busy: true });
+        attempt.current = undefined;
+        setChoosing(true);
+        setFeedback(INITIAL_FEEDBACK);
         try {
-            const selected = await client.selectFile("backupZipDestination", destinationPath || backupDirectory);
-            if (!isCurrent()) return;
-            if (selected !== undefined) setDestinationPath(selected);
-            setFeedback(INITIAL_FEEDBACK);
+            const selected = await client.selectDirectory(directory || defaults?.backupDirectory);
+            if (isCurrent() && selected !== undefined) setDirectoryOverride(selected);
         } catch (caught: unknown) {
             if (isCurrent()) setFeedback({ busy: false, error: safeError(caught) });
         } finally {
             pending.current = false;
+            if (isCurrent()) setChoosing(false);
         }
     };
+    const ready = directory.trim() !== "" && name !== "" && onlyFileName;
+    const canSubmit = available && !choosing && !feedback.busy && defaults !== undefined && project.revision !== undefined && (unknown || ready);
     const create = async () => {
-        if (!available || pending.current || options === undefined || project.projectId === undefined || project.revision === undefined) return;
+        if (!canSubmit || pending.current || options === undefined || projectId === undefined || project.revision === undefined) return;
         const params = unknown ? attempt.current : {
-            projectId: project.projectId,
+            projectId,
             expectedRevision: project.revision,
-            ...(overrides.compressionMode === undefined ? {} : { compressionMode: overrides.compressionMode }),
-            ...(overrides.includeVpmPackages === undefined ? {} : { excludeVpmPackages: !overrides.includeVpmPackages }),
-            ...(overrides.includeLibrary === undefined ? {} : { includeLibrary: overrides.includeLibrary }),
-            ...(destinationPath.trim().length === 0 ? {} : { destinationPath }),
+            compressionMode: options.compressionMode,
+            excludeVpmPackages: !options.includeVpmPackages,
+            includeLibrary: options.includeLibrary,
+            destinationPath: childPath(directory, zipName),
             idempotencyKey: crypto.randomUUID(),
         };
         if (params === undefined) return;
@@ -928,34 +940,35 @@ export function BackupCreatePanel({ client, project }: { client: GuiRpcClient; p
             await client.backupCreate(params);
             if (!isCurrent()) return;
             setFeedback(INITIAL_FEEDBACK);
-            completeDialog?.();
+            setCompleted(true);
         }
         catch (caught: unknown) { if (isCurrent()) setFeedback({ busy: false, error: safeError(caught) }); }
         finally { pending.current = false; }
     };
-    return <ActionSection title={t("Create backup")}>
-        <p><Translated message="Back up {name}." values={{ name: <strong>{project.displayName ?? t("Unity project")}</strong> }} /></p>
-        {options === undefined ? showLoading ? <LoadingState title={t("Loading backup defaults…")} /> : null : <>
-            <Select disabled={feedback.busy || unknown} id="backup-compression" label={t("Compression")}
-                onChange={(compressionMode) => setOverrides({ ...overrides, compressionMode: compressionMode as typeof options.compressionMode })}
-                options={backupCompressionOptions(t)} value={options.compressionMode} />
-            <Checkbox disabled={feedback.busy || unknown} checked={options.includeVpmPackages} label={t("Keep packages in backups")} onChange={(includeVpmPackages) => setOverrides({ ...overrides, includeVpmPackages })} />
-            <Checkbox disabled={feedback.busy || unknown} checked={options.includeLibrary} label={t("Keep Library cache in backups")} onChange={(includeLibrary) => setOverrides({ ...overrides, includeLibrary })} />
-            {destinationPath.trim().length === 0 && backupDirectory !== undefined ? <dl className="dialog-summary">
-                <div><dt>{t("Default backup location")}</dt><dd title={displayPath(backupDirectory)}>{displayPath(backupDirectory)}</dd></div>
-            </dl> : null}
-            <div className="project-target-picker">
-                <PathField disabled={feedback.busy || unknown} label={t("Destination")} onInput={setDestinationPath} value={destinationPath} />
-                <Button disabled={feedback.busy || unknown} onClick={() => void chooseDestination()} type="button" variant="tonal">{t("Select")}</Button>
+    return <MaterialDialog dismissible={!feedback.busy && !choosing} onClose={onClose} open={!completed} title={t("Create backup")}>
+        <div className="project-create-flow">
+            {options === undefined ? showLoading ? <LoadingState title={t("Loading backup defaults…")} /> : null : <>
+                <TextField disabled={editingDisabled} error={!onlyFileName} label={t("File name")} onInput={setFileNameOverride} required
+                    supportingText={onlyFileName ? undefined : t("Enter a file name without a folder path.")} value={fileName} />
+                <div className="project-target-picker">
+                    <PathField disabled={editingDisabled} label={t("Save location")} onInput={setDirectoryOverride} value={directory} />
+                    <Button disabled={editingDisabled} onClick={() => void chooseDirectory()} type="button" variant="tonal">{t("Choose directory")}</Button>
+                </div>
+                <Select disabled={editingDisabled} id="backup-compression" label={t("Compression")}
+                    onChange={(compressionMode) => setOverrides({ ...overrides, compressionMode: compressionMode as typeof options.compressionMode })}
+                    options={backupCompressionOptions(t)} value={options.compressionMode} />
+                <Checkbox disabled={editingDisabled} checked={options.includeVpmPackages} label={t("Keep packages in backups")} onChange={(includeVpmPackages) => setOverrides({ ...overrides, includeVpmPackages })} />
+                <Checkbox disabled={editingDisabled} checked={options.includeLibrary} label={t("Keep Library cache in backups")} onChange={(includeLibrary) => setOverrides({ ...overrides, includeLibrary })} />
+            </>}
+            {feedback.error === undefined ? null : options === undefined ? <div role="alert"><strong>{t("Backup defaults could not be loaded.")}</strong><p>{t(requestErrorMessage(feedback.error.code))}</p><code>{feedback.error.code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}
+                <Button onClick={() => setReadGeneration((value) => value + 1)} type="button" variant="text">{t("Retry")}</Button>
+            </div> : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage(feedback.error.code))}</p><code>{feedback.error.code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}{unknown ? t("The result of this request is unknown.") : undefined}</div>}
+            <div className="dialog-actions">
+                <DialogCloseButton disabled={feedback.busy || choosing} variant="text">{t(unknown ? "Close" : "Cancel")}</DialogCloseButton>
+                <Button disabled={!canSubmit} onClick={() => void create()} type="button">{t(unknown ? "Retry" : "Create backup")}</Button>
             </div>
-        </>}
-        <div className="dialog-actions"><UtilityDialogCancel disabled={feedback.busy} label={options !== undefined && unknown ? t("Close") : undefined} />
-            <Button disabled={!available || feedback.busy || options === undefined || project.revision === undefined} onClick={() => void create()} type="button">{t(unknown ? "Retry" : "Create backup")}</Button>
         </div>
-        {feedback.error === undefined ? null : options === undefined ? <div role="alert"><strong>{t("Backup defaults could not be loaded.")}</strong><p>{t(requestErrorMessage((feedback.error).code))}</p><code>{(feedback.error).code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}
-            <Button onClick={() => setReadGeneration((value) => value + 1)} type="button" variant="text">{t("Retry")}</Button>
-        </div> : <div role="alert" data-notification-error={feedback.error.code}><p>{t(requestErrorMessage((feedback.error).code))}</p><code>{(feedback.error).code}</code>{feedback.error.diagnosticId === undefined ? null : <p><code>{feedback.error.diagnosticId}</code></p>}{unknown ? t("The result of this request is unknown.") : undefined}</div>}
-    </ActionSection>;
+    </MaterialDialog>;
 }
 
 export function OperationActions({ client, operation, onChanged }: ActionProps & { operation: Operation }) {

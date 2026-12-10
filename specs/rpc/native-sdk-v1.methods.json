@@ -366,6 +366,20 @@
                 "backup"
             ]
         },
+        "backups.createDefaults": {
+            "kind": "read",
+            "capabilities": [
+                "backups.create.v1"
+            ],
+            "rustMethod": "backup_create_defaults",
+            "requestType": "BackupCreateDefaultsParams",
+            "resultType": "BackupCreateDefaultsResult",
+            "requestSchema": "zip-backup.schema.json#/$defs/createDefaultsParams",
+            "resultSchema": "zip-backup.schema.json#/$defs/createDefaultsResult",
+            "errorProfiles": [
+                "backup"
+            ]
+        },
         "backups.restore": {
             "kind": "write",
             "capabilities": [

@@ -15,6 +15,7 @@
 | `mcp.runtime.snapshot` | 协议专用 · 运行时诊断 | 已提供 · mcp runtime | 已提供 · alcomd_get_mcp_runtime_snapshot |
 | `mcp.transport.snapshot` | 协议专用 · STDIO、HTTP 和 HTTPS 活动诊断 | 已提供 · mcp transport | 已提供 · alcomd_get_mcp_transport_snapshot |
 | `backups.create` | 已提供 · 项目备份对话框选择目的地及覆盖项，确认创建 | 已提供 · backup create | 已提供 · alcomd_create_backup；项目修订、可选目的地和备份选项 |
+| `backups.createDefaults` | 已提供 · 打开项目备份对话框时从 Core 读取建议文件名、父目录和默认选项 | 仅本机交互 · 原生 SDK 提供只读预填，backup create 可直接采用 Core 默认值 | 仅本机交互 · alcomd_create_backup 可直接采用 Core 默认值 |
 | `backups.restore` | 已提供 · 项目列表「恢复备份」选择 ZIP、名称或目的地 | 已提供 · backup restore | 已提供 · alcomd_restore_backup；确认源 ZIP 及恢复目标 |
 | `events.list` | 已提供 · 任务页查看历史事件，按上一页的末序号续读 | 已提供 · events list | 已提供 · alcomd_list_events |
 | `events.subscribe` | 已提供 · 应用连接到 Core 后订阅任务和资源变化，按会话游标续接 | 已提供 · events subscribe 等待一个通知 | 已提供 · alcomd_subscribe_events 最多等待十秒，在 HTTP 请求期限内返回。CLI 和 MCP 使用返回的游标续接 |

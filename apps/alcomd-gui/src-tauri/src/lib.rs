@@ -326,19 +326,15 @@ async fn gui_select_file(
         picker_location::SelectionKind::File,
     );
     let picker = match kind.as_str() {
-        "backupZip" | "backupZipDestination" => picker.add_filter("ZIP archive", &["zip"]),
+        "backupZip" => picker.add_filter("ZIP archive", &["zip"]),
         "repositoryManifest" => picker.add_filter("JSON manifest", &["json"]),
         "extensionPackage" => picker.add_filter("ALCOMD extension", &["alcomdextension"]),
         "unityEditor" if cfg!(windows) => picker.add_filter("Executable", &["exe"]),
         "unityEditor" | "templateAttachment" => picker,
         _ => return Err(RpcError::invalid_request()),
     };
-    let selected = if kind == "backupZipDestination" {
-        picker.blocking_save_file()
-    } else {
-        picker.blocking_pick_file()
-    };
-    selected
+    picker
+        .blocking_pick_file()
         .map(|path| {
             path.into_path()
                 .ok()
@@ -1473,6 +1469,20 @@ async fn gui_backup_create(
 }
 
 #[tauri::command]
+async fn gui_backup_create_defaults(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::BackupCreateDefaultsParams,
+) -> Result<alcomd_protocol::BackupCreateDefaultsResult, RpcError> {
+    let mut client = state.reads.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.backup_create_defaults(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
 async fn gui_backup_restore(
     state: State<'_, GuiClientState>,
     params: alcomd_protocol::BackupRestoreParams,
@@ -1959,6 +1969,7 @@ pub fn run() {
             gui_project_templates_export,
             gui_project_templates_remove,
             gui_backup_create,
+            gui_backup_create_defaults,
             gui_backup_restore,
             gui_extensions_list,
             gui_extension_get,

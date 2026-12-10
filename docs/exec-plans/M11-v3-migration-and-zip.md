@@ -9,6 +9,7 @@ ALCOMD 自有合同首次发布前只有一份有效定义，版本号始终为 
 ## 普通 ZIP 和绝对路径
 
 - `backups.create` 协商 `backups.create.v1`，根据项目 ID、revision、已有内容选项和幂等键提交任务。`destinationPath` 可指定绝对 ZIP 文件名，省略时采用 Core 中设置的目录与命名策略。
+- `backups.createDefaults` 复用 `backups.create.v1` 以及创建备份的权限和项目归属检查。GUI 和原生 SDK 可在提交前按项目 ID 读取 Core 生成的完整秒级 ZIP 名称、备份父目录及有效选项。该读取不创建目录或任务，也不预留文件。GUI 提交确认时显示的目录、名称和选项。CLI 和 MCP 直接创建时可继续省略目的文件名，由同一个 Core 命名规则处理。
 - `backups.restore` 协商 `backups.restore.v1`，接收 Core 主机上的 `archivePath` 和幂等键。可传 `projectName` 自定义默认项目根中的目录名，或传 `destinationPath` 指定尚不存在的绝对项目目录。默认建议名来自 ZIP 文件名。两方法返回 `operationId`、`replayed`，文件或已登记项目在任务成功后可用。
 - 解压前检查 ZIP 根部的 Unity 工程结构、条目路径、类型与配额。源文件、目标父目录和发布位置受身份复验、同卷暂存和独占发布约束。无效 ZIP 统一按当前根结构判断。项目已经存在时保留原目录。
 - MCP 项目登记、创建和复制接受绝对路径。备份使用 `alcomd_create_backup` 和 `alcomd_restore_backup`，恢复继续要求确认。现有身份、权限和撤权检查继续执行。路径始终指 Core 所在主机，任务响应与普通错误保持脱敏。

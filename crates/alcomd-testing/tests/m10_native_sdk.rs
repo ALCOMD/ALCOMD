@@ -8,10 +8,11 @@ use std::time::Duration;
 use alcomd_client::{AlcomdClient, ClientConfig, EventSubscription};
 use alcomd_platform::{DataConfig, IpcConfig, IpcStream};
 use alcomd_protocol::{
-    BackupCreateParams, BackupRestoreParams, CAPABILITY_PACKAGES_APPLY_V1, EventNotification,
-    EventsSubscribeParams, ExtensionsListParams, METHOD_PACKAGES_APPLY_PLAN, METHOD_SYSTEM_HELLO,
-    OperationState, PackageApplyPlanParams, PackagePlanRemoveParams, RPC_VERSION, RequestEnvelope,
-    Response, decode_frame_length, encode_frame,
+    BackupCreateDefaultsParams, BackupCreateParams, BackupRestoreParams,
+    CAPABILITY_PACKAGES_APPLY_V1, EventNotification, EventsSubscribeParams, ExtensionsListParams,
+    METHOD_PACKAGES_APPLY_PLAN, METHOD_SYSTEM_HELLO, OperationState, PackageApplyPlanParams,
+    PackagePlanRemoveParams, RPC_VERSION, RequestEnvelope, Response, decode_frame_length,
+    encode_frame,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -165,6 +166,24 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
         );
     }
 
+    let defaults = rust
+        .backup_create_defaults(BackupCreateDefaultsParams {
+            project_id: rust_id.clone(),
+        })
+        .await
+        .expect("read backup defaults using the public Rust SDK");
+    assert!(Path::new(&defaults.backup_directory).is_absolute());
+    assert!(defaults.file_name.starts_with("RustFixture-"));
+    assert!(defaults.file_name.ends_with(".zip"));
+    assert_eq!(
+        defaults.file_name.len(),
+        "RustFixture-2000-01-01T00-00-00.zip".len()
+    );
+    assert!(
+        !Path::new(&defaults.backup_directory)
+            .join(&defaults.file_name)
+            .exists()
+    );
     let archive = root.path.join("SDK Archive.zip");
     let revision = rust
         .project_get(rust_id.clone())
@@ -187,6 +206,27 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
         .expect("write ordinary ZIP");
     let completed = wait_for_sdk_task(&mut rust, created.operation_id).await;
     assert_eq!(completed.state, OperationState::Succeeded, "{completed:?}");
+
+    let automatic = rust
+        .backup_create(BackupCreateParams {
+            project_id: rust_id.clone(),
+            expected_revision: revision,
+            compression_mode: None,
+            exclude_vpm_packages: None,
+            include_library: None,
+            destination_path: None,
+            idempotency_key: "native-default-backup".into(),
+        })
+        .await
+        .expect("create without specifying a destination");
+    let completed = wait_for_sdk_task(&mut rust, automatic.operation_id).await;
+    assert_eq!(completed.state, OperationState::Succeeded, "{completed:?}");
+    let result = completed.result.expect("ordinary ZIP receipt");
+    let name = result["archiveName"].as_str().expect("Core-selected name");
+    assert_eq!(name.len(), defaults.file_name.len());
+    assert!(name.starts_with("RustFixture-") && name.ends_with(".zip"));
+    assert!(Path::new(&defaults.backup_directory).join(name).is_file());
+
     let destination = root.path.join("SDK Restored Project");
     let accepted = rust
         .backup_restore(BackupRestoreParams {
@@ -406,6 +446,9 @@ async fn run_node_consumer(root: &Path, consumer: &Path, identities: &[(String, 
                 throw new Error('ZIP operation did not finish');
             };
             const updated = (await client.request('projects.get', {projectId})).project;
+            const defaults = await client.request('backups.createDefaults', {projectId});
+            assert.match(defaults.fileName, /^NodeFixture-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.zip$/);
+            assert.equal(defaults.options.compressionMode, 'level5');
             const zip = await client.request('backups.create', {
                 projectId, expectedRevision: updated.revision, destinationPath: input.archivePath, idempotencyKey: 'm11-node-backup'
             });

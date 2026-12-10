@@ -13,7 +13,9 @@ pub(super) async fn dispatch(
     access: &AccessContext,
 ) -> DispatchAction {
     let capability = match request.method.as_str() {
-        rpc::METHOD_BACKUPS_CREATE => rpc::CAPABILITY_BACKUPS_CREATE_V1,
+        rpc::METHOD_BACKUPS_CREATE | rpc::METHOD_BACKUPS_CREATE_DEFAULTS => {
+            rpc::CAPABILITY_BACKUPS_CREATE_V1
+        }
         rpc::METHOD_BACKUPS_RESTORE => rpc::CAPABILITY_BACKUPS_RESTORE_V1,
         _ => return error_action(Some(request.id), rpc::RpcError::method_not_found(), false),
     };
@@ -21,6 +23,32 @@ pub(super) async fn dispatch(
         return action;
     }
     let outcome = match request.method.as_str() {
+        rpc::METHOD_BACKUPS_CREATE_DEFAULTS => {
+            let Ok(params) =
+                serde_json::from_value::<rpc::BackupCreateDefaultsParams>(request.params)
+            else {
+                return invalid(request.id);
+            };
+            let Ok(project_id) = app::ProjectId::parse(&params.project_id) else {
+                return invalid(request.id);
+            };
+            return match application.create_defaults(access, project_id).await {
+                Ok(value) => success_action(
+                    request.id,
+                    rpc::BackupCreateDefaultsResult {
+                        backup_directory: value.backup_directory,
+                        file_name: value.file_name,
+                        options: rpc::BackupSettings {
+                            compression_mode: backup_compression_to_rpc(value.compression_mode),
+                            include_vpm_packages: value.include_vpm_packages,
+                            include_library: value.include_library,
+                        },
+                    },
+                    None,
+                ),
+                Err(source) => backup_error(request.id, source),
+            };
+        }
         rpc::METHOD_BACKUPS_CREATE => {
             let Ok(params) = serde_json::from_value::<rpc::BackupCreateParams>(request.params)
             else {
@@ -39,7 +67,7 @@ pub(super) async fn dispatch(
                     project_id,
                     revision,
                     app::BackupCreateOptions {
-                        compression_mode: params.compression_mode.map(compression_mode),
+                        compression_mode: params.compression_mode.map(backup_compression_from_rpc),
                         exclude_vpm_packages: params.exclude_vpm_packages,
                         include_library: params.include_library,
                         destination_path: params.destination_path,
@@ -80,7 +108,7 @@ pub(super) async fn dispatch(
     }
 }
 
-fn compression_mode(value: rpc::BackupCompression) -> app::BackupCompression {
+pub(super) fn backup_compression_from_rpc(value: rpc::BackupCompression) -> app::BackupCompression {
     match value {
         rpc::BackupCompression::Store => app::BackupCompression::Store,
         rpc::BackupCompression::Fast => app::BackupCompression::Fast,
@@ -88,6 +116,17 @@ fn compression_mode(value: rpc::BackupCompression) -> app::BackupCompression {
         rpc::BackupCompression::Level5 => app::BackupCompression::Level5,
         rpc::BackupCompression::Level7 => app::BackupCompression::Level7,
         rpc::BackupCompression::Maximum => app::BackupCompression::Maximum,
+    }
+}
+
+pub(super) fn backup_compression_to_rpc(value: app::BackupCompression) -> rpc::BackupCompression {
+    match value {
+        app::BackupCompression::Store => rpc::BackupCompression::Store,
+        app::BackupCompression::Fast => rpc::BackupCompression::Fast,
+        app::BackupCompression::Level3 => rpc::BackupCompression::Level3,
+        app::BackupCompression::Level5 => rpc::BackupCompression::Level5,
+        app::BackupCompression::Level7 => rpc::BackupCompression::Level7,
+        app::BackupCompression::Maximum => rpc::BackupCompression::Maximum,
     }
 }
 

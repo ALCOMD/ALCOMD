@@ -64,12 +64,11 @@ for (const width of [1180, 1280, 1440, 1600]) {
         if (overflows) expect(await grid.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
         else expect(await grid.evaluate((element) => element.scrollTop)).toBe(0);
         const last = cards.last();
-        const projectName = await last.getByRole("heading", { level: 2 }).innerText();
         const backup = last.getByRole("button", { name: "Backups", exact: true });
         await backup.click();
         await expect(page).toHaveURL(/\/projects$/);
         await expect(page.getByRole("dialog", { name: "Create backup", exact: true })).toBeVisible();
-        await expect(page.locator("md-dialog[open]").locator("strong")).toHaveText(projectName);
+        await expect(page.locator("md-dialog[open]").getByRole("textbox", { name: "File name", exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(backup).toBeFocused();
     });

@@ -7,6 +7,10 @@
             "backups.manage",
             "projects.read:target-project"
         ],
+        "backups.createDefaults": [
+            "backups.manage",
+            "projects.read:target-project"
+        ],
         "backups.restore": [
             "backups.manage",
             "backups.read",
@@ -69,6 +73,33 @@
                 "destinationPath": {
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "createDefaultsParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["projectId"],
+            "properties": {
+                "projectId": { "$ref": "#/$defs/uuid" }
+            }
+        },
+        "createDefaultsResult": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["backupDirectory", "fileName", "options"],
+            "properties": {
+                "backupDirectory": { "type": "string", "minLength": 1 },
+                "fileName": { "type": "string", "maxLength": 255, "pattern": "^[^/\\\\]+\\.zip$" },
+                "options": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["compressionMode", "includeVpmPackages", "includeLibrary"],
+                    "properties": {
+                        "compressionMode": { "$ref": "#/$defs/compressionMode" },
+                        "includeVpmPackages": { "type": "boolean" },
+                        "includeLibrary": { "type": "boolean" }
+                    }
                 }
             }
         },

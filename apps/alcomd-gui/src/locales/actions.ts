@@ -179,6 +179,8 @@ export const actionMessages: TranslationTable = {
     "Repository list file": { "zh-CN": "仓库列表文件", "ja-JP": "リポジトリ一覧ファイル" },
     "Review list": { "zh-CN": "查看列表", "ja-JP": "一覧を確認" },
     "File name": { "zh-CN": "文件名", "ja-JP": "ファイル名" },
+    "Save location": { "zh-CN": "保存位置", "ja-JP": "保存先" },
+    "Enter a file name without a folder path.": { "zh-CN": "请只输入文件名。", "ja-JP": "フォルダーのパスを含めずにファイル名を入力してください。" },
     "Destination file": { "zh-CN": "目标文件", "ja-JP": "保存先ファイル" },
     "Include project assets": { "zh-CN": "包含项目资产", "ja-JP": "プロジェクトのアセットを含める" },
     "Lock package versions": { "zh-CN": "锁定软件包版本", "ja-JP": "パッケージのバージョンを固定" },
@@ -357,10 +359,6 @@ export const actionMessages: TranslationTable = {
     "Apply reviewed plan": {
         "zh-CN": "应用已确认的计划",
         "ja-JP": "確認済みのプランを適用"
-    },
-    "Back up {name}.": {
-        "zh-CN": "备份 {name}。",
-        "ja-JP": "{name}をバックアップします。"
     },
     "Browse…": {
         "zh-CN": "浏览…",

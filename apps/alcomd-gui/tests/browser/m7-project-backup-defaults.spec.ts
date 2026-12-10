@@ -84,21 +84,29 @@ test("new backups inherit saved defaults and a one-time override does not rewrit
     await saved(page, 3);
     await navigation(page, "Projects").click();
     await page.getByRole("button", { name: "Manage", exact: true }).click();
+    await page.clock.setFixedTime(new Date("2026-12-10T12:34:56.789Z"));
     await selectActionMenuItem(page.getByRole("navigation", { name: "Project actions", exact: true }).getByRole("button", { name: /More actions for/ }), page.getByRole("menuitem", { name: "Backups", exact: true }));
     const dialog = page.locator("md-dialog[open]");
-    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "Save location", exact: true })).toHaveValue("C:\\Fixture\\Backups");
+    const fileName = dialog.getByRole("textbox", { name: "File name", exact: true });
+    await expect(fileName).toHaveValue("Fixture-2024-06-07T08-09-10.zip");
+    const suggestedName = await fileName.inputValue();
+    const defaultsRequests = await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.createDefaults"));
+    expect(defaultsRequests).not.toHaveLength(0);
+    for (const request of defaultsRequests) expect(request.params).toEqual({ projectId });
     await expect(dialog.locator("#backup-compression")).toHaveJSProperty("value", "level5");
     await expect(dialog.getByRole("checkbox", { name: "Keep packages in backups", exact: true })).not.toBeChecked();
     await expect(dialog.getByRole("checkbox", { name: "Keep Library cache in backups", exact: true })).toBeChecked();
     await select(dialog.locator("#backup-compression"), "level3");
     await dialog.getByRole("checkbox", { name: "Keep packages in backups", exact: true }).check();
     await dialog.getByRole("checkbox", { name: "Keep Library cache in backups", exact: true }).uncheck();
+    await page.clock.setFixedTime(new Date("2026-12-10T12:35:09.123Z"));
     await dialog.getByRole("button", { name: "Create backup", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "View operation", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.create"))).toEqual([
-        { method: "backups.create", params: { projectId, expectedRevision: 2, compressionMode: "level3", excludeVpmPackages: false, includeLibrary: false, idempotencyKey: expect.any(String) } }
+        { method: "backups.create", params: { projectId, expectedRevision: 2, compressionMode: "level3", excludeVpmPackages: false, includeLibrary: false, destinationPath: "C:\\Fixture\\Backups\\" + suggestedName, idempotencyKey: expect.any(String) } }
     ]);
     expect(await page.evaluate(() => window.settingsWrites.length)).toBe(3);
     await navigation(page, "Settings").click();
@@ -111,13 +119,13 @@ test("new backups inherit saved defaults and a one-time override does not rewrit
 test("backup defaults read failure cannot create a backup with guessed values", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects&h3=1&h5-settings=1");
     await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
-    await page.evaluate(() => window.h5Settings.setFailure("settings.get", "permission_denied"));
+    await page.evaluate(() => window.h5Settings.setFailure("backups.createDefaults", "permission_denied"));
     await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await expect(page.getByRole("alert")).toContainText("Backup defaults could not be loaded.");
     await expect(dialog.getByRole("button", { name: "Create backup", exact: true })).toBeDisabled();
     expect(await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.create"))).toEqual([]);
-    await page.evaluate(() => window.h5Settings.setFailure("settings.get"));
+    await page.evaluate(() => window.h5Settings.setFailure("backups.createDefaults"));
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(dialog.locator("#backup-compression")).toHaveJSProperty("value", "fast");
     await expect(dialog.getByRole("checkbox", { name: "Keep packages in backups", exact: true })).toBeChecked();

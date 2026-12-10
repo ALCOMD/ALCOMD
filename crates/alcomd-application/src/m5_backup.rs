@@ -90,6 +90,15 @@ impl Default for BackupDefaults {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackupCreateDefaults {
+    pub backup_directory: String,
+    pub file_name: String,
+    pub compression_mode: BackupCompression,
+    pub include_vpm_packages: bool,
+    pub include_library: bool,
+}
+
 /// Reads backup defaults and the destination from one authoritative settings snapshot.
 pub trait BackupDirectoryProvider: Send + Sync + 'static {
     fn defaults(
@@ -448,6 +457,13 @@ impl BackupCancellation {
 pub trait M5BackupAdapter: Clone + Send + Sync + 'static {
     type Inventory: Send + 'static;
 
+    fn create_defaults(
+        &self,
+        project: &ProjectRecord,
+        defaults: BackupDefaults,
+        created_at_ms: u64,
+    ) -> Result<BackupCreateDefaults, M5BackupError>;
+
     fn prepare_destination(
         &self,
         directory: Option<String>,
@@ -590,6 +606,32 @@ where
         Ok(())
     }
 
+    async fn backup_defaults(&self) -> Result<BackupDefaults, M5BackupError> {
+        match &self.directories {
+            Some(provider) => provider.defaults().await,
+            None => Ok(BackupDefaults::default()),
+        }
+    }
+
+    pub async fn create_defaults(
+        &self,
+        access: &AccessContext,
+        project_id: ProjectId,
+    ) -> Result<BackupCreateDefaults, M5BackupError> {
+        require(access, Permission::BackupsManage)?;
+        require(access, Permission::ProjectsRead)?;
+        let project = self
+            .store
+            .get_project(
+                crate::workflow_resource_owner(access.principal()),
+                project_id,
+            )
+            .await
+            .map_err(|cause| error(M5BackupErrorCode::ProjectNotRegistered).with_source(cause))?;
+        self.adapter
+            .create_defaults(&project, self.backup_defaults().await?, now_ms()?)
+    }
+
     pub async fn create(
         &self,
         access: &AccessContext,
@@ -613,10 +655,7 @@ where
         {
             return Ok(outcome);
         }
-        let defaults = match &self.directories {
-            Some(provider) => provider.defaults().await?,
-            None => BackupDefaults::default(),
-        };
+        let defaults = self.backup_defaults().await?;
         let prepared = crate::log_execution_step(
             "backups.create",
             "prepare_destination",

@@ -257,6 +257,29 @@ async fn actual_configured_directory_controls_new_zip_without_redirecting_accept
     });
     let service = service.with_directory_provider(provider.clone());
 
+    let without_backup_access =
+        AccessContext::new(PrincipalId::local_owner(), [Permission::ProjectsRead]);
+    assert_eq!(
+        service
+            .create_defaults(&without_backup_access, project.project_id)
+            .await
+            .expect_err("backup permission is required for defaults")
+            .code(),
+        M5BackupErrorCode::PermissionDenied
+    );
+    let defaults = service
+        .create_defaults(&access, project.project_id)
+        .await
+        .expect("suggestion for the registered project");
+    assert_eq!(defaults.backup_directory, text(&fixture.0.join("Backups")));
+    assert!(defaults.file_name.starts_with("Source-") && defaults.file_name.ends_with(".zip"));
+    assert!(
+        fs::read_dir(&defaults.backup_directory)
+            .expect("backup directory")
+            .next()
+            .is_none()
+    );
+
     // Hold the source lock so this accepted task cannot archive before the preference changes.
     let source_lock = locks
         .acquire(vec![ResourceKey::Project(project.project_id)])
@@ -301,6 +324,17 @@ async fn actual_configured_directory_controls_new_zip_without_redirecting_accept
         .await
         .expect("save new backup directory");
     assert_eq!(config.load().expect("persisted settings"), changed);
+    let defaults = service
+        .create_defaults(&access, project.project_id)
+        .await
+        .expect("suggestion reflects current settings");
+    assert_eq!(
+        fs::canonicalize(&defaults.backup_directory).expect("suggested backup directory"),
+        fs::canonicalize(fixture.0.join("OtherBackups")).expect("configured backup directory")
+    );
+    assert_eq!(defaults.compression_mode, BackupCompression::Maximum);
+    assert!(!defaults.include_vpm_packages);
+    assert!(defaults.include_library);
     drop(source_lock);
     let accepted_receipt = succeeded(&store, accepted.operation_id).await;
     let accepted_name = accepted_receipt["archiveName"]

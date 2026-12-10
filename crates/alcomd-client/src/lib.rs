@@ -927,6 +927,14 @@ impl AlcomdClient {
             .await
     }
 
+    pub async fn backup_create_defaults(
+        &mut self,
+        params: alcomd_protocol::BackupCreateDefaultsParams,
+    ) -> Result<alcomd_protocol::BackupCreateDefaultsResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_BACKUPS_CREATE_DEFAULTS, params)
+            .await
+    }
+
     pub async fn backup_restore(
         &mut self,
         params: alcomd_protocol::BackupRestoreParams,
@@ -1403,6 +1411,7 @@ fn read_deadline(method: &str) -> Option<Duration> {
             | METHOD_EVENTS_LIST
             | METHOD_PROJECTS_LIST
             | METHOD_PROJECTS_GET
+            | METHOD_BACKUPS_CREATE_DEFAULTS
             | METHOD_REPOSITORIES_LIST
             | METHOD_REPOSITORIES_GET
             | METHOD_REPOSITORIES_PACKAGES

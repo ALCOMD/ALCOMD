@@ -1,4 +1,4 @@
-import type { BackupCreateParams, BackupRestoreParams } from "@alcomd/sdk";
+import type { BackupCreateDefaultsParams, BackupCreateDefaultsResult, BackupCreateParams, BackupRestoreParams } from "@alcomd/sdk";
 import type { ProjectSource, ProjectTarget } from "@alcomd/sdk";
 import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExportParams, ProjectTemplatesExportResult, ProjectTemplatesListResult, ProjectTemplatesSaveParams, ProjectTemplatesSaveResult, ProjectTemplatesRemoveParams, ProjectTemplatesRemoveResult } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
@@ -16,7 +16,7 @@ import type { ProjectListView } from "./core-models";
 import type { ExtensionGrantResult, ExtensionOperationResult, ExtensionPlanResult, ExtensionsListResult, Operation, OperationAccepted, OperationWriteResult, OperationsListResult, PackageApplyPlanParams, PackageCursor, PackagePlan, PackagePlanBulkParams, PackagePlanDowngradeParams, PackagePlanInstallParams, PackagePlanRemoveParams, PackagePlanResolveParams, PackagePlanReinstallParams, ProjectUnityLaunchConfigMutationResult, ProjectUnityLaunchConfigResult, ProjectResult, ProjectsApplyCopyResult, ProjectsApplyDeleteDirectoryResult, ProjectsPlanCopyResult, ProjectsPlanDeleteDirectoryResult, ProjectsApplyUnityMigrationResult, ProjectsPlanUnityMigrationResult, ProjectUnregisterResult, ProjectWriteResult, ProjectsListResult, RegistryCursor, RepositoriesListResult, RepositoryCursor, RepositoryPackagesResult, RepositoryResult, RepositorySource, RepositoryUnregisterResult, RepositoryWriteResult, SettingsGetResult, SettingsUpdate, SystemStatus, UnityInstallationResult, UnityInstallationRemoveResult, UnityInstallationsListResult, UnityLaunchResult, UnityLaunchOptionsResult, UnityWriterState, UserPackageCursor, UserPackageRemoveResult, UserPackageResult, UserPackagesListResult, UserPackageWriteResult } from "./core-models";
 
 export type FileDrag = { type: "leave" } | { type: "hover"; x: number; y: number } | { type: "drop"; x: number; y: number; paths: string[] };
-export type NativeFileKind = "backupZip" | "backupZipDestination" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment";
+export type NativeFileKind = "backupZip" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment";
 type UnityMigrationMode = { inPlace: true; copyOperationId?: never } | { inPlace?: never; copyOperationId: string };
 
 export interface GuiRpcClient {
@@ -106,6 +106,7 @@ export interface GuiRpcClient {
     projectTemplatesExport(params: ProjectTemplatesExportParams): Promise<ProjectTemplatesExportResult>;
     projectTemplatesRemove(params: ProjectTemplatesRemoveParams): Promise<ProjectTemplatesRemoveResult>;
     backupCreate(params: BackupCreateParams): Promise<OperationAccepted>;
+    backupCreateDefaults(params: BackupCreateDefaultsParams): Promise<BackupCreateDefaultsResult>;
     backupRestore(params: BackupRestoreParams): Promise<OperationAccepted>;
     extensionsList(cursor?: string): Promise<ExtensionsListResult>;
     extensionGet(extensionId: string): Promise<ExtensionResult>;
@@ -501,6 +502,9 @@ class TauriGuiRpcClient implements GuiRpcClient {
 
     backupCreate(params: BackupCreateParams): Promise<OperationAccepted> {
         return invokeTyped("gui_backup_create", { params });
+    }
+    backupCreateDefaults(params: BackupCreateDefaultsParams): Promise<BackupCreateDefaultsResult> {
+        return invokeTyped("gui_backup_create_defaults", { params });
     }
 
     backupRestore(params: BackupRestoreParams): Promise<OperationAccepted> {

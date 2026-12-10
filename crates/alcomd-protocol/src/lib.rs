@@ -149,6 +149,7 @@ pub const METHOD_PROJECT_TEMPLATES_SAVE: &str = "projectTemplates.save";
 pub const METHOD_PROJECT_TEMPLATES_EXPORT: &str = "projectTemplates.export";
 pub const METHOD_PROJECT_TEMPLATES_REMOVE: &str = "projectTemplates.remove";
 pub const METHOD_BACKUPS_CREATE: &str = "backups.create";
+pub const METHOD_BACKUPS_CREATE_DEFAULTS: &str = "backups.createDefaults";
 pub const METHOD_BACKUPS_RESTORE: &str = "backups.restore";
 pub const METHOD_PROJECTS_PLAN_COPY: &str = "projects.planCopy";
 pub const METHOD_PROJECTS_APPLY_COPY: &str = "projects.applyCopy";
@@ -2378,6 +2379,20 @@ pub struct BackupCreateParams {
     )]
     pub destination_path: Option<String>,
     pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackupCreateDefaultsParams {
+    pub project_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCreateDefaultsResult {
+    pub backup_directory: String,
+    pub file_name: String,
+    pub options: BackupSettings,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

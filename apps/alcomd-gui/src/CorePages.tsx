@@ -53,7 +53,7 @@ import type {
     SettingsGetResult
 } from "./core-models";
 import {
-    BackupCreatePanel,
+    BackupCreateDialog,
     ExtensionActions,
     ExtensionActivationSummary,
     ExtensionInstallPanel,
@@ -731,13 +731,12 @@ function ProjectActionDialog({ client, navigate, request, workspace, onChanged, 
     onChanged(): void;
     onClose(removed: boolean, restoreFocus?: boolean): void;
 }) {
-    const { t } = useTranslation();
     const { action, project } = request;
     const close = () => onClose(false);
     if (action === "unity") return <ProjectUnityDialog client={client} navigate={navigate} onClose={(restore) => onClose(false, restore)}
         onLaunchSettled={onChanged} project={project} selection={request.unity} />;
     if (action === "copy") return <CopyProjectDialog client={client} onClose={close} project={project} />;
-    if (action === "backup") return <UtilityActionDialog onClose={close} title={t("Create backup")}><BackupCreatePanel client={client} project={project} /></UtilityActionDialog>;
+    if (action === "backup") return <BackupCreateDialog client={client} onClose={close} project={project} />;
     if (action === "arguments") return project.projectId === undefined ? null : <ProjectLaunchArgumentsDialog client={client} onChanged={onChanged} onClose={close} projectId={project.projectId} />;
     return <ProjectRemovalDialog client={client} action={action} project={project} workspace={workspace} onChanged={onChanged} onClose={onClose} />;
 }

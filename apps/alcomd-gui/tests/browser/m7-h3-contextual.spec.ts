@@ -9,22 +9,36 @@ const restoredProjectId = "00000000-0000-4000-8000-000000000109";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("backup creation writes to a selected ZIP and publishes one contextual task", async ({ page }) => {
-    await open(page, "/projects", "h3-create=1");
+test("backup creation starts at the configured directory and accepts a different folder and ZIP name", async ({ page }) => {
+    const directory = "D:\\归档\\Unity Backups";
+    await open(page, "/projects", "h3-create=1&backup-directory=" + encodeURIComponent(directory));
     await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.getByRole("heading", { name: "Create backup", exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/projects$/);
-    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toBeVisible();
+    const fileName = dialog.getByRole("textbox", { name: "File name", exact: true });
+    const folder = dialog.getByRole("textbox", { name: "Save location", exact: true });
+    await expect(folder).toHaveValue(directory);
+    await expect(fileName).toHaveValue(/\.zip$/);
+    const suggestedName = await fileName.inputValue();
+    await expect(dialog.locator(".dialog-summary")).toHaveCount(0);
     expect(await requests(page, "backups.create")).toEqual([]);
-    await dialog.getByRole("button", { name: "Select", exact: true }).click();
-    await expect(dialog.getByLabel("Destination", { exact: true })).toHaveValue("C:/Outside/Archive.zip");
-    await expect(dialog.getByText("C:\\Fixture\\Backups", { exact: true })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Choose directory", exact: true }).click();
+    await expect(folder).toHaveValue("C:\\Fixture\\Avatar");
+    await expect(fileName).toHaveValue(suggestedName);
+    await fileName.fill("");
+    await expect(dialog.getByRole("button", { name: "Create backup", exact: true })).toBeDisabled();
+    expect(await page.evaluate(() => window.nativePickerRequests.at(-1))).toEqual({ kind: "directory", currentPath: directory });
+    await fileName.fill("subfolder/Archive");
+    await expect(dialog.getByText("Enter a file name without a folder path.", { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Create backup", exact: true })).toBeDisabled();
+    await fileName.fill("项目 Archive");
     await dialog.getByRole("button", { name: "Create backup", exact: true }).click();
     await expect(dialog.locator(".operation-follow")).toContainText("running");
     expect(await requests(page, "backups.create")).toEqual([{
         method: "backups.create",
-        params: { projectId, expectedRevision: 2, destinationPath: "C:/Outside/Archive.zip", idempotencyKey: expect.any(String) }
+        params: { projectId, expectedRevision: 2, compressionMode: "fast", excludeVpmPackages: false, includeLibrary: false,
+            destinationPath: "C:\\Fixture\\Avatar\\项目 Archive.zip", idempotencyKey: expect.any(String) }
     }]);
     await state(page, "succeeded");
     await page.getByRole("button", { name: "View operation", exact: true }).click();
@@ -121,11 +135,16 @@ test("an unknown backup creation does not start a second task or label closing a
     await open(page, "/projects", "h3-backup-create-error=daemon_unavailable");
     await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
+    await dialog.getByRole("textbox", { name: "File name", exact: true }).fill("Archive.ZIP");
     await dialog.getByRole("button", { name: "Create backup", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("result of this request is unknown");
     await expect(dialog.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
-    expect(await requests(page, "backups.create")).toHaveLength(1);
+    expect(await requests(page, "backups.create")).toEqual([{
+        method: "backups.create",
+        params: { projectId, expectedRevision: 2, compressionMode: "fast", excludeVpmPackages: false, includeLibrary: false,
+            destinationPath: "C:\\Fixture\\Backups\\Archive.ZIP", idempotencyKey: expect.any(String) }
+    }]);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(await requests(page, "operations.cancel")).toEqual([]);

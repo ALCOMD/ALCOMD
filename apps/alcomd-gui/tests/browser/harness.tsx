@@ -348,7 +348,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             if (query.has("unity-picker-path")) return this.value(query.get("unity-picker-path")!);
         }
         return this.value({ repositoryManifest: "C:/fixture/repository.json", unityEditor: "C:/Editors/Unity.exe",
-            extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip", backupZipDestination: "C:/Outside/Archive.zip" }[kind]);
+            extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip" }[kind]);
     }
     async subscribeFileDrag(receive: (event: FileDrag) => void) {
         const listener = (event: Event) => receive((event as CustomEvent<FileDrag>).detail);
@@ -470,13 +470,13 @@ class DeterministicGuiClient implements GuiRpcClient {
     private removedUnityInstallations = new Set<string>();
     private settings: SettingsGetResult = {
         configSchema: 1,
-        directories: { projectDirectory: query.get("project-directory") ?? (query.has("windows-paths") ? "\\\\?\\C:\\Projects" : "C:\\Fixture"), backupDirectory: "C:\\Fixture\\Backups" },
+        directories: { projectDirectory: query.get("project-directory") ?? (query.has("windows-paths") ? "\\\\?\\C:\\Projects" : "C:\\Fixture"), backupDirectory: query.get("backup-directory") ?? "C:\\Fixture\\Backups" },
         unityHub: { status: "not_found", source: "none", path: null, targetToken: null, configuredPathStatus: "unset" },
         revision: 7,
         settings: {
             projects: { autoDiscover: true },
             backups: { compressionMode: query.get("backup-compression") === "level5" ? "level5" : "fast", includeVpmPackages: true, includeLibrary: false },
-            paths: { projectDirectory: query.get("project-directory"), backupDirectory: null },
+            paths: { projectDirectory: query.get("project-directory"), backupDirectory: query.get("backup-directory") },
             unity: { hubPath: null, defaultLaunchArguments: query.has("default-arguments") ? JSON.parse(query.get("default-arguments")!) as string[] : null },
             window: { rememberState: false, fullscreen: query.has("window-fullscreen") },
             integrations: { handleVccLinks: true },
@@ -1775,6 +1775,14 @@ class DeterministicGuiClient implements GuiRpcClient {
         return this.value({ operationId, projectId, replayed: false });
     }
 
+    backupCreateDefaults(params: Parameters<GuiRpcClient["backupCreateDefaults"]>[0]): ReturnType<GuiRpcClient["backupCreateDefaults"]> {
+        window.h3Requests.push({ method: "backups.createDefaults", params });
+        return this.value({
+            backupDirectory: this.settings.directories.backupDirectory,
+            fileName: "Fixture-2024-06-07T08-09-10.zip",
+            options: this.settings.settings.backups,
+        });
+    }
     backupCreate(params: Parameters<GuiRpcClient["backupCreate"]>[0]): ReturnType<GuiRpcClient["backupCreate"]> {
         window.h3Requests.push({ method: "backups.create", params });
         if (query.has("h3-backup-create-error")) return Promise.reject({ code: query.get("h3-backup-create-error") });

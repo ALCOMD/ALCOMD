@@ -2333,7 +2333,37 @@ fn project_creation_and_template_archives_round_trip() {
 
 #[test]
 fn zip_backup_contract_uses_file_paths_and_shared_task_receipts() {
+    use alcomd_protocol::{
+        BackupCreateDefaultsParams, BackupCreateDefaultsResult, METHOD_BACKUPS_CREATE,
+        METHOD_BACKUPS_CREATE_DEFAULTS,
+    };
+
     let contract = schema("zip-backup");
+    assert_eq!(
+        contract["x-alcomd-method-permissions"][METHOD_BACKUPS_CREATE_DEFAULTS],
+        contract["x-alcomd-method-permissions"][METHOD_BACKUPS_CREATE]
+    );
+    let params = json!({"projectId": "00000000-0000-4000-8000-000000000001"});
+    let typed: BackupCreateDefaultsParams =
+        serde_json::from_value(params.clone()).expect("project-scoped defaults request");
+    assert_eq!(serde_json::to_value(typed).expect("wire params"), params);
+    assert!(
+        serde_json::from_value::<BackupCreateDefaultsParams>(
+            json!({"projectId": params["projectId"], "fileName": "overridden.zip"})
+        )
+        .is_err()
+    );
+    let defaults = json!({
+        "backupDirectory": "/fixture/backups",
+        "fileName": "Project-2026-12-11T12-34-56.zip",
+        "options": {"compressionMode": "level5", "includeVpmPackages": true, "includeLibrary": false}
+    });
+    let defaults_typed: BackupCreateDefaultsResult =
+        serde_json::from_value(defaults.clone()).expect("effective backup defaults");
+    assert_eq!(
+        serde_json::to_value(defaults_typed).expect("wire result"),
+        defaults
+    );
     assert_eq!(
         contract["$defs"]["restoreParams"]["required"],
         json!(["archivePath", "idempotencyKey"])

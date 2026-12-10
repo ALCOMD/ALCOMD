@@ -1,6 +1,8 @@
 use alcomd_application as app;
 use alcomd_protocol as rpc;
 
+use super::m5_backup_rpc::{backup_compression_from_rpc, backup_compression_to_rpc};
+
 use super::{
     AccessContext, ConnectionState, DispatchAction, M7OfficialGuiApplication, error_action,
     invalid, require_capability, success_action,
@@ -184,17 +186,6 @@ pub(super) async fn dispatch(
     }
 }
 
-fn backup_compression_from_rpc(value: rpc::BackupCompression) -> app::BackupCompression {
-    match value {
-        rpc::BackupCompression::Store => app::BackupCompression::Store,
-        rpc::BackupCompression::Fast => app::BackupCompression::Fast,
-        rpc::BackupCompression::Level3 => app::BackupCompression::Level3,
-        rpc::BackupCompression::Level5 => app::BackupCompression::Level5,
-        rpc::BackupCompression::Level7 => app::BackupCompression::Level7,
-        rpc::BackupCompression::Maximum => app::BackupCompression::Maximum,
-    }
-}
-
 fn settings_result(
     value: app::ConfigSnapshot,
     hub: app::UnityHubLocation,
@@ -240,14 +231,9 @@ fn settings_result(
                 auto_discover: value.settings.projects.auto_discover,
             },
             backups: rpc::BackupSettings {
-                compression_mode: match value.settings.backups.compression_mode {
-                    app::BackupCompression::Store => rpc::BackupCompression::Store,
-                    app::BackupCompression::Fast => rpc::BackupCompression::Fast,
-                    app::BackupCompression::Level3 => rpc::BackupCompression::Level3,
-                    app::BackupCompression::Level5 => rpc::BackupCompression::Level5,
-                    app::BackupCompression::Level7 => rpc::BackupCompression::Level7,
-                    app::BackupCompression::Maximum => rpc::BackupCompression::Maximum,
-                },
+                compression_mode: backup_compression_to_rpc(
+                    value.settings.backups.compression_mode,
+                ),
                 include_vpm_packages: value.settings.backups.include_vpm_packages,
                 include_library: value.settings.backups.include_library,
             },
