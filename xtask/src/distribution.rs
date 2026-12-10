@@ -475,6 +475,12 @@ mod tests {
         assert!(script.contains("UsePreviousAppDir=yes"));
         assert!(script.contains("Flags: ignoreversion overwritereadonly"));
         assert!(script.contains("skipifsilent runasoriginaluser"));
+        for folder in ["autoprograms", "autodesktop"] {
+            assert!(script.contains(&format!(
+                "ExpandConstant('{{{folder}}}\\{}.lnk')",
+                product.product.family_name
+            )));
+        }
         assert!(script.contains("if RemoveLocalData then FinishLocalDataCleanup;"));
         assert!(script.contains("if ImpersonateLoggedOnUser(Token) then"));
         for name in [WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {

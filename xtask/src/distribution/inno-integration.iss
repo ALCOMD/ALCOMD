@@ -90,7 +90,10 @@ begin
   if not PlainFile(Candidate) then Exit;
   if not EntryIsMissing(Destination) and
     (not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Digest) or
-     not PlainFileMatches(Destination, Digest)) then Exit;
+     not PlainFileMatches(Destination, Digest)) then begin
+    Log('Keeping an existing shortcut without matching ownership: ' + Destination);
+    Exit;
+  end;
   if not FileCopy(Candidate, Destination, EntryIsMissing(Destination)) then begin
     Log('Could not install shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
     Exit;
@@ -130,12 +133,12 @@ end;
 
 function StartMenuLink: String;
 begin
-  Result := ExpandConstant('{autoprograms}\@APP_NAME@.lnk');
+  Result := ExpandConstant('{autoprograms}\@FAMILY_NAME@.lnk');
 end;
 
 function DesktopLink: String;
 begin
-  Result := ExpandConstant('{autodesktop}\@APP_NAME@.lnk');
+  Result := ExpandConstant('{autodesktop}\@FAMILY_NAME@.lnk');
 end;
 
 procedure InstallIntegration;
