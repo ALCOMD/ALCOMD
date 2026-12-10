@@ -166,7 +166,7 @@
             "valid": true,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "packages",
                     "packageIds": [
@@ -198,14 +198,14 @@
             "valid": true,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "all"
                 }
             },
             "serialized": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "all"
                 },
@@ -218,7 +218,7 @@
             "valid": false,
             "value": {
                 "project_id": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "all"
                 },
@@ -231,7 +231,7 @@
             "valid": false,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "packages",
                     "package_ids": [
@@ -262,7 +262,7 @@
             "valid": false,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "selection": {
                     "kind": "packages",
                     "packageIds": [
@@ -553,7 +553,7 @@
             "valid": true,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "intents": [
                     {
                         "kind": "install",
@@ -596,7 +596,7 @@
             "valid": false,
             "value": {
                 "project_id": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "intents": [
                     {
                         "kind": "install",
@@ -617,7 +617,7 @@
             "valid": false,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "intents": [
                     {
                         "kind": "remove",
@@ -632,7 +632,7 @@
             "valid": false,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "intents": [
                     {
                         "kind": "upgrade",
@@ -653,7 +653,7 @@
             "valid": false,
             "value": {
                 "projectId": "00000000-0000-4000-8000-000000000001",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "intents": [
                     {
                         "kind": "install",

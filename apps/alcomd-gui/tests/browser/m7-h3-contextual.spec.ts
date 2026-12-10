@@ -38,7 +38,7 @@ test("backup creation starts at the configured directory and accepts a different
     expect(await requests(page, "backups.create")).toEqual([{
         method: "backups.create",
         params: { projectId, expectedRevision: 2, compressionMode: "fast", excludeVpmPackages: false, includeLibrary: false,
-            destinationPath: "C:\\Fixture\\Avatar\\项目 Archive.zip", idempotencyKey: expect.any(String) }
+            destinationFile: "C:\\Fixture\\Avatar\\项目 Archive.zip", idempotencyKey: expect.any(String) }
     }]);
     await state(page, "succeeded");
     await page.getByRole("button", { name: "View operation", exact: true }).click();
@@ -109,7 +109,7 @@ test("file restore survives a progress read failure and opens the registered pro
     await dialog.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(dialog.locator(".operation-follow")).toContainText("running");
     expect(await requests(page, "backups.restore")).toEqual([{
-        method: "backups.restore", params: { archivePath: "C:/Outside/Unity Project.zip", projectName: "H3 Restored", idempotencyKey: expect.any(String) }
+        method: "backups.restore", params: { archivePath: "C:/Outside/Unity Project.zip", destinationDirectory: "C:\\Fixture\\H3 Restored", idempotencyKey: expect.any(String) }
     }]);
     await state(page, "succeeded");
     await expect(dialog.getByRole("status")).toContainText("succeeded");
@@ -118,21 +118,23 @@ test("file restore survives a progress read failure and opens the registered pro
     expect((await requests(page, "operations.get")).every((request) => request.params.operationId === operationId)).toBe(true);
 });
 
-test("an unknown restore write reuses the same request and idempotency key", async ({ page }) => {
+test("a failed reconnect keeps the original restore request and idempotency key", async ({ page }) => {
     await open(page, "/projects", "h3-restore-unknown=1");
     const dialog = await chooseRestoreZip(page);
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("result of this request is unknown");
     await expect(dialog.getByLabel("Parent directory", { exact: true })).toBeDisabled();
     await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("result of this request is unknown");
+    await expect(dialog.getByLabel("Parent directory", { exact: true })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(dialog.locator(".operation-follow")).toContainText("running");
     const attempts = await requests(page, "backups.restore");
-    expect(attempts).toHaveLength(2);
-    expect(attempts[1]).toEqual(attempts[0]);
+    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
 });
 
 test("an unknown backup creation does not start a second task or label closing as cancellation", async ({ page }) => {
-    await open(page, "/projects", "h3-backup-create-error=daemon_unavailable");
+    await open(page, "/projects", "h3-backup-create-error=write_outcome_unknown");
     await page.getByRole("button", { name: "Backups", exact: true }).first().click();
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("textbox", { name: "File name", exact: true }).fill("Archive.ZIP");
@@ -143,7 +145,7 @@ test("an unknown backup creation does not start a second task or label closing a
     expect(await requests(page, "backups.create")).toEqual([{
         method: "backups.create",
         params: { projectId, expectedRevision: 2, compressionMode: "fast", excludeVpmPackages: false, includeLibrary: false,
-            destinationPath: "C:\\Fixture\\Backups\\Archive.ZIP", idempotencyKey: expect.any(String) }
+            destinationFile: "C:\\Fixture\\Backups\\Archive.ZIP", idempotencyKey: expect.any(String) }
     }]);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialog).toHaveCount(0);

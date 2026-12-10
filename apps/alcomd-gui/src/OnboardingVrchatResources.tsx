@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ExtensionResult, Operation } from "@alcomd/sdk";
 import { capabilities, useCapability } from "./capabilities";
-import { ExtensionActions, ExtensionInstallPanel, OperationFollow, operationRequestOutcomeUnknown } from "./CoreActions";
+import { ExtensionActions, ExtensionInstallPanel, OperationFollow } from "./CoreActions";
 import { useTranslation } from "./i18n";
 import { Button, Progress } from "./Material";
 import type { SaveOnboarding } from "./Onboarding";
 import type { PendingOnboardingInstall } from "./onboarding-progress";
-import { normalizeRequestError, requestErrorMessage } from "./request-errors";
+import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
 import { UtilityActionDialog } from "./UtilityActionDialog";
 

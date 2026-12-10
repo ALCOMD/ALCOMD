@@ -688,10 +688,10 @@ test("Candidate reads share a two-request bound across independent menu/traversa
                 maximum = Math.max(maximum, active);
                 await new Promise((resolve) => setTimeout(resolve, 5));
                 active -= 1;
-                return { projectId: request.projectId, snapshot: { fingerprint: "0".repeat(64), projectRevision: request.expectedRevision, configRevision: 1 }, showPrerelease: false, catalogComplete: true, presentationComplete: true, nextCursor: null, view: "summary", items: [] };
+                return { projectId: request.projectId, snapshot: { fingerprint: "0".repeat(64), contentRevision: request.expectedContentRevision, configRevision: 1 }, showPrerelease: false, catalogComplete: true, presentationComplete: true, nextCursor: null, view: "summary", items: [] };
             }
         };
-        await Promise.all(Array.from({ length: 7 }, () => window.queryCandidates(client, { projectId, expectedRevision: 1, view: { kind: "summary" } })));
+        await Promise.all(Array.from({ length: 7 }, () => window.queryCandidates(client, { projectId, expectedContentRevision: 1, view: { kind: "summary" } })));
         return maximum;
     }, PROJECT_ID);
     expect(maximum).toBe(2);

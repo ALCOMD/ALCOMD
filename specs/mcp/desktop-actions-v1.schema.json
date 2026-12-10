@@ -64,7 +64,7 @@
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "idempotency_key": {
                         "type": "string",

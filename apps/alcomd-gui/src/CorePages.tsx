@@ -1231,16 +1231,16 @@ function PackageVersionPicker({ client, project, snapshot, source, disabled, can
         if (pending.current?.generation === current) return pending.current.read;
         if (traversal.current.complete || !snapshot || project.contentRevision === undefined || project.projectId === undefined) return Promise.resolve();
         const projectId = project.projectId;
-        const projectRevision = project.contentRevision;
+        const contentRevision = project.contentRevision;
         setBusy(true);
         setError(undefined);
         const read = (async () => {
             try {
                 do {
                     const next = traversal.current.cursor;
-                    const page = await queryCandidates(client, { projectId, expectedRevision: projectRevision, expectedSnapshot: snapshot, view: { kind: "versions", packageId: row.packageId, ...(source ? { source: source.kind === "repository" ? { kind: "repository" as const, repository_id: source.repositoryId } : { kind: "user_package" as const, user_package_id: source.userPackageId } } : {}) }, limit: 64, ...(next ? { cursor: next } : {}) });
+                    const page = await queryCandidates(client, { projectId, expectedContentRevision: contentRevision, expectedSnapshot: snapshot, view: { kind: "versions", packageId: row.packageId, ...(source ? { source: source.kind === "repository" ? { kind: "repository" as const, repository_id: source.repositoryId } : { kind: "user_package" as const, user_package_id: source.userPackageId } } : {}) }, limit: 64, ...(next ? { cursor: next } : {}) });
                     if (current !== generation.current) return;
-                    validateVersionPage(page, { projectId, projectRevision, packageId: row.packageId, fingerprint: snapshot, count: traversal.current.count, offset: next?.offset ?? 0 });
+                    validateVersionPage(page, { projectId, contentRevision, packageId: row.packageId, fingerprint: snapshot, count: traversal.current.count, offset: next?.offset ?? 0 });
                     traversal.current = { count: traversal.current.count + page.items.length, cursor: page.nextCursor ?? undefined, complete: page.nextCursor === null };
                     setItems((existing) => next ? [...existing, ...page.items] : page.items);
                 } while (opened.current && !traversal.current.complete);
@@ -1407,7 +1407,7 @@ function PackageWorkspaceMoreMenu({ canPlan, inventory, onResolve, onReinstallAl
                 <MenuItem disabled={!canPlan} label={t("Resolve Dependencies…")} onClick={() => { setOpen(false); onResolve(anchorRef); }} title={capabilityUnavailableTitle(canPlan, capabilities.packagesPlan, t)} />
                 <MenuItem disabled={!canPlan} label={t("Reinstall All Installed Packages…")} onClick={() => { setOpen(false); onReinstallAll(anchorRef); }} title={capabilityUnavailableTitle(canPlan, capabilities.packagesPlan, t)} />
                 <MenuItem disabled={!canPlan} label={t("Custom package plan")} onClick={() => { setOpen(false); onCustom(anchorRef); }} />
-                {inventory === undefined ? null : <MenuItem label={t("Installed packages")} onClick={() => { setOpen(false); setInventoryOpen(true); }} />}
+                {inventory === undefined ? null : <MenuItem label={t("Project package inventory")} onClick={() => { setOpen(false); setInventoryOpen(true); }} />}
             </Menu>
             {inventory === undefined ? null : <ProjectInventoryDialog {...inventory} open={inventoryOpen} onClose={() => setInventoryOpen(false)} origin={anchorRef} />}
         </>
@@ -1586,7 +1586,7 @@ async function loadPackageWorkspace(client: GuiRpcClient, projectId: string, can
     checkPreload(signal);
     if (project.revision === undefined || project.contentRevision === undefined) throw { code: "project_not_registered" };
     const sources = Object.entries(sourceSelections).filter(([, key]) => key.length > 0).map(([packageId, key]) => ({ packageId, source: key.startsWith("repository:") ? { kind: "repository" as const, repository_id: key.slice(11) } : { kind: "user_package" as const, user_package_id: key.slice(13) } }));
-    const candidateRequest: ProjectCandidateRequest = { projectId, expectedRevision: project.contentRevision, view: { kind: "summary", sources } };
+    const candidateRequest: ProjectCandidateRequest = { projectId, expectedContentRevision: project.contentRevision, view: { kind: "summary", sources } };
     const [settings, launchOptions] = await Promise.all([
         client.settingsGet(),
         client.unityLaunchOptions(projectId, project.revision, true)
@@ -2245,7 +2245,7 @@ function UserPackageEnroll({ client, onChanged }: { client: GuiRpcClient; onChan
     return <>
         <Button aria-haspopup="dialog" onClick={() => setOpen(true)} ref={origin} type="button">{t("Enroll folder")}</Button>
         <DirectorySelectionDialog client={client} label={t("Source folder")} onChanged={onChanged} onClose={() => setOpen(false)}
-            onConfirm={(path) => writeRequest("userPackageEnroll", path)} open={open} origin={origin} title={t("Add user package")} />
+            onConfirm={(path) => writeRequest("userPackageRegister", path)} open={open} origin={origin} title={t("Add user package")} />
     </>;
 }
 
@@ -2295,7 +2295,7 @@ function UserPackageManager({ client, onChanged, packages }: { client: GuiRpcCli
         setBusy(`remove:${item.userPackageId}`);
         setError(undefined);
         try {
-            await writeRequest("userPackageRemove", item.userPackageId, item.revision);
+            await writeRequest("userPackageUnregister", item.userPackageId, item.revision);
             if (!current()) return;
             setRemoved(true);
             onChanged();

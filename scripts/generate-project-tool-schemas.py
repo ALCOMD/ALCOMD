@@ -77,7 +77,7 @@ def generated():
             "readOnlyHint": tool["effect"] == "read",
             "destructiveHint": tool["x-alcomd-method"] in {
                 "projects.unregister", "projects.applyDeleteDirectory", "projects.applyUnityMigration",
-                "packages.userPackages.remove",
+                "packages.userPackages.unregister",
             },
             "idempotentHint": True,
             "openWorldHint": False,
@@ -86,13 +86,10 @@ def generated():
         if tool["effect"] == "apply" and tool["x-alcomd-method"] not in {"projects.register", "projects.create"}:
             inputs["properties"]["confirm"] = {"const": True}
             inputs.setdefault("required", []).append("confirm")
-        if tool["x-alcomd-method"] in {"projects.planUnityMigration", "projects.applyUnityMigration"}:
-            inputs["properties"]["in_place"] = {"type": "boolean", "default": False}
-            inputs["properties"]["copy_operation_id"] = {"$ref": "#/$defs/uuid"}
-            inputs["not"] = {
-                "properties": {"in_place": {"const": True}},
-                "required": ["in_place", "copy_operation_id"],
-            }
+        if tool["x-alcomd-method"] == "projects.planUnityMigration":
+            apply, apply_defs = schemas.project(methods["projects.applyUnityMigration"]["requestSchema"])
+            inputs["properties"]["target"] = apply["properties"]["target"]
+            input_defs.update(apply_defs)
         if input_defs:
             inputs["$defs"] = input_defs
         data, output_defs = schemas.project(native["resultSchema"])

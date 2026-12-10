@@ -54,6 +54,7 @@ impl EventSubscription {
         self.usable = false;
         let payload =
             read_stream_frame(&mut self.stream, std::time::Duration::from_secs(10)).await?;
+        super::validate_wire_numbers(&payload)?;
         let notification: EventNotification =
             serde_json::from_slice(&payload).map_err(|_| ClientError::InvalidResponse)?;
         self.state.accept(&notification)?;
@@ -408,11 +409,14 @@ mod tests {
     fn reads_are_bounded_and_writes_never_acquire_read_retry_deadlines() {
         for method in [
             "operations.get",
-            "repositories.packages",
+            "backups.restoreDefaults",
+            "clients.catalog.list",
+            "repositories.listImport.inspect",
+            "repositories.listPackages",
             "packages.queryProjectCandidates",
             "projectTemplates.list",
-            "unity.writerState",
-            "unity.launchOptions",
+            "unity.getWriterState",
+            "unity.getLaunchOptions",
         ] {
             assert_eq!(
                 super::super::read_deadline(method),
@@ -420,6 +424,18 @@ mod tests {
                 "{method}"
             );
         }
+        assert_eq!(
+            super::super::read_deadline("repositories.inspect"),
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(
+            super::super::read_deadline("extensions.inspectSource"),
+            Some(std::time::Duration::from_secs(65))
+        );
+        assert_eq!(
+            super::super::read_deadline("repositories.listImport.preview"),
+            None
+        );
         assert_eq!(super::super::read_deadline("state.check"), None);
         assert_eq!(super::super::read_deadline("operations.cancel"), None);
         assert_eq!(super::super::read_deadline("projects.create"), None);

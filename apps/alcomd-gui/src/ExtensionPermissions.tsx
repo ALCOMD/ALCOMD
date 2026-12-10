@@ -1,6 +1,6 @@
 import { useGuiWrite } from "./gui-write-attempt";
 import { withActionNotification } from "./app-notifications";
-import { requestErrorMessage } from "./request-errors";
+import { operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
 import { useEffect, useRef, useState } from "react";
 import type { ExtensionPermissionGrant, ExtensionPermissionsListResult, RpcError } from "@alcomd/sdk";
 import type { GuiRpcClient } from "./rpc";
@@ -161,7 +161,7 @@ export function ExtensionPermissions({ client, extensionId, onBusyChange, onChan
         } catch (caught: unknown) {
             if (current()) {
                 const nextError = requestError(caught);
-                const unknown = nextError.code === "daemon_unavailable" || nextError.code === "internal_error";
+                const unknown = operationRequestOutcomeUnknown(nextError);
                 if (unknown || nextError.code === "revision_conflict") setValue(undefined);
                 pendingGrant.current = unknown ? { grant, revoke, revision } : undefined;
                 setWriteUnknown(unknown); setError(nextError);

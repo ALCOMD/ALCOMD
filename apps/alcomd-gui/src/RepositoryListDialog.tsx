@@ -11,7 +11,7 @@ import { ScrollArea } from "./ScrollArea";
 import { useTranslation } from "./i18n";
 import { useCoreEvents } from "./core-events-ui";
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
-import { normalizeRequestError, requestErrorMessage } from "./request-errors";
+import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import "./RepositoryListDialog.css";
 
 export function RepositoryToolbar({ client, onChanged }: { client: GuiRpcClient; onChanged(): void }) {
@@ -96,11 +96,12 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     const pending = useRef(false);
     const cancelRead = useRef(false);
     const activeImport = useRef<string | undefined>(undefined);
+    const unacknowledgedPreview = useRef<RepositoryListImportPreviewParams | undefined>(undefined);
     const unacknowledgedImport = useRef<string | undefined>(undefined);
     const reviewHeading = useRef<HTMLParagraphElement>(null);
     useEffect(() => () => {
         cancelRead.current = true;
-        if (activeImport.current !== undefined) void client.repositoryListCancelRegistration(activeImport.current).catch(() => {});
+        if (activeImport.current !== undefined) void client.repositoryListImportCancel(activeImport.current).catch(() => {});
     }, [client]);
     useLayoutEffect(() => {
         if (importPreview) reviewHeading.current?.focus();
@@ -124,6 +125,7 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     const read = async (selectedPath: string) => {
         if (pending.current || selectedPath.trim() === "") return;
         unacknowledgedImport.current = undefined;
+        unacknowledgedPreview.current = undefined;
         setPath(selectedPath);
         setPreview(undefined);
         setImportPreview(undefined);
@@ -131,7 +133,7 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
         setFinished(false);
         begin("reading");
         try {
-            const inspection = await client.repositoryListInspectFile(selectedPath);
+            const inspection = await client.repositoryListImportInspect(selectedPath);
             if (!current() || cancelRead.current) return;
             setPreview({ path: selectedPath, inspection });
         } catch (caught) { if (current() && !cancelRead.current) setError(normalizeRequestError(caught)); }
@@ -145,19 +147,23 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     };
     const prepare = async (previousPreviewId?: string) => {
         if (!current() || pending.current || candidateCount === 0) return;
-        const key = crypto.randomUUID();
-        const params = previewParams(key);
+        const recovery = unacknowledgedPreview.current;
+        const params = recovery ?? previewParams(crypto.randomUUID());
         if (params === undefined) return;
+        const request = recovery
+            ?? { ...params, ...(previousPreviewId === undefined ? {} : { previousPreviewId }) };
         begin("preparing");
-        activeImport.current = key;
+        activeImport.current = request.idempotencyKey;
+        unacknowledgedPreview.current = undefined;
         try {
-            const prepared = await client.repositoryListPreviewImport({ ...params, ...(previousPreviewId === undefined ? {} : { previousPreviewId }) });
+            const prepared = await client.repositoryListImportPreview(request);
             if (current()) setImportPreview(prepared);
         } catch (caught) {
             if (current()) {
-                const failure = normalizeRequestError(caught);
+                const failure = writeRecoveryError(normalizeRequestError(caught), recovery !== undefined);
+                if (operationRequestOutcomeUnknown(failure)) unacknowledgedPreview.current = request;
                 setError(failure);
-                if (failure.code === "repository_list_changed") {
+                if (failure.code === "repository_list_changed" || failure.code === "repository_list_preview_expired") {
                     setPreview(undefined);
                     setImportPreview(undefined);
                 }
@@ -168,30 +174,30 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
         }
     };
     const readPackages = async (preparedPreviewId: string, line: number, offset: number) => {
-        const params = previewParams(crypto.randomUUID());
-        if (params === undefined || !current()) return [];
-        const page = await client.repositoryListPreviewImport({ ...params, previousPreviewId: preparedPreviewId, packageLine: line, packageOffset: offset });
-        if (page.previewId !== preparedPreviewId || page.items.length !== 1 || page.items[0]?.line !== line || !page.items[0].packages?.length) {
+        if (!current()) return [];
+        const page = await client.repositoryListImportListPackages({ previewId: preparedPreviewId, line, offset });
+        if (page.packages.length === 0) {
             throw { code: "repository_list_changed" };
         }
-        return page.items[0].packages;
+        return page.packages;
     };
     const register = async () => {
         if (!current() || pending.current || finished || !importPreview || readyCount === 0) return;
         begin("adding");
-        const key = unacknowledgedImport.current ?? crypto.randomUUID();
+        const recovery = unacknowledgedImport.current;
+        const key = recovery ?? crypto.randomUUID();
         unacknowledgedImport.current = undefined;
         activeImport.current = key;
         let expired = false;
         try {
-            const { items } = await client.repositoryListImportFile({ previewId: importPreview.previewId, idempotencyKey: key });
+            const { items } = await client.repositoryListImportApply({ previewId: importPreview.previewId, idempotencyKey: key });
             if (current()) setResults(items);
         } catch (caught) {
-            const failure = normalizeRequestError(caught);
-            if (failure.code === "daemon_unavailable" || failure.code === "internal_error") {
+            const failure = writeRecoveryError(normalizeRequestError(caught), recovery !== undefined);
+            if (operationRequestOutcomeUnknown(failure)) {
                 unacknowledgedImport.current = key;
             }
-            expired = failure.code === "repository_list_changed";
+            expired = failure.code === "repository_list_changed" || failure.code === "repository_list_preview_expired";
             if (current()) {
                 setError(failure);
                 if (expired) {
@@ -220,7 +226,7 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
         setStopping(true);
         setError(undefined);
         try {
-            const { stopped } = await client.repositoryListCancelRegistration(key);
+            const { stopped } = await client.repositoryListImportCancel(key);
             if (!stopped && current() && activeImport.current === key) setStopping(false);
         } catch (caught) {
             if (current() && activeImport.current === key) {
@@ -235,17 +241,18 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     for (const { status } of results ?? []) if (status !== "existing") counts[status] += 1;
     const labels = { candidate: "To import", duplicate: "Duplicate", invalid: "Invalid", unsupported: "Unsupported", ready: "Ready to add", update: "Update configuration", failed: "Failed", updated: "Updated", added: "Added", unknown: "Result unknown", existing: "Already added", unprocessed: "Not processed" } as const;
     const retryImport = unacknowledgedImport.current !== undefined;
+    const retryPreview = unacknowledgedPreview.current !== undefined;
     const actions = busyAction === "preparing" ? <DialogCloseButton variant="text">{t("Cancel")}</DialogCloseButton>
         : busy ? <Button disabled={stopping} onClick={() => void stop()} type="button" variant="text">{busyAction === "adding" ? t("Stop import") : t("Stop after current request")}</Button>
         : finished ? <DialogCloseButton variant="text">{t("Close")}</DialogCloseButton>
         : importPreview ? <>
-            <CommitRepositoryImport disabled={readyCount === 0} onConfirm={() => void register()} label={retryImport ? t("Retry") : t(native ? "Apply {count} repository configurations" : "Add {count} repositories", { count: readyCount })} />
+            <CommitRepositoryImport disabled={readyCount === 0 || retryPreview} onConfirm={() => void register()} label={retryImport ? t("Retry") : t(native ? "Apply {count} repository configurations" : "Add {count} repositories", { count: readyCount })} />
             <DialogCloseButton variant="text">{t("Cancel")}</DialogCloseButton>
-            {!retryImport && failedPreparation ? <Button onClick={() => void prepare(importPreview.previewId)} type="button" variant="text">{t("Retry failed repositories")}</Button> : null}
+            {!retryImport && (retryPreview || failedPreparation) ? <Button onClick={() => void prepare(importPreview.previewId)} type="button" variant="text">{t(retryPreview ? "Retry" : "Retry failed repositories")}</Button> : null}
         </>
         : inspection ? <>
-            <Button onClick={() => setPreview(undefined)} type="button" variant="text">{t("Back")}</Button>
-            <Button disabled={candidateCount === 0} onClick={() => void prepare()} type="button">{t("Continue")}</Button>
+            <Button onClick={() => { unacknowledgedPreview.current = undefined; setPreview(undefined); }} type="button" variant="text">{t("Back")}</Button>
+            <Button disabled={candidateCount === 0} onClick={() => void prepare()} type="button">{t(retryPreview ? "Retry" : "Continue")}</Button>
         </> : <>
             <DialogCloseButton disabled={choosing} variant="text">{t("Cancel")}</DialogCloseButton>
             <Button disabled={choosing || path.trim() === ""} onClick={() => void read(path)} type="button">{t("Confirm")}</Button>
@@ -261,10 +268,10 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
         </>}
         {error ? <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div> : null}
         {inspection ? <>
-            {native && importPreview === undefined ? <Checkbox checked={overwriteExisting} disabled={busy} label={t("Overwrite existing repository configuration")} onChange={setOverwriteExisting} /> : null}
+            {native && importPreview === undefined ? <Checkbox checked={overwriteExisting} disabled={busy || retryPreview} label={t("Overwrite existing repository configuration")} onChange={setOverwriteExisting} /> : null}
             {importPreview === undefined ? <p>{native ? t(overwriteExisting ? "{count} repository configurations will be applied. Repositories absent from the file are kept." : "{count} new repositories will be added. Existing repository configuration is kept.", {count: candidateCount}) : t("{count} entries · {ignored} blank or comment lines", { count: entries.length, ignored: inspection.ignoredLines })}</p>
                 : !finished && !retryImport ? <p ref={reviewHeading} tabIndex={-1}>{t("Review the repositories and packages before importing.")}</p> : null}
-            {results === undefined ? null : <div aria-live="polite" data-notification-result="repositoryListImportFile repositoryRegister">
+            {results === undefined ? null : <div aria-live="polite" data-notification-result="repositoryListImportApply repositoryRegister">
                 <p>{t(native ? "Added: {added} · Updated: {updated} · Failed: {failed} · Unknown: {unknown} · Not processed: {pending}" : "Added: {added} · Failed: {failed} · Unknown: {unknown} · Not processed: {pending}", { added: counts.added, updated: counts.updated, failed: counts.failed, unknown: counts.unknown, pending: counts.unprocessed })}</p>
             </div>}
             {retryImport ? <p>{t("Completed additions are kept. Retry to recover the import result.")}</p> : null}
@@ -302,6 +309,8 @@ function ExportRepositoryList({ client, onClose }: { client: GuiRpcClient; onClo
     const [includeIntrinsic, setIncludeIntrinsic] = useState(false);
     const [fileName, setFileName] = useState("repositories.alcomdrepositories");
     const [destinationFile, setDestinationFile] = useState("");
+    const recovering = destinationFile !== "" && operationRequestOutcomeUnknown(error);
+    const editingDisabled = busy || recovering;
     const nameValid = fileName.toLowerCase().endsWith(".alcomdrepositories") && fileName.length <= 255 && !/[\\/:*?"<>|\u0000-\u001f]/.test(fileName) && !/[. ]$/.test(fileName);
     const load = async () => {
         if (pending.current) return;
@@ -315,24 +324,34 @@ function ExportRepositoryList({ client, onClose }: { client: GuiRpcClient; onClo
         if (!preview || !confirmed || pending.current || saved || !nameValid) return;
         pending.current = true; setBusy(true); setError(undefined);
         try {
-            const path = await client.selectRepositoryListFile("save", fileName, destinationFile);
+            const path = recovering ? destinationFile : await client.selectRepositoryListFile("save", fileName, destinationFile);
             if (!current() || path === undefined) return;
             setDestinationFile(path);
-            const result = await client.repositoryListExportFile(path, preview.fingerprint, includeIntrinsic);
+            const result = await client.repositoryListExportFile(path, preview.fingerprint, confirmed, includeIntrinsic);
             if (current()) setSaved(result);
-        } catch (caught) { if (current()) { const failure = safeError(caught); setError(failure); if (failure.code === "repository_list_changed") { setPreview(undefined); setConfirmed(false); } } }
-        finally { pending.current = false; if (current()) setBusy(false); }
+        } catch (caught) {
+            if (current()) {
+                const failure = writeRecoveryError(safeError(caught), recovering);
+                setError(failure);
+                if (failure.code === "repository_list_changed") {
+                    setPreview(undefined);
+                    setConfirmed(false);
+                }
+            }
+        } finally { pending.current = false; if (current()) setBusy(false); }
     };
-    return <Dialog wide open dismissible={!busy} title={t("Export list")} onClose={onClose} actions={<><DialogCloseButton disabled={busy} variant="text">{t("Close")}</DialogCloseButton><Button disabled={busy} onClick={() => void load()} type="button" variant="text">{t("Preview again")}</Button>{saved ? null : <Button disabled={busy || !confirmed || !preview || preview.exportableCount === 0 || !nameValid} onClick={() => void save()} type="button">{t("Save new list file")}</Button>}</>}>
+    return <Dialog wide open dismissible={!busy} title={t("Export list")} onClose={onClose} actions={<><DialogCloseButton disabled={busy} variant="text">{t("Close")}</DialogCloseButton><Button disabled={editingDisabled} onClick={() => void load()} type="button" variant="text">{t("Preview again")}</Button>{saved ? null : <Button disabled={busy || !confirmed || !preview || preview.exportableCount === 0 || !nameValid} onClick={() => void save()} type="button">{t(recovering ? "Retry" : "Save new list file")}</Button>}</>}>
         {error ? <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div> : null}
-        <Checkbox checked={includeIntrinsic} disabled={busy} label={t("Include intrinsic repositories")} onChange={(checked) => { setPreview(undefined); setConfirmed(false); setIncludeIntrinsic(checked); }} />
+        <Checkbox checked={includeIntrinsic} disabled={editingDisabled} label={t("Include intrinsic repositories")} onChange={(checked) => { setPreview(undefined); setConfirmed(false); setIncludeIntrinsic(checked); }} />
         {preview ? <>
             <p>{t("Includes repository sources, display names, order, enabled states and package switches.")}</p>
             <p>{t("{count} repositories can be exported · {bytes} bytes", { count: preview.exportableCount, bytes: preview.byteCount })}</p>
             <div>{t("This file can contain repository credentials in plain text, including authentication headers. Keep it private.")}</div>
             <p>{t("Only a new file can be created. Existing files are preserved; choose a different name if the destination exists.")}</p>
-            {!saved ? <><TextField disabled={busy} error={!nameValid} errorText={!nameValid ? t("Enter a file name without path separators or reserved characters.") : undefined} id="repository-list-file-name" label={t("New list file name")} maxLength={255} onInput={(value) => { setFileName(value); setError(undefined); }} value={fileName} /><p>{t("Choose the destination folder. A new file with this name will be created there.")}</p></> : null}
-            {!saved ? <Checkbox checked={confirmed} disabled={busy} label={t("I have reviewed the export scope and understand the file can contain credentials.")} onChange={setConfirmed} /> : <div data-notification-result="repositoryListExportFile"><p>{t("Saved {count} repositories ({bytes} bytes).", { count: saved.exportedCount, bytes: saved.byteCount })}</p><code>{saved.sha256}</code></div>}
+            {!saved ? <><TextField disabled={editingDisabled} error={!nameValid} errorText={!nameValid ? t("Enter a file name without path separators or reserved characters.") : undefined} id="repository-list-file-name" label={t("New list file name")} maxLength={255} onInput={(value) => { setFileName(value); setError(undefined); }} value={fileName} />
+                {recovering ? <PathField label={t("Destination file")} readOnly value={destinationFile} /> : <p>{t("Choose the destination folder. A new file with this name will be created there.")}</p>}
+            </> : null}
+            {!saved ? <Checkbox checked={confirmed} disabled={editingDisabled} label={t("I have reviewed the export scope and understand the file can contain credentials.")} onChange={setConfirmed} /> : <div data-notification-result="repositoryListExportFile"><p>{t("Saved {count} repositories ({bytes} bytes).", { count: saved.exportedCount, bytes: saved.byteCount })}</p><code>{saved.sha256}</code></div>}
         </> : null}
         {busy ? <Progress label={t("Repository list progress")} /> : null}
     </Dialog>;

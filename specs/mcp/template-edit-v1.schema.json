@@ -134,7 +134,7 @@
             }
         },
         {
-            "name": "alcomd_create_project_template",
+            "name": "alcomd_save_project_template",
             "title": "Save a project template",
             "description": "Create a user template from a manual definition, registered project or template file. Supply the record ID and current revision to replace an existing user template.",
             "effect": "apply",

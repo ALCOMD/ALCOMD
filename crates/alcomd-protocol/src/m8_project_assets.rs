@@ -9,11 +9,12 @@ pub fn mcp_operation_tool_capability(name: &str) -> Option<&'static str> {
         "alcomd_subscribe_events" => crate::CAPABILITY_EVENTS_LIVE_V1,
         "alcomd_list_events" => crate::CAPABILITY_EVENTS_REPLAY_V1,
         "alcomd_read_logs" => crate::CAPABILITY_LOGS_READ_V1,
-        "alcomd_inspect_repository_file"
+        "alcomd_inspect_repository_import"
         | "alcomd_preview_repository_export"
         | "alcomd_export_repository_file" => crate::CAPABILITY_REPOSITORIES_LIST_FILES_V1,
         "alcomd_preview_repository_import"
-        | "alcomd_import_repository_file"
+        | "alcomd_list_repository_import_packages"
+        | "alcomd_apply_repository_import"
         | "alcomd_cancel_repository_import" => crate::CAPABILITY_REPOSITORIES_LIST_IMPORT_V1,
         "alcomd_list_repositories"
         | "alcomd_inspect_repository"
@@ -21,7 +22,7 @@ pub fn mcp_operation_tool_capability(name: &str) -> Option<&'static str> {
         | "alcomd_list_repository_packages" => crate::CAPABILITY_REPOSITORIES_READ_V1,
         "alcomd_register_repository"
         | "alcomd_refresh_repository"
-        | "alcomd_remove_repository"
+        | "alcomd_unregister_repository"
         | "alcomd_move_repository"
         | "alcomd_set_repository_display_name"
         | "alcomd_refresh_all_repositories"
@@ -53,11 +54,11 @@ pub fn mcp_environment_tool_capability(name: &str) -> Option<&'static str> {
         "alcomd_list_unity_installations" | "alcomd_get_project_launch_config" => {
             crate::CAPABILITY_UNITY_READ_V1
         }
-        "alcomd_list_installed_packages" => CAPABILITY_PROJECT_INVENTORY_V1,
+        "alcomd_get_project_package_inventory" => CAPABILITY_PROJECT_INVENTORY_V1,
         "alcomd_get_project_template" | "alcomd_edit_project_template" => {
             CAPABILITY_TEMPLATE_EDIT_V1
         }
-        "alcomd_create_project_template"
+        "alcomd_save_project_template"
         | "alcomd_export_project_template"
         | "alcomd_remove_project_template" => crate::CAPABILITY_PROJECT_TEMPLATES_V1,
         _ => return None,
@@ -84,14 +85,14 @@ pub fn mcp_project_catalog_capabilities(name: &str) -> Option<&'static [&'static
         "alcomd_query_project_candidates" => &[CAPABILITY_PACKAGES_CANDIDATES_V1],
         "alcomd_list_user_packages"
         | "alcomd_get_user_package"
-        | "alcomd_enroll_user_package"
+        | "alcomd_register_user_package"
         | "alcomd_refresh_user_package"
-        | "alcomd_remove_user_package" => &[CAPABILITY_PACKAGES_USER_PACKAGES_V1],
+        | "alcomd_unregister_user_package" => &[CAPABILITY_PACKAGES_USER_PACKAGES_V1],
         _ => return None,
     })
 }
 
-pub const METHOD_PROJECT_INVENTORY: &str = "packages.projectInventory";
+pub const METHOD_PROJECT_INVENTORY: &str = "packages.getProjectInventory";
 pub const METHOD_TEMPLATE_GET: &str = "projectTemplates.get";
 pub const METHOD_TEMPLATE_EDIT: &str = "projectTemplates.edit";
 
@@ -99,7 +100,7 @@ pub const METHOD_TEMPLATE_EDIT: &str = "projectTemplates.edit";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectInventoryParams {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_project_revision: u64,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
 }

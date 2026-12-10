@@ -42,15 +42,15 @@
             }
         },
         {
-            "name": "alcomd_plan_package_uninstall",
+            "name": "alcomd_plan_package_remove",
             "title": "Review a package removal",
             "description": "Create a real immutable removal plan. Show every change and dependency risk before requesting confirmation. This does not write project files.",
             "inputSchema": {
                 "type": "object",
-                "$ref": "#/$defs/plan_package_uninstallInput"
+                "$ref": "#/$defs/plan_package_removeInput"
             },
             "outputSchema": {
-                "$ref": "#/$defs/plan_package_uninstallOutput"
+                "$ref": "#/$defs/plan_package_removeOutput"
             },
             "annotations": {
                 "readOnlyHint": false,
@@ -454,7 +454,7 @@
                 },
                 "content_revision": {
                     "$ref": "#/$defs/revision",
-                    "description": "Use this value as expected_revision when preparing package changes."
+                    "description": "Use this value as expected_content_revision when preparing package changes."
                 },
                 "project_type": {
                     "type": "string",
@@ -592,7 +592,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "project_revision": {
+                "content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "The project content revision bound to this plan."
                 },
@@ -609,7 +609,7 @@
                 "action",
                 "state",
                 "project_id",
-                "project_revision",
+                "content_revision",
                 "change_set_fingerprint",
                 "change_set"
             ]
@@ -963,6 +963,7 @@
                         "confirmation_required",
                         "core_unavailable",
                         "core_write_outcome_unknown",
+                        "write_outcome_unknown",
                         "data_schema_unsupported",
                         "event_cursor_expired",
                         "extension_already_installed",
@@ -1024,7 +1025,7 @@
                         "project_delete_source_changed",
                         "project_delete_source_missing",
                         "project_delete_source_unsafe",
-                        "user_package_already_enrolled",
+                        "user_package_already_registered",
                         "user_package_limit_exceeded",
                         "user_package_manifest_invalid",
                         "user_package_not_found",
@@ -1271,14 +1272,14 @@
                 }
             ]
         },
-        "plan_package_uninstallInput": {
+        "plan_package_removeInput": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -1288,11 +1289,11 @@
             },
             "required": [
                 "project_id",
-                "expected_revision",
+                "expected_content_revision",
                 "package_id"
             ]
         },
-        "plan_package_uninstallOutput": {
+        "plan_package_removeOutput": {
             "oneOf": [
                 {
                     "type": "object",
@@ -1318,10 +1319,6 @@
                 "plan_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
-                    "$ref": "#/$defs/revision",
-                    "description": "Use project_revision from the reviewed package plan."
-                },
                 "idempotency_key": {
                     "$ref": "#/$defs/key"
                 },
@@ -1331,7 +1328,6 @@
             },
             "required": [
                 "plan_id",
-                "expected_revision",
                 "idempotency_key",
                 "confirm"
             ]

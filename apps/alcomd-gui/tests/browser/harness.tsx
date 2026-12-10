@@ -369,8 +369,8 @@ class DeterministicGuiClient implements GuiRpcClient {
         const mode = query.get("list-import");
         return mode === "invalid" ? 0 : ["large", "hold", "transport"].includes(mode ?? "") ? 67 : 3;
     }
-    repositoryListInspectFile(path: string): ReturnType<GuiRpcClient["repositoryListInspectFile"]> {
-        window.resourceRequests.push({ method: "repositories.inspectListFile", params: { path } });
+    repositoryListImportInspect(path: string): ReturnType<GuiRpcClient["repositoryListImportInspect"]> {
+        window.resourceRequests.push({ method: "repositories.listImport.inspect", params: { path } });
         if (query.has("native-list")) return this.value({ format:"native", ignoredLines:0, fingerprint:HASH, entries:[
             {line:1,status:"duplicate",source:{kind:"remote",url:"https://list.example/existing.json"},configuration:{displayName:"My repository",enabled:false,disabledPackageIds:["com.example.disabled"]}},
             {line:2,status:"candidate",source:{kind:"local",path:"C:/local/repository.json"},configuration:{displayName:null,enabled:true,disabledPackageIds:[]}}
@@ -383,14 +383,11 @@ class DeterministicGuiClient implements GuiRpcClient {
             { line: count + 3, status: "unsupported", reason: "authentication_not_supported" }
         ] });
     }
-    async repositoryListPreviewImport(params: RepositoryListImportPreviewParams): ReturnType<GuiRpcClient["repositoryListPreviewImport"]> {
-        window.resourceRequests.push({ method: "repositories.previewListImport", params });
-        const { overwriteExisting, previousPreviewId, packageLine, packageOffset } = params;
-        if (packageLine !== undefined && packageOffset !== undefined && previousPreviewId !== undefined) {
-            const item = this.preparedLists.get(previousPreviewId)?.find(({ line }) => line === packageLine);
-            if (item === undefined) throw { code: "repository_list_changed" };
-            return this.value({ previewId: previousPreviewId, items: [{ ...item, packages: ["com.example.package.2"] }] });
-        }
+    async repositoryListImportPreview(params: RepositoryListImportPreviewParams): ReturnType<GuiRpcClient["repositoryListImportPreview"]> {
+        window.resourceRequests.push({ method: "repositories.listImport.preview", params });
+        const attempt = window.resourceRequests.filter(({ method }) => method === "repositories.listImport.preview").length;
+        if (query.get("list-preview") === "transport" && attempt === 2) throw { code: "daemon_unavailable" };
+        const { overwriteExisting, previousPreviewId } = params;
         if (query.get("list-preview") === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-preview-ready", () => resolve(), { once: true }));
         const previewId = previousPreviewId === undefined ? "00000000-0000-4000-8000-000000000120" : "00000000-0000-4000-8000-000000000121";
         const native = query.has("native-list");
@@ -404,23 +401,34 @@ class DeterministicGuiClient implements GuiRpcClient {
             return { line, status: native && line === 1 ? "update" : "ready", name, packageCount, packages: [`com.example.package.${line}`] };
         });
         this.preparedLists.set(previewId, items);
+        if (query.get("list-preview") === "transport" && attempt === 1) throw { code: "write_outcome_unknown" };
         return this.value({ previewId, items });
     }
-    async repositoryListImportFile({ previewId, idempotencyKey }: Parameters<GuiRpcClient["repositoryListImportFile"]>[0]): ReturnType<GuiRpcClient["repositoryListImportFile"]> {
-        window.resourceRequests.push({ method: "repositories.importListFile", params: { previewId, idempotencyKey } });
+    repositoryListImportListPackages(params: Parameters<GuiRpcClient["repositoryListImportListPackages"]>[0]): ReturnType<GuiRpcClient["repositoryListImportListPackages"]> {
+        window.resourceRequests.push({ method: "repositories.listImport.listPackages", params });
+        if (!this.preparedLists.get(params.previewId)?.some(({ line }) => line === params.line)) {
+            return Promise.reject({ code: "repository_list_preview_expired" });
+        }
+        return this.value({ packages: ["com.example.package.2"] });
+    }
+    async repositoryListImportApply({ previewId, idempotencyKey }: Parameters<GuiRpcClient["repositoryListImportApply"]>[0]): ReturnType<GuiRpcClient["repositoryListImportApply"]> {
+        window.resourceRequests.push({ method: "repositories.listImport.apply", params: { previewId, idempotencyKey } });
         const items = this.preparedLists.get(previewId);
         if (items === undefined) throw { code: "repository_list_changed" };
         if (query.has("native-list")) return this.value({items:[{line:1,status:items[0]?.status === "existing" ? "existing" : "updated"},{line:2,status:"added"}]});
         const mode = query.get("list-import");
         if (mode === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-register-ready", () => resolve(), { once: true }));
         if (mode === "transport") {
+            if (window.resourceRequests.filter(({ method }) => method === "repositories.listImport.apply").length === 2) {
+                throw { code: "daemon_unavailable" };
+            }
             const previous = this.importedThroughLine.get(idempotencyKey);
             const through = previous === undefined ? 64 : this.listFixtureCount();
             for (let line = (previous ?? 0) + 1; line <= through; line++) {
                 window.resourceRequests.push({ method: "fixture.repositoryAdded", params: { line, idempotencyKey } });
             }
             this.importedThroughLine.set(idempotencyKey, through);
-            if (previous === undefined) throw { code: "daemon_unavailable" };
+            if (previous === undefined) throw { code: "write_outcome_unknown" };
         }
         if (mode === "changed") throw { code: "repository_list_changed" };
         return this.value({ items: Array.from({ length: this.listFixtureCount() }, (_, index): RepositoryListImportItem => {
@@ -432,8 +440,8 @@ class DeterministicGuiClient implements GuiRpcClient {
             return { line, status: "added" };
         }) });
     }
-    repositoryListCancelRegistration(idempotencyKey: string): ReturnType<GuiRpcClient["repositoryListCancelRegistration"]> {
-        window.resourceRequests.push({ method: "repositories.cancelListRegistration", params: { idempotencyKey } });
+    repositoryListImportCancel(idempotencyKey: string): ReturnType<GuiRpcClient["repositoryListImportCancel"]> {
+        window.resourceRequests.push({ method: "repositories.listImport.cancel", params: { idempotencyKey } });
         this.listImportStopped = true;
         return this.value({ stopped: true });
     }
@@ -442,10 +450,11 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.listPreviewReads += 1;
         return this.value({ exportableCount: includeIntrinsic ? 232 : 231, byteCount: includeIntrinsic ? 31000 : 30000, fingerprint: String(this.listPreviewReads).repeat(64) });
     }
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
-        window.resourceRequests.push({ method: "repositories.exportListFile", params: { targetPath, expectedFingerprint, includeIntrinsic } });
+    repositoryListExportFile(destinationFile: string, expectedFingerprint: string, confirm: boolean, includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
+        window.resourceRequests.push({ method: "repositories.exportListFile", params: { destinationFile, expectedFingerprint, confirm, includeIntrinsic } });
         this.listExportAttempts += 1;
         if (this.listExportAttempts === 1 && query.get("list-export-error")) return Promise.reject({ code: query.get("list-export-error") });
+        if (this.listExportAttempts === 2 && query.get("list-export-error") === "write_outcome_unknown") return Promise.reject({ code: "daemon_unavailable" });
         return this.value({ exportedCount: includeIntrinsic ? 232 : 231, byteCount: includeIntrinsic ? 31000 : 30000, sha256: HASH });
     }
     private candidateSourceWasDelayed = false;
@@ -890,7 +899,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             throw { code: "hub_path_changed" };
         }
         if (query.get("hub-open") === "failed") throw { code: "hub_open_failed" };
-        if (query.get("hub-open") === "unknown") throw { code: "daemon_unavailable" };
+        if (query.get("hub-open") === "unknown") throw { code: "write_outcome_unknown" };
         if (query.get("hub-open") === "denied") throw { code: "permission_denied" };
         return this.value({ outcome: this.settings.unityHub.status === "available" ? "launch_requested" : "download_required" });
     }
@@ -1242,7 +1251,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (params.expectedSnapshot && params.expectedSnapshot !== fingerprint) throw { code: "package_candidate_evidence_stale" };
         if (query.get("versionsStale") && params.view.kind === "versions") throw { code: "package_candidate_evidence_stale" };
         if (query.get("intentStale") && params.limit === 1) throw { code: "package_candidate_evidence_stale" };
-        const base = { presentationComplete: !query.has("partialPackageManifest"), projectId: params.projectId, snapshot: { fingerprint, projectRevision: params.expectedRevision, configRevision: this.settings.revision }, showPrerelease: this.settings.settings.packages.showPrerelease, catalogComplete: query.get("catalogIncomplete") !== "1", nextCursor: null };
+        const base = { presentationComplete: !query.has("partialPackageManifest"), projectId: params.projectId, snapshot: { fingerprint, contentRevision: params.expectedContentRevision, configRevision: this.settings.revision }, showPrerelease: this.settings.settings.packages.showPrerelease, catalogComplete: query.get("catalogIncomplete") !== "1", nextCursor: null };
         const candidate = (version: string, relation: PackageCandidateEvidence["relation"], sourceId = REPOSITORY_ID, reasons: PackageCandidateEvidence["reasons"] = [], classification: PackageCandidateEvidence["classification"] = "stable"): PackageCandidateEvidence => ({ version, relation, source: sourceId === USER_PACKAGE_ID ? { kind: "user_package", user_package_id: sourceId } : { kind: "repository", repository_id: sourceId }, sourceRevision: 2, classification, unity: "compatible", eligibility: reasons.length ? "blocked" : "eligible", reasons });
         if (params.view.kind === "versions") {
             const providers = (this.mode === "package-user-source" ? [REPOSITORY_ID, USER_PACKAGE_ID] : this.mode === "package-multiple" ? [REPOSITORY_ID, LOCAL_REPOSITORY_ID] : [REPOSITORY_ID])
@@ -1470,9 +1479,9 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (query.has("hold-user-details")) await new Promise<void>((resolve) => window.addEventListener("test-user-details-ready", () => resolve(), { once: true }));
         return this.value({ userPackage });
     }
-    userPackageEnroll(sourcePath: string): ReturnType<GuiRpcClient["userPackageEnroll"]> {
-        window.resourceRequests.push({ method: "packages.userPackages.enroll", params: { sourcePath } });
-        if (this.userPackageEnrolled && !this.userPackageRemoved) return Promise.reject({ code: "user_package_already_enrolled" });
+    userPackageRegister(sourcePath: string): ReturnType<GuiRpcClient["userPackageRegister"]> {
+        window.resourceRequests.push({ method: "packages.userPackages.register", params: { sourcePath } });
+        if (this.userPackageEnrolled && !this.userPackageRemoved) return Promise.reject({ code: "user_package_already_registered" });
         this.userPackageEnrolled = true; this.userPackageRemoved = false; this.userPackagePath = sourcePath; this.userPackageRevision = 1;
         return this.value({ userPackage: this.currentUserPackage(), replayed: false });
     }
@@ -1483,12 +1492,12 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.userPackageRevision += 1;
         return this.value({ userPackage: this.currentUserPackage(), replayed: false });
     }
-    userPackageRemove(userPackageId: string, expectedRevision: number): ReturnType<GuiRpcClient["userPackageRemove"]> {
-        window.resourceRequests.push({ method: "packages.userPackages.remove", params: { userPackageId, expectedRevision } });
+    userPackageUnregister(userPackageId: string, expectedRevision: number): ReturnType<GuiRpcClient["userPackageUnregister"]> {
+        window.resourceRequests.push({ method: "packages.userPackages.unregister", params: { userPackageId, expectedRevision } });
         if (query.has("resource-remove-error")) return Promise.reject({ code: "permission_denied" });
         if (expectedRevision !== this.userPackageRevision) return Promise.reject({ code: "revision_conflict" });
         this.userPackageRemoved = true;
-        return this.value({ userPackageId, revision: expectedRevision + 1, removed: true, replayed: false });
+        return this.value({ userPackageId, revision: expectedRevision + 1, unregistered: true, replayed: false });
     }
     private currentUserPackage() {
         return { ...userPackage(this.userPackageRevision), sourceRootPath: this.userPackagePath, ...(query.has("resource-lifecycle") && this.userPackageRevision > 1 ? { version: "1.3.0", archiveSha256: NEW_HASH } : {}) };
@@ -1563,7 +1572,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     unityWriterState(): ReturnType<GuiRpcClient["unityWriterState"]> { return this.value({ projectId: PROJECT_ID, state: "not_observed", evidence: [], checkedAtMs: 1_700_000_000_000 }); }
     unityLaunchOptions(projectId: string, expectedProjectRevision: number, includeMigrationVersionOptions?: boolean): ReturnType<GuiRpcClient["unityLaunchOptions"]> {
-        window.unityRequests.push({ method: "unity.launchOptions", params: { projectId, expectedProjectRevision } });
+        window.unityRequests.push({ method: "unity.getLaunchOptions", params: { projectId, expectedProjectRevision } });
         if (query.has("unityOptionsError")) return Promise.reject({ code: "revision_conflict" });
         const exactMatchingInstallations = this.mode === "unity-zero"
             ? []
@@ -1596,13 +1605,13 @@ class DeterministicGuiClient implements GuiRpcClient {
         return this.value({ kind: "planned", replayed: false, plan: { planId, projectId: _projectId, ...(query.has("unity6") ? { targetSdkVersion: "3.11.0-beta.1" } : {}), sourceUnityVersion: "2022.3.22f1", targetUnityVersion, targetInstallationId, classification: { kind: query.has("unity6") ? "major_upgrade" : "patch_or_minor_upgrade", supportedForApply: true }, expiresAtMs: 1_800_000_000_000 } });
     }
     projectApplyUnityMigration(...[planId, , , mode]: Parameters<GuiRpcClient["projectApplyUnityMigration"]>): ReturnType<GuiRpcClient["projectApplyUnityMigration"]> {
-        window.unityRequests.push({ method: "projects.applyUnityMigration", params: { planId, ...mode } });
+        window.unityRequests.push({ method: "projects.applyUnityMigration", params: { planId, target: mode } });
         this.pendingMigrationTarget = migrationInstallation().unityVersion;
         return this.value({ operationId: this.beginOperation("projects.migrateUnity"), replayed: false });
     }
 
     async projectInventory(params: Parameters<GuiRpcClient["projectInventory"]>[0]): ReturnType<GuiRpcClient["projectInventory"]> {
-        if (params.projectId !== PROJECT_ID || params.expectedRevision !== this.currentProjectRevision) throw { code: "revision_conflict" };
+        if (params.projectId !== PROJECT_ID || params.expectedProjectRevision !== this.currentProjectRevision) throw { code: "revision_conflict" };
         return this.value({
             entries: [{ packageId: "com.example.package", declaredRange: "^1.0.0", lockedVersion: "1.0.0", observedVersion: null, state: "missing" }],
             resolution: "needed", reason: "package_installation_differs", nextCursor: null
@@ -1725,7 +1734,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             this.genericTasks.set(operationId, next);
             browserCoreEvents.emit("operation", operationId, `operation.${next.state}`, next.revision);
         }, 250);
-        return query.has("template-operation-unknown") ? Promise.reject({ code: "daemon_unavailable" }) : this.value({ operationId, replayed: false });
+        return query.has("template-operation-unknown") ? Promise.reject({ code: "write_outcome_unknown" }) : this.value({ operationId, replayed: false });
     }
 
     projectTemplatesRemove(params: Parameters<GuiRpcClient["projectTemplatesRemove"]>[0]): ReturnType<GuiRpcClient["projectTemplatesRemove"]> {
@@ -1742,12 +1751,15 @@ class DeterministicGuiClient implements GuiRpcClient {
         const revision = ++this.templateRevision;
         this.templateRemovals.set(params.idempotencyKey, { id: params.recordId, revision, expectedRevision: params.expectedRevision });
         browserCoreEvents.emit("project-template", TEMPLATE_EVENT_ID, "project-template.changed", revision);
-        if (query.has("template-remove-unknown")) return Promise.reject({ code: "daemon_unavailable" });
+        if (query.has("template-remove-unknown")) return Promise.reject({ code: "write_outcome_unknown" });
         return this.value({ recordId: params.recordId, revision });
     }
 
     async projectsCreate(params: Parameters<GuiRpcClient["projectsCreate"]>[0]): ReturnType<GuiRpcClient["projectsCreate"]> {
         window.templateRequests.push({ method: "projects.create", params: structuredClone(params) });
+        if (query.has("create-unknown") && window.templateRequests.filter(({ method }) => method === "projects.create").length === 2) {
+            throw { code: "daemon_start_timeout" };
+        }
         const { idempotencyKey, ...input } = params;
         const fingerprint = JSON.stringify(input);
         const previous = this.creationRequests.get(idempotencyKey);
@@ -1772,7 +1784,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         created.unityVersion = input.unityVersion;
         const operationId = this.beginOperation("projects.create", undefined, created);
         this.creationRequests.set(idempotencyKey, { fingerprint, projectId, operationId });
-        if (query.has("create-unknown")) throw { code: "daemon_unavailable" };
+        if (query.has("create-unknown")) throw { code: "write_outcome_unknown" };
         return this.value({ operationId, projectId, replayed: false });
     }
 
@@ -1789,12 +1801,21 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (query.has("h3-backup-create-error")) return Promise.reject({ code: query.get("h3-backup-create-error") });
         return this.value({ operationId: query.has("h3") ? OPERATION_ID : this.beginOperation("backups.create"), replayed: false });
     }
+    backupRestoreDefaults(params: Parameters<GuiRpcClient["backupRestoreDefaults"]>[0]): ReturnType<GuiRpcClient["backupRestoreDefaults"]> {
+        window.h3Requests.push({ method: "backups.restoreDefaults", params });
+        if (query.has("h3-restore-defaults-error")) return Promise.reject({ code: "store_unavailable" });
+        return this.value({
+            parentDirectory: this.settings.directories.projectDirectory,
+            projectName: params.archivePath.split(/[\\/]/).at(-1)!.replace(/\.zip$/i, "").trim(),
+        });
+    }
     backupRestore(params: Parameters<GuiRpcClient["backupRestore"]>[0]): ReturnType<GuiRpcClient["backupRestore"]> {
         window.h3Requests.push({ method: "backups.restore", params });
         if (this.mode === "restore-error") return Promise.reject({ code: "backup_target_exists" });
         const attempts = window.h3Requests.filter((request) => request.method === "backups.restore").length;
-        if (query.has("h3-restore-unknown") && attempts === 1) return Promise.reject({ code: "daemon_unavailable" });
-        const fileName = (params.destinationPath ?? params.archivePath).split(/[\\/]/).at(-1)!;
+        if (query.has("h3-restore-unknown") && attempts === 1) return Promise.reject({ code: "write_outcome_unknown" });
+        if (query.has("h3-restore-unknown") && attempts === 2) return Promise.reject({ code: "daemon_unavailable" });
+        const fileName = (params.destinationDirectory ?? params.archivePath).split(/[\\/]/).at(-1)!;
         const target = project(RESTORED_PROJECT_ID, params.projectName ?? fileName.replace(/\.zip$/i, ""));
         this.pendingProject = target;
         return this.value({
@@ -1951,7 +1972,7 @@ function catalogTemplate(index: number) {
 }
 
 function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "extracting" } }; }
-function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, projectRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
+function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, contentRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
 function extension(extensionId: string): ExtensionRecord { return { extensionId, displayName: extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } }; }
 function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
 

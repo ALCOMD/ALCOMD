@@ -3265,7 +3265,7 @@ mod tests {
             allow_unity_incompatible: false,
             action,
             project_id: ProjectId::new(),
-            expected_revision: Revision::INITIAL,
+            expected_content_revision: Revision::INITIAL,
             package_id: Some("com.example.fixture".to_owned()),
             version_range: None,
             repository_id: None,

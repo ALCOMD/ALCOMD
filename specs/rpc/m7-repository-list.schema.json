@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://alcomd.vrclearn.com/schema/rpc/v1/m7-repository-list.json",
     "title": "ALCOMD RPC v1 repository list file exchange",
-    "description": "Owner-selected versioned repository configuration exchange with legacy VCC text export. Native files retain repository names, source order, enable states and package switches, including built-ins and local sources. Credentials remain file-only.",
+    "description": "Repository configuration exchange with native export and VCC text import. Native files retain repository names, source order, enable states and package switches, including built-ins and local sources. Credentials remain file-only.",
     "$defs": {
         "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "absolutePath": {"type": "string", "minLength": 1, "maxLength": 32768},
@@ -20,12 +20,22 @@
                 "expectedFingerprint": {"$ref": "#/$defs/fingerprint"},
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
                 "overwriteExisting": {"type": "boolean", "default": true},
-                "previousPreviewId": {"$ref": "#/$defs/uuid"},
-                "packageLine": {"$ref": "#/$defs/line"},
-                "packageOffset": {"type": "integer", "minimum": 0, "maximum": 4294967295}
-            },
-            "if": {"anyOf": [{"required": ["packageLine"]}, {"required": ["packageOffset"]}]},
-            "then": {"required": ["previousPreviewId", "packageLine", "packageOffset"]}
+                "previousPreviewId": {"$ref": "#/$defs/uuid"}
+            }
+        },
+        "listImportPackagesParams": {
+            "type": "object", "additionalProperties": false, "required": ["previewId", "line", "offset"],
+            "properties": {
+                "previewId": {"$ref": "#/$defs/uuid"},
+                "line": {"$ref": "#/$defs/line"},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+            }
+        },
+        "listImportPackagesResult": {
+            "type": "object", "required": ["packages"],
+            "properties": {
+                "packages": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 128}}
+            }
         },
         "previewListImportItem": {
             "type": "object", "additionalProperties": false, "required": ["line", "status"],
@@ -142,10 +152,11 @@
         "exportListFileParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["targetPath", "expectedFingerprint", "idempotencyKey"],
+            "required": ["destinationFile", "expectedFingerprint", "idempotencyKey", "confirm"],
             "properties": {
-                "targetPath": {"$ref": "#/$defs/absolutePath"},
+                "destinationFile": {"$ref": "#/$defs/absolutePath"},
                 "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[\\u0000-\\u007f]+$"},
+                "confirm": {"type": "boolean"},
                 "expectedFingerprint": {"$ref": "#/$defs/fingerprint"},
                 "includeIntrinsic": {"type": "boolean", "default": false}
             }

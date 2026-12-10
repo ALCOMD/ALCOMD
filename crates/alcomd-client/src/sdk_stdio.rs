@@ -1,6 +1,5 @@
 //! Private Node SDK subprocess protocol.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
@@ -9,28 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, Stdin, Stdout};
 
-use crate::{AlcomdClient, ClientConfig, ClientError, EventSubscription};
+use crate::method_catalog::{self, MethodKind};
+use crate::{AlcomdClient, ClientConfig, ClientError, EventSubscription, WRITE_OUTCOME_UNKNOWN};
 
-const CATALOG: &str = include_str!("../../../specs/rpc/native-sdk-v1.methods.json");
 const FRAME_DEADLINE: Duration = Duration::from_secs(10);
-
-#[derive(Deserialize)]
-struct Catalog {
-    methods: BTreeMap<String, Method>,
-}
-
-#[derive(Deserialize)]
-struct Method {
-    kind: MethodKind,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum MethodKind {
-    Read,
-    Write,
-    Stream,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +23,6 @@ struct Request {
 
 /// Serves the bundled SDK helper. This interface is not an RPC listening endpoint.
 pub async fn run() -> io::Result<()> {
-    let catalog: Catalog = serde_json::from_str(CATALOG).map_err(io::Error::other)?;
     let mut input = tokio::io::stdin();
     let mut output = tokio::io::stdout();
     let Some(request) = read_request(&mut input).await? else {
@@ -65,7 +45,7 @@ pub async fn run() -> io::Result<()> {
     .await
     {
         Ok(client) => client,
-        Err(error) => return client_error(&mut output, &request.id, error, false).await,
+        Err(error) => return client_error(&mut output, &request.id, error).await,
     };
     write_frame(
         &mut output,
@@ -74,11 +54,11 @@ pub async fn run() -> io::Result<()> {
     .await?;
 
     while let Some(request) = read_request(&mut input).await? {
-        let Some(method) = catalog.methods.get(&request.method) else {
+        let Some(kind) = method_catalog::public_kind(&request.method) else {
             invalid_request(&mut output, &request.id).await?;
             continue;
         };
-        match method.kind {
+        match kind {
             MethodKind::Read | MethodKind::Write => {
                 match client
                     .call::<_, Value>(&request.method, request.params)
@@ -89,9 +69,7 @@ pub async fn run() -> io::Result<()> {
                             .await?;
                     }
                     Err(error) => {
-                        let unknown = matches!(method.kind, MethodKind::Write)
-                            && !matches!(error, ClientError::Remote(_));
-                        client_error(&mut output, &request.id, error, unknown).await?;
+                        client_error(&mut output, &request.id, error).await?;
                         if !client.is_usable() {
                             return Ok(());
                         }
@@ -118,7 +96,7 @@ async fn serve_events(
     };
     let mut stream = match EventSubscription::from_client(client, params).await {
         Ok(stream) => stream,
-        Err(error) => return client_error(output, &request.id, error, false).await,
+        Err(error) => return client_error(output, &request.id, error).await,
     };
     write_frame(output, &json!({"id": request.id, "result": stream.ready()})).await?;
     loop {
@@ -178,12 +156,7 @@ async fn invalid_request(output: &mut Stdout, id: &str) -> io::Result<()> {
     write_frame(output, &json!({"id": id, "error": error})).await
 }
 
-async fn client_error(
-    output: &mut Stdout,
-    id: &str,
-    error: ClientError,
-    outcome_unknown: bool,
-) -> io::Result<()> {
+async fn client_error(output: &mut Stdout, id: &str, error: ClientError) -> io::Result<()> {
     let kind = match &error {
         ClientError::Remote(_) => "remote",
         ClientError::InvalidResponse => "protocol",
@@ -192,19 +165,25 @@ async fn client_error(
         | ClientError::DaemonPathUnavailable
         | ClientError::StartupRejected(_)
         | ClientError::DaemonExited => "unavailable",
-        ClientError::Transport(_) => "transport",
+        ClientError::Transport(_) | ClientError::WriteOutcomeUnknown => "transport",
     };
-    let mut view =
-        json!({"kind": kind, "message": error.to_string(), "outcomeUnknown": outcome_unknown});
-    if let ClientError::Remote(error) = error {
-        view["code"] = json!(error.code);
-        view["message"] = json!(error.message);
-        if let Some(diagnostic_id) = error.diagnostic_id {
-            view["diagnosticId"] = json!(diagnostic_id);
+    let mut view = json!({"kind": kind, "message": error.to_string()});
+    match error {
+        ClientError::WriteOutcomeUnknown => {
+            view["code"] = json!(WRITE_OUTCOME_UNKNOWN);
+            view["outcomeUnknown"] = json!(true);
         }
-        if let Some(data) = error.data {
-            view["data"] = data;
+        ClientError::Remote(error) => {
+            view["code"] = json!(error.code);
+            view["message"] = json!(error.message);
+            if let Some(diagnostic_id) = error.diagnostic_id {
+                view["diagnosticId"] = json!(diagnostic_id);
+            }
+            if let Some(data) = error.data {
+                view["data"] = data;
+            }
         }
+        _ => {}
     }
     write_frame(output, &json!({"id": id, "error": view})).await
 }

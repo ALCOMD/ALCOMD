@@ -391,7 +391,7 @@ test("Open Unity keeps chooser failures in place and preflight failures in the s
     await expect(page.locator(".reminder-floating")).toHaveCount(0);
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.locator("md-dialog[open]")).toHaveCount(0);
-    expect(await page.evaluate(() => window.unityRequests.filter((request) => request.method !== "unity.launchOptions"))).toEqual([]);
+    expect(await page.evaluate(() => window.unityRequests.filter((request) => request.method !== "unity.getLaunchOptions"))).toEqual([]);
     await expect(page.getByRole("region", { name: "Notifications", exact: true })).toContainText("Could not complete: Open Unity");
     await expect(page).toHaveURL(/\/projects$/);
 });
@@ -492,13 +492,13 @@ for (const retry of [false, true]) {
         }
         await expect(dialog).toContainText("Complete the VRChat SDK Upgrade Wizard in Unity.");
         expect(await page.evaluate(() => window.h3Requests.filter((r) => r.method === "projects.planCopy"))).toHaveLength(1);
-        const requests = await page.evaluate(() => window.unityRequests.map(({ method, params }) => ({ method, ...params as { projectId?: string; planId?: string; copyOperationId?: string } })));
+        const requests = await page.evaluate(() => window.unityRequests.map(({ method, params }) => ({ method, ...params as { projectId?: string; planId?: string; target?: { kind: string; operationId?: string } } })));
         const applied = requests.filter((r) => r.method === "projects.applyUnityMigration");
         const copyPlans = requests.filter((r) => r.method === "projects.planUnityMigration" && r.projectId === "00000000-0000-4000-8000-000000000061");
         expect(applied).toEqual(copyPlans.map((r) => ({
             method: "projects.applyUnityMigration",
             planId: r.planId,
-            copyOperationId: "00000000-0000-4000-8000-000000000062"
+            target: { kind: "copy", operationId: "00000000-0000-4000-8000-000000000062" }
         })));
     });
 }
@@ -518,7 +518,7 @@ test("Unity 6 migration in place confirms the original directory and does not co
     await expect(dialog).toContainText("Complete the VRChat SDK Upgrade Wizard in Unity.");
     expect(await page.evaluate(() => window.h3Requests.filter((r) => r.method === "projects.planCopy"))).toEqual([]);
     expect(await page.evaluate(() => window.unityRequests.filter((r) => r.method === "projects.applyUnityMigration"))).toEqual([
-        { method: "projects.applyUnityMigration", params: { planId: expect.any(String), inPlace: true } }
+        { method: "projects.applyUnityMigration", params: { planId: expect.any(String), target: { kind: "inPlace" } } }
     ]);
 });
 

@@ -944,9 +944,9 @@ async fn package_removal_flow(http: bool) {
     );
     assert_eq!(read["root_path"], first.root_path);
     assert_eq!(read["content_revision"], json!(first.content_revision));
-    error(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":id,"expected_revision":first.content_revision.expect("content revision"),"package_id":"com.example.absent"})).await.expect("real business failure"),"package_not_found");
-    let old_plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":id,"expected_revision":first.content_revision.expect("content revision"),"package_id":"com.example.fixture"})).await.expect("real plan"));
-    let args = json!({"plan_id":old_plan["plan_id"],"expected_revision":old_plan["project_revision"],"idempotency_key":"apply","confirm":true});
+    error(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":id,"expected_content_revision":first.content_revision.expect("content revision"),"package_id":"com.example.absent"})).await.expect("real business failure"),"package_not_found");
+    let old_plan=data(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":id,"expected_content_revision":first.content_revision.expect("content revision"),"package_id":"com.example.fixture"})).await.expect("real plan"));
+    let args = json!({"plan_id":old_plan["plan_id"],"idempotency_key":"apply","confirm":true});
     let mut unconfirmed = args.clone();
     unconfirmed["confirm"] = json!(false);
     assert!(
@@ -981,13 +981,14 @@ async fn package_removal_flow(http: bool) {
             .expect("old plan must fail"),
         "plan_stale",
     );
-    let risks=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":rid,"expected_revision":risk_record.content_revision,"package_id":"com.example.b"})).await.expect("dependency risk plan"));
+    let risks=data(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":rid,"expected_content_revision":risk_record.content_revision,"package_id":"com.example.b"})).await.expect("dependency risk plan"));
     assert_eq!(
         risks["change_set"]["removal_conflicts"][0]["package_id"],
         "com.example.b"
     );
-    let plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":id,"expected_revision":refreshed.content_revision,"package_id":"com.example.fixture"})).await.expect("fresh plan"));
-    let apply = json!({"plan_id":plan["plan_id"],"expected_revision":plan["project_revision"],"idempotency_key":"accepted-removal","confirm":true});
+    let plan=data(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":id,"expected_content_revision":refreshed.content_revision,"package_id":"com.example.fixture"})).await.expect("fresh plan"));
+    let apply =
+        json!({"plan_id":plan["plan_id"],"idempotency_key":"accepted-removal","confirm":true});
     let accepted = data(
         call(&sa, &mut trace, "apply_package_changes", apply.clone())
             .await
@@ -1033,8 +1034,8 @@ async fn package_removal_flow(http: bool) {
         std::fs::read(p.join("Packages/manifest.json")).expect("UPM after"),
         upm_before
     );
-    let cancel_plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":cid,"expected_revision":cancel_record.content_revision,"package_id":"com.example.fixture"})).await.expect("cancel plan"));
-    let cancel_apply=data(call(&sa,&mut trace,"apply_package_changes",json!({"plan_id":cancel_plan["plan_id"],"expected_revision":cancel_plan["project_revision"],"idempotency_key":"cancel-task","confirm":true})).await.expect("cancel candidate"));
+    let cancel_plan=data(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":cid,"expected_content_revision":cancel_record.content_revision,"package_id":"com.example.fixture"})).await.expect("cancel plan"));
+    let cancel_apply=data(call(&sa,&mut trace,"apply_package_changes",json!({"plan_id":cancel_plan["plan_id"],"idempotency_key":"cancel-task","confirm":true})).await.expect("cancel candidate"));
     let cancel_id = cancel_apply["operation_id"].as_str().expect("cancel ID");
     let state = data(
         call(
@@ -1076,8 +1077,8 @@ async fn package_removal_flow(http: bool) {
         check_status["result"],
         json!({"integrity":"ok","foreign_keys":"ok"})
     );
-    let detached_plan=data(call(&sa,&mut trace,"plan_package_uninstall",json!({"project_id":detached_id,"expected_revision":detached_record.content_revision,"package_id":"com.example.fixture"})).await.expect("detached plan"));
-    let detached_op=data(call(&sa,&mut trace,"apply_package_changes",json!({"plan_id":detached_plan["plan_id"],"expected_revision":detached_plan["project_revision"],"idempotency_key":"disconnect-after-accept","confirm":true})).await.expect("accepted before EOF"));
+    let detached_plan=data(call(&sa,&mut trace,"plan_package_remove",json!({"project_id":detached_id,"expected_content_revision":detached_record.content_revision,"package_id":"com.example.fixture"})).await.expect("detached plan"));
+    let detached_op=data(call(&sa,&mut trace,"apply_package_changes",json!({"plan_id":detached_plan["plan_id"],"idempotency_key":"disconnect-after-accept","confirm":true})).await.expect("accepted before EOF"));
     // Close the actual SDK/STDIO process immediately after acceptance. Query the
     // accepted task using a new independent MCP connection.
     stop(sa).await;
@@ -1275,11 +1276,10 @@ async fn transport_risks(http: bool) {
         } else {
             (sdk(request_url, &core).await, None)
         };
-        let plan = data(call(&sdk_session, &mut trace, "plan_package_uninstall", json!({
-            "project_id":id,"expected_revision":snapshot.content_revision,"package_id":"com.example.fixture"
+        let plan = data(call(&sdk_session, &mut trace, "plan_package_remove", json!({
+            "project_id":id,"expected_content_revision":snapshot.content_revision,"package_id":"com.example.fixture"
         })).await.expect("real frozen removal plan"));
-        let args = json!({"plan_id":plan["plan_id"],"expected_revision":plan["project_revision"],
-            "idempotency_key":format!("risk-apply-{index}"),"confirm":true});
+        let args = json!({"plan_id":plan["plan_id"],            "idempotency_key":format!("risk-apply-{index}"),"confirm":true});
         let gate = daemon.hold_next_mcp_apply_response(index == 1).await;
         if let Some(fault) = &wire_fault {
             fault.armed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1369,7 +1369,7 @@ async fn transport_risks(http: bool) {
             error(
                 serde_json::from_value(trace.last().expect("trace")["result"].clone())
                     .expect("result"),
-                "core_write_outcome_unknown",
+                "write_outcome_unknown",
             );
             let followup = call(
                 &sdk_session,
@@ -1379,11 +1379,9 @@ async fn transport_risks(http: bool) {
             )
             .await
             .expect("post-fault request");
-            if http.is_some() {
-                assert_eq!(data(followup)["project_id"], id);
-            } else {
-                error(followup, "core_unavailable");
-            }
+            // The failed exchange closed its IPC stream. Named STDIO calls and
+            // HTTP requests each open a separate stream for a follow-up read.
+            assert_eq!(data(followup)["project_id"], id);
         } else if index == 2 {
             gate.release();
             let response = tokio::time::timeout(Duration::from_secs(10), request.await_response())
@@ -1404,7 +1402,7 @@ async fn transport_risks(http: bool) {
                 panic!("tool result")
             };
             let structured = result.structured_content.as_ref().expect("unknown result");
-            assert_eq!(structured["error"]["code"], "core_write_outcome_unknown");
+            assert_eq!(structured["error"]["code"], "write_outcome_unknown");
             assert_eq!(structured["error"]["outcome"], "unknown");
             assert_eq!(structured["error"]["retryable"], false);
             trace.push(

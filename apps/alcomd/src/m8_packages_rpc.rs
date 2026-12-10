@@ -123,7 +123,7 @@ fn validate_query(input: &rpc::McpPackageQuery) -> Result<Option<app::ProjectId>
         .project
         .as_ref()
         .map(|project| {
-            if !valid_revision(project.expected_revision) {
+            if !valid_revision(project.expected_content_revision) {
                 return Err(invalid);
             }
             app::ProjectId::parse(&project.project_id).map_err(|_| invalid)
@@ -157,7 +157,7 @@ async fn query(
         )
         .await?;
     if let (Some(expected), Some(project)) = (&input.project, &catalog.project)
-        && project.content_revision.get() != expected.expected_revision
+        && project.content_revision.get() != expected.expected_content_revision
     {
         return Err(QueryError::RevisionConflict);
     }
@@ -500,12 +500,12 @@ fn plan_request(
     let invalid = || app::M4Error::new(app::M4ErrorCode::InvalidInput);
     let package_id = || input.package_id.clone().ok_or_else(invalid);
     let project_id = input.project.project_id;
-    let expected_revision = input.project.expected_revision;
+    let expected_content_revision = input.project.expected_content_revision;
     if input
         .package_id
         .as_deref()
         .is_some_and(|id| !app::valid_presentation_package_id(id))
-        || !valid_revision(expected_revision)
+        || !valid_revision(expected_content_revision)
         || input
             .source
             .as_ref()
@@ -559,7 +559,7 @@ fn plan_request(
                 },
                 serde_json::to_value(rpc::PackagePlanInstallParams {
                     project_id,
-                    expected_revision,
+                    expected_content_revision,
                     package_id: package_id()?,
                     version_range,
                     repository_id: None,
@@ -576,7 +576,7 @@ fn plan_request(
             app::PlanAction::Downgrade,
             serde_json::to_value(rpc::PackagePlanDowngradeParams {
                 project_id,
-                expected_revision,
+                expected_content_revision,
                 package_id: package_id()?,
                 version,
                 repository_id: None,
@@ -588,7 +588,7 @@ fn plan_request(
             app::PlanAction::Remove,
             serde_json::to_value(rpc::PackagePlanRemoveParams {
                 project_id,
-                expected_revision,
+                expected_content_revision,
                 package_id: package_id()?,
             }),
         ),
@@ -596,7 +596,7 @@ fn plan_request(
             app::PlanAction::Resolve,
             serde_json::to_value(rpc::PackagePlanResolveParams {
                 project_id,
-                expected_revision,
+                expected_content_revision,
                 include_prerelease,
             }),
         ),
@@ -632,7 +632,7 @@ fn plan_request(
                 app::PlanAction::Reinstall,
                 serde_json::to_value(rpc::PackagePlanReinstallParams {
                     project_id,
-                    expected_revision,
+                    expected_content_revision,
                     selection,
                     sources,
                 }),
@@ -671,7 +671,7 @@ fn plan_request(
                 app::PlanAction::Bulk,
                 serde_json::to_value(rpc::PackagePlanBulkParams {
                     project_id,
-                    expected_revision,
+                    expected_content_revision,
                     intents,
                 }),
             )

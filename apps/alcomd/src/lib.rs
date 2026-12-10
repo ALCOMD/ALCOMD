@@ -1026,12 +1026,21 @@ async fn dispatch_payload(
     let authentication = state
         .is_mcp()
         .then_some(alcomd_application::ToolAuthentication::LocalMcp);
+    let public = alcomd_protocol::is_public_native_method(&request.method);
     let dispatch = dispatch_authenticated(request, state, applications, &access, payload);
-    if let Some(authentication) = authentication {
+    let action = if let Some(authentication) = authentication {
         alcomd_application::with_workflow_authentication(authentication, dispatch).await
     } else {
         dispatch.await
+    };
+    if public && !alcomd_protocol::has_safe_wire_numbers(&action.response) {
+        return error_action(
+            action.response["id"].as_str().map(str::to_owned),
+            RpcError::internal(OperationId::new().to_string()),
+            false,
+        );
     }
+    action
 }
 
 async fn dispatch_authenticated(
@@ -1104,7 +1113,7 @@ async fn dispatch_authenticated(
         alcomd_protocol::METHOD_PACKAGES_QUERY_PROJECT_CANDIDATES
             | alcomd_protocol::METHOD_REPOSITORIES_LIST
             | alcomd_protocol::METHOD_REPOSITORIES_GET
-            | alcomd_protocol::METHOD_REPOSITORIES_PACKAGES
+            | alcomd_protocol::METHOD_REPOSITORIES_LIST_PACKAGES
     );
     let action = if m7_candidates_rpc::oversized_candidate_frame(&request.method, payload) {
         m7_candidates_rpc::failure(
@@ -1507,10 +1516,11 @@ async fn dispatch_m2(
         }
         _ if matches!(
             request.method.as_str(),
-            alcomd_protocol::METHOD_REPOSITORIES_INSPECT_LIST_FILE
-                | alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT
-                | alcomd_protocol::METHOD_REPOSITORIES_IMPORT_LIST_FILE
-                | alcomd_protocol::METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_INSPECT
+                | alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW
+                | alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_LIST_PACKAGES
+                | alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_APPLY
+                | alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_CANCEL
                 | alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT
         ) =>
         {

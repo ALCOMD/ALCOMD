@@ -92,7 +92,7 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
     let mut request = alcomd_protocol::PackagePlanInstallParams {
         allow_unity_incompatible: false,
         project_id: registered_project.project_id.expect("ID"),
-        expected_revision: registered_project.revision.expect("revision"),
+        expected_content_revision: registered_project.revision.expect("revision"),
         package_id: "com.example.fixture".into(),
         version_range: Some("=1.0.0".into()),
         repository_id: None,
@@ -118,7 +118,6 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id.clone(),
-            expected_revision: None,
             idempotency_key: "manual-apply".into(),
         })
         .await
@@ -268,7 +267,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
         .package_plan_install(alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id: project_id.clone(),
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.fixture".to_owned(),
             version_range: Some("1.0.0".to_owned()),
             repository_id: None,
@@ -291,7 +290,6 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: install.plan_id.clone(),
-            expected_revision: Some(1),
             idempotency_key: "m4-apply-install".to_owned(),
         })
         .await
@@ -309,7 +307,6 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let replay = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: install.plan_id,
-            expected_revision: Some(1),
             idempotency_key: "m4-apply-install".to_owned(),
         })
         .await
@@ -346,7 +343,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let reinstall = client
         .package_plan_reinstall(alcomd_protocol::PackagePlanReinstallParams {
             project_id: project_id.clone(),
-            expected_revision: 2,
+            expected_content_revision: 2,
             selection: alcomd_protocol::PackageReinstallSelection::Packages {
                 package_ids: vec!["com.example.fixture".to_owned()],
             },
@@ -370,7 +367,6 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: reinstall.plan_id,
-            expected_revision: Some(2),
             idempotency_key: "p6-apply-reinstall".to_owned(),
         })
         .await
@@ -386,7 +382,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let remove = client
         .package_plan_bulk(alcomd_protocol::PackagePlanBulkParams {
             project_id,
-            expected_revision: 3,
+            expected_content_revision: 3,
             intents: vec![alcomd_protocol::PackageBulkIntent::Remove {
                 package_id: "com.example.fixture".to_owned(),
             }],
@@ -398,7 +394,6 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: remove.plan_id,
-            expected_revision: Some(3),
             idempotency_key: "m4-apply-remove".to_owned(),
         })
         .await
@@ -461,7 +456,7 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
         .expect("register project");
     let project_id = project_result.project.project_id.expect("project ID");
     let enrolled = client
-        .user_package_enroll(alcomd_protocol::UserPackageEnrollParams {
+        .user_package_register(alcomd_protocol::UserPackageRegisterParams {
             source_path: source.to_string_lossy().into_owned(),
             idempotency_key: "p6-user-package-enroll".to_owned(),
         })
@@ -486,7 +481,7 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
         .package_plan_install(alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id,
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.local".to_owned(),
             version_range: Some("=1.0.0".to_owned()),
             repository_id: None,
@@ -506,7 +501,7 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
     fs::write(source.join("Runtime/payload.txt"), b"mutated after plan")
         .expect("mutate loose source");
     client
-        .user_package_remove(alcomd_protocol::UserPackageMutationParams {
+        .user_package_unregister(alcomd_protocol::UserPackageMutationParams {
             user_package_id,
             expected_revision: 1,
             idempotency_key: "p6-user-package-remove".to_owned(),
@@ -521,7 +516,6 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id,
-            expected_revision: Some(1),
             idempotency_key: "p6-user-package-apply".to_owned(),
         })
         .await
@@ -593,7 +587,7 @@ async fn user_package_plan_does_not_fall_back_to_mutable_source_when_cache_is_mi
         .last_modified_at_ms;
     assert!(unchanged_time.is_some());
     let enrolled = client
-        .user_package_enroll(alcomd_protocol::UserPackageEnrollParams {
+        .user_package_register(alcomd_protocol::UserPackageRegisterParams {
             source_path: source.to_string_lossy().into_owned(),
             idempotency_key: "p6-user-package-missing-cache-enroll".to_owned(),
         })
@@ -604,7 +598,7 @@ async fn user_package_plan_does_not_fall_back_to_mutable_source_when_cache_is_mi
         .package_plan_install(alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id: project_id.clone(),
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.local-missing".to_owned(),
             version_range: Some("=1.0.0".to_owned()),
             repository_id: None,
@@ -629,7 +623,6 @@ async fn user_package_plan_does_not_fall_back_to_mutable_source_when_cache_is_mi
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: plan.plan_id,
-            expected_revision: Some(1),
             idempotency_key: "p6-user-package-missing-cache-apply".to_owned(),
         })
         .await
@@ -751,7 +744,7 @@ fn subprocess_runs_package_apply_until_killed() {
         let plan_params = alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id,
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.fixture".to_owned(),
             version_range: Some("1.0.0".to_owned()),
             repository_id: None,
@@ -773,7 +766,6 @@ fn subprocess_runs_package_apply_until_killed() {
         let accepted = client
             .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
                 plan_id: plan.plan_id.clone(),
-                expected_revision: Some(1),
                 idempotency_key: idempotency_key.clone(),
             })
             .await
@@ -983,7 +975,6 @@ async fn run_kill_restart_case(checkpoint: KillCheckpoint) {
     let replayed = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: signal.plan_id,
-            expected_revision: Some(1),
             idempotency_key: signal.idempotency_key,
         })
         .await

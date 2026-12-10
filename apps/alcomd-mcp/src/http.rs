@@ -872,8 +872,13 @@ impl ServerHandler for HttpHandler {
         .await;
         match response {
             Err(_) => {
-                bound.service.core.lock().await.take();
-                Ok(CallToolResponse::Complete(tools::interrupted(writing)))
+                let core = bound.service.core.lock().await.take();
+                let dispatched = core
+                    .as_ref()
+                    .is_some_and(AlcomdClient::has_dispatched_write);
+                Ok(CallToolResponse::Complete(tools::interrupted(
+                    writing && dispatched,
+                )))
             }
             Ok(Ok(ServerResult::CallToolResult(value))) => Ok(CallToolResponse::Complete(value)),
             Ok(Err(error)) => Err(error),

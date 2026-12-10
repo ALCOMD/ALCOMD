@@ -93,12 +93,7 @@ async fn unlocked_dependencies_protect_removals_report_conflicts_and_invalidate_
     fs::write(local.join("package.json"), br#"{"name":"com.example.local","version":"1.0.0","vpmDependencies":{"com.example.child":"2.0.0"}}"#).expect("edit local requirements");
     let stale = fixture
         .packages
-        .apply_plan(
-            &access,
-            remove.plan_id,
-            fixture.project.revision,
-            key("local-edit"),
-        )
+        .apply_plan(&access, remove.plan_id, key("local-edit"))
         .await
         .expect_err("local metadata stays frozen");
     assert_eq!(stale.code(), M4ErrorCode::PlanStale);
@@ -108,12 +103,7 @@ async fn unlocked_dependencies_protect_removals_report_conflicts_and_invalidate_
     assert_eq!(
         fixture
             .packages
-            .apply_plan(
-                &access,
-                remove.plan_id,
-                fixture.project.revision,
-                key("local-disappeared")
-            )
+            .apply_plan(&access, remove.plan_id, key("local-disappeared"))
             .await
             .expect_err("missing local invalidates")
             .code(),
@@ -130,12 +120,7 @@ async fn unlocked_dependencies_protect_removals_report_conflicts_and_invalidate_
     assert_eq!(
         fixture
             .packages
-            .apply_plan(
-                &access,
-                remove.plan_id,
-                fixture.project.revision,
-                key("local-appeared")
-            )
+            .apply_plan(&access, remove.plan_id, key("local-appeared"))
             .await
             .expect_err("new local invalidates")
             .code(),
@@ -148,12 +133,7 @@ async fn unlocked_dependencies_protect_removals_report_conflicts_and_invalidate_
         .expect("payload is not package metadata");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            remove.plan_id,
-            fixture.project.revision,
-            key("protected-child-apply"),
-        )
+        .apply_plan(&access, remove.plan_id, key("protected-child-apply"))
         .await
         .expect("apply only requested removal");
     assert_eq!(
@@ -215,12 +195,7 @@ async fn resolve_restores_an_unlocked_packages_dependency_without_promoting_it_t
     );
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("restore-local-dependency"),
-        )
+        .apply_plan(&access, plan.plan_id, key("restore-local-dependency"))
         .await
         .expect("accept local dependency repair");
     assert_eq!(
@@ -302,12 +277,7 @@ async fn bulk_install_checks_and_freezes_unlocked_requirements() {
     }));
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("bulk-local-dependency"),
-        )
+        .apply_plan(&access, plan.plan_id, key("bulk-local-dependency"))
         .await
         .expect("accept bulk");
     assert_eq!(
@@ -346,12 +316,7 @@ async fn removing_a_package_keeps_an_unrelated_orphan_and_its_directory() {
     assert_eq!(plan.change_set.mutations[0].package_id, NEW);
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("unrelated-apply"),
-        )
+        .apply_plan(&access, plan.plan_id, key("unrelated-apply"))
         .await
         .expect("apply");
     assert_eq!(
@@ -384,12 +349,7 @@ async fn selected_reinstall_needs_only_selected_sources_and_keeps_the_original_m
         .expect("install known target with unknown unrelated sources");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            install.plan_id,
-            fixture.project.revision,
-            key("reinstall-seed"),
-        )
+        .apply_plan(&access, install.plan_id, key("reinstall-seed"))
         .await
         .expect("install");
     assert_eq!(
@@ -407,7 +367,7 @@ async fn selected_reinstall_needs_only_selected_sources_and_keeps_the_original_m
     request.action = PlanAction::Reinstall;
     request.package_id = None;
     request.version_range = None;
-    request.expected_revision = project.revision;
+    request.expected_content_revision = project.content_revision;
     request.reinstall_selection = Some(alcomd_application::ReinstallSelection::Packages(vec![
         NEW.into(),
     ]));
@@ -432,12 +392,7 @@ async fn selected_reinstall_needs_only_selected_sources_and_keeps_the_original_m
     );
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            reinstall.plan_id,
-            project.revision,
-            key("selected-reinstall"),
-        )
+        .apply_plan(&access, reinstall.plan_id, key("selected-reinstall"))
         .await
         .expect("reinstall");
     assert_eq!(
@@ -487,12 +442,7 @@ async fn removal_freezes_preexisting_absence_and_rejects_later_directory_changes
         assert_eq!(
             fixture
                 .packages
-                .apply_plan(
-                    &access,
-                    plan.plan_id,
-                    fixture.project.revision,
-                    key("late-directory-change")
-                )
+                .apply_plan(&access, plan.plan_id, key("late-directory-change"))
                 .await
                 .expect_err("changed presence is stale")
                 .code(),
@@ -505,12 +455,7 @@ async fn removal_freezes_preexisting_absence_and_rejects_later_directory_changes
         }
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("frozen-remove"),
-            )
+            .apply_plan(&access, plan.plan_id, key("frozen-remove"))
             .await
             .expect("frozen original state");
         assert_eq!(
@@ -640,12 +585,7 @@ async fn sdk_removal_reviews_direct_and_transitive_conflicts_then_applies_only_f
         assert_eq!(
             fixture
                 .packages
-                .apply_plan(
-                    &access,
-                    plan.plan_id,
-                    fixture.project.revision,
-                    key("sdk-stale")
-                )
+                .apply_plan(&access, plan.plan_id, key("sdk-stale"))
                 .await
                 .expect_err("stale evidence rejected")
                 .code(),
@@ -659,12 +599,7 @@ async fn sdk_removal_reviews_direct_and_transitive_conflicts_then_applies_only_f
         );
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("sdk-apply"),
-            )
+            .apply_plan(&access, plan.plan_id, key("sdk-apply"))
             .await
             .expect("explicit Apply");
         assert_eq!(
@@ -673,12 +608,7 @@ async fn sdk_removal_reviews_direct_and_transitive_conflicts_then_applies_only_f
         );
         let replay = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("sdk-apply"),
-            )
+            .apply_plan(&access, plan.plan_id, key("sdk-apply"))
             .await
             .expect("same Apply");
         assert_eq!(replay.operation_id, accepted.operation_id);
@@ -746,12 +676,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     );
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            install.plan_id,
-            fixture.project.revision,
-            key("metadata-install"),
-        )
+        .apply_plan(&access, install.plan_id, key("metadata-install"))
         .await
         .expect("apply install");
     assert_eq!(
@@ -782,7 +707,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     }
     let mut request = fixture.request();
     request.action = PlanAction::Remove;
-    request.expected_revision = project.revision;
+    request.expected_content_revision = project.content_revision;
     request.version_range = None;
     let manifest_path = fixture.project_root.join("Packages/vpm-manifest.json");
     let before = fs::read(&manifest_path).expect("before plan");
@@ -815,7 +740,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
         fs::write(&path, changed).expect("manifest change");
         let error = fixture
             .packages
-            .apply_plan(&access, remove.plan_id, project.revision, key(mutation_key))
+            .apply_plan(&access, remove.plan_id, key(mutation_key))
             .await
             .expect_err("project manifests remain frozen");
         assert_eq!(error.code(), M4ErrorCode::PlanStale);
@@ -828,12 +753,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     .expect("metadata edit");
     let error = fixture
         .packages
-        .apply_plan(
-            &access,
-            remove.plan_id,
-            project.revision,
-            key("metadata-stale"),
-        )
+        .apply_plan(&access, remove.plan_id, key("metadata-stale"))
         .await
         .expect_err("metadata invalidates plan");
     assert_eq!(error.code(), M4ErrorCode::PlanStale);
@@ -842,12 +762,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
     fs::write(keep.join("keep.txt"), b"edited payload").expect("unrelated payload edit");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            remove.plan_id,
-            project.revision,
-            key("metadata-remove"),
-        )
+        .apply_plan(&access, remove.plan_id, key("metadata-remove"))
         .await
         .expect("payload is not a resolver input");
     assert_eq!(
@@ -917,7 +832,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
             .complete
     );
     request.action = PlanAction::Bulk;
-    request.expected_revision = project.revision;
+    request.expected_content_revision = project.content_revision;
     request.package_id = None;
     request.bulk_intents = vec![PackageBulkIntent::Remove {
         package_id: KEEP.into(),
@@ -929,12 +844,7 @@ async fn installed_packages_without_sources_do_not_block_install_or_removal() {
         .expect("bulk removal without catalog");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            bulk.plan_id,
-            project.revision,
-            key("metadata-bulk"),
-        )
+        .apply_plan(&access, bulk.plan_id, key("metadata-bulk"))
         .await
         .expect("apply bulk removal");
     assert_eq!(
@@ -1077,7 +987,7 @@ impl Fixture {
             allow_unity_incompatible: false,
             action: PlanAction::Install,
             project_id: self.project.project_id,
-            expected_revision: self.project.revision,
+            expected_content_revision: self.project.content_revision,
             package_id: Some(NEW.to_owned()),
             version_range: Some("2.0.0".to_owned()),
             repository_id: None,
@@ -1217,12 +1127,7 @@ async fn install_preserves_a_satisfying_locked_dependency_missing_from_the_catal
     assert_eq!(plan.change_set.mutations[0].package_id, NEW);
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("apply-with-retained-dependency"),
-        )
+        .apply_plan(&access, plan.plan_id, key("apply-with-retained-dependency"))
         .await
         .expect("accept install");
     assert_eq!(
@@ -1277,12 +1182,7 @@ async fn resolve_repairs_missing_and_wrong_versions_without_rewriting_the_lock()
     assert_eq!(child.to_version.as_deref(), Some("1.0.0"));
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("apply-exact-repair"),
-        )
+        .apply_plan(&access, plan.plan_id, key("apply-exact-repair"))
         .await
         .expect("accept repair");
     let operation = fixture.terminal(accepted.operation_id).await;
@@ -1337,12 +1237,7 @@ async fn absent_legacy_obligations_allow_real_install_and_preserve_frozen_lock_i
         .clone();
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("install"),
-        )
+        .apply_plan(&access, plan.plan_id, key("install"))
         .await
         .expect("accept actual Plan");
     let operation = fixture.terminal(accepted.operation_id).await;
@@ -1385,12 +1280,7 @@ async fn absent_legacy_obligations_allow_real_install_and_preserve_frozen_lock_i
     );
     let replay = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("install"),
-        )
+        .apply_plan(&access, plan.plan_id, key("install"))
         .await
         .expect("idempotent replay");
     assert!(replay.replayed);
@@ -1446,12 +1336,7 @@ async fn ordinary_apply_removes_reviewed_paths_moved_assets_and_legacy_packages(
         );
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("apply-reviewed-legacy"),
-            )
+            .apply_plan(&access, plan.plan_id, key("apply-reviewed-legacy"))
             .await
             .expect("apply reviewed legacy cleanup");
         let operation = fixture.terminal(accepted.operation_id).await;
@@ -1561,12 +1446,7 @@ async fn large_importer_metadata_preserves_recursive_guid_discovery_and_real_app
         );
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("large-meta-guid"),
-            )
+            .apply_plan(&access, plan.plan_id, key("large-meta-guid"))
             .await
             .expect("accept reviewed cleanup");
         let result = fixture.terminal(accepted.operation_id).await;
@@ -1649,12 +1529,7 @@ async fn existing_legacy_declarations_do_not_rescan_assets_during_single_or_bulk
         );
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("existing-legacy-paths"),
-            )
+            .apply_plan(&access, plan.plan_id, key("existing-legacy-paths"))
             .await
             .expect("accept bounded change");
         let result = fixture.terminal(accepted.operation_id).await;
@@ -1826,12 +1701,7 @@ async fn explicit_reinstall_rechecks_all_legacy_declarations_and_preserves_updat
         );
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("explicit-reinstall"),
-            )
+            .apply_plan(&access, plan.plan_id, key("explicit-reinstall"))
             .await
             .expect("apply frozen reinstall");
         let result = fixture.terminal(accepted.operation_id).await;
@@ -1924,12 +1794,7 @@ async fn reinstall_publication_failure_restores_reviewed_legacy_resources_and_ol
     );
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("reinstall-rollback"),
-        )
+        .apply_plan(&access, plan.plan_id, key("reinstall-rollback"))
         .await
         .expect("accept frozen plan");
     assert_eq!(
@@ -2005,12 +1870,7 @@ async fn upgrade_reviews_new_legacy_paths_and_keeps_already_declared_resources()
     );
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("new-legacy-path"),
-        )
+        .apply_plan(&access, plan.plan_id, key("new-legacy-path"))
         .await
         .expect("apply reviewed new declaration");
     let result = fixture.terminal(accepted.operation_id).await;
@@ -2085,12 +1945,7 @@ async fn a_legacy_target_created_after_planning_fails_apply_before_changing_pack
     seed_legacy(&fixture.project_root, ExistingLegacy::File);
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("changed-before-apply"),
-        )
+        .apply_plan(&access, plan.plan_id, key("changed-before-apply"))
         .await
         .expect("accepted before execution rechecks target evidence");
     let operation = fixture.terminal(accepted.operation_id).await;
@@ -2150,12 +2005,7 @@ async fn failed_package_publish_restores_quarantined_assets_without_touching_con
         .expect("plan");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("publish-conflict"),
-        )
+        .apply_plan(&access, plan.plan_id, key("publish-conflict"))
         .await
         .expect("accepted apply");
     let operation = fixture.terminal(accepted.operation_id).await;
@@ -2276,12 +2126,7 @@ async fn malformed_publisher_digest_is_logged_and_pinned_but_a_valid_mismatch_is
         fs::read(fixture.project_root.join("Packages/vpm-manifest.json")).expect("before download");
     let accepted = fixture
         .packages
-        .apply_plan(
-            &access,
-            mismatch.plan_id,
-            fixture.project.revision,
-            key("reject-digest-at-apply"),
-        )
+        .apply_plan(&access, mismatch.plan_id, key("reject-digest-at-apply"))
         .await
         .expect("accept verification");
     let failed = fixture.terminal(accepted.operation_id).await;
@@ -2333,12 +2178,7 @@ async fn malformed_publisher_digest_is_logged_and_pinned_but_a_valid_mismatch_is
     );
     let install = fixture
         .packages
-        .apply_plan(
-            &access,
-            plan.plan_id,
-            fixture.project.revision,
-            key("apply-digest-fixture"),
-        )
+        .apply_plan(&access, plan.plan_id, key("apply-digest-fixture"))
         .await
         .expect("accept install");
     assert_eq!(
@@ -2519,12 +2359,7 @@ async fn package_plans_never_download_and_apply_checks_archive_metadata_before_p
         }
         let accepted = fixture
             .packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                fixture.project.revision,
-                key("confirmed-download"),
-            )
+            .apply_plan(&access, plan.plan_id, key("confirmed-download"))
             .await
             .expect("accept");
         let operation = fixture.terminal(accepted.operation_id).await;

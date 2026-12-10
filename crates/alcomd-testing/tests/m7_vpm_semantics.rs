@@ -35,7 +35,6 @@ fn import_review(
         key: key(label),
         overwrite_existing,
         previous: None,
-        package_page: None,
     }
 }
 
@@ -280,7 +279,7 @@ fn request(f: &Fixture, action: PlanAction, target: Option<&str>) -> PackagePlan
         allow_unity_incompatible: false,
         action,
         project_id: f.project.project_id,
-        expected_revision: f.project.content_revision,
+        expected_content_revision: f.project.content_revision,
         package_id: target.map(str::to_owned),
         version_range: None,
         repository_id: None,
@@ -340,6 +339,7 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
             output.to_string_lossy().into_owned(),
             preview.fingerprint,
             false,
+            true,
         )
         .await
         .expect("native export");
@@ -701,13 +701,19 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     let path = output.to_string_lossy().into_owned();
     let preview = lists.preview_export(&access, false).await.expect("preview");
     lists
-        .export_file(&access, path.clone(), preview.fingerprint.clone(), false)
+        .export_file(
+            &access,
+            path.clone(),
+            preview.fingerprint.clone(),
+            false,
+            true,
+        )
         .await
         .expect("export");
     let bytes = fs::read(&output).expect("exported bytes");
     assert_eq!(
         lists
-            .export_file(&access, path.clone(), preview.fingerprint, false)
+            .export_file(&access, path.clone(), preview.fingerprint, false, true)
             .await
             .err(),
         Some(RepositoryListError("repository_list_target_exists"))
@@ -798,7 +804,8 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
                 &access,
                 stale_output.to_string_lossy().into_owned(),
                 preview.fingerprint,
-                false
+                false,
+                true,
             )
             .await
             .err(),
@@ -1244,7 +1251,6 @@ async fn current_file_plans_still_reject_changes_after_review() {
             .apply_plan(
                 &AccessContext::local_owner(),
                 plan.plan_id,
-                plan.project_revision,
                 key("stale-review"),
             )
             .await
@@ -1266,7 +1272,6 @@ async fn apply(f: &Fixture, plan: PackagePlanRecord) -> OperationRecord {
         .apply_plan(
             &AccessContext::local_owner(),
             plan.plan_id,
-            plan.project_revision,
             key("apply-owned-plan"),
         )
         .await
@@ -1363,7 +1368,7 @@ impl Fixture {
             &AccessContext::local_owner(),
             ProjectCandidateRequest {
                 project_id: self.project.project_id.to_string(),
-                expected_revision: self.project.content_revision.get(),
+                expected_content_revision: self.project.content_revision.get(),
                 view: CandidateView::Summary {
                     package_ids: None,
                     sources: None,
@@ -1635,12 +1640,7 @@ async fn closed_repository_is_absent_from_queries_plans_and_frozen_revalidation(
     );
     assert_eq!(
         f.packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                plan.project_revision,
-                key("hidden-apply")
-            )
+            .apply_plan(&access, plan.plan_id, key("hidden-apply"))
             .await
             .expect_err("the audited invalid request must be rejected")
             .code(),
@@ -1743,7 +1743,7 @@ async fn enroll_local(f: &Fixture, manifest: Value) {
         .await
         .expect("owned VPM regression fixture succeeds");
     f.store
-        .enroll_user_package(PrincipalId::local_owner(), snapshot, key("enroll-local"), 1)
+        .register_user_package(PrincipalId::local_owner(), snapshot, key("enroll-local"), 1)
         .await
         .expect("owned VPM regression fixture succeeds");
 }
@@ -1866,7 +1866,7 @@ async fn package_switch_isolates_sources_and_versions_without_hiding_management_
             &access,
             ProjectCandidateRequest {
                 project_id: f.project.project_id.to_string(),
-                expected_revision: f.project.content_revision.get(),
+                expected_content_revision: f.project.content_revision.get(),
                 view: CandidateView::Versions {
                     package_id: A.into(),
                     source: None,
@@ -1950,7 +1950,6 @@ async fn closed_local_source_is_excluded_and_invalidates_a_prepared_plan() {
             .apply_plan(
                 &AccessContext::local_owner(),
                 plan.plan_id,
-                plan.project_revision,
                 key("closed-local-apply")
             )
             .await
@@ -2358,7 +2357,6 @@ async fn closing_prereleases_overrides_request_opt_in_and_invalidates_a_frozen_p
             .apply_plan(
                 &AccessContext::local_owner(),
                 plan.plan_id,
-                plan.project_revision,
                 key("closed-prerelease-apply")
             )
             .await
@@ -2695,7 +2693,7 @@ async fn user_withdrawal_is_independent_of_optional_presentation_fields() {
             &AccessContext::local_owner(),
             ProjectCandidateRequest {
                 project_id: f.project.project_id.to_string(),
-                expected_revision: f.project.content_revision.get(),
+                expected_content_revision: f.project.content_revision.get(),
                 view: CandidateView::Versions {
                     package_id: A.into(),
                     source: None,
@@ -2787,7 +2785,6 @@ async fn reinstall_freezes_actual_directory_presence_and_restores_without_rewrit
                     .apply_plan(
                         &AccessContext::local_owner(),
                         plan.plan_id,
-                        plan.project_revision,
                         key("presence-changed")
                     )
                     .await
@@ -3050,12 +3047,7 @@ async fn closed_repository_package_is_absent_from_queries_plans_and_frozen_reval
     );
     assert_eq!(
         f.packages
-            .apply_plan(
-                &access,
-                plan.plan_id,
-                plan.project_revision,
-                key("hidden-apply")
-            )
+            .apply_plan(&access, plan.plan_id, key("hidden-apply"))
             .await
             .expect_err("the audited invalid request must be rejected")
             .code(),

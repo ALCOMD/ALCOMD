@@ -10,6 +10,7 @@ export const SDK_METHODS = {
     "backups.create": "write",
     "backups.createDefaults": "read",
     "backups.restore": "write",
+    "backups.restoreDefaults": "read",
     "clients.catalog.declare": "write",
     "clients.catalog.list": "read",
     "clients.connections.list": "read",
@@ -44,6 +45,7 @@ export const SDK_METHODS = {
     "operations.get": "read",
     "operations.list": "read",
     "packages.applyPlan": "write",
+    "packages.getProjectInventory": "read",
     "packages.planBulk": "write",
     "packages.planDowngrade": "write",
     "packages.planInstall": "write",
@@ -51,13 +53,12 @@ export const SDK_METHODS = {
     "packages.planRemove": "write",
     "packages.planResolve": "write",
     "packages.planUpgrade": "write",
-    "packages.projectInventory": "read",
     "packages.queryProjectCandidates": "read",
-    "packages.userPackages.enroll": "write",
     "packages.userPackages.get": "read",
     "packages.userPackages.list": "read",
     "packages.userPackages.refresh": "write",
-    "packages.userPackages.remove": "write",
+    "packages.userPackages.register": "write",
+    "packages.userPackages.unregister": "write",
     "projectTemplates.edit": "write",
     "projectTemplates.export": "write",
     "projectTemplates.get": "read",
@@ -78,17 +79,18 @@ export const SDK_METHODS = {
     "projects.register": "write",
     "projects.setFavorite": "write",
     "projects.unregister": "write",
-    "repositories.cancelListRegistration": "write",
     "repositories.exportListFile": "write",
     "repositories.get": "read",
-    "repositories.importListFile": "write",
     "repositories.inspect": "read",
-    "repositories.inspectListFile": "read",
     "repositories.list": "read",
+    "repositories.listImport.apply": "write",
+    "repositories.listImport.cancel": "write",
+    "repositories.listImport.inspect": "read",
+    "repositories.listImport.listPackages": "read",
+    "repositories.listImport.preview": "write",
+    "repositories.listPackages": "read",
     "repositories.move": "write",
-    "repositories.packages": "read",
     "repositories.previewListExport": "read",
-    "repositories.previewListImport": "read",
     "repositories.refresh": "write",
     "repositories.refreshAll": "write",
     "repositories.register": "write",
@@ -99,6 +101,8 @@ export const SDK_METHODS = {
     "settings.update": "write",
     "state.check": "write",
     "system.status": "read",
+    "unity.getLaunchOptions": "read",
+    "unity.getWriterState": "read",
     "unity.hub.open": "write",
     "unity.installations.get": "read",
     "unity.installations.list": "read",
@@ -106,11 +110,9 @@ export const SDK_METHODS = {
     "unity.installations.register": "write",
     "unity.installations.remove": "write",
     "unity.launch": "write",
-    "unity.launchOptions": "read",
     "unity.projectLaunchConfig.clear": "write",
     "unity.projectLaunchConfig.get": "read",
     "unity.projectLaunchConfig.set": "write",
-    "unity.writerState": "read",
 } as const;
 
 export type BackupCreateParams = {
@@ -119,7 +121,7 @@ export type BackupCreateParams = {
     compressionMode?: Types.BackupCompressionMode;
     excludeVpmPackages?: boolean;
     includeLibrary?: boolean;
-    destinationPath?: string;
+    destinationFile?: string;
     idempotencyKey: string;
 };
 export type BackupCreateDefaultsParams = { projectId: string };
@@ -131,9 +133,11 @@ export type BackupCreateDefaultsResult = {
 export type BackupRestoreParams = {
     archivePath: string;
     projectName?: string;
-    destinationPath?: string;
+    destinationDirectory?: string;
     idempotencyKey: string;
 };
+export type BackupRestoreDefaultsParams = { archivePath: string };
+export type BackupRestoreDefaultsResult = { parentDirectory: string; projectName: string };
 export type EmptyParams = Record<string, never>;
 export type EventsListParams = { afterSequence: number; limit?: number };
 export type EventsListResult = { events: Types.CoreEvent[]; nextSequence: number };
@@ -171,15 +175,20 @@ export type ProjectUnityLaunchConfigClearParams = { projectId: string; expectedR
 export type ProjectUnityLaunchConfigSetParams = { projectId: string; arguments: string[]; expectedRevision: number; idempotencyKey: string };
 export type ProjectsApplyCopyParams = { planId: string; expectedRevision?: number; idempotencyKey: string };
 export type ProjectsApplyDeleteDirectoryParams = { planId: string; expectedRevision?: number; idempotencyKey: string };
-export type ProjectsApplyUnityMigrationParams = { planId: string; idempotencyKey: string; inPlace?: boolean; copyOperationId?: string };
-export type ProjectsListParams = { cursor?: Types.RegistryCursor; limit?: number; view?: Types.ProjectListView; expectedViewSequence?: number };
+export type UnityMigrationTarget = { kind: "inPlace"; operationId?: never } | { kind: "copy"; operationId: string };
+export type ProjectsApplyUnityMigrationParams = { planId: string; idempotencyKey: string; target?: UnityMigrationTarget };
+export type ProjectsListParams = { limit?: number } & (
+    | { view?: never; cursor?: Types.RegistryCursor; expectedViewSequence?: never }
+    | { view: Types.ProjectListView; cursor?: never; expectedViewSequence?: never }
+    | { view: Types.ProjectListView; cursor: Types.RegistryCursor; expectedViewSequence: number }
+);
 export type ProjectsPlanCopyParams = { sourceProjectId: string; expectedRevision: number; target: Types.ProjectTarget; idempotencyKey: string };
 export type ProjectsPlanDeleteDirectoryParams = { projectId: string; expectedRevision: number; idempotencyKey: string };
 export type ProjectsPlanUnityMigrationParams = { projectId: string; targetInstallationId: string; expectedProjectRevision: number; idempotencyKey: string };
 export type RegistryListParams = { cursor?: Types.RepositoryCursor; limit?: number };
 export type RepositoryIdParams = { repositoryId: string };
 export type RepositoryInspectParams = { source: Types.RepositorySource; credentials?: Types.RepositoryCredentials };
-export type RepositoryListExportParams = { includeIntrinsic?: boolean; targetPath: string; expectedFingerprint: string; idempotencyKey: string };
+export type RepositoryListExportParams = { includeIntrinsic?: boolean; destinationFile: string; expectedFingerprint: string; idempotencyKey: string; confirm: boolean };
 export type RepositoryListInspectParams = { path: string };
 export type RepositoryListPreviewParams = { includeIntrinsic?: boolean };
 export type RepositoryMutationParams = { repositoryId: string; expectedRevision: number; idempotencyKey: string };
@@ -197,7 +206,7 @@ export type UnityInstallationsListParams = { cursor?: string; limit?: number; in
 export type UnityLaunchOptionsParams = { projectId: string; expectedProjectRevision: number; includeMigrationVersionOptions?: boolean };
 export type UnityLaunchParams = { projectId: string; installationId: string; expectedProjectRevision: number; idempotencyKey: string };
 export type UnityProjectIdParams = { projectId: string };
-export type UserPackageEnrollParams = { sourcePath: string; idempotencyKey: string };
+export type UserPackageRegisterParams = { sourcePath: string; idempotencyKey: string };
 export type UserPackageGetParams = { userPackageId: string };
 export type UserPackageMutationParams = { userPackageId: string; expectedRevision: number; idempotencyKey: string };
 export type UserPackagesListParams = { cursor?: Types.UserPackageCursor; limit?: number };
@@ -227,6 +236,7 @@ export interface NativeRpcMethods {
     "backups.create": { params: BackupCreateParams; result: Types.OperationAccepted };
     "backups.createDefaults": { params: BackupCreateDefaultsParams; result: BackupCreateDefaultsResult };
     "backups.restore": { params: BackupRestoreParams; result: Types.OperationAccepted };
+    "backups.restoreDefaults": { params: BackupRestoreDefaultsParams; result: BackupRestoreDefaultsResult };
     "clients.catalog.declare": { params: ClientCatalogDeclareParams; result: ClientCatalogDeclareResult };
     "clients.catalog.list": { params: ClientCatalogListParams; result: ClientCatalogListResult };
     "clients.connections.list": { params: ClientConnectionsListParams; result: ClientConnectionsListResult };
@@ -261,6 +271,7 @@ export interface NativeRpcMethods {
     "operations.get": { params: OperationsGetParams; result: Types.Operation };
     "operations.list": { params: Types.OperationsListParams; result: Types.OperationsListResult };
     "packages.applyPlan": { params: Types.PackageApplyPlanParams; result: PackageApplyPlanResult };
+    "packages.getProjectInventory": { params: Types.ProjectInventoryParams; result: Types.ProjectInventoryResult };
     "packages.planBulk": { params: Types.PackagePlanBulkParams; result: Types.PackagePlan };
     "packages.planDowngrade": { params: Types.PackagePlanDowngradeParams; result: Types.PackagePlan };
     "packages.planInstall": { params: Types.PackagePlanInstallParams; result: Types.PackagePlan };
@@ -268,13 +279,12 @@ export interface NativeRpcMethods {
     "packages.planRemove": { params: Types.PackagePlanRemoveParams; result: Types.PackagePlan };
     "packages.planResolve": { params: Types.PackagePlanResolveParams; result: Types.PackagePlan };
     "packages.planUpgrade": { params: PackagePlanUpgradeParams; result: Types.PackagePlan };
-    "packages.projectInventory": { params: Types.ProjectInventoryParams; result: Types.ProjectInventoryResult };
     "packages.queryProjectCandidates": { params: Types.ProjectCandidateRequest; result: Types.ProjectCandidatePage };
-    "packages.userPackages.enroll": { params: UserPackageEnrollParams; result: Types.UserPackageWriteResult };
     "packages.userPackages.get": { params: UserPackageGetParams; result: Types.UserPackageResult };
     "packages.userPackages.list": { params: UserPackagesListParams; result: Types.UserPackagesListResult };
     "packages.userPackages.refresh": { params: UserPackageMutationParams; result: Types.UserPackageWriteResult };
-    "packages.userPackages.remove": { params: UserPackageMutationParams; result: Types.UserPackageRemoveResult };
+    "packages.userPackages.register": { params: UserPackageRegisterParams; result: Types.UserPackageWriteResult };
+    "packages.userPackages.unregister": { params: UserPackageMutationParams; result: Types.UserPackageUnregisterResult };
     "projectTemplates.edit": { params: Types.ProjectTemplateEditParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.export": { params: Types.ProjectTemplatesExportParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.get": { params: Types.ProjectTemplateGetParams; result: Types.ProjectTemplateGetResult };
@@ -295,17 +305,18 @@ export interface NativeRpcMethods {
     "projects.register": { params: ProjectRegisterParams; result: NativeProjectWriteResult };
     "projects.setFavorite": { params: ProjectSetFavoriteParams; result: NativeProjectWriteResult };
     "projects.unregister": { params: ProjectMutationParams; result: Types.ProjectUnregisterResult };
-    "repositories.cancelListRegistration": { params: Types.RepositoryListCancelParams; result: Types.RepositoryListCancelResult };
     "repositories.exportListFile": { params: RepositoryListExportParams; result: Types.RepositoryListExportResult };
     "repositories.get": { params: RepositoryIdParams; result: NativeRepositoryResult };
-    "repositories.importListFile": { params: Types.RepositoryListImportParams; result: Types.RepositoryListImportResult };
     "repositories.inspect": { params: RepositoryInspectParams; result: NativeRepositoryResult & { previewId?: string } };
-    "repositories.inspectListFile": { params: RepositoryListInspectParams; result: Types.RepositoryListInspection };
     "repositories.list": { params: RegistryListParams; result: NativeRepositoriesListResult };
+    "repositories.listImport.apply": { params: Types.RepositoryListImportParams; result: Types.RepositoryListImportResult };
+    "repositories.listImport.cancel": { params: Types.RepositoryListCancelParams; result: Types.RepositoryListCancelResult };
+    "repositories.listImport.inspect": { params: RepositoryListInspectParams; result: Types.RepositoryListInspection };
+    "repositories.listImport.listPackages": { params: Types.RepositoryListImportPackagesParams; result: Types.RepositoryListImportPackagesResult };
+    "repositories.listImport.preview": { params: Types.RepositoryListImportPreviewParams; result: Types.RepositoryListImportPreview };
+    "repositories.listPackages": { params: RepositoryPackagesParams; result: Types.RepositoryPackagesResult };
     "repositories.move": { params: Types.RepositoryMoveParams; result: Types.RepositoryMoveResult };
-    "repositories.packages": { params: RepositoryPackagesParams; result: Types.RepositoryPackagesResult };
     "repositories.previewListExport": { params: RepositoryListPreviewParams; result: Types.RepositoryListPreview };
-    "repositories.previewListImport": { params: Types.RepositoryListImportPreviewParams; result: Types.RepositoryListImportPreview };
     "repositories.refresh": { params: RepositoryMutationParams; result: NativeRepositoryWriteResult };
     "repositories.refreshAll": { params: Types.RepositoryRefreshAllParams; result: Types.RepositoryRefreshAllResult };
     "repositories.register": { params: RepositoryRegisterParams; result: NativeRepositoryWriteResult };
@@ -316,6 +327,8 @@ export interface NativeRpcMethods {
     "settings.update": { params: SettingsUpdateParams; result: Types.SettingsGetResult };
     "state.check": { params: StateCheckParams; result: Types.OperationAccepted };
     "system.status": { params: EmptyParams; result: SystemStatusResult };
+    "unity.getLaunchOptions": { params: UnityLaunchOptionsParams; result: Types.UnityLaunchOptionsResult };
+    "unity.getWriterState": { params: UnityProjectIdParams; result: Types.UnityWriterState };
     "unity.hub.open": { params: Types.UnityHubOpenParams; result: Types.UnityHubOpenResult };
     "unity.installations.get": { params: UnityInstallationIdParams; result: Types.UnityInstallationResult };
     "unity.installations.list": { params: UnityInstallationsListParams; result: Types.UnityInstallationsListResult };
@@ -323,9 +336,7 @@ export interface NativeRpcMethods {
     "unity.installations.register": { params: UnityInstallationRegisterParams; result: Types.UnityInstallationResult };
     "unity.installations.remove": { params: UnityInstallationRemoveParams; result: Types.UnityInstallationRemoveResult };
     "unity.launch": { params: UnityLaunchParams; result: Types.UnityLaunchResult };
-    "unity.launchOptions": { params: UnityLaunchOptionsParams; result: Types.UnityLaunchOptionsResult };
     "unity.projectLaunchConfig.clear": { params: ProjectUnityLaunchConfigClearParams; result: Types.ProjectUnityLaunchConfigMutationResult };
     "unity.projectLaunchConfig.get": { params: UnityProjectIdParams; result: Types.ProjectUnityLaunchConfigResult };
     "unity.projectLaunchConfig.set": { params: ProjectUnityLaunchConfigSetParams; result: Types.ProjectUnityLaunchConfigMutationResult };
-    "unity.writerState": { params: UnityProjectIdParams; result: Types.UnityWriterState };
 }

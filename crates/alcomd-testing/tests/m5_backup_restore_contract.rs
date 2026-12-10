@@ -55,7 +55,7 @@ fn restore_wire_contract_uses_the_selected_archive_and_project_destination() {
     assert_eq!(CAPABILITY_BACKUPS_RESTORE_V1, "backups.restore.v1");
     let request = json!({
         "archivePath": "/other drive/项目.zip",
-        "destinationPath": "/work/还 原",
+        "destinationDirectory": "/work/还 原",
         "idempotencyKey": "restore-once",
     });
     let value: BackupRestoreParams = serde_json::from_value(request.clone()).expect("file request");

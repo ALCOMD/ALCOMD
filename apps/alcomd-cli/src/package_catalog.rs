@@ -17,7 +17,7 @@ pub(super) struct Candidates {
     project_id: String,
     /// The contentRevision returned by project get.
     #[arg(long)]
-    expected_revision: u64,
+    expected_content_revision: u64,
     /// JSON summary or versions view. A summary can request bulk actions.
     #[arg(long, value_parser = parse_json::<rpc::CandidateView>)]
     view: rpc::CandidateView,
@@ -34,7 +34,7 @@ impl From<Candidates> for rpc::ProjectCandidateRequest {
     fn from(query: Candidates) -> Self {
         Self {
             project_id: query.project_id,
-            expected_revision: query.expected_revision,
+            expected_content_revision: query.expected_content_revision,
             view: query.view,
             limit: query.limit,
             expected_snapshot: query.expected_snapshot,
@@ -48,7 +48,7 @@ pub(super) struct Bulk {
     project_id: String,
     /// The contentRevision returned by project get.
     #[arg(long)]
-    expected_revision: u64,
+    expected_content_revision: u64,
     /// Repeat for each JSON install, upgrade, remove or reinstall intent, in request order.
     #[arg(long = "intent", required = true, value_parser = parse_json::<rpc::PackageBulkIntent>)]
     intents: Vec<rpc::PackageBulkIntent>,
@@ -65,7 +65,7 @@ impl Bulk {
         let plan = client
             .package_plan_bulk(rpc::PackagePlanBulkParams {
                 project_id: self.project_id,
-                expected_revision: self.expected_revision,
+                expected_content_revision: self.expected_content_revision,
                 intents: self.intents,
             })
             .await?;
@@ -89,7 +89,7 @@ pub(super) struct Reinstall {
     sources: Vec<rpc::PackageReinstallSource>,
     /// The contentRevision returned by project get.
     #[arg(long)]
-    expected_revision: u64,
+    expected_content_revision: u64,
     #[arg(long, required_unless_present = "dry_run")]
     idempotency_key: Option<String>,
 }
@@ -110,7 +110,7 @@ impl Reinstall {
         let plan = client
             .package_plan_reinstall(rpc::PackagePlanReinstallParams {
                 project_id: self.project_id,
-                expected_revision: self.expected_revision,
+                expected_content_revision: self.expected_content_revision,
                 selection,
                 sources: self.sources,
             })
@@ -149,14 +149,14 @@ pub(super) enum UserPackage {
     Get {
         user_package_id: String,
     },
-    Enroll {
+    Register {
         source_path: PathBuf,
         #[arg(long)]
         idempotency_key: String,
     },
     Refresh(Mutation),
     /// Remove the registration and keep the package directory.
-    Remove(Mutation),
+    Unregister(Mutation),
 }
 
 impl UserPackage {
@@ -164,9 +164,9 @@ impl UserPackage {
         match self {
             Self::List { .. } => "package user-package list",
             Self::Get { .. } => "package user-package get",
-            Self::Enroll { .. } => "package user-package enroll",
+            Self::Register { .. } => "package user-package register",
             Self::Refresh(_) => "package user-package refresh",
-            Self::Remove(_) => "package user-package remove",
+            Self::Unregister(_) => "package user-package unregister",
         }
     }
 
@@ -186,12 +186,12 @@ impl UserPackage {
                     .user_package_get(rpc::UserPackageGetParams { user_package_id })
                     .await?,
             ),
-            Self::Enroll {
+            Self::Register {
                 source_path,
                 idempotency_key,
             } => serde_json::to_value(
                 client
-                    .user_package_enroll(rpc::UserPackageEnrollParams {
+                    .user_package_register(rpc::UserPackageRegisterParams {
                         source_path: absolute_path(source_path).map_err(CliError::LocalIo)?,
                         idempotency_key,
                     })
@@ -200,9 +200,9 @@ impl UserPackage {
             Self::Refresh(params) => {
                 serde_json::to_value(client.user_package_refresh(params.into()).await?)
             }
-            Self::Remove(params) => {
+            Self::Unregister(params) => {
                 confirm_high_impact(options)?;
-                serde_json::to_value(client.user_package_remove(params.into()).await?)
+                serde_json::to_value(client.user_package_unregister(params.into()).await?)
             }
         };
         result.map_err(|_| CliError::Client(alcomd_client::ClientError::InvalidResponse))

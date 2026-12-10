@@ -1,11 +1,11 @@
 import { useGuiWrite } from "./gui-write-attempt";
-import { requestErrorMessage } from "./request-errors";
+import { operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import type { BackupRestoreParams, ProjectsCreateParams, ProjectTemplateRef, ProjectTemplatesListResult, RpcError } from "@alcomd/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Operation } from "./core-models";
 import { DialogCloseButton, Button, Dialog, PathField, Select, TextField } from "./Material";
-import { AcceptedOperationProgress, OperationFollow, operationRequestOutcomeUnknown, operationResultProjectId, useAcceptedOperations, useActionScope } from "./CoreActions";
+import { AcceptedOperationProgress, OperationFollow, operationResultProjectId, useAcceptedOperations, useActionScope } from "./CoreActions";
 import { useCoreEvents, useWorkspaceInvalidation } from "./core-events-ui";
 import { capabilities, useCapability } from "./capabilities";
 import { FilePicker } from "./FilePicker";
@@ -182,10 +182,10 @@ export function CreateProjectDialog({ client, onChanged, onClose, onCompleted, o
         try {
             accepted = await client.projectsCreate(previous.params);
         } catch (caught: unknown) {
-            const failure = safeError(caught);
+            const failure = writeRecoveryError(safeError(caught), retrying);
             if (ownsDraft() && !operationRequestOutcomeUnknown(failure)) attempt.current = undefined;
             if (ownsDraft() && selection !== undefined && failure.code === "revision_conflict") void readCatalog().catch(() => {});
-            throw caught;
+            throw failure;
         }
         operations.accept(accepted.operationId, (completed) => {
             const projectId = operationResultProjectId(completed);
@@ -271,10 +271,11 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
     const [archivePath, setArchivePath] = useState<string>();
     const [choosing, setChoosing] = useState(false);
     const [configuredArchive, setConfiguredArchive] = useState<string>();
+    const [defaultsUnavailable, setDefaultsUnavailable] = useState(false);
     const details = useRef<HTMLDivElement>(null);
     const writeRequest = useGuiWrite(client, archivePath);
     const [projectName, setProjectName] = useState("");
-    const { directory: targetParent, setDirectory: setTargetParent, error: directoryError, projectTarget } = useProjectDirectory(client, configuredArchive !== undefined);
+    const [targetParent, setTargetParent] = useState("");
     const [operationId, setOperationId] = useState<string>();
     const [operation, setOperation] = useState<Operation>();
     const [busy, setBusy] = useState(false);
@@ -283,7 +284,7 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
     const attempt = useRef<BackupRestoreParams | undefined>(undefined);
     const isCurrent = useActionScope(client);
     const canRestore = useCapability(capabilities.backupsRestore);
-    const outcomeUnknown = operationRequestOutcomeUnknown(error);
+    const outcomeUnknown = attempt.current !== undefined && operationRequestOutcomeUnknown(error);
     const terminal = operation !== undefined && !ACTIVE_OPERATION_STATES.has(operation.state);
     const restored = operation?.state === "succeeded" ? operationResultProjectId(operation) : undefined;
 
@@ -300,9 +301,7 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
         inFlight.current = true;
         setBusy(true);
         try {
-            const start = targetParent || await client.settingsGet().then((value) => value.directories.projectDirectory, () => undefined);
-            if (!isCurrent()) return;
-            const selected = await client.selectDirectory(start);
+            const selected = await client.selectDirectory(targetParent || undefined);
             if (isCurrent() && selected !== undefined) {
                 setTargetParent(selected);
                 setError(undefined);
@@ -317,10 +316,9 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
 
     const restore = async () => {
         if (archivePath === undefined || !canRestore || inFlight.current || !ready) return;
-        const target = projectTarget(name);
         const params = outcomeUnknown ? attempt.current : {
             archivePath,
-            ...(target.kind === "default" ? { projectName: target.name } : { destinationPath: childPath(target.parentPath, target.name) }),
+            destinationDirectory: childPath(targetParent, name),
             idempotencyKey: crypto.randomUUID(),
         };
         if (params === undefined) return;
@@ -330,9 +328,16 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
         setError(undefined);
         try {
             const accepted = await client.backupRestore(params);
-            if (isCurrent()) setOperationId(accepted.operationId);
+            if (isCurrent()) {
+                attempt.current = undefined;
+                setOperationId(accepted.operationId);
+            }
         } catch (caught: unknown) {
-            if (isCurrent()) setError(safeError(caught));
+            if (isCurrent()) {
+                const failure = writeRecoveryError(safeError(caught), outcomeUnknown);
+                if (!operationRequestOutcomeUnknown(failure)) attempt.current = undefined;
+                setError(failure);
+            }
         } finally {
             inFlight.current = false;
             if (isCurrent()) setBusy(false);
@@ -354,35 +359,61 @@ export function RestoreProjectDialog({ client, onClose, onCompleted, onViewOpera
         }
     };
 
-    const confirmArchive = () => {
-        if (path.trim() === "" || choosing) return;
-        if (configuredArchive !== path) {
-            const parts = path.split(path.startsWith("/") ? "/" : /[\\/]/);
-            setProjectName(parts.at(-1)?.replace(/\.zip$/i, "") ?? "");
-            setConfiguredArchive(path);
-        }
-        setArchivePath(path);
+    const confirmArchive = async () => {
+        if (path.trim() === "" || choosing || inFlight.current) return;
         setError(undefined);
+        setDefaultsUnavailable(false);
+        if (configuredArchive === path) {
+            setArchivePath(path);
+            return;
+        }
+        inFlight.current = true;
+        setBusy(true);
+        try {
+            const defaults = await client.backupRestoreDefaults({ archivePath: path });
+            if (!isCurrent()) return;
+            setProjectName(defaults.projectName);
+            setTargetParent(defaults.parentDirectory);
+            setConfiguredArchive(path);
+            setArchivePath(path);
+        } catch (caught: unknown) {
+            if (!isCurrent()) return;
+            const failure = safeError(caught);
+            if (failure.code === "invalid_request" || failure.code === "invalid_params" || failure.code === "invalid_input") {
+                setError(failure);
+            } else {
+                setConfiguredArchive(undefined);
+                setDefaultsUnavailable(true);
+                setProjectName("");
+                setTargetParent("");
+                setArchivePath(path);
+            }
+        } finally {
+            inFlight.current = false;
+            if (isCurrent()) setBusy(false);
+        }
     };
 
     return <Dialog dismissible={!busy && !choosing} onClose={onClose} open title={t(archivePath === undefined ? "Restore from backup" : "Restore project")}
         actions={archivePath === undefined ? <>
-            <DialogCloseButton disabled={choosing} variant="text">{t("Cancel")}</DialogCloseButton>
-            <Button disabled={choosing || path.trim() === ""} onClick={confirmArchive} type="button">{t("Confirm")}</Button>
+            <DialogCloseButton disabled={busy || choosing} variant="text">{t("Cancel")}</DialogCloseButton>
+            <Button disabled={busy || choosing || path.trim() === ""} onClick={() => void confirmArchive()} type="button">{t("Confirm")}</Button>
         </> : undefined}>
-        {archivePath === undefined ? <FilePicker client={client} kind="file" choosePath={async () => {
+        {archivePath === undefined ? <><FilePicker client={client} kind="file" disabled={busy} choosePath={async () => {
             const start = path || await client.settingsGet().then((value) => value.directories.backupDirectory, () => undefined);
             if (!isCurrent()) return undefined;
             return client.selectFile("backupZip", start);
-        }} label={t("Backup")} value={path} onChoosingChange={setChoosing} onPathChange={setPath} /> : <div className="project-create-flow" ref={details}>
+        }} label={t("Backup")} value={path} onChoosingChange={setChoosing} onPathChange={(value) => { setPath(value); setError(undefined); }} />
+            {error === undefined ? null : <div role="alert"><p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code></div>}
+        </> : <div className="project-create-flow" ref={details}>
             {operationId === undefined ? <>
+                {defaultsUnavailable ? <p role="status">{t("Restore defaults could not be loaded. Enter a project name and choose its parent directory.")}</p> : null}
                 <TextField disabled={busy || outcomeUnknown} label={t("Project name")} onInput={(value) => { setProjectName(value); setError(undefined); }} value={projectName} />
                 <div className="project-target-picker">
                     <PathField disabled={busy || outcomeUnknown} label={t("Parent directory")} onInput={(value) => { setTargetParent(value); setError(undefined); }} value={targetParent} />
                     <Button disabled={busy || outcomeUnknown} onClick={() => void chooseParent()} type="button" variant="tonal">{t("Choose directory")}</Button>
                 </div>
                 <p title={displayPath(archivePath)}><strong>{t("Backup")}:</strong> {displayPath(archivePath)}</p>
-                {directoryError === undefined ? null : <div role="alert"><strong>{t("Default project location could not be loaded.")}</strong><p>{t(requestErrorMessage(directoryError.code))}</p><code>{directoryError.code}</code>{directoryError.diagnosticId === undefined ? null : <p><code>{directoryError.diagnosticId}</code></p>}</div>}
                 <div className="dialog-actions">
                     <DialogCloseButton disabled={busy} variant="text">{t("Cancel")}</DialogCloseButton>
                     <Button disabled={busy || outcomeUnknown} onClick={() => setArchivePath(undefined)} type="button" variant="text">{t("Back")}</Button>

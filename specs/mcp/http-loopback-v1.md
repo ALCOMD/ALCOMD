@@ -12,7 +12,7 @@
 - 请求头16KiB/32字段，body4MiB流式上限，非identity压缩415；32 TCP/16活跃请求或流，无无界等待队列。头/空闲10秒，body15秒，Core连接/处理60秒，输出10秒；响应预算4MiB，保留3MiB工具数据预算。
 - 订阅只接受 `toolsListChanged`。建立和首次确认限 10 秒，流自身限 10 分钟，最后一秒用于发送协议终态。15 秒 SSE 心跳，连续写阻塞限 10 秒。每适配器最多 4 条订阅，所有流与普通请求共享 16 槽上限。关闭流释放对应槽位。
 - Accept406、媒体415、body413、头431、读超时408、请求饱和429、业务前Core不可用503。协议错误沿冻结SDK映射；合法工具业务错误仍可HTTP200/isError。SDK原始动态错误不得反射到普通响应。
-- 连接关闭、SSE关闭、截止和停机只取消协议exchange，不取消已接受Operation。写响应未知沿`core_write_outcome_unknown`，禁止自动重试；显式以原Plan/revision/key恢复同一结果。Core负责继续执行和恢复。
+- 连接关闭、SSE 关闭、截止和停机只取消协议交换，已接受的任务由 Core 继续执行。收不到可信写入回包时报告 `write_outcome_unknown`。调用方可显式提交原工具、参数和幂等键找回原结果，适配器不自动重发。Core 已返回的业务结果继续使用对应错误码。
 - 仅请求级SSE及终态JSON，无SSE retry/replay。Cache-Control: no-store；现有tools/list保持ttl0/private。不记录原始 header/body 或秘密，错误有界，内部异常使用opaque diagnostic_id。
 
 验证覆盖真实 Core 上的 HTTP 和 HTTPS，含只读连接观测与业务恢复。

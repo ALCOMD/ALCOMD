@@ -514,7 +514,7 @@ async fn apply_step(core: &mut AlcomdClient, step: Step) -> Result<Reply> {
         }
         Step::EnrollLocalPackage { source_path, key } => {
             match core
-                .user_package_enroll(alcomd_protocol::UserPackageEnrollParams {
+                .user_package_register(alcomd_protocol::UserPackageRegisterParams {
                     source_path: source_path.clone(),
                     idempotency_key: key,
                 })
@@ -522,7 +522,7 @@ async fn apply_step(core: &mut AlcomdClient, step: Step) -> Result<Reply> {
             {
                 Ok(_) => {}
                 Err(ClientError::Remote(error))
-                    if error.code == "user_package_already_enrolled" =>
+                    if error.code == "user_package_already_registered" =>
                 {
                     if !has_enrolled_source(core, &source_path).await? {
                         return Err(ClientError::Remote(error).into());
@@ -597,7 +597,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn resources_merge_only_identical_enrollments_and_preserve_their_revision() {
-        use alcomd_protocol::{UserPackageEnrollParams, UserPackagesListParams};
+        use alcomd_protocol::{UserPackageRegisterParams, UserPackagesListParams};
         #[cfg(windows)]
         let _ipc_guard = crate::SELECTION_IPC_LOCK.lock().await;
         let root = std::env::temp_dir()
@@ -641,7 +641,7 @@ mod tests {
         let existing = package("first", "example.first");
         let next = package("next", "example.next");
         let before = core
-            .user_package_enroll(UserPackageEnrollParams {
+            .user_package_register(UserPackageRegisterParams {
                 source_path: existing.clone(),
                 idempotency_key: "previous-enrollment".into(),
             })
@@ -695,7 +695,7 @@ mod tests {
             )
             .await
             .expect_err("same package name in a different folder"),
-            "user_package_already_enrolled",
+            "user_package_already_registered",
         );
         std::fs::write(
             std::path::Path::new(&existing).join("package.json"),

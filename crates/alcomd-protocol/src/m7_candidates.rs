@@ -189,7 +189,7 @@ pub struct CandidateSourceOverride {
 pub struct ProjectCandidateRequest {
     pub project_id: String,
     /// The registered project's content revision.
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub view: CandidateView,
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -303,7 +303,7 @@ pub struct CandidateCursor {
 pub struct CandidateSnapshot {
     pub fingerprint: String,
     /// Project content revision bound to this snapshot.
-    pub project_revision: u64,
+    pub content_revision: u64,
     pub config_revision: u64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

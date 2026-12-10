@@ -200,7 +200,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.uiDeclaration": {
                         "type": "object",
@@ -490,7 +490,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.uiDeclaration": {
                         "type": "object",
@@ -736,7 +736,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.permissionGrant": {
                         "type": "object",
@@ -1117,7 +1117,7 @@
                     "m6-extension-runtime.expectedOptionalRevision": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     }
                 }
             },
@@ -1949,7 +1949,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.idempotencyKey": {
                         "type": "string",
@@ -2167,7 +2167,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.uiDeclaration": {
                         "type": "object",
@@ -2333,7 +2333,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.idempotencyKey": {
                         "type": "string",
@@ -2551,7 +2551,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.uiDeclaration": {
                         "type": "object",
@@ -2716,7 +2716,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     }
                 }
             },
@@ -3272,7 +3272,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.idempotencyKey": {
                         "type": "string",
@@ -3342,7 +3342,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -3518,7 +3518,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m6-extension-runtime.idempotencyKey": {
                         "type": "string",
@@ -3588,7 +3588,7 @@
                     "m6-extension-runtime.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",

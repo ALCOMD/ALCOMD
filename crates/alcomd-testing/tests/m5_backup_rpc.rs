@@ -74,14 +74,14 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
         .await
         .expect("register")
         .project;
-    let archive = external.join("Unity project.zip");
+    let archive = external.join("Unity project .zip");
     let request = BackupCreateParams {
         project_id: project.project_id.expect("registered project id"),
         expected_revision: project.revision.expect("registered project revision"),
         compression_mode: None,
         exclude_vpm_packages: Some(true),
         include_library: None,
-        destination_path: Some(path_string(&archive)),
+        destination_file: Some(path_string(&archive)),
         idempotency_key: "shared-key".to_owned(),
     };
     let mut first = AlcomdClient::connect(config.clone().with_mcp_local())
@@ -107,10 +107,24 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
     assert!(same.replayed);
     assert_eq!(same.operation_id, created.operation_id);
 
+    let defaults = owner
+        .backup_restore_defaults(alcomd_protocol::BackupRestoreDefaultsParams {
+            archive_path: path_string(&archive),
+        })
+        .await
+        .expect("read defaults for an external ZIP");
+    assert_eq!(
+        std::path::PathBuf::from(defaults.parent_directory),
+        projects
+            .canonicalize()
+            .expect("canonical project directory")
+    );
+    assert_eq!(defaults.project_name, "Unity project");
+    assert!(!projects.join(&defaults.project_name).exists());
     let inferred = BackupRestoreParams {
         archive_path: path_string(&archive),
         project_name: None,
-        destination_path: None,
+        destination_directory: None,
         idempotency_key: "derive-name-from-archive".to_owned(),
     };
     let saved = owner
@@ -131,7 +145,7 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
     let input = BackupRestoreParams {
         archive_path: path_string(&archive),
         project_name: None,
-        destination_path: Some(path_string(&target)),
+        destination_directory: Some(path_string(&target)),
         idempotency_key: "restore-external".to_owned(),
     };
     assert!(!target.exists());
@@ -209,7 +223,7 @@ async fn restore_rejects_an_unrelated_zip_with_a_nested_project() {
         .backup_restore(BackupRestoreParams {
             archive_path: path_string(&archive),
             project_name: None,
-            destination_path: Some(path_string(&target)),
+            destination_directory: Some(path_string(&target)),
             idempotency_key: "restore-unrelated-zip".into(),
         })
         .await;
@@ -238,7 +252,7 @@ fn restore_kill_request(root: &Path) -> BackupRestoreParams {
     BackupRestoreParams {
         archive_path: path_string(&root.join("Source.zip")),
         project_name: None,
-        destination_path: Some(path_string(&root.join("Restored"))),
+        destination_directory: Some(path_string(&root.join("Restored"))),
         idempotency_key: "restore-kill-apply".to_owned(),
     }
 }
@@ -479,7 +493,7 @@ fn subprocess_runs_backup_restore_until_parent_kills_it() {
                 compression_mode: Some(BackupCompression::Fast),
                 exclude_vpm_packages: Some(true),
                 include_library: Some(false),
-                destination_path: Some(path_string(&root.join("Source.zip"))),
+                destination_file: Some(path_string(&root.join("Source.zip"))),
                 idempotency_key: "restore-kill-backup".to_owned(),
             })
             .await
@@ -710,7 +724,7 @@ fn subprocess_runs_backup_until_parent_kills_it() {
                 compression_mode: Some(BackupCompression::Fast),
                 exclude_vpm_packages: Some(true),
                 include_library: Some(true),
-                destination_path: None,
+                destination_file: None,
                 idempotency_key: "backup-kill-create".to_owned(),
             })
             .await;
@@ -776,7 +790,7 @@ async fn run_kill_restart_case(checkpoint: &str) {
             compression_mode: Some(BackupCompression::Fast),
             exclude_vpm_packages: Some(true),
             include_library: Some(true),
-            destination_path: None,
+            destination_file: None,
             idempotency_key: "backup-kill-create".to_owned(),
         })
         .await

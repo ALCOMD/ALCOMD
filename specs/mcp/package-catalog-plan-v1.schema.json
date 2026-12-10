@@ -284,7 +284,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -300,9 +300,9 @@
             "required": [],
             "dependentRequired": {
                 "project_id": [
-                    "expected_revision"
+                    "expected_content_revision"
                 ],
-                "expected_revision": [
+                "expected_content_revision": [
                     "project_id"
                 ]
             }
@@ -320,7 +320,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -341,9 +341,9 @@
             ],
             "dependentRequired": {
                 "project_id": [
-                    "expected_revision"
+                    "expected_content_revision"
                 ],
-                "expected_revision": [
+                "expected_content_revision": [
                     "project_id"
                 ]
             }
@@ -355,7 +355,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -378,7 +378,7 @@
             },
             "required": [
                 "project_id",
-                "expected_revision",
+                "expected_content_revision",
                 "package_id"
             ],
             "allOf": [
@@ -417,7 +417,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -430,7 +430,7 @@
             },
             "required": [
                 "project_id",
-                "expected_revision",
+                "expected_content_revision",
                 "package_id"
             ]
         },
@@ -1052,7 +1052,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "project_revision": {
+                "content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "The project content revision bound to this plan."
                 },
@@ -1080,7 +1080,7 @@
             "required": [
                 "plan_id",
                 "project_id",
-                "project_revision",
+                "content_revision",
                 "action",
                 "state",
                 "change_set_fingerprint",
@@ -1511,7 +1511,7 @@
                 "project_id": {
                     "$ref": "#/$defs/id"
                 },
-                "expected_revision": {
+                "expected_content_revision": {
                     "$ref": "#/$defs/revision",
                     "description": "Use content_revision from alcomd_get_project."
                 },
@@ -1527,7 +1527,7 @@
             },
             "required": [
                 "project_id",
-                "expected_revision",
+                "expected_content_revision",
                 "intent"
             ],
             "allOf": [

@@ -7,10 +7,10 @@ const userPackageId = "00000000-0000-4000-8000-000000000113";
 test.use({ viewport: { width: 1440, height: 900 } });
 
 for (const entry of [
-    { route: "/resources/repositories", menu: "Repository list actions", action: "Import list", label: "Repository list file", path: "C:/fixture/repositories.txt", method: "repositoryListInspectFile" },
+    { route: "/resources/repositories", menu: "Repository list actions", action: "Import list", label: "Repository list file", path: "C:/fixture/repositories.txt", method: "repositoryListImportInspect" },
     { route: "/resources/templates", menu: "More template creation options", action: "Import template", label: "Template file", path: "C:\\Fixture\\input.alcomdtemplate", method: "projectTemplatesSave" },
     { route: "/projects", menu: "More project creation options", action: "Add existing project", label: "Project location", path: "C:\\Fixture\\Avatar", method: "projectRegister" },
-    { route: "/resources/user-packages", menu: undefined, action: "Enroll folder", label: "Source folder", path: "C:\\Fixture\\Avatar", method: "userPackageEnroll" }
+    { route: "/resources/user-packages", menu: undefined, action: "Enroll folder", label: "Source folder", path: "C:\\Fixture\\Avatar", method: "userPackageRegister" }
 ] as const) {
     test(`${entry.action} uses the shared picker and blocks closure while native selection is pending`, async ({ page }) => {
         await page.goto(`/browser-harness.html?route=${entry.route}&resource-lifecycle=1&hold-file-selection=1`);
@@ -60,10 +60,10 @@ test("folder picker accepts a typed or dropped directory only after confirmation
         detail: { type: "drop", ...position, paths: ["C:\\Fixture\\Dropped folder"] }
     })), position);
     await expect(input).toHaveValue("C:\\Fixture\\Dropped folder");
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([]);
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(userRow(page)).toBeVisible();
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([{ method: "packages.userPackages.enroll", params: { sourcePath: "C:\\Fixture\\Dropped folder" } }]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([{ method: "packages.userPackages.register", params: { sourcePath: "C:\\Fixture\\Dropped folder" } }]);
 });
 
 test("User Package details read the current Core record and return focus to their row", async ({ page }) => {
@@ -95,8 +95,8 @@ test("User Package detail read errors retry the same ID without changing enrollm
     await host.getByRole("button", { name: "Reconnect and retry", exact: true }).click();
     await expect(host.getByText("<private-user-package>", { exact: true })).toBeVisible();
     expect((await requests(page, "packages.userPackages.get")).every((request) => (request.params as { userPackageId: string }).userPackageId === userPackageId)).toBe(true);
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([]);
-    expect(await requests(page, "packages.userPackages.remove")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.unregister")).toEqual([]);
 });
 
 test("closed User Package details cannot replace the next read with an old snapshot", async ({ page }) => {
@@ -122,7 +122,7 @@ test("cancelled directory selection does not enroll a User Package", async ({ pa
     await page.locator("md-dialog[open]").getByRole("button", { name: "Select", exact: true }).click();
     await expect(page.getByText("No User Packages enrolled", { exact: true })).toBeVisible();
     expect(await requests(page, "selectDirectory")).toHaveLength(1);
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([]);
 });
 
 test("User Package enrollment, current details, refresh and confirmed removal use their existing RPCs", async ({ page }) => {
@@ -130,12 +130,12 @@ test("User Package enrollment, current details, refresh and confirmed removal us
     await page.getByRole("button", { name: "Enroll folder", exact: true }).click();
     const picker = page.locator("md-dialog[open]");
     await picker.getByRole("button", { name: "Select", exact: true }).click();
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([]);
     await picker.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(picker).toHaveCount(0);
     const row = userRow(page);
     await expect(row).toContainText("1.2.3");
-    expect(await requests(page, "packages.userPackages.enroll")).toEqual([{ method: "packages.userPackages.enroll", params: { sourcePath: "C:\\Fixture\\Avatar" } }]);
+    expect(await requests(page, "packages.userPackages.register")).toEqual([{ method: "packages.userPackages.register", params: { sourcePath: "C:\\Fixture\\Avatar" } }]);
     await row.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(row).toContainText("revision 2");
     await expect(row).toContainText("1.3.0");
@@ -148,11 +148,11 @@ test("User Package enrollment, current details, refresh and confirmed removal us
     await row.getByRole("button", { name: "Remove enrollment", exact: true }).click();
     await page.locator("md-dialog[open]").getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Remove User Package?", exact: true })).toBeHidden();
-    expect(await requests(page, "packages.userPackages.remove")).toEqual([]);
+    expect(await requests(page, "packages.userPackages.unregister")).toEqual([]);
     await row.getByRole("button", { name: "Remove enrollment", exact: true }).click();
     await page.locator("md-dialog[open]").getByRole("button", { name: "Remove enrollment", exact: true }).click();
     await expect(page.getByText("No User Packages enrolled", { exact: true })).toBeVisible();
-    expect(await requests(page, "packages.userPackages.remove")).toEqual([{ method: "packages.userPackages.remove", params: { userPackageId, expectedRevision: 2 } }]);
+    expect(await requests(page, "packages.userPackages.unregister")).toEqual([{ method: "packages.userPackages.unregister", params: { userPackageId, expectedRevision: 2 } }]);
 });
 
 test("User Package revision conflicts reload the list without retrying the mutation", async ({ page }) => {

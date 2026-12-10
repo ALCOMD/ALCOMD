@@ -7,7 +7,7 @@ export interface CandidateCursor { snapshotFingerprint: string; queryFingerprint
 export interface CandidateSnapshot {
     fingerprint: string;
     /** The project content revision bound to this snapshot. */
-    projectRevision: number;
+    contentRevision: number;
     configRevision: number;
 }
 export interface CandidateFilter {
@@ -18,7 +18,7 @@ export interface CandidateFilter {
 export interface ProjectCandidateRequest {
     projectId: string;
     /** Use the registered project's contentRevision. */
-    expectedRevision: number;
+    expectedContentRevision: number;
     view: { kind: "summary"; packageIds?: string[]; sources?: Array<{ packageId: string; source: CandidateSource }>; filter?: CandidateFilter; bulkPackageIds?: string[] } | { kind: "versions"; packageId: string; source?: CandidateSource };
     limit?: number;
     expectedSnapshot?: string;

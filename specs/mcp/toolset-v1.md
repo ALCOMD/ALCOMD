@@ -3,7 +3,7 @@
 状态见[直连合同](../../docs/exec-plans/direct-connections.md)。
 MCP 接入版本为 `2026-07-28` 和 `2025-06-18`。两者共用同一业务工具合同。
 
-正式输入输出、错误枚举及annotations见[包卸载工具Schema](package-removal-v1.schema.json)，完整授权与执行边界见[M8 ExecPlan](../../docs/exec-plans/M8-mcp-protocol-and-management.md#工具与管理界面)。没有v3别名、通用RPC透传或无凭据业务调用。
+正式输入输出、错误枚举和 annotations 见各工具的 Schema。STDIO 和回环 HTTP／HTTPS 均直接接受 MCP 请求，工具参数及业务确认按现行合同校验。
 
 ## 架构
 
@@ -43,7 +43,7 @@ alcomd_
 ```text
 alcomd_list_projects
 alcomd_get_project
-alcomd_plan_package_uninstall
+alcomd_plan_package_remove
 alcomd_apply_package_changes
 alcomd_get_operation
 alcomd_cancel_operation
@@ -53,7 +53,7 @@ alcomd_cancel_operation
 
 ## 项目与用户包
 
-项目刷新、收藏、移出列表、目录删除、Unity 迁移、项目候选查询和用户包登记管理均使用具名工具。登记现有项目时，Core 校验指定的 Unity 工程根目录。每项工具的 `x-alcomd-method` 指向同一原生 Core 用例。项目列表接受排序和搜索视图，续页透传原游标和 `view_sequence`。目录删除与 Unity 迁移先生成计划，确认后以原 `plan_id` 应用。Unity 6 SDK 迁移由调用者使用 `in_place: true` 明确确认原地写入，或提供原调用者已成功完成且目标项目匹配的 `copy_operation_id`。两项证明互斥。写操作的回执未知时，保留首次提交的参数和幂等键。[工具及字段定义](project-catalog-v1.schema.json)
+项目刷新、收藏、移出列表、目录删除、Unity 迁移、项目候选查询和用户包登记管理均使用具名工具。登记现有项目时，Core 校验指定的 Unity 工程根目录。每项工具的 `x-alcomd-method` 指向同一原生 Core 用例。项目列表接受排序和搜索视图，续页透传原游标和 `view_sequence`。项目和任务列表只在尚有下一页时返回 `next_cursor`。目录删除与 Unity 迁移先生成计划，确认后以原 `plan_id` 应用。写操作的回执未知时，保留首次提交的参数和幂等键。[工具及字段定义](project-catalog-v1.schema.json)
 
 项目候选工具返回 Core 生成的推荐、来源、批量操作与快照。用户包工具使用共享 MCP 业务身份管理同一本机目录。确认登记或移除时，区分注册记录和磁盘上的包目录。更改原生字段后运行 `python scripts/generate-project-tool-schemas.py`。`--check` 检查已发布的工具定义。
 
@@ -73,25 +73,25 @@ alcomd_cancel_operation
 
 `alcomd_plan_package_changes` 复用相同项目与修订输入，支持安装、升级、降级、卸载、重新解析、选定包或全部重装，以及最多 256 项的批量意图。可在安装或升级中指定版本范围及预发布策略。精确安装、升级或降级可明确选择 Unity 兼容性例外，Core 在 Plan 中列出风险并沿用原确认规则。
 
-包计划和带项目上下文的包目录查询使用项目详情的 `content_revision`。包候选查询同样绑定内容修订。Apply 使用原包计划返回的 `project_revision`。`alcomd_set_project_favorite` 使用项目详情的登记 `revision`。
+包计划和带项目上下文的包目录查询使用项目详情的 `content_revision`。包计划与候选查询使用 `expected_content_revision`。Apply 提交计划 ID、幂等键和客户端确认，Core 重新校验原计划保存的内容修订。`alcomd_set_project_favorite` 使用项目详情的登记 `revision`。
 
 MCP、GUI 与 CLI 复用 Core 的已登记来源、可见性、解析与归档校验。获得所需业务权限的 MCP 客户端可使用已登记的公开或认证仓库、带查询参数的来源、本地仓库和用户包。Core 在原有范围内处理仓库凭据与下载头，MCP 响应只给安全的来源标识和普通文档链接。MCP 目录在协商 `mcp.packages.catalog-plan.v1` 后按实时权限展示这些工具。
 
 ## 仓库管理
 
-仓库工具使用与 GUI 和 CLI 相同的 `repositories.*` 方法及分页游标。检查来源后，Core 返回仓库快照和绑定到调用者与凭据的预览 ID。登记时确认该 ID，Core 重新核对来源和内容。来源变动须重新检查。登记、刷新和移除均使用原幂等键重试。固有条目遵守提供者的移除规则，允许与同源的用户附加条目共存。身份认证请求头仅在检查时提供。[工具合同](operations-v1.schema.json)
+仓库工具使用与 GUI 和 CLI 相同的 `repositories.*` 方法及分页游标。检查来源后，Core 返回仓库快照和绑定到调用者与凭据的预览 ID。登记时确认该 ID，Core 重新核对来源和内容。来源变动须重新检查。登记、刷新和移除均使用原幂等键重试。固有条目遵守提供者的移除规则，允许与同源的用户附加条目共存。身份认证请求头仅在检查时提供。导出配置时先读取预览，再向 `alcomd_export_repository_file` 传入 `destination_file` 绝对路径、相同范围与指纹、幂等键及 `confirm: true`。文件可能包含明文凭据。传入 `confirm: false` 时，Core 返回 `confirmation_required`。[工具合同](operations-v1.schema.json)
 
-导入仓库文件时，先用 `alcomd_inspect_repository_file` 查看 Core 所在机器上的文件清单，然后用 `alcomd_preview_repository_import` 下载并解析仓库。准备阶段接收文件路径、`expected_fingerprint` 和 `idempotency_key`，可传 `overwrite_existing: false` 保留已有配置。返回值包含 `preview_id` 和逐行仓库、包摘要及错误信息。传入 `previous_preview_id` 可重试失败项，再同时给出 `package_line` 和 `package_offset` 可读取单行的后续包。用户确认已审阅的预览后，才可用 `alcomd_import_repository_file` 提交 `preview_id`、`idempotency_key` 和 `confirm: true`。`alcomd_cancel_repository_import` 按准备或登记阶段的原键停止接纳新项。[工具合同](operations-v1.schema.json)
+导入仓库文件时，先用 `alcomd_inspect_repository_import` 查看 Core 所在机器上的文件清单，然后用 `alcomd_preview_repository_import` 下载并解析仓库。准备阶段接收文件路径、`expected_fingerprint` 和 `idempotency_key`，可传 `overwrite_existing: false` 保留已有配置。返回值包含 `preview_id`、逐行仓库、包摘要和错误信息。重试失败项时传入 `previous_preview_id` 和新键，准备回包丢失时重发原请求和键。用 `alcomd_list_repository_import_packages` 传入预览 ID、`line` 和从零开始的 `offset` 查看单行的后续包。用户确认已审阅的预览后，才可用 `alcomd_apply_repository_import` 提交 `preview_id`、`idempotency_key` 和 `confirm: true`。`alcomd_cancel_repository_import` 按准备或登记阶段的原键停止接纳新项。[工具合同](operations-v1.schema.json)
 
 ## 项目和备份
 
 项目登记、创建和复制预演使用各自的原生 Core 方法。路径使用 Core 所在机器的文件系统。参数及结果见[项目工具 Schema](project-catalog-v1.schema.json)和[备份及复制确认工具 Schema](project-workflows-v1.schema.json)。
 
-- `alcomd_register_project` 接收现有项目目录的绝对路径，也可用相对路径在默认项目目录中选择项目。
+- `alcomd_register_project` 接收 Core 所在机器上现有项目目录的绝对路径。
 - `alcomd_create_project` 接收单独的目录名，父目录可使用默认项目目录，也可通过 `parent_path` 指定绝对路径。`alcomd_list_project_templates` 提供可用于创建的模板 `record_id` 和修订。同一内容 `id` 可来自多个固有模板。含包的模板沿用现有包与仓库能力。
 - `alcomd_plan_project_copy` 冻结源项目修订和目标父目录身份。目标提供单独的目录名，父目录可使用默认项目目录或指定绝对路径。确认后用 `alcomd_apply_project_copy` 提交原 Plan。
-- `alcomd_create_backup` 生成 Unity 工程根目录结构的普通 ZIP。可指定完整的 `destination_path`，也可使用默认备份位置。
-- `alcomd_restore_backup` 接收 `archive_path` 和显式确认，可恢复默认备份目录之外的文件。可以用 `destination_path` 指定完整的新项目目录，也可以用 `project_name` 在默认项目目录中命名。两项均省略时使用 ZIP 文件名。
+- `alcomd_create_backup` 生成 Unity 工程根目录结构的普通 ZIP。可指定完整的 `destination_file`，也可使用默认备份位置。
+- `alcomd_restore_backup` 接收 `archive_path` 和显式确认，可恢复默认备份目录之外的文件。可以用 `destination_directory` 指定完整的新项目目录，也可以用 `project_name` 在默认项目目录中命名。两项均省略时使用 ZIP 文件名。
 
 Core 在接受任务前核对当前授权、路径身份及目的地可用性。已接受任务通过现有 Operation 查询或取消。写响应丢失时按原参数同键恢复。
 
@@ -122,10 +122,10 @@ Core 按当前调用者检查业务权限。GUI 与 CLI 通过 Core 只读展示
 
 | MCP 工具 | 共享 Core 方法 | 所需 Core 权限 |
 | --- | --- | --- |
-| `alcomd_list_installed_packages` | `packages.projectInventory` | `projects.read`、`packages.read` |
+| `alcomd_get_project_package_inventory` | `packages.getProjectInventory` | `projects.read`、`packages.read` |
 | `alcomd_get_project_template` | `projectTemplates.get` | `projects.create` |
 | `alcomd_edit_project_template` | `projectTemplates.edit` | `projects.manage` |
-| `alcomd_create_project_template` | `projectTemplates.save` | `projects.manage`，项目来源还需要 `projects.read` |
+| `alcomd_save_project_template` | `projectTemplates.save` | `projects.manage`，项目来源还需要 `projects.read` |
 | `alcomd_export_project_template` | `projectTemplates.export` | `projects.manage` |
 | `alcomd_remove_project_template` | `projectTemplates.remove` | `projects.manage` |
 
@@ -137,7 +137,9 @@ Core 按当前调用者检查业务权限。GUI 与 CLI 通过 Core 只读展示
 任务。移除返回模板 ID 与移除修订，重放原请求返回同一结果，保留后来重建的模板。
 工具字段见[项目包 Schema](project-inventory-v1.schema.json)和[模板 Schema](template-edit-v1.schema.json)。
 
-Unity 迁移使用 `alcomd_plan_project_unity_migration` 预检当前项目、目标安装和 SDK。默认先确认项目复制，成功后用副本项目 ID 再取得迁移计划。确认 `alcomd_apply_project_unity_migration` 写入所选项目，用户可明确选择原地升级。复制与迁移有独立的 Operation 和幂等回执。Unity 6 的副本计划以 `copy_operation_id` 证明写入目标是已完成复制所产生的项目。原地操作显式传入 `in_place: true`。Apply 前可从已生成的迁移计划响应读取 `destination_path` 和 `plan.target_sdk_version`。
+Unity 迁移使用 `alcomd_plan_project_unity_migration` 预检当前项目、目标安装和 SDK。默认先确认项目复制，成功后用副本项目 ID 再取得迁移计划。确认 `alcomd_apply_project_unity_migration` 写入所选项目，用户可明确选择原地升级。复制与迁移有独立的 Operation 和幂等回执。Unity 6 的 Plan 和 Apply 使用同一种 `target` 对象。副本目标使用 `{ "kind": "copy", "operation_id": "…" }` 证明原调用者已成功复制计划中的项目。原地目标使用 `{ "kind": "inPlace" }`。Apply 前可从已生成的迁移计划响应读取 `destination_path` 和 `plan.target_sdk_version`。
+
+工具参数和结果中的 JSON 整数沿用公共 RPC 的安全整数范围。超出范围的参数返回 `InvalidParams`，各字段仍需符合工具 Schema。
 
 GUI 与 CLI 使用原生只读连接列表。MCP 公开工具保留运行时与传输活动查询。
 

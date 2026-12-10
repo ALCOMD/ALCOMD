@@ -20,6 +20,14 @@ export function isCoreStartupError(code: string): boolean {
     return code === "data_schema_unsupported" || code === "store_unavailable" || code === "daemon_start_timeout";
 }
 
+export function writeRecoveryError(error: RpcError, recovering?: boolean): RpcError {
+    // Failure to reach Core on a retry cannot settle the original write.
+    if (recovering && (error.code === "daemon_unavailable" || isCoreStartupError(error.code))) {
+        return { ...error, code: "write_outcome_unknown" };
+    }
+    return error;
+}
+
 /** Finite mappings to authored translation keys, without guessing from prefixes. */
 export function requestErrorMessage(code: string): string {
     switch (code) {
@@ -29,6 +37,8 @@ export function requestErrorMessage(code: string): string {
             return "Some information is missing or invalid. Check the inputs before submitting again.";
         case "daemon_unavailable":
             return "Core is unavailable. Reconnect and check any submitted task before repeating a change.";
+        case "write_outcome_unknown":
+            return "The write result is unknown. Retry with the same details to recover the original request.";
         case "daemon_start_timeout":
             return "Core did not become ready within five seconds. Reconnect to try again.";
         case "desktop_unavailable":
@@ -143,12 +153,15 @@ export function requestErrorMessage(code: string): string {
             return "This action cannot preserve the source's embedded credentials or authentication headers. Handle this source separately.";
         case "repository_refresh_required":
             return "The repository metadata needs refreshing. Refresh it before reviewing package changes.";
+        case "confirmation_required":
+            return "Review the operation and confirm before continuing.";
         case "repository_list_invalid":
             return "The repository list is invalid. Use UTF-8 and stay within 1 MiB and 4,096 entries.";
         case "repository_list_configuration_failed":
         case "repository_list_import_incomplete":
             return "Some repository configuration could not be applied. Completed changes are kept. Review the repository list before importing again.";
         case "repository_list_changed":
+        case "repository_list_preview_expired":
             return "The repository list preview is no longer current. Preview the list again before continuing.";
         case "repository_list_target_exists":
             return "The destination already exists and was kept. Choose a new file name.";
@@ -165,7 +178,7 @@ export function requestErrorMessage(code: string): string {
             return "This source cannot be represented in the repository URL list. Handle it separately.";
         case "user_package_not_found":
             return "This user package is no longer registered. Refresh the user package list.";
-        case "user_package_already_enrolled":
+        case "user_package_already_registered":
             return "This package source is already registered. Use the existing user package.";
         case "user_package_source_unavailable":
             return "The user package folder is unavailable. Check its location and access permissions.";
@@ -282,4 +295,8 @@ export function requestErrorMessage(code: string): string {
         default:
             return "The request did not complete for an unrecognized reason.";
     }
+}
+
+export function operationRequestOutcomeUnknown(error: RpcError | undefined): boolean {
+    return error?.code === "write_outcome_unknown";
 }

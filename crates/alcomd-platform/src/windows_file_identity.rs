@@ -2,19 +2,19 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{OsStr, c_void};
+use std::ffi::c_void;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::{MaybeUninit, size_of};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileIdInfo, FileStandardInfo,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_NONE,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_STANDARD_INFO, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx,
+    GetFinalPathNameByHandleW, VOLUME_NAME_NONE,
 };
 
 /// Authoritative identity of one filesystem object on the current Windows machine.
@@ -35,22 +35,10 @@ impl WindowsFileIdentity {
     }
 }
 
-struct OwnedHandle(HANDLE);
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        // SAFETY: this guard is created only for a successful CreateFileW result,
-        // owns that HANDLE exclusively, exposes no raw access, and closes it once.
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
 /// Returns the final target object's volume serial and 128-bit file ID.
 pub fn file_identity(path: &Path) -> io::Result<WindowsFileIdentity> {
     let handle = open_object(path)?;
-    identity_from_handle(handle.0)
+    file_identity_from_file(&handle)
 }
 
 pub(crate) fn file_identity_from_file(file: &std::fs::File) -> io::Result<WindowsFileIdentity> {
@@ -111,7 +99,7 @@ pub fn file_link_count(path: &Path) -> io::Result<u32> {
     // FileStandardInfo initializes the complete output on a nonzero return.
     let succeeded = unsafe {
         GetFileInformationByHandleEx(
-            handle.0,
+            handle.as_raw_handle(),
             FileStandardInfo,
             information.as_mut_ptr().cast::<c_void>(),
             size_of::<FILE_STANDARD_INFO>() as u32,
@@ -127,38 +115,14 @@ pub fn file_link_count(path: &Path) -> io::Result<u32> {
     Ok(information.NumberOfLinks)
 }
 
-fn open_object(path: &Path) -> io::Result<OwnedHandle> {
-    let wide_path = nul_terminated(path.as_os_str())?;
-    // SAFETY: `wide_path` is NUL-terminated and remains alive for the call. All
-    // other pointers are null as required. OPEN_REPARSE_POINT is intentionally
-    // absent, so CreateFileW resolves a root symlink/junction to its final target.
-    let raw_handle = unsafe {
-        CreateFileW(
-            wide_path.as_ptr(),
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            null_mut(),
-        )
-    };
-    if raw_handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(OwnedHandle(raw_handle))
-}
-
-fn nul_terminated(path: &OsStr) -> io::Result<Vec<u16>> {
-    let mut wide = path.encode_wide().collect::<Vec<_>>();
-    if wide.contains(&0) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "filesystem path contains an embedded NUL",
-        ));
-    }
-    wide.push(0);
-    Ok(wide)
+fn open_object(path: &Path) -> io::Result<File> {
+    // Keep the metadata-only directory handle and normal target resolution.
+    // Rust's Windows filesystem API handles absolute paths beyond MAX_PATH.
+    OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
 }
 
 #[cfg(test)]
@@ -231,6 +195,31 @@ mod tests {
         fs::create_dir(&target).expect("recreate path");
         let _fresh_identity = file_identity(&target).expect("fresh identity query");
         fs::remove_dir_all(&root).expect("remove temporary tree");
+    }
+
+    #[test]
+    fn metadata_queries_accept_long_windows_paths() {
+        use std::os::windows::ffi::OsStrExt;
+
+        let root = temporary_directory("long");
+        let first = root.join("a".repeat(125));
+        let directory = first.join("b".repeat(125));
+        let path = directory.join("manifest.json");
+        assert!(path.as_os_str().encode_wide().count() > 260);
+        fs::create_dir_all(&directory).expect("create long directory path");
+        fs::write(&path, b"{}").expect("write manifest");
+
+        let opened = File::open(&path).expect("open manifest with normal file API");
+        let expected = file_identity_from_file(&opened).expect("read identity from open handle");
+        drop(opened);
+        assert_eq!(file_identity(&path).expect("long file identity"), expected);
+        assert_eq!(file_link_count(&path).expect("long file link count"), 1);
+        file_identity(&directory).expect("long directory identity");
+
+        fs::remove_file(path).expect("remove manifest");
+        fs::remove_dir(directory).expect("remove inner directory");
+        fs::remove_dir(first).expect("remove outer directory");
+        fs::remove_dir(root).expect("remove fixture root");
     }
 
     #[test]

@@ -1,4 +1,5 @@
-import type { BackupCreateDefaultsParams, BackupCreateDefaultsResult, BackupCreateParams, BackupRestoreParams } from "@alcomd/sdk";
+import type { BackupCreateDefaultsParams, BackupCreateDefaultsResult, BackupCreateParams, BackupRestoreDefaultsParams, BackupRestoreDefaultsResult, BackupRestoreParams } from "@alcomd/sdk";
+import type { RepositoryListImportPackagesParams, RepositoryListImportPackagesResult } from "@alcomd/sdk";
 import type { ProjectSource, ProjectTarget } from "@alcomd/sdk";
 import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExportParams, ProjectTemplatesExportResult, ProjectTemplatesListResult, ProjectTemplatesSaveParams, ProjectTemplatesSaveResult, ProjectTemplatesRemoveParams, ProjectTemplatesRemoveResult } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
@@ -12,12 +13,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { GuiEventsRequest, GuiEventMessage, GuiEventSubscription } from "./event-types";
 import type { GuiUnityWindows, UnityWindowSnapshot } from "./unity-window-observation";
 import type { ProjectListView } from "./core-models";
+import { operationRequestOutcomeUnknown, writeRecoveryError } from "./request-errors";
 
-import type { ExtensionGrantResult, ExtensionOperationResult, ExtensionPlanResult, ExtensionsListResult, Operation, OperationAccepted, OperationWriteResult, OperationsListResult, PackageApplyPlanParams, PackageCursor, PackagePlan, PackagePlanBulkParams, PackagePlanDowngradeParams, PackagePlanInstallParams, PackagePlanRemoveParams, PackagePlanResolveParams, PackagePlanReinstallParams, ProjectUnityLaunchConfigMutationResult, ProjectUnityLaunchConfigResult, ProjectResult, ProjectsApplyCopyResult, ProjectsApplyDeleteDirectoryResult, ProjectsPlanCopyResult, ProjectsPlanDeleteDirectoryResult, ProjectsApplyUnityMigrationResult, ProjectsPlanUnityMigrationResult, ProjectUnregisterResult, ProjectWriteResult, ProjectsListResult, RegistryCursor, RepositoriesListResult, RepositoryCursor, RepositoryPackagesResult, RepositoryResult, RepositorySource, RepositoryUnregisterResult, RepositoryWriteResult, SettingsGetResult, SettingsUpdate, SystemStatus, UnityInstallationResult, UnityInstallationRemoveResult, UnityInstallationsListResult, UnityLaunchResult, UnityLaunchOptionsResult, UnityWriterState, UserPackageCursor, UserPackageRemoveResult, UserPackageResult, UserPackagesListResult, UserPackageWriteResult } from "./core-models";
+import type { ExtensionGrantResult, ExtensionOperationResult, ExtensionPlanResult, ExtensionsListResult, Operation, OperationAccepted, OperationWriteResult, OperationsListResult, PackageApplyPlanParams, PackageCursor, PackagePlan, PackagePlanBulkParams, PackagePlanDowngradeParams, PackagePlanInstallParams, PackagePlanRemoveParams, PackagePlanResolveParams, PackagePlanReinstallParams, ProjectUnityLaunchConfigMutationResult, ProjectUnityLaunchConfigResult, ProjectResult, ProjectsApplyCopyResult, ProjectsApplyDeleteDirectoryResult, ProjectsPlanCopyResult, ProjectsPlanDeleteDirectoryResult, ProjectsApplyUnityMigrationResult, ProjectsPlanUnityMigrationResult, ProjectUnregisterResult, ProjectWriteResult, ProjectsListResult, RegistryCursor, RepositoriesListResult, RepositoryCursor, RepositoryPackagesResult, RepositoryResult, RepositorySource, RepositoryUnregisterResult, RepositoryWriteResult, SettingsGetResult, SettingsUpdate, SystemStatus, UnityInstallationResult, UnityInstallationRemoveResult, UnityInstallationsListResult, UnityLaunchResult, UnityLaunchOptionsResult, UnityWriterState, UserPackageCursor, UserPackageUnregisterResult, UserPackageResult, UserPackagesListResult, UserPackageWriteResult } from "./core-models";
 
 export type FileDrag = { type: "leave" } | { type: "hover"; x: number; y: number } | { type: "drop"; x: number; y: number; paths: string[] };
 export type NativeFileKind = "backupZip" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment";
-type UnityMigrationMode = { inPlace: true; copyOperationId?: never } | { inPlace?: never; copyOperationId: string };
+type UnityMigrationMode = NativeRpcMethods["projects.applyUnityMigration"]["params"]["target"];
 
 export interface GuiRpcClient {
     clientCatalogList(params: NativeRpcMethods["clients.catalog.list"]["params"]): Promise<NativeRpcMethods["clients.catalog.list"]["result"]>;
@@ -55,12 +57,13 @@ export interface GuiRpcClient {
     projectApplyDeleteDirectory(planId: string, expectedRevision: number): Promise<ProjectsApplyDeleteDirectoryResult>;
     repositoriesInspect(source: RepositorySource, credentials?: RepositoryCredentials): Promise<RepositoryResult & {previewId?:string}>;
     selectRepositoryListFile(mode: "open" | "save", fileName?: string, currentPath?: string): Promise<string | undefined>;
-    repositoryListInspectFile(path: string): Promise<RepositoryListInspection>;
-    repositoryListPreviewImport(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview>;
-    repositoryListImportFile(params: RepositoryListImportParams): Promise<RepositoryListImportResult>;
-    repositoryListCancelRegistration(idempotencyKey: string): Promise<RepositoryListCancelResult>;
+    repositoryListImportInspect(path: string): Promise<RepositoryListInspection>;
+    repositoryListImportPreview(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview>;
+    repositoryListImportListPackages(params: RepositoryListImportPackagesParams): Promise<RepositoryListImportPackagesResult>;
+    repositoryListImportApply(params: RepositoryListImportParams): Promise<RepositoryListImportResult>;
+    repositoryListImportCancel(idempotencyKey: string): Promise<RepositoryListCancelResult>;
     repositoryListPreviewExport(includeIntrinsic?: boolean): Promise<RepositoryListPreview>;
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic?: boolean): Promise<RepositoryListExportResult>;
+    repositoryListExportFile(destinationFile: string, expectedFingerprint: string, confirm: boolean, includeIntrinsic?: boolean): Promise<RepositoryListExportResult>;
     repositoriesList(cursor?: RepositoryCursor): Promise<RepositoriesListResult>;
     repositoryGet(repositoryId: string): Promise<RepositoryResult>;
     repositoryPackages(repositoryId: string, cursor?: PackageCursor): Promise<RepositoryPackagesResult>;
@@ -82,9 +85,9 @@ export interface GuiRpcClient {
     packageApplyPlan(params: PackageApplyPlanParams): Promise<{ operationId: string; replayed: boolean }>;
     userPackagesList(cursor?: UserPackageCursor): Promise<UserPackagesListResult>;
     userPackageGet(userPackageId: string): Promise<UserPackageResult>;
-    userPackageEnroll(sourcePath: string, idempotencyKey: string): Promise<UserPackageWriteResult>;
+    userPackageRegister(sourcePath: string, idempotencyKey: string): Promise<UserPackageWriteResult>;
     userPackageRefresh(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageWriteResult>;
-    userPackageRemove(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageRemoveResult>;
+    userPackageUnregister(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageUnregisterResult>;
     unityInstallationsList(cursor?: string, includeVersionOptions?: boolean): Promise<UnityInstallationsListResult>;
     unityInstallationGet(installationId: string): Promise<UnityInstallationResult>;
     unityInstallationRegister(executablePath: string, idempotencyKey: string): Promise<UnityInstallationResult>;
@@ -108,6 +111,7 @@ export interface GuiRpcClient {
     backupCreate(params: BackupCreateParams): Promise<OperationAccepted>;
     backupCreateDefaults(params: BackupCreateDefaultsParams): Promise<BackupCreateDefaultsResult>;
     backupRestore(params: BackupRestoreParams): Promise<OperationAccepted>;
+    backupRestoreDefaults(params: BackupRestoreDefaultsParams): Promise<BackupRestoreDefaultsResult>;
     extensionsList(cursor?: string): Promise<ExtensionsListResult>;
     extensionGet(extensionId: string): Promise<ExtensionResult>;
     extensionPermissionsList(extensionId: string, cursor?: string): Promise<ExtensionPermissionsListResult>;
@@ -133,16 +137,18 @@ class TauriGuiRpcClient implements GuiRpcClient {
     private async externalWrite<Result>(command: string, args: Record<string, unknown>, nested: boolean): Promise<Result> {
         const input = JSON.stringify(args);
         const interrupted = this.interruptedWrites.get(command);
-        const key = interrupted?.input === input ? interrupted.key : crypto.randomUUID();
+        const recovering = interrupted?.input === input;
+        const key = recovering ? interrupted.key : crypto.randomUUID();
         this.interruptedWrites.delete(command);
         const request = { ...args, idempotencyKey: key };
         try {
             return await invokeTyped<Result>(command, nested ? { params: request } : request);
         } catch (error: unknown) {
-            if (normalizeRpcError(error).code === "daemon_unavailable") {
+            const failure = writeRecoveryError(normalizeRpcError(error), recovering);
+            if (operationRequestOutcomeUnknown(failure)) {
                 this.interruptedWrites.set(command, { input, key });
             }
-            throw error;
+            throw failure;
         }
     }
 
@@ -187,26 +193,29 @@ class TauriGuiRpcClient implements GuiRpcClient {
     selectProjectTemplateFile(mode: "open" | "save", fileName?: string, currentPath?: string): Promise<string | undefined> {
         return invokeTyped<string | null>("gui_select_project_template_file", { mode, fileName, currentPath: currentPath ?? null }).then((path) => path ?? undefined);
     }
-    repositoryListInspectFile(path: string): Promise<RepositoryListInspection> {
-        return invokeTyped("gui_repository_list_inspect_file", { path });
+    repositoryListImportInspect(path: string): Promise<RepositoryListInspection> {
+        return invokeTyped("gui_repository_list_import_inspect", { path });
     }
 
-    repositoryListPreviewImport(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview> {
-        return invokeTyped("gui_repository_list_preview_import", { params });
+    repositoryListImportPreview(params: RepositoryListImportPreviewParams): Promise<RepositoryListImportPreview> {
+        return invokeTyped("gui_repository_list_import_preview", { params });
+    }
+    repositoryListImportListPackages(params: RepositoryListImportPackagesParams): Promise<RepositoryListImportPackagesResult> {
+        return invokeTyped("gui_repository_list_import_list_packages", { params });
     }
 
-    repositoryListImportFile(params: RepositoryListImportParams): Promise<RepositoryListImportResult> {
-        return invokeTyped("gui_repository_list_import_file", { params });
+    repositoryListImportApply(params: RepositoryListImportParams): Promise<RepositoryListImportResult> {
+        return invokeTyped("gui_repository_list_import_apply", { params });
     }
-    repositoryListCancelRegistration(idempotencyKey: string): Promise<RepositoryListCancelResult> {
+    repositoryListImportCancel(idempotencyKey: string): Promise<RepositoryListCancelResult> {
         const params: RepositoryListCancelParams = { idempotencyKey };
-        return invokeTyped("gui_repository_list_cancel_registration", { params });
+        return invokeTyped("gui_repository_list_import_cancel", { params });
     }
     repositoryListPreviewExport(includeIntrinsic?: boolean): Promise<RepositoryListPreview> {
         return invokeTyped("gui_repository_list_preview_export", { includeIntrinsic });
     }
-    repositoryListExportFile(targetPath: string, expectedFingerprint: string, includeIntrinsic?: boolean): Promise<RepositoryListExportResult> {
-        return this.externalWrite("gui_repository_list_export_file", { targetPath, expectedFingerprint, includeIntrinsic }, false);
+    repositoryListExportFile(destinationFile: string, expectedFingerprint: string, confirm: boolean, includeIntrinsic?: boolean): Promise<RepositoryListExportResult> {
+        return this.externalWrite("gui_repository_list_export_file", { destinationFile, expectedFingerprint, confirm, includeIntrinsic }, false);
     }
     packageQueryProjectCandidates(params: ProjectCandidateRequest): Promise<ProjectCandidatePage> {
         return invokeTyped("gui_package_query_project_candidates", { params });
@@ -402,16 +411,16 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_user_package_get", { userPackageId });
     }
 
-    userPackageEnroll(sourcePath: string, idempotencyKey: string): Promise<UserPackageWriteResult> {
-        return invokeTyped("gui_user_package_enroll", { sourcePath, idempotencyKey });
+    userPackageRegister(sourcePath: string, idempotencyKey: string): Promise<UserPackageWriteResult> {
+        return invokeTyped("gui_user_package_register", { sourcePath, idempotencyKey });
     }
 
     userPackageRefresh(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageWriteResult> {
         return invokeTyped("gui_user_package_refresh", { userPackageId, expectedRevision, idempotencyKey });
     }
 
-    userPackageRemove(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageRemoveResult> {
-        return invokeTyped("gui_user_package_remove", { userPackageId, expectedRevision, idempotencyKey });
+    userPackageUnregister(userPackageId: string, expectedRevision: number, idempotencyKey: string): Promise<UserPackageUnregisterResult> {
+        return invokeTyped("gui_user_package_unregister", { userPackageId, expectedRevision, idempotencyKey });
     }
 
     unityInstallationsList(cursor?: string, includeVersionOptions?: boolean): Promise<UnityInstallationsListResult> {
@@ -465,7 +474,7 @@ class TauriGuiRpcClient implements GuiRpcClient {
     }
 
     projectApplyUnityMigration(planId: string, idempotencyKey: string, _progress?: "inline", mode?: UnityMigrationMode): Promise<ProjectsApplyUnityMigrationResult> {
-        return invokeTyped("gui_project_apply_unity_migration", { params: { planId, idempotencyKey, ...mode } });
+        return invokeTyped("gui_project_apply_unity_migration", { params: { planId, idempotencyKey, target: mode } });
     }
 
     projectsCreate(params: ProjectsCreateParams): Promise<ProjectsCreateResult> {
@@ -509,6 +518,9 @@ class TauriGuiRpcClient implements GuiRpcClient {
 
     backupRestore(params: BackupRestoreParams): Promise<OperationAccepted> {
         return invokeTyped("gui_backup_restore", { params });
+    }
+    backupRestoreDefaults(params: BackupRestoreDefaultsParams): Promise<BackupRestoreDefaultsResult> {
+        return invokeTyped("gui_backup_restore_defaults", { params });
     }
 
     extensionsList(cursor?: string): Promise<ExtensionsListResult> {
@@ -581,21 +593,10 @@ class TauriGuiRpcClient implements GuiRpcClient {
 }
 
 async function invokeTyped<Result>(command: string, args: Record<string, unknown>): Promise<Result> {
-    const request = isRecord(args.params) ? args.params : args;
     try {
         return await invoke<Result>(command, args);
     } catch (error: unknown) {
-        const failure = normalizeRpcError(error);
-        const replayable = typeof request.idempotencyKey === "string"
-            || (command === "gui_extension_ui_dispatch" && typeof request.requestId === "string");
-        if (failure.code !== "daemon_unavailable" || !replayable) {
-            throw failure;
-        }
-        try {
-            return await invoke<Result>(command, args);
-        } catch (retryError: unknown) {
-            throw normalizeRpcError(retryError);
-        }
+        throw normalizeRpcError(error);
     }
 }
 

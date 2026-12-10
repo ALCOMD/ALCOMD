@@ -15,24 +15,24 @@ const importPreviewId = "00000000-0000-4000-8000-000000000120";
 const retriedPreviewId = "00000000-0000-4000-8000-000000000121";
 
 function expectedImport(previewId = importPreviewId) {
-    return { method: "repositories.importListFile", params: { previewId, idempotencyKey: expect.any(String) } };
+    return { method: "repositories.listImport.apply", params: { previewId, idempotencyKey: expect.any(String) } };
 }
 async function review(page: Page, candidateCount = 3) {
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
-    expect(await requests(page, "repositories.inspectListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.inspect")).toEqual([]);
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(host.getByText("Duplicate", { exact: true })).toBeVisible();
     await expect(host.getByText("Invalid", { exact: true })).toBeVisible();
     await expect(host.getByText("Unsupported", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.previewListImport")).toEqual([]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.preview")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
     await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByRole("button", { name: `Add ${candidateCount} repositories`, exact: true })).toBeEnabled();
     await expect(host.getByRole("checkbox")).toHaveCount(0);
     expect(await requests(page, "repositories.inspect")).toEqual([]);
     expect(await requests(page, "repositories.register")).toEqual([]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
     return host;
 }
 
@@ -447,24 +447,24 @@ test("a typed repository list path must be reviewed again when it changes", asyn
     await expect(host.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(host.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
-    expect(await requests(page, "repositories.inspectListFile")).toEqual([
-        { method: "repositories.inspectListFile", params: { path: "C:/fixture/typed.txt" } },
-        { method: "repositories.inspectListFile", params: { path: "C:/fixture/changed.txt" } }
+    expect(await requests(page, "repositories.listImport.inspect")).toEqual([
+        { method: "repositories.listImport.inspect", params: { path: "C:/fixture/typed.txt" } },
+        { method: "repositories.listImport.inspect", params: { path: "C:/fixture/changed.txt" } }
     ]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("source confirmation prepares the package review and the final confirmation imports exactly once", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories&list-import=success");
     const host = await review(page);
     await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.previewListImport")).toEqual([{
-        method: "repositories.previewListImport", params: { path: "C:/fixture/repositories.txt", expectedFingerprint: "a".repeat(64), idempotencyKey: expect.any(String) }
+    expect(await requests(page, "repositories.listImport.preview")).toEqual([{
+        method: "repositories.listImport.preview", params: { path: "C:/fixture/repositories.txt", expectedFingerprint: "a".repeat(64), idempotencyKey: expect.any(String) }
     }]);
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(host.getByText("Added: 3 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
     expect(await requests(page, "repositories.register")).toEqual([]);
     expect(await requests(page, "repositories.inspect")).toEqual([]);
     await expect.poll(async () => (await requests(page, "repositories.list")).length).toBe(readsBefore + 1);
@@ -479,11 +479,11 @@ test("expanded package review loads the next page and cancellation leaves the re
     await expect(first.getByText("com.example.package.1", { exact: true })).toBeVisible();
     await first.getByRole("button", { name: "Load more", exact: true }).click();
     await expect(first.getByText("com.example.package.2", { exact: true })).toBeVisible();
-    const pages = await requests(page, "repositories.previewListImport");
-    expect(pages[1]).toMatchObject({ params: { previousPreviewId: importPreviewId, packageLine: 1, packageOffset: 1 } });
+    const pages = await requests(page, "repositories.listImport.listPackages");
+    expect(pages).toEqual([{ method: "repositories.listImport.listPackages", params: { previewId: importPreviewId, line: 1, offset: 1 } }]);
     await host.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(host).toBeHidden();
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("retry prepares failed repositories only and submits the replacement preview", async ({ page }) => {
@@ -492,13 +492,13 @@ test("retry prepares failed repositories only and submits the replacement previe
     await expect(host.getByText(requestErrorMessage("repository_unavailable"), { exact: true })).toBeVisible();
     await host.getByRole("button", { name: "Retry failed repositories", exact: true }).click();
     await expect(host.getByText("Parsed repository 2", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.previewListImport")).toMatchObject([
+    expect(await requests(page, "repositories.listImport.preview")).toMatchObject([
         { params: { path: "C:/fixture/repositories.txt" } },
         { params: { path: "C:/fixture/repositories.txt", previousPreviewId: importPreviewId } }
     ]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport(retriedPreviewId)]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport(retriedPreviewId)]);
 });
 
 test("cancelling a pending preview stops its phase key without importing", async ({ page }) => {
@@ -508,15 +508,15 @@ test("cancelling a pending preview stops its phase key without importing", async
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByText("Downloading repository previews…", { exact: true })).toBeVisible();
-    const [preparation] = await requests(page, "repositories.previewListImport");
+    const [preparation] = await requests(page, "repositories.listImport.preview");
     const { idempotencyKey } = preparation!.params as { idempotencyKey: string };
     await host.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect.poll(() => requests(page, "repositories.cancelListRegistration")).toEqual([
-        { method: "repositories.cancelListRegistration", params: { idempotencyKey } }
+    await expect.poll(() => requests(page, "repositories.listImport.cancel")).toEqual([
+        { method: "repositories.listImport.cancel", params: { idempotencyKey } }
     ]);
     await page.evaluate(() => window.dispatchEvent(new Event("test-list-preview-ready")));
     await expect(host).toBeHidden();
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("large lists are sent to Core in one file request and reload once", async ({ page }) => {
@@ -525,7 +525,7 @@ test("large lists are sent to Core in one file request and reload once", async (
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
     await expect(host.getByText("Added: 67 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
     await expect.poll(async () => (await requests(page, "repositories.list")).length).toBe(readsBefore + 1);
 });
 
@@ -537,7 +537,7 @@ test("list import keeps partial failures visible without retrying or claiming ro
     await expect(host.getByText("Added: 2 · Failed: 1 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
     await page.clock.fastForward(10_000);
     await expect(host.getByText(requestErrorMessage("repository_unavailable"), { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
     await expect(host.getByRole("button", { name: "Close", exact: true })).toBeVisible();
 });
 
@@ -546,7 +546,7 @@ test("an ordered batch result preserves added, unknown, and unprocessed rows", a
     const host = await review(page);
     await host.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(host.getByText("Added: 1 · Failed: 0 · Unknown: 1 · Not processed: 1", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
     await expect(host.getByText("Result unknown", { exact: true })).toBeVisible();
 });
 
@@ -554,35 +554,54 @@ test("stopping forwards the current import key and displays Core outcomes", asyn
     await page.goto("/browser-harness.html?route=/resources/repositories&list-import=hold");
     const host = await review(page, 67);
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
-    await expect.poll(() => requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
-    const [submission] = await requests(page, "repositories.importListFile");
+    await expect.poll(() => requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
+    const [submission] = await requests(page, "repositories.listImport.apply");
     await host.getByRole("button", { name: "Stop import", exact: true }).click();
     const { idempotencyKey } = submission!.params as { idempotencyKey: string };
-    await expect.poll(() => requests(page, "repositories.cancelListRegistration")).toEqual([
-        { method: "repositories.cancelListRegistration", params: { idempotencyKey } }
+    await expect.poll(() => requests(page, "repositories.listImport.cancel")).toEqual([
+        { method: "repositories.listImport.cancel", params: { idempotencyKey } }
     ]);
     await page.evaluate(() => window.dispatchEvent(new Event("test-list-register-ready")));
     await expect(host.getByText("Added: 64 · Failed: 0 · Unknown: 0 · Not processed: 3", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
 });
 
-test("transport loss retries the same import and preserves completed additions", async ({ page }) => {
+test("a failed reconnect keeps the original import request and completed additions", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories&list-import=transport");
     const host = await review(page, 67);
     const readsBefore = (await requests(page, "repositories.list")).length;
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
-    await expect(host.getByRole("alert")).toContainText(requestErrorMessage("daemon_unavailable"));
+    await expect(host.getByRole("alert")).toContainText(requestErrorMessage("write_outcome_unknown"));
     await expect(host.getByText("Completed additions are kept. Retry to recover the import result.", { exact: true })).toBeVisible();
     await expect(host.getByText("Result unknown", { exact: true })).toHaveCount(0);
-    const original = await requests(page, "repositories.importListFile");
+    const original = await requests(page, "repositories.listImport.apply");
     expect(original).toEqual([expectedImport()]);
     expect(await requests(page, "fixture.repositoryAdded")).toHaveLength(64);
     await expect.poll(async () => (await requests(page, "repositories.list")).length).toBe(readsBefore + 1);
     await host.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(host.getByRole("alert")).toContainText(requestErrorMessage("write_outcome_unknown"));
+    expect(await requests(page, "fixture.repositoryAdded")).toHaveLength(64);
+    await host.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(host.getByText("Added: 67 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([original[0], original[0]]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([original[0], original[0], original[0]]);
     const added = await requests(page, "fixture.repositoryAdded");
     expect(added.map((row) => row.params)).toEqual(Array.from({ length: 67 }, (_, i) => ({ line: i + 1, idempotencyKey: expect.any(String) })));
+});
+
+test("a failed reconnect keeps the original repository list preview request", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-preview=transport");
+    const host = await openList(page, "Import list");
+    await host.getByRole("button", { name: "Select", exact: true }).click();
+    await host.getByRole("button", { name: "Confirm", exact: true }).click();
+    await host.getByRole("button", { name: "Continue", exact: true }).click();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        await expect(host.getByRole("alert")).toContainText(requestErrorMessage("write_outcome_unknown"));
+        await host.getByRole("button", { name: "Retry", exact: true }).click();
+    }
+    await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
+    const attempts = await requests(page, "repositories.listImport.preview");
+    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("cancelled list file picker performs no inspection or registration", async ({ page }) => {
@@ -590,8 +609,8 @@ test("cancelled list file picker performs no inspection or registration", async 
     const host = await openList(page, "Import list");
     await host.getByRole("button", { name: "Select", exact: true }).click();
     await expect(host.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
-    expect(await requests(page, "repositories.inspectListFile")).toEqual([]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.inspect")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("an already registered source is skipped and the batch continues", async ({ page }) => {
@@ -600,7 +619,7 @@ test("an already registered source is skipped and the batch continues", async ({
     await host.getByRole("button", { name: "Add 2 repositories", exact: true }).click();
     await expect(host.getByText("Added: 2 · Failed: 0 · Unknown: 0 · Not processed: 0", { exact: true })).toBeVisible();
     await expect(host.getByText("Already added", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
 });
 
 test("lists with no candidates cannot start registration", async ({ page }) => {
@@ -610,7 +629,7 @@ test("lists with no candidates cannot start registration", async ({ page }) => {
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(host.getByText("Invalid", { exact: true })).toBeVisible();
     await expect(host.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
 });
 
 test("a repository without published checksums adds and displays packages normally", async ({ page }) => {
@@ -635,6 +654,22 @@ test("cancelled native save selection never sends a Core file write", async ({ p
     expect(await requests(page, "repositories.exportListFile")).toEqual([]);
 });
 
+test("export recovers the original file write without opening the picker again", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/resources/repositories&list-export-error=write_outcome_unknown");
+    const host = await openList(page, "Export list");
+    await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
+    await host.getByRole("button", { name: "Save new list file", exact: true }).click();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        await expectRequestError(host.getByRole("alert"), "write_outcome_unknown");
+        await expect(host.getByRole("button", { name: "Preview again", exact: true })).toBeDisabled();
+        await host.getByRole("button", { name: "Retry", exact: true }).click();
+    }
+    await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
+    const calls = await requests(page, "repositories.exportListFile");
+    expect(calls).toEqual([calls[0], calls[0], calls[0]]);
+    expect(await requests(page, "selectRepositoryListFile")).toHaveLength(1);
+});
+
 test("export validates a new name near its field and binds it to folder selection", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories");
     const host = await openList(page, "Export list");
@@ -646,7 +681,7 @@ test("export validates a new name near its field and binds it to folder selectio
     await host.getByLabel("New list file name", { exact: true }).fill("owner-review.alcomdrepositories");
     await host.getByRole("button", { name: "Save new list file", exact: true }).click();
     await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/owner-review.alcomdrepositories", expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
+    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { destinationFile: "C:/fixture/owner-review.alcomdrepositories", confirm: true, expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
 });
 
 test("export reviews the default scope and requires address-risk confirmation", async ({ page }) => {
@@ -659,7 +694,7 @@ test("export reviews the default scope and requires address-risk confirmation", 
     await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
     await host.getByRole("button", { name: "Save new list file", exact: true }).click();
     await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
+    expect(await requests(page, "repositories.exportListFile")).toEqual([{ method: "repositories.exportListFile", params: { destinationFile: "C:/fixture/repositories.alcomdrepositories", confirm: true, expectedFingerprint: "1".repeat(64), includeIntrinsic: false } }]);
 });
 
 for (const code of ["repository_list_target_exists", "repository_list_changed", "repository_list_io_error"]) {
@@ -681,7 +716,7 @@ for (const code of ["repository_list_target_exists", "repository_list_changed", 
         await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
         const calls = await requests(page, "repositories.exportListFile");
         expect(calls).toHaveLength(2);
-        if (code === "repository_list_changed") expect(calls[1]?.params).toEqual({ targetPath: "C:/fixture/repositories.alcomdrepositories", expectedFingerprint: "2".repeat(64), includeIntrinsic: false });
+        if (code === "repository_list_changed") expect(calls[1]?.params).toEqual({ destinationFile: "C:/fixture/repositories.alcomdrepositories", confirm: true, expectedFingerprint: "2".repeat(64), includeIntrinsic: false });
     });
 }
 
@@ -710,11 +745,11 @@ test("native configuration import reviews existing settings, local sources and p
     await expect(host.getByRole("checkbox",{name:"Overwrite existing repository configuration",exact:true})).toBeChecked();
     await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByText("Parsed repository 1", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
     await host.getByRole("button",{name:"Apply 2 repository configurations",exact:true}).click();
     await expect(host.getByText("Added: 1 · Updated: 1 · Failed: 0 · Unknown: 0 · Not processed: 0",{exact:true})).toBeVisible();
-    expect(await requests(page, "repositories.previewListImport")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: true } }]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.preview")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: true } }]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
 });
 
 test("native import can keep existing configuration and add only new sources",async ({page})=>{
@@ -727,9 +762,9 @@ test("native import can keep existing configuration and add only new sources",as
     await expect(host.getByText("Update configuration",{exact:true})).toHaveCount(0);
     await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByText("Already added", { exact: true })).toBeVisible();
-    expect(await requests(page, "repositories.importListFile")).toEqual([]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([]);
     await host.getByRole("button",{name:"Apply 1 repository configurations",exact:true}).click();
     await expect(host.getByText("Added: 1 · Updated: 0 · Failed: 0 · Unknown: 0 · Not processed: 0",{exact:true})).toBeVisible();
-    expect(await requests(page, "repositories.previewListImport")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: false } }]);
-    expect(await requests(page, "repositories.importListFile")).toEqual([expectedImport()]);
+    expect(await requests(page, "repositories.listImport.preview")).toMatchObject([{ params: { path: "C:/fixture/repositories.alcomdrepositories", overwriteExisting: false } }]);
+    expect(await requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
 });

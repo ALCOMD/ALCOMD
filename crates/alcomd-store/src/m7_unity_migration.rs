@@ -3,7 +3,7 @@ use alcomd_application::{
     PrincipalId, ProjectObservation, ProjectRecord, Revision, UnityInstallationRecord,
     UnityMigrationApplyOutcome, UnityMigrationClassificationKind, UnityMigrationEvidence,
     UnityMigrationOperationRecord, UnityMigrationPhase, UnityMigrationPlanDraft,
-    UnityMigrationPlanOutcome, UnityMigrationPlanRecord, UnityWriterState,
+    UnityMigrationPlanOutcome, UnityMigrationPlanRecord, UnityMigrationTarget, UnityWriterState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
@@ -123,10 +123,11 @@ pub(super) fn replay_apply(
     connection: &Connection,
     owner: &PrincipalId,
     plan_id: PlanId,
+    target: Option<UnityMigrationTarget>,
     key: &IdempotencyKey,
 ) -> Result<Option<UnityMigrationApplyOutcome>, M7UnityMigrationError> {
     require_caller(connection, owner)?;
-    let fingerprint = apply_fingerprint(plan_id)?;
+    let fingerprint = apply_fingerprint(plan_id, target)?;
     let value = connection
         .query_row(
             "SELECT request_fingerprint,response_json FROM idempotency_records
@@ -153,10 +154,11 @@ pub(super) fn accept(
     connection: &mut Connection,
     owner: &PrincipalId,
     plan_id: PlanId,
+    target: Option<UnityMigrationTarget>,
     key: &IdempotencyKey,
     now_ms: u64,
 ) -> Result<UnityMigrationApplyOutcome, M7UnityMigrationError> {
-    if let Some(outcome) = replay_apply(connection, owner, plan_id, key)? {
+    if let Some(outcome) = replay_apply(connection, owner, plan_id, target, key)? {
         return Ok(outcome);
     }
     let transaction = begin(connection)?;
@@ -166,7 +168,7 @@ pub(super) fn accept(
         return Err(error(M7UnityMigrationErrorCode::PlanStale));
     }
     let operation_id = OperationId::new();
-    let request = apply_fingerprint(plan_id)?;
+    let request = apply_fingerprint(plan_id, target)?;
     transaction.execute(
         "INSERT INTO operations (operation_id,kind,state,revision,owner_principal_id,request_json,created_at_ms,updated_at_ms)
          VALUES (?1,'projects.unity-migration','queued',1,?2,?3,?4,?4)",
@@ -766,8 +768,11 @@ fn mark_replayed(mut value: UnityMigrationPlanOutcome) -> UnityMigrationPlanOutc
     value
 }
 
-fn apply_fingerprint(plan_id: PlanId) -> Result<String, M7UnityMigrationError> {
-    json(&serde_json::json!({"planId": plan_id, "version": 1}))
+fn apply_fingerprint(
+    plan_id: PlanId,
+    target: Option<UnityMigrationTarget>,
+) -> Result<String, M7UnityMigrationError> {
+    json(&serde_json::json!({"planId": plan_id, "target": target, "version": 1}))
 }
 fn parse_classification(value: &str) -> rusqlite::Result<UnityMigrationClassificationKind> {
     match value {

@@ -65,7 +65,7 @@ test("selected backup folder saves through Core without changing the project loc
 
 test("unknown directory save is reconciled before Retry can write again", async ({ page }) => {
     await openSettings(page);
-    await page.evaluate(() => window.h5Settings.failNext("settings.update", "internal_error", true));
+    await page.evaluate(() => window.h5Settings.failNext("settings.update", "write_outcome_unknown", true));
     await projectField(page).fill(chosenDirectory);
     await projectField(page).press("Enter");
     const error = page.getByRole("button", { name: "Retry saving settings", exact: true });

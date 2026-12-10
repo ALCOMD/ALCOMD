@@ -146,7 +146,7 @@ impl Fixture {
             allow_unity_incompatible: allow,
             action: PlanAction::Install,
             project_id: self.project.project_id,
-            expected_revision: self.project.revision,
+            expected_content_revision: self.project.content_revision,
             package_id: Some(ROOT.into()),
             version_range: Some("=1.0.0".into()),
             repository_id: None,
@@ -271,19 +271,14 @@ async fn explicit_manual_root_override_is_default_denied_persisted_and_applied_w
         ],
     );
     assert_eq!(
-        app.apply_plan(
-            &readonly,
-            plan.plan_id,
-            plan.project_revision,
-            key("denied-apply")
-        )
-        .await
-        .expect_err("override grants no Apply permission")
-        .code(),
+        app.apply_plan(&readonly, plan.plan_id, key("denied-apply"))
+            .await
+            .expect_err("override grants no Apply permission")
+            .code(),
         M4ErrorCode::PermissionDenied
     );
     let accepted = app
-        .apply_plan(&owner, plan.plan_id, plan.project_revision, key("apply"))
+        .apply_plan(&owner, plan.plan_id, key("apply"))
         .await
         .expect("Apply frozen plan");
     let operation = tokio::time::timeout(std::time::Duration::from_secs(20), async {

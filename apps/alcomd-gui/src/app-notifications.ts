@@ -19,14 +19,14 @@ const ACTIONS = {
     repositoriesRefreshAll: { action: "Refresh", success: true },
     repositorySetDisplayName: { action: "Save repository name" },
     repositorySetCredentials: { action: "Repository authentication", success: true },
-    repositoryListImportFile: { action: "Import list", success: true },
+    repositoryListImportApply: { action: "Import list", success: true },
     repositoryListExportFile: { action: "Export list", success: true },
-    repositoryListInspectFile: { action: "Import list" },
+    repositoryListImportInspect: { action: "Import list" },
     repositoryListPreviewExport: { action: "Export list" },
-    repositoryListCancelRegistration: { action: "Stop import" },
-    userPackageEnroll: { action: "Add user package", success: true },
+    repositoryListImportCancel: { action: "Stop import" },
+    userPackageRegister: { action: "Add user package", success: true },
     userPackageRefresh: { action: "Refresh", success: true },
-    userPackageRemove: { action: "Remove user package", success: true },
+    userPackageUnregister: { action: "Remove user package", success: true },
     unityInstallationRegister: { action: "Register", success: true },
     unityInstallationRemove: { action: "Remove Unity installation", success: true },
     unityInstallationsRefresh: { action: "Discover and refresh", success: true },
@@ -113,7 +113,7 @@ export class AppNotifications {
                             }
                         } else if (feedback?.success) {
                             let summary: AppNotification["summary"];
-                            if (method === "repositoriesRefreshAll" || method === "repositoryListImportFile") {
+                            if (method === "repositoriesRefreshAll" || method === "repositoryListImportApply") {
                                 const items = (result as RepositoryRefreshAllResult | RepositoryListImportResult).items;
                                 const failed = items.filter((item) => ["failed", "unknown", "unprocessed"].includes(item.status)).length;
                                 summary = { succeeded: items.length - failed, failed };

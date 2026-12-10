@@ -74,9 +74,9 @@ Extension及当前lease/UI状态，声明不代表已授予。
 - `projects.manage`：允许在 ALCOMD registry 中 register/refresh/unregister 项目；它不隐含
   `packages.manage`，也不允许创建、删除或修改项目目录。
 - `repositories.read`：允许 `repositories.inspect/list/get/packages` 的 normalized metadata 查询及
-  `repositories.previewListExport` 的有界全量导出范围预览。`repositories.inspectListFile/exportListFile`
+  `repositories.previewListExport` 的有界全量导出范围预览。`repositories.listImport.inspect` 和 `repositories.exportListFile`
   仅接受已认证的交互客户端。扩展没有直接读写本机列表文件的宿主接口。
-  `repositories.previewListImport` 和 `repositories.importListFile` 还要求既有 `repositories.manage`，
+  `repositories.listImport.preview`、`repositories.listImport.listPackages` 和 `repositories.listImport.apply` 还要求既有 `repositories.manage`，
   原生配置的准备和提交额外验证现有设置读写权限。Core 在提交时重新校验权限和预览归属。
 - `repositories.manage`：允许 register/refresh/unregister local 或匿名 HTTP(S) source 及
   last-known-good cache；不允许 credential、自定义 header、package payload 下载或项目写入。

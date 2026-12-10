@@ -75,5 +75,6 @@ export interface OperationsListParams {
 export interface OperationsListResult<T = Operation> {
     operations: T[];
     activeCount: number;
+    /** Present when another page exists. */
     nextCursor?: OperationsListCursor;
 }

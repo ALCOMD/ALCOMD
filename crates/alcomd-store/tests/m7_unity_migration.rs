@@ -3,10 +3,11 @@ use std::path::PathBuf;
 
 use alcomd_application::{
     IdempotencyKey, M3RegistryStore, M5UnityStore, M7UnityMigrationErrorCode,
-    M7UnityMigrationStore, ManifestState, PrincipalId, ProjectObservation, ProjectType, StateStore,
-    UnityArchitecture, UnityInstallationObservation, UnityMigrationClassificationKind,
-    UnityMigrationEvidence, UnityMigrationPhase, UnityMigrationPlanDraft,
-    UnityMigrationPlanOutcome, UnitySourceKind, UnityWriterState, UnityWriterStateKind,
+    M7UnityMigrationStore, ManifestState, OperationId, PrincipalId, ProjectObservation,
+    ProjectType, StateStore, UnityArchitecture, UnityInstallationObservation,
+    UnityMigrationClassificationKind, UnityMigrationEvidence, UnityMigrationPhase,
+    UnityMigrationPlanDraft, UnityMigrationPlanOutcome, UnityMigrationTarget, UnitySourceKind,
+    UnityWriterState, UnityWriterStateKind,
 };
 use alcomd_store::StateStoreHandle;
 use rusqlite::params;
@@ -35,6 +36,7 @@ async fn unity_migration_plan_reads_only_its_immutable_snapshots() {
         .accept_unity_migration(
             owner.clone(),
             draft.plan_id,
+            Some(UnityMigrationTarget::InPlace),
             key("expired-unity6"),
             draft.expires_at_ms,
         )
@@ -107,15 +109,51 @@ async fn unity_migration_succeeds_only_after_cleanup_and_commits_one_project_eve
         .create_unity_migration_plan(owner.clone(), draft.clone())
         .await
         .expect("create Unity migration plan");
+    let proof = Some(UnityMigrationTarget::Copy {
+        operation_id: OperationId::new(),
+    });
     let accepted = store
         .accept_unity_migration(
             owner.clone(),
             draft.plan_id,
+            proof,
             key("unity-migration-apply"),
             20,
         )
         .await
         .expect("accept Unity migration");
+    let replayed = store
+        .replay_unity_migration_apply(
+            owner.clone(),
+            draft.plan_id,
+            proof,
+            key("unity-migration-apply"),
+        )
+        .await
+        .expect("replay the same intent")
+        .expect("stored receipt");
+    assert_eq!(replayed.operation_id, accepted.operation_id);
+    assert!(replayed.replayed);
+    assert!(!replayed.schedule);
+    for changed_target in [
+        None,
+        Some(UnityMigrationTarget::InPlace),
+        Some(UnityMigrationTarget::Copy {
+            operation_id: OperationId::new(),
+        }),
+    ] {
+        let error = store
+            .accept_unity_migration(
+                owner.clone(),
+                draft.plan_id,
+                changed_target,
+                key("unity-migration-apply"),
+                20,
+            )
+            .await
+            .expect_err("the same key cannot change the migration target");
+        assert_eq!(error.code(), M7UnityMigrationErrorCode::IdempotencyConflict);
+    }
     store
         .begin_unity_migration(accepted.operation_id, 21)
         .await

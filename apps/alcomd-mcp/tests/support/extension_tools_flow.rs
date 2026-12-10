@@ -430,7 +430,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             let ServerResult::CallToolResult(result) = result else {
                 panic!("unknown write tool response")
             };
-            error(result, "core_write_outcome_unknown");
+            error(result, "write_outcome_unknown");
         }
         let recovery = sdk(None, &core).await;
         let restored = ext(&recovery, "apply", args).await;

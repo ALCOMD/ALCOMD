@@ -1,4 +1,4 @@
-import { isCoreStartupError, normalizeRequestError, requestErrorMessage } from "./request-errors";
+import { isCoreStartupError, normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { OnboardingGate } from "./Onboarding";
@@ -7,7 +7,6 @@ import { createTranslator, LocaleProvider, preferredLocale, useTranslation } fro
 import { localizedDisplayText } from "./localized-display";
 import type {
     ExtensionRecord,
-    ExtensionUiDispatchParams,
     RpcError,
     UiAction,
     UiSnapshot
@@ -628,7 +627,6 @@ interface ExtensionUiSessionScope {
     busy: boolean;
     sessionId?: string;
     sequence: number;
-    pendingAction?: ExtensionUiDispatchParams;
 }
 
 function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: ExtensionUiPageProps) {
@@ -730,8 +728,10 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
         if (!isCurrent(scope)) return;
         const nextError = safeError(caught);
         setError(nextError);
-        if (mustCloseUiSession(nextError.code)) {
-            void closeUiScope(scope);
+        const outcomeUnknown = operationRequestOutcomeUnknown(nextError);
+        if (outcomeUnknown || mustCloseUiSession(nextError.code)) {
+            if (outcomeUnknown) scope.sessionId = undefined;
+            else void closeUiScope(scope);
             setExtension(undefined);
             setSnapshot(undefined);
             updateDirty(false);
@@ -740,7 +740,7 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
 
     const refresh = async () => {
         const scope = scopeRef.current;
-        if (scope === undefined || !isCurrent(scope) || scope.busy || dirty || scope.pendingAction !== undefined
+        if (scope === undefined || !isCurrent(scope) || scope.busy || dirty
             || snapshot === undefined || scope.sessionId !== snapshot.sessionId) return;
         scope.busy = true;
         setBusy(true);
@@ -769,24 +769,18 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
         setBusy(true);
         setError(undefined);
         try {
-            const pending = scope.pendingAction;
-            const request = pending?.sequence === sequence && pending.expectedSnapshotRevision === snapshot.snapshotRevision
-                && JSON.stringify(pending.action) === JSON.stringify(action) ? pending : {
-                    sessionId: snapshot.sessionId,
-                    expectedSnapshotRevision: snapshot.snapshotRevision,
-                    sequence,
-                    requestId: crypto.randomUUID(),
-                    action: structuredClone(action)
-                };
-            scope.pendingAction = request;
-            const result = await scope.client.extensionUiDispatch(request);
-            scope.pendingAction = undefined;
+            const result = await scope.client.extensionUiDispatch({
+                sessionId: snapshot.sessionId,
+                expectedSnapshotRevision: snapshot.snapshotRevision,
+                sequence,
+                requestId: crypto.randomUUID(),
+                action,
+            });
             if (!isCurrent(scope)) return;
             setSnapshot(acceptSnapshot(snapshot, result.snapshot, result.replayed));
             scope.sequence = sequence + 1;
             updateDirty(false);
         } catch (caught: unknown) {
-            if (safeError(caught).code !== "internal_error") scope.pendingAction = undefined;
             handleSessionError(scope, caught);
         } finally {
             if (isCurrent(scope)) {
@@ -796,6 +790,7 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
         }
     };
 
+    const actionOutcomeUnknown = operationRequestOutcomeUnknown(error);
     const coreDisconnected = error !== undefined && (error.code === "daemon_unavailable" || events?.hasStartupFailure(error.code) === true);
     const performReconnect = () => {
         updateDirty(false);
@@ -828,13 +823,16 @@ function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: Extensi
                 <div className="extension-context">
                     <p className="eyebrow">{t("Extension-provided content")}</p>
                     <p className="extension-id"><code>{extensionId}</code></p>
-                    {snapshot === undefined ? null : <Button disabled={busy || dirty || scopeRef.current?.pendingAction !== undefined}
+                    {snapshot === undefined ? null : <Button disabled={busy || dirty}
                         onClick={() => { void refresh(); }} type="button" variant="text">{t("Refresh")}</Button>}
                 </div>
                 {extension === undefined ? null : <ExtensionIdentity extension={extension} />}
                 {error === undefined || snapshot !== undefined ? null : (
-                    <div role="alert"><strong>{t(coreDisconnected ? "Not connected to Core" : errorTitle(error.code))}</strong><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}
-                        <Button disabled={busy} onClick={reconnect} type="button" variant="text">{t("Reconnect")}</Button>
+                    <div role="alert">
+                        <strong>{t(coreDisconnected ? "Not connected to Core" : errorTitle(error.code))}</strong>
+                        <p>{t(actionOutcomeUnknown ? "The extension action may have completed. Reopen the extension UI to check its current state." : requestErrorMessage(error.code))}</p><code>{error.code}</code>
+                        {error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}
+                        <Button disabled={busy} onClick={reconnect} type="button" variant="text">{t(actionOutcomeUnknown ? "Reopen extension UI" : "Reconnect")}</Button>
                     </div>
                 )}
                 <MaterialDialog onClose={() => setPendingReconnect(false)} open={pendingReconnect} title={t("Discard unsaved changes?")}>

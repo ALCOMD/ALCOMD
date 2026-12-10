@@ -1,4 +1,4 @@
-use super::{Failure, failure, invalid, read, success, write};
+use super::{Failure, failure, failure_with_profile, invalid, read, success, write};
 use alcomd_client::AlcomdClient;
 use alcomd_protocol as rpc;
 use rmcp::{
@@ -29,6 +29,34 @@ fn data<T: Serialize>(
         .map_err(|_| Failure::InvalidCore)
 }
 
+fn arguments_to_core(
+    entry: &Value,
+    mut arguments: serde_json::Map<String, Value>,
+) -> Result<Value, ErrorData> {
+    let schema = &entry["inputSchema"];
+    if entry["effect"] == "apply"
+        && schema["properties"]["confirm"].get("const") == Some(&Value::Bool(true))
+        && arguments.remove("confirm") != Some(Value::Bool(true))
+    {
+        return Err(invalid());
+    }
+    super::tool_fields::to_core(Value::Object(arguments), schema)
+}
+
+fn operation_failure(name: &str, error: Failure) -> CallToolResult {
+    let profile = match name {
+        "alcomd_inspect_repository_import"
+        | "alcomd_preview_repository_import"
+        | "alcomd_list_repository_import_packages"
+        | "alcomd_apply_repository_import"
+        | "alcomd_cancel_repository_import"
+        | "alcomd_preview_repository_export"
+        | "alcomd_export_repository_file" => Some("repositoryList"),
+        _ => None,
+    };
+    failure_with_profile(error, profile)
+}
+
 pub(super) async fn execute(
     client: &mut AlcomdClient,
     request: CallToolRequestParams,
@@ -42,12 +70,7 @@ pub(super) async fn execute(
         .and_then(|tools| tools.iter().find(|t| t["name"] == request.name.as_ref()))
         .ok_or_else(invalid)?;
     let writing = entry["effect"] == "apply";
-    let mut arguments = request.arguments.unwrap_or_default();
-    if writing && arguments.remove("confirm") != Some(Value::Bool(true)) {
-        return Err(invalid());
-    }
-    let fields =
-        crate::tools::tool_fields::to_core(Value::Object(arguments), &entry["inputSchema"])?;
+    let fields = arguments_to_core(entry, request.arguments.unwrap_or_default())?;
     let result = match request.name.as_ref() {
         "alcomd_subscribe_events" => {
             let params = parse(fields)?;
@@ -118,7 +141,7 @@ pub(super) async fn execute(
                 writing,
             )
         }
-        "alcomd_remove_repository" => {
+        "alcomd_unregister_repository" => {
             let p: rpc::RepositoryMutationParams = parse(fields)?;
             data(
                 client
@@ -135,7 +158,7 @@ pub(super) async fn execute(
             let p: rpc::RepositoryPackagesParams = parse(fields)?;
             data(
                 client
-                    .repository_packages(p.repository_id, p.cursor, p.limit)
+                    .repository_list_packages(p.repository_id, p.cursor, p.limit)
                     .await,
                 writing,
             )
@@ -153,22 +176,26 @@ pub(super) async fn execute(
             client.repository_set_credentials(parse(fields)?).await,
             writing,
         ),
-        "alcomd_inspect_repository_file" => {
+        "alcomd_inspect_repository_import" => {
             let p: rpc::RepositoryListInspectParams = parse(fields)?;
-            data(client.repository_list_inspect_file(p.path).await, writing)
+            data(client.repository_list_import_inspect(p.path).await, writing)
         }
         "alcomd_preview_repository_import" => data(
-            client.repository_list_preview_import(parse(fields)?).await,
-            writing,
+            client.repository_list_import_preview(parse(fields)?).await,
+            true,
         ),
-        "alcomd_import_repository_file" => data(
-            client.repository_list_import_file(parse(fields)?).await,
+        "alcomd_list_repository_import_packages" => data(
+            client
+                .repository_list_import_list_packages(parse(fields)?)
+                .await,
+            false,
+        ),
+        "alcomd_apply_repository_import" => data(
+            client.repository_list_import_apply(parse(fields)?).await,
             writing,
         ),
         "alcomd_cancel_repository_import" => data(
-            client
-                .repository_list_cancel_registration(parse(fields)?)
-                .await,
+            client.repository_list_import_cancel(parse(fields)?).await,
             writing,
         ),
         "alcomd_preview_repository_export" => {
@@ -180,20 +207,12 @@ pub(super) async fn execute(
                 writing,
             )
         }
-        "alcomd_export_repository_file" => {
-            let p: rpc::RepositoryListExportParams = parse(fields)?;
-            data(
-                client
-                    .repository_configuration_export_file(
-                        p.target_path,
-                        p.expected_fingerprint,
-                        p.include_intrinsic,
-                        p.idempotency_key,
-                    )
-                    .await,
-                writing,
-            )
-        }
+        "alcomd_export_repository_file" => data(
+            client
+                .repository_configuration_export_file(parse(fields)?)
+                .await,
+            writing,
+        ),
         "alcomd_get_unity_installation" => {
             let p: rpc::UnityInstallationIdParams = parse(fields)?;
             data(
@@ -216,12 +235,13 @@ pub(super) async fn execute(
             client.unity_installation_remove(parse(fields)?).await,
             writing,
         ),
-        "alcomd_get_unity_launch_options" => {
-            data(client.unity_launch_options(parse(fields)?).await, writing)
-        }
+        "alcomd_get_unity_launch_options" => data(
+            client.unity_get_launch_options(parse(fields)?).await,
+            writing,
+        ),
         "alcomd_get_unity_writer_state" => {
             let p: rpc::UnityProjectIdParams = parse(fields)?;
-            data(client.unity_writer_state(p.project_id).await, writing)
+            data(client.unity_get_writer_state(p.project_id).await, writing)
         }
         "alcomd_launch_unity" => data(client.unity_launch(parse(fields)?).await, writing),
         "alcomd_open_unity_hub" => data(client.unity_hub_open(parse(fields)?).await, writing),
@@ -246,6 +266,113 @@ pub(super) async fn execute(
                 false,
             )
         }
-        Err(error) => failure(error),
+        Err(error) => operation_failure(request.name.as_ref(), error),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alcomd_client::ClientError;
+    use serde_json::json;
+
+    #[test]
+    fn repository_export_confirmation_is_forwarded_and_other_applies_are_gated() {
+        let tools = TOOLS["x-alcomd-tools"]
+            .as_array()
+            .expect("operations catalogue");
+        let export = tools
+            .iter()
+            .find(|tool| tool["name"] == "alcomd_export_repository_file")
+            .expect("export tool");
+        assert_eq!(
+            export["inputSchema"]["properties"]["confirm"]["type"],
+            "boolean"
+        );
+        let fields = arguments_to_core(
+            export,
+            serde_json::from_value(json!({
+                "confirm":false,
+                "destination_file":"export.alcomdrepositories",
+                "expected_fingerprint":"fingerprint",
+                "idempotency_key":"export-key"
+            }))
+            .expect("export args"),
+        )
+        .expect("forward an explicit negative confirmation");
+        let parsed: rpc::RepositoryListExportParams = parse(fields).expect("Core export params");
+        assert!(!parsed.confirm);
+
+        let apply = tools
+            .iter()
+            .find(|tool| tool["name"] == "alcomd_apply_repository_import")
+            .expect("import apply tool");
+        for unconfirmed in [json!({}), json!({"confirm":false})] {
+            assert!(
+                arguments_to_core(apply, serde_json::from_value(unconfirmed).expect("args"))
+                    .is_err()
+            );
+        }
+        let fields = arguments_to_core(
+            apply,
+            serde_json::from_value(
+                json!({"confirm":true,"preview_id":"preview","idempotency_key":"apply-key"}),
+            )
+            .expect("apply args"),
+        )
+        .expect("validated confirmation");
+        assert_eq!(
+            fields,
+            json!({"previewId":"preview","idempotencyKey":"apply-key"})
+        );
+    }
+
+    #[test]
+    fn repository_tools_preserve_the_core_errors() {
+        for (tool, code, writing) in [
+            (
+                "alcomd_list_repository_import_packages",
+                "repository_list_preview_expired",
+                false,
+            ),
+            (
+                "alcomd_preview_repository_import",
+                "repository_list_changed",
+                true,
+            ),
+            (
+                "alcomd_export_repository_file",
+                "confirmation_required",
+                true,
+            ),
+            (
+                "alcomd_export_repository_file",
+                "repository_list_target_exists",
+                true,
+            ),
+            (
+                "alcomd_export_repository_file",
+                "repository_list_target_invalid",
+                true,
+            ),
+        ] {
+            let result = operation_failure(
+                tool,
+                Failure::Remote(
+                    ClientError::Remote(rpc::RpcError {
+                        code: code.into(),
+                        message: "Repository list request could not be completed".into(),
+                        diagnostic_id: None,
+                        data: None,
+                    }),
+                    writing,
+                ),
+            );
+            assert_eq!(result.is_error, Some(true));
+            assert_eq!(
+                result.structured_content.expect("tool error")["error"]["code"],
+                code
+            );
+        }
+    }
 }

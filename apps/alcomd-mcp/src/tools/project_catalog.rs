@@ -7,7 +7,6 @@ use rmcp::{
     ErrorData,
     model::{CallToolRequestParams, CallToolResult},
 };
-use serde::Deserialize;
 use serde_json::Value;
 
 use super::environment::{confirmed, params, result, write_result};
@@ -46,27 +45,12 @@ fn candidate_result(
         .map_err(|_| Failure::InvalidCore)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MigrationOptions {
-    #[serde(default)]
-    in_place: bool,
-    copy_operation_id: Option<String>,
-}
-
-fn migration_options(mut value: Value) -> Result<(MigrationOptions, Value), ErrorData> {
+fn migration_target(
+    mut value: Value,
+) -> Result<(Option<rpc::UnityMigrationTarget>, Value), ErrorData> {
     let fields = value.as_object_mut().ok_or_else(invalid)?;
-    let mut options = serde_json::Map::new();
-    for key in ["inPlace", "copyOperationId"] {
-        if let Some(value) = fields.remove(key) {
-            options.insert(key.into(), value);
-        }
-    }
-    let options: MigrationOptions = params(Value::Object(options))?;
-    if options.in_place && options.copy_operation_id.is_some() {
-        return Err(invalid());
-    }
-    Ok((options, value))
+    let target = fields.remove("target").map(params).transpose()?;
+    Ok((target, value))
 }
 
 async fn check_copy(client: &mut AlcomdClient, id: String, target: &str) -> Result<(), Failure> {
@@ -88,7 +72,7 @@ async fn check_copy(client: &mut AlcomdClient, id: String, target: &str) -> Resu
 async fn plan_migration(
     client: &mut AlcomdClient,
     input: rpc::ProjectsPlanUnityMigrationParams,
-    options: MigrationOptions,
+    target: Option<rpc::UnityMigrationTarget>,
 ) -> Result<Value, Failure> {
     let result = client
         .project_plan_unity_migration(input.clone())
@@ -100,15 +84,15 @@ async fn plan_migration(
     if plan.target_sdk_version.is_none() {
         return write_result(Ok::<_, ClientError>(result));
     }
-    if let Some(id) = &options.copy_operation_id {
-        check_copy(client, id.clone(), &plan.project_id).await?;
+    if let Some(rpc::UnityMigrationTarget::Copy { operation_id }) = &target {
+        check_copy(client, operation_id.clone(), &plan.project_id).await?;
     }
     let source = client
         .project_get(plan.project_id.clone())
         .await
         .map_err(read)?
         .project;
-    if options.in_place || options.copy_operation_id.is_some() {
+    if target.is_some() {
         let mut reviewed = write_result(Ok::<_, ClientError>(result))?;
         reviewed["destination_path"] = Value::String(source.root_path);
         return Ok(reviewed);
@@ -205,9 +189,9 @@ pub(super) async fn execute(
             "Deletion accepted. Check the operation for the outcome.",
         ),
         "alcomd_plan_project_unity_migration" => {
-            let (options, fields) = migration_options(fields)?;
+            let (target, fields) = migration_target(fields)?;
             (
-                plan_migration(client, params(fields)?, options).await,
+                plan_migration(client, params(fields)?, target).await,
                 "Review the destination, editor and SDK. Back up before an in-place upgrade. After uploading this content using Unity 6, future updates require Unity 6. For copy_required, confirm the copy and plan again with its completed operation ID.",
             )
         }
@@ -235,16 +219,16 @@ pub(super) async fn execute(
             result(client.user_package_get(params(fields)?).await),
             "Current local package source.",
         ),
-        "alcomd_enroll_user_package" => (
-            write_result(client.user_package_enroll(confirmed(fields)?).await),
+        "alcomd_register_user_package" => (
+            write_result(client.user_package_register(confirmed(fields)?).await),
             "Local package source registered.",
         ),
         "alcomd_refresh_user_package" => (
             write_result(client.user_package_refresh(confirmed(fields)?).await),
             "Local package source refreshed.",
         ),
-        "alcomd_remove_user_package" => (
-            write_result(client.user_package_remove(confirmed(fields)?).await),
+        "alcomd_unregister_user_package" => (
+            write_result(client.user_package_unregister(confirmed(fields)?).await),
             "Local package registration removed.",
         ),
         _ => return Err(invalid()),

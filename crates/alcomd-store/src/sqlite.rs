@@ -1038,13 +1038,13 @@ pub(super) fn list_operations(
              ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?4",
         )
         .map_err(store_failure)?;
-    let operations = statement
+    let mut operations = statement
         .query_map(
             params![
                 owner.as_str(),
                 cursor_time,
                 cursor_id,
-                i64::from(limit),
+                i64::from(limit) + 1,
                 active_only
             ],
             map_operation_row,
@@ -1052,10 +1052,15 @@ pub(super) fn list_operations(
         .map_err(store_failure)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(store_failure)?;
-    let next_cursor = operations.last().map(|operation| OperationCursor {
-        created_at_ms: operation.created_at_ms,
-        operation_id: operation.operation_id,
-    });
+    let next_cursor = if operations.len() > limit as usize {
+        operations.pop();
+        operations.last().map(|operation| OperationCursor {
+            created_at_ms: operation.created_at_ms,
+            operation_id: operation.operation_id,
+        })
+    } else {
+        None
+    };
     // The single worker owns the only writer; both SELECTs execute in the same
     // uninterrupted command and cannot observe different committed states.
     let active_count: i64 = connection.query_row(

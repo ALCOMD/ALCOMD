@@ -278,7 +278,7 @@ async fn subsequent_summary_pages_reuse_one_full_read_but_reject_stale_authority
     let owner = AccessContext::local_owner();
     let request = ProjectCandidateRequest {
         project_id: project_id.to_string(),
-        expected_revision: 1,
+        expected_content_revision: 1,
         view: CandidateView::Summary {
             package_ids: None,
             sources: None,
@@ -503,7 +503,7 @@ async fn config_change_during_candidate_store_read_fails_stale_without_query_wri
     );
     let request = ProjectCandidateRequest {
         project_id: project_id.to_string(),
-        expected_revision: 1,
+        expected_content_revision: 1,
         view: CandidateView::Summary {
             package_ids: Some(vec!["com.example.absent".into()]),
             sources: None,
@@ -648,7 +648,7 @@ async fn wider_legacy_project_observations_fail_query_dto_bounds_without_changin
                 &AccessContext::local_owner(),
                 ProjectCandidateRequest {
                     project_id: project_id.to_string(),
-                    expected_revision: 1,
+                    expected_content_revision: 1,
                     view: CandidateView::Summary {
                         package_ids: None,
                         sources: None,
@@ -727,7 +727,7 @@ async fn cancelled_candidate_read_creates_no_files_or_business_writes() {
                 &AccessContext::local_owner(),
                 ProjectCandidateRequest {
                     project_id: project_id.to_string(),
-                    expected_revision: 1,
+                    expected_content_revision: 1,
                     view: CandidateView::Summary {
                         package_ids: None,
                         sources: None,

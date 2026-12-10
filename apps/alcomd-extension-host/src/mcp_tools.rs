@@ -332,7 +332,14 @@ impl wit::Host for HostState {
             .map(|v| serde_json::from_slice::<Value>(&v))
             .transpose()
             .map_err(|_| wit::Error::InvalidInput)?;
-        self.tool("projects.list", json!({"cursor":cursor,"limit":limit}))
+        let mut params = json!({});
+        if let Some(cursor) = cursor {
+            params["cursor"] = cursor;
+        }
+        if let Some(limit) = limit {
+            params["limit"] = json!(limit);
+        }
+        self.tool("projects.list", params)
     }
     async fn get_project(&mut self, project_id: String) -> Result<Vec<u8>, wit::Error> {
         self.tool("projects.get", json!({"projectId":project_id}))
@@ -343,7 +350,14 @@ impl wit::Host for HostState {
         expected_revision: u64,
         package_id: String,
     ) -> Result<Vec<u8>, wit::Error> {
-        self.tool("packages.planUninstall",json!({"projectId":project_id,"expectedRevision":expected_revision,"packageId":package_id}))
+        self.tool(
+            "packages.planUninstall",
+            json!({
+                "projectId": project_id,
+                "expectedContentRevision": expected_revision,
+                "packageId": package_id,
+            }),
+        )
     }
     async fn apply_plan(&mut self) -> Result<Vec<u8>, wit::Error> {
         self.tool("packages.applyPlan", json!({}))

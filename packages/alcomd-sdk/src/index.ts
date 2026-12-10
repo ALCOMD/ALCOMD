@@ -101,7 +101,8 @@ export interface HelloResponse {
 export * from "./extension-sources.js";
 
 export type * from "./core-models.js";
-export { SDK_METHODS, type NativeRpcMethods, type BackupCreateParams, type BackupCreateDefaultsParams, type BackupCreateDefaultsResult, type BackupRestoreParams } from "./sdk-methods.js";
+export { SDK_METHODS, type NativeRpcMethods, type BackupCreateParams, type BackupCreateDefaultsParams, type BackupCreateDefaultsResult, type BackupRestoreParams, type BackupRestoreDefaultsParams, type BackupRestoreDefaultsResult } from "./sdk-methods.js";
+export type { EventsListParams, EventsListResult, ProjectsApplyUnityMigrationParams, ProjectsListParams, UnityMigrationTarget } from "./sdk-methods.js";
 export type {
     ClientCatalogDeclareParams, ClientCatalogDeclareResult, ClientCatalogEntry, ClientCatalogKind,
     ClientCatalogListParams, ClientCatalogListResult, ClientCatalogStatus, ClientCatalogTransport,

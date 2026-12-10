@@ -235,11 +235,11 @@
                     "minLength": 1,
                     "maxLength": 128
                 },
-                "expectedRevision": {
+                "expectedContentRevision": {
                     "type": "integer",
                     "description": "The registered project's content revision.",
                     "minimum": 0,
-                    "maximum": 18446744073709551615
+                    "maximum": 9007199254740991
                 },
                 "view": {
                     "oneOf": [
@@ -267,7 +267,7 @@
             },
             "required": [
                 "projectId",
-                "expectedRevision",
+                "expectedContentRevision",
                 "view"
             ],
             "not": {
@@ -350,7 +350,7 @@
                 "sourceRevision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 18446744073709551615
+                    "maximum": 9007199254740991
                 },
                 "classification": {
                     "enum": [
@@ -761,21 +761,21 @@
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$"
                 },
-                "projectRevision": {
+                "contentRevision": {
                     "type": "integer",
                     "description": "The project content revision bound to this candidate snapshot.",
                     "minimum": 0,
-                    "maximum": 18446744073709551615
+                    "maximum": 9007199254740991
                 },
                 "configRevision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 18446744073709551615
+                    "maximum": 9007199254740991
                 }
             },
             "required": [
                 "fingerprint",
-                "projectRevision",
+                "contentRevision",
                 "configRevision"
             ],
             "additionalProperties": false
@@ -1071,7 +1071,7 @@
                 "sourceRevision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 18446744073709551615
+                    "maximum": 9007199254740991
                 },
                 "displayName": {
                     "type": "string",

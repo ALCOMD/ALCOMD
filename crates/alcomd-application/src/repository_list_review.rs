@@ -9,6 +9,7 @@ const REVIEW_LIMIT: usize = 8;
 const PACKAGES_PER_PAGE: usize = 8;
 const INITIAL_PACKAGE_BUDGET: usize = 512;
 const CHANGED: RepositoryListError = RepositoryListError("repository_list_changed");
+const EXPIRED: RepositoryListError = RepositoryListError("repository_list_preview_expired");
 
 pub struct ImportReviewRequest {
     pub path: String,
@@ -16,7 +17,6 @@ pub struct ImportReviewRequest {
     pub key: IdempotencyKey,
     pub overwrite_existing: bool,
     pub previous: Option<OperationId>,
-    pub package_page: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
@@ -82,6 +82,14 @@ struct Review {
     rows: BTreeMap<u32, ReviewedRow>,
     configuration: Option<[u8; 32]>,
     applying: tokio::sync::Mutex<()>,
+}
+
+struct PreviewReceipt {
+    owner: ReviewOwner,
+    key: IdempotencyKey,
+    fingerprint: [u8; 32],
+    preview: OperationId,
+    expires: Instant,
 }
 
 type ApplyResult = Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError>;
@@ -154,6 +162,7 @@ pub trait RepositoryImportReceipts: Send + Sync {
 #[derive(Default)]
 pub(super) struct ImportReviews {
     previews: VecDeque<Arc<Review>>,
+    receipts: VecDeque<PreviewReceipt>,
 }
 
 impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
@@ -168,12 +177,46 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         require(access, true)?;
         require_import_manage(access)?;
         let owner = ReviewOwner::current(access);
+        let (_control, stop) =
+            ImportGuard::start(&self.imports, (owner.0.clone(), request.key.clone()))?;
+        let fingerprint = Sha256::digest(
+            serde_json::to_vec(&(
+                &request.path,
+                &request.fingerprint,
+                request.overwrite_existing,
+                request.previous,
+            ))
+            .map_err(|_| RepositoryListError("internal_error"))?,
+        )
+        .into();
+        let replay = {
+            let state = self
+                .reviews
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state
+                .receipts
+                .iter()
+                .find(|receipt| receipt.owner == owner && receipt.key == request.key)
+                .map(|receipt| (receipt.fingerprint, receipt.preview))
+        };
+        if let Some((recorded_fingerprint, preview)) = replay {
+            if recorded_fingerprint != fingerprint {
+                return Err(RepositoryListError("idempotency_conflict"));
+            }
+            let review = self.review(&owner, preview)?;
+            self.require_import_format(access, review.format)?;
+            return Ok(ImportReviewResult {
+                id: preview,
+                items: review.rows.values().map(|row| row.item.clone()).collect(),
+            });
+        }
         let prior = request
             .previous
             .map(|id| self.review(&owner, id))
             .transpose()?;
         let _revision = match &prior {
-            Some(review) if request.package_page.is_none() => Some(
+            Some(review) => Some(
                 review
                     .applying
                     .try_lock()
@@ -191,7 +234,6 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         }) {
             return Err(CHANGED);
         }
-        let (_control, stop) = ImportGuard::start(&self.imports, (owner.0.clone(), request.key))?;
         let inspection = self
             .read_import(&request.path, &request.fingerprint)
             .await?;
@@ -209,35 +251,6 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         {
             return Err(CHANGED);
         }
-        if let Some((line, offset)) = request.package_page {
-            let prior = prior.as_ref().ok_or(CHANGED)?;
-            let row = prior.rows.get(&line).ok_or(CHANGED)?;
-            let entry = inspection
-                .entries
-                .into_iter()
-                .find(|entry| entry.line == line)
-                .ok_or(CHANGED)?;
-            let (observation, evidence) = read_review_row(access, registry, entry, &records)
-                .await
-                .map_err(|_| CHANGED)?;
-            if !matches!((row.evidence, evidence), (Some(a), b) if reviewed_matches(a, b)) {
-                return Err(CHANGED);
-            }
-            let mut item = row.item.clone();
-            item.packages = Some(
-                package_names(&observation)
-                    .into_iter()
-                    .skip(offset as usize)
-                    .take(PACKAGES_PER_PAGE)
-                    .map(bounded_text)
-                    .collect(),
-            );
-            return Ok(ImportReviewResult {
-                id: prior.id,
-                items: vec![item],
-            });
-        }
-
         let mut rows = prior
             .as_ref()
             .map_or_else(BTreeMap::new, |review| review.rows.clone());
@@ -300,11 +313,12 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
             }
         }
         let id = OperationId::new();
+        let expires = Instant::now() + REVIEW_LIFETIME;
         let items = rows.values().map(|row| row.item.clone()).collect();
         let review = Review {
             id,
-            owner,
-            expires: Instant::now() + REVIEW_LIFETIME,
+            owner: owner.clone(),
+            expires,
             path: request.path,
             fingerprint: request.fingerprint,
             format: inspection.format,
@@ -324,7 +338,63 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
             state.previews.pop_front();
         }
         state.previews.push_back(Arc::new(review));
+        state
+            .receipts
+            .retain(|receipt| receipt.expires > Instant::now());
+        if state.receipts.len() >= REVIEW_LIMIT * 4 {
+            state.receipts.pop_front();
+        }
+        state.receipts.push_back(PreviewReceipt {
+            owner,
+            key: request.key,
+            fingerprint,
+            preview: id,
+            expires: expires + REVIEW_LIFETIME,
+        });
         Ok(ImportReviewResult { id, items })
+    }
+
+    pub async fn list_import_packages<R: M3ReadAdapter>(
+        &self,
+        access: &AccessContext,
+        registry: &M3Application<S, R>,
+        id: OperationId,
+        line: u32,
+        offset: u32,
+    ) -> Result<Vec<String>, RepositoryListError> {
+        require(access, true)?;
+        require_import_manage(access)?;
+        let owner = ReviewOwner::current(access);
+        let review = self.review(&owner, id)?;
+        self.require_import_format(access, review.format)?;
+        let row = review.rows.get(&line).ok_or(CHANGED)?;
+        let entry = self
+            .read_import(&review.path, &review.fingerprint)
+            .await?
+            .entries
+            .into_iter()
+            .find(|entry| entry.line == line)
+            .ok_or(CHANGED)?;
+        let mut records = self.snapshot(access).await?.repositories;
+        if let Some(observed) = review.configuration {
+            records = self.attach_configuration(access, records).await?;
+            if configuration_digest(&records)? != observed {
+                return Err(CHANGED);
+            }
+        }
+        let (observation, evidence) = read_review_row(access, registry, entry, &records)
+            .await
+            .map_err(|_| CHANGED)?;
+        if !matches!((row.evidence, evidence), (Some(a), b) if reviewed_matches(a, b)) {
+            return Err(CHANGED);
+        }
+        self.review(&owner, id)?;
+        Ok(package_names(&observation)
+            .into_iter()
+            .skip(offset as usize)
+            .take(PACKAGES_PER_PAGE)
+            .map(bounded_text)
+            .collect())
     }
 
     pub async fn apply_import<R: M3ReadAdapter>(
@@ -473,7 +543,7 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
                 review.id == id && &review.owner == owner && review.expires > Instant::now()
             })
             .cloned()
-            .ok_or(CHANGED)
+            .ok_or(EXPIRED)
     }
 
     async fn read_import(

@@ -210,6 +210,27 @@ test("H4 Portable UI keeps a refused action's draft and only retries on an expli
     expect(dispatches[0]!.requestId).not.toBe(dispatches[1]!.requestId);
 });
 
+test("H4 Portable UI reopens with fresh state after a lost reply without repeating the action", async ({ page }) => {
+    await openUi(page);
+    await expect(page.getByRole("heading", { name: "Fixture h4-session-1", exact: true })).toBeVisible();
+    await page.evaluate(() => window.h4Portable.failNext("dispatch", "write_outcome_unknown"));
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    const alert = page.locator(".extension-body [role=alert]:not(.portable-document [role=alert])");
+    await expect(alert.getByText("write_outcome_unknown", { exact: true })).toBeVisible();
+    await expect(alert).toContainText("The extension action may have completed.");
+    await expect(save).toHaveCount(0);
+    const first = await requests(page, "extensions.ui.dispatch");
+    expect(first).toHaveLength(1);
+    await alert.getByRole("button", { name: "Reopen extension UI", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Fixture h4-session-2", exact: true })).toBeVisible();
+    await expectHostErrorsCleared(page);
+    const dispatched = await requests(page, "extensions.ui.dispatch");
+    expect(dispatched).toEqual(first);
+    expect(await requests(page, "extensions.ui.open")).toHaveLength(2);
+    expect(await requests(page, "extensions.ui.close")).toHaveLength(0);
+});
+
 test("H4 Portable UI reconnect negotiates changed capabilities and never repeats a disconnected action", async ({ page }) => {
     await openUi(page);
     await expect(page.getByRole("heading", { name: "Fixture h4-session-1", exact: true })).toBeVisible();

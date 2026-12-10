@@ -103,7 +103,7 @@ error.diagnostic_id? # internal_error 必有；用于受控关联脱敏诊断
 |---:|---|---|---|---|---|---|
 | 17 | `list_repositories` | `alcomd_list_repositories` | cursor/limit → 仓库摘要、可见性、revision；不返回 header 值 | `repositories.read` | 同步 | `E-REPOSITORY` |
 | 18 | `add_repository` | `alcomd_add_repository` | HTTPS URL、write-only headers/credential reference、idempotency key → Operation | `repositories.manage`；目标 origin | Operation | `E-REPOSITORY`, `E-CREDENTIAL` |
-| 19 | `remove_repository` | `alcomd_remove_repository` | repository ID、revision、idempotency key → removed summary | `repositories.manage`；user repository | 同步 | `E-REPOSITORY` |
+| 19 | `remove_repository` | `alcomd_unregister_repository` | repository ID、revision、idempotency key → removed summary | `repositories.manage`；user repository | 同步 | `E-REPOSITORY` |
 | 20 | `list_packages` | `alcomd_search_packages` | query/filter/cursor/limit → 可见 package summaries、revision | `packages.read` | 同步 | `E-PACKAGE` |
 | 21 | `list_repository_packages` | `alcomd_list_repository_packages` | repository ID、filter/cursor/limit → package summaries | `repositories.read`, `packages.read`；目标 repository | 同步 | `E-REPOSITORY`, `E-PACKAGE` |
 | 22 | `get_package_details` | `alcomd_get_package` | package ID、version/source selector → metadata/source | `packages.read`；可见 source | 同步 | `E-PACKAGE` |
@@ -134,7 +134,7 @@ store 或仅用于一次请求；不得进入普通配置、缓存、活动、�
 | # | v3 用例 | v4 工具 | 关键输入/结果 | 最小权限与 scope | 执行 | 错误族 |
 |---:|---|---|---|---|---|---|
 | 31 | `install_project_package` | `alcomd_plan_package_install` + `alcomd_apply_package_changes` | project/package/version/source selector → Plan；plan ID、project revision、idempotency key → Operation | plan: `projects.read`, `packages.read`；apply: `packages.manage`；目标 project | Plan/Apply | `E-PROJECT`, `E-PACKAGE`, `E-PLAN` |
-| 32 | `uninstall_project_package` | `alcomd_plan_package_uninstall` + `alcomd_apply_package_changes` | project/package → Plan；plan ID、project revision、idempotency key → Operation | plan: `projects.read`, `packages.read`；apply: `packages.manage`；目标 project | Plan/Apply | `E-PROJECT`, `E-PACKAGE`, `E-PLAN` |
+| 32 | `uninstall_project_package` | `alcomd_plan_package_remove` + `alcomd_apply_package_changes` | project/package → Plan；plan ID、project revision、idempotency key → Operation | plan: `projects.read`, `packages.read`；apply: `packages.manage`；目标 project | Plan/Apply | `E-PROJECT`, `E-PACKAGE`, `E-PLAN` |
 | 33 | `reinstall_project_package` | `alcomd_plan_package_reinstall` + `alcomd_apply_package_changes` | project/package/source policy → Plan；plan ID、project revision、idempotency key → Operation | plan: `projects.read`, `packages.read`；apply: `packages.manage`；目标 project | Plan/Apply | `E-PROJECT`, `E-PACKAGE`, `E-PLAN` |
 
 Plan 必须展示直接/传递安装与移除、版本、来源、冲突、Unity 不兼容、unlocked 包、legacy

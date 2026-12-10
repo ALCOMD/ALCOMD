@@ -244,6 +244,7 @@
             "unity_project_running"
         ],
         "repositoryList": [
+            "confirmation_required",
             "idempotency_conflict",
             "internal_error",
             "permission_denied",
@@ -252,6 +253,9 @@
             "repository_list_import_incomplete",
             "repository_list_invalid",
             "repository_list_io_error",
+            "repository_list_preview_expired",
+            "repository_list_target_exists",
+            "repository_list_target_invalid",
             "store_unavailable"
         ],
         "repositoryRegistry": [
@@ -342,7 +346,7 @@
             "permission_denied",
             "revision_conflict",
             "store_unavailable",
-            "user_package_already_enrolled",
+            "user_package_already_registered",
             "user_package_limit_exceeded",
             "user_package_manifest_invalid",
             "user_package_not_found",
@@ -390,6 +394,20 @@
             "resultType": "OperationAccepted",
             "requestSchema": "zip-backup.schema.json#/$defs/restoreParams",
             "resultSchema": "state-check.response.schema.json#/properties/result",
+            "errorProfiles": [
+                "backup"
+            ]
+        },
+        "backups.restoreDefaults": {
+            "kind": "read",
+            "capabilities": [
+                "backups.restore.v1"
+            ],
+            "rustMethod": "backup_restore_defaults",
+            "requestType": "BackupRestoreDefaultsParams",
+            "resultType": "BackupRestoreDefaultsResult",
+            "requestSchema": "zip-backup.schema.json#/$defs/restoreDefaultsParams",
+            "resultSchema": "zip-backup.schema.json#/$defs/restoreDefaultsResult",
             "errorProfiles": [
                 "backup"
             ]
@@ -606,6 +624,7 @@
         },
         "extensions.inspectSource": {
             "kind": "read",
+            "readDeadlineSeconds": 65,
             "capabilities": [
                 "extensions.remote-install.v1"
             ],
@@ -868,6 +887,20 @@
                 "packageTransaction"
             ]
         },
+        "packages.getProjectInventory": {
+            "kind": "read",
+            "capabilities": [
+                "packages.project-inventory.v1"
+            ],
+            "rustMethod": "get_project_inventory",
+            "requestType": "ProjectInventoryParams",
+            "resultType": "ProjectInventoryResult",
+            "requestSchema": "m8-project-assets-v1.schema.json#/$defs/inventoryParams",
+            "resultSchema": "m8-project-assets-v1.schema.json#/$defs/inventoryResult",
+            "errorProfiles": [
+                "packageCandidates"
+            ]
+        },
         "packages.planBulk": {
             "kind": "write",
             "capabilities": [
@@ -966,20 +999,6 @@
                 "packageTransaction"
             ]
         },
-        "packages.projectInventory": {
-            "kind": "read",
-            "capabilities": [
-                "packages.project-inventory.v1"
-            ],
-            "rustMethod": "project_inventory",
-            "requestType": "ProjectInventoryParams",
-            "resultType": "ProjectInventoryResult",
-            "requestSchema": "m8-project-assets-v1.schema.json#/$defs/inventoryParams",
-            "resultSchema": "m8-project-assets-v1.schema.json#/$defs/inventoryResult",
-            "errorProfiles": [
-                "packageCandidates"
-            ]
-        },
         "packages.queryProjectCandidates": {
             "kind": "read",
             "capabilities": [
@@ -992,20 +1011,6 @@
             "resultSchema": "m7-package-candidates.proposal.schema.json#/$defs/Result",
             "errorProfiles": [
                 "packageCandidates"
-            ]
-        },
-        "packages.userPackages.enroll": {
-            "kind": "write",
-            "capabilities": [
-                "packages.user-packages.v1"
-            ],
-            "rustMethod": "user_package_enroll",
-            "requestType": "UserPackageEnrollParams",
-            "resultType": "UserPackageWriteResult",
-            "requestSchema": "m7-p6-package-closure.proposal.schema.json#/$defs/userPackageEnrollParams",
-            "resultSchema": "native-sdk-v1.schema.json#/$defs/UserPackageWriteResult",
-            "errorProfiles": [
-                "userPackage"
             ]
         },
         "packages.userPackages.get": {
@@ -1050,16 +1055,30 @@
                 "userPackage"
             ]
         },
-        "packages.userPackages.remove": {
+        "packages.userPackages.register": {
             "kind": "write",
             "capabilities": [
                 "packages.user-packages.v1"
             ],
-            "rustMethod": "user_package_remove",
+            "rustMethod": "user_package_register",
+            "requestType": "UserPackageRegisterParams",
+            "resultType": "UserPackageWriteResult",
+            "requestSchema": "m7-p6-package-closure.proposal.schema.json#/$defs/userPackageRegisterParams",
+            "resultSchema": "native-sdk-v1.schema.json#/$defs/UserPackageWriteResult",
+            "errorProfiles": [
+                "userPackage"
+            ]
+        },
+        "packages.userPackages.unregister": {
+            "kind": "write",
+            "capabilities": [
+                "packages.user-packages.v1"
+            ],
+            "rustMethod": "user_package_unregister",
             "requestType": "UserPackageMutationParams",
-            "resultType": "UserPackageRemoveResult",
+            "resultType": "UserPackageUnregisterResult",
             "requestSchema": "m7-p6-package-closure.proposal.schema.json#/$defs/userPackageMutationParams",
-            "resultSchema": "native-sdk-v1.schema.json#/$defs/UserPackageRemoveResult",
+            "resultSchema": "native-sdk-v1.schema.json#/$defs/UserPackageUnregisterResult",
             "errorProfiles": [
                 "userPackage"
             ]
@@ -1345,20 +1364,6 @@
                 "projectRegistry"
             ]
         },
-        "repositories.cancelListRegistration": {
-            "kind": "write",
-            "capabilities": [
-                "repositories.list-import.v1"
-            ],
-            "rustMethod": "repository_list_cancel_registration",
-            "requestType": "RepositoryListCancelParams",
-            "resultType": "RepositoryListCancelResult",
-            "requestSchema": "m7-repository-list.schema.json#/$defs/cancelListRegistrationParams",
-            "resultSchema": "m7-repository-list.schema.json#/$defs/cancelListRegistrationResult",
-            "errorProfiles": [
-                "repositoryList"
-            ]
-        },
         "repositories.exportListFile": {
             "kind": "write",
             "capabilities": [
@@ -1388,22 +1393,9 @@
                 "repositoryRegistry"
             ]
         },
-        "repositories.importListFile": {
-            "kind": "write",
-            "capabilities": [
-                "repositories.list-import.v1"
-            ],
-            "rustMethod": "repository_list_import_file",
-            "requestType": "RepositoryListImportParams",
-            "resultType": "RepositoryListImportResult",
-            "requestSchema": "m7-repository-list.schema.json#/$defs/importListFileParams",
-            "resultSchema": "m7-repository-list.schema.json#/$defs/importListFileResult",
-            "errorProfiles": [
-                "repositoryList"
-            ]
-        },
         "repositories.inspect": {
             "kind": "read",
+            "readDeadlineSeconds": 30,
             "capabilities": [
                 "repositories.read.v1"
             ],
@@ -1416,20 +1408,6 @@
                 "repositoryRegistry"
             ]
         },
-        "repositories.inspectListFile": {
-            "kind": "read",
-            "capabilities": [
-                "repositories.list-files.v1"
-            ],
-            "rustMethod": "repository_list_inspect_file",
-            "requestType": "RepositoryListInspectParams",
-            "resultType": "RepositoryListInspection",
-            "requestSchema": "m7-repository-list.schema.json#/$defs/inspectListFileParams",
-            "resultSchema": "m7-repository-list.schema.json#/$defs/inspectListFileResult",
-            "errorProfiles": [
-                "repositoryList"
-            ]
-        },
         "repositories.list": {
             "kind": "read",
             "capabilities": [
@@ -1440,6 +1418,91 @@
             "resultType": "RepositoriesListResult",
             "requestSchema": "m3-project-repository.schema.json#/$defs/registryListParams",
             "resultSchema": "native-sdk-v1.schema.json#/$defs/RepositoriesListResult",
+            "errorProfiles": [
+                "repositoryRegistry"
+            ]
+        },
+        "repositories.listImport.apply": {
+            "kind": "write",
+            "capabilities": [
+                "repositories.list-import.v1"
+            ],
+            "rustMethod": "repository_list_import_apply",
+            "requestType": "RepositoryListImportParams",
+            "resultType": "RepositoryListImportResult",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/importListFileParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/importListFileResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.listImport.cancel": {
+            "kind": "write",
+            "capabilities": [
+                "repositories.list-import.v1"
+            ],
+            "rustMethod": "repository_list_import_cancel",
+            "requestType": "RepositoryListCancelParams",
+            "resultType": "RepositoryListCancelResult",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/cancelListRegistrationParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/cancelListRegistrationResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.listImport.inspect": {
+            "kind": "read",
+            "capabilities": [
+                "repositories.list-files.v1"
+            ],
+            "rustMethod": "repository_list_import_inspect",
+            "requestType": "RepositoryListInspectParams",
+            "resultType": "RepositoryListInspection",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/inspectListFileParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/inspectListFileResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.listImport.listPackages": {
+            "kind": "read",
+            "readDeadlineSeconds": 45,
+            "capabilities": [
+                "repositories.list-import.v1"
+            ],
+            "rustMethod": "repository_list_import_list_packages",
+            "requestType": "RepositoryListImportPackagesParams",
+            "resultType": "RepositoryListImportPackagesResult",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/listImportPackagesParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/listImportPackagesResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.listImport.preview": {
+            "kind": "write",
+            "capabilities": [
+                "repositories.list-import.v1"
+            ],
+            "rustMethod": "repository_list_import_preview",
+            "requestType": "RepositoryListImportPreviewParams",
+            "resultType": "RepositoryListImportPreview",
+            "requestSchema": "m7-repository-list.schema.json#/$defs/previewListImportParams",
+            "resultSchema": "m7-repository-list.schema.json#/$defs/previewListImportResult",
+            "errorProfiles": [
+                "repositoryList"
+            ]
+        },
+        "repositories.listPackages": {
+            "kind": "read",
+            "capabilities": [
+                "repositories.read.v1"
+            ],
+            "rustMethod": "repository_list_packages",
+            "requestType": "RepositoryPackagesParams",
+            "resultType": "RepositoryPackagesResult",
+            "requestSchema": "m3-project-repository.schema.json#/$defs/repositoryPackagesParams",
+            "resultSchema": "native-sdk-v1.schema.json#/$defs/RepositoryPackagesResult",
             "errorProfiles": [
                 "repositoryRegistry"
             ]
@@ -1458,20 +1521,6 @@
                 "repositoryRegistry"
             ]
         },
-        "repositories.packages": {
-            "kind": "read",
-            "capabilities": [
-                "repositories.read.v1"
-            ],
-            "rustMethod": "repository_packages",
-            "requestType": "RepositoryPackagesParams",
-            "resultType": "RepositoryPackagesResult",
-            "requestSchema": "m3-project-repository.schema.json#/$defs/repositoryPackagesParams",
-            "resultSchema": "native-sdk-v1.schema.json#/$defs/RepositoryPackagesResult",
-            "errorProfiles": [
-                "repositoryRegistry"
-            ]
-        },
         "repositories.previewListExport": {
             "kind": "read",
             "capabilities": [
@@ -1482,20 +1531,6 @@
             "resultType": "RepositoryListPreview",
             "requestSchema": "m7-repository-list.schema.json#/$defs/previewListExportParams",
             "resultSchema": "m7-repository-list.schema.json#/$defs/previewListExportResult",
-            "errorProfiles": [
-                "repositoryList"
-            ]
-        },
-        "repositories.previewListImport": {
-            "kind": "read",
-            "capabilities": [
-                "repositories.list-import.v1"
-            ],
-            "rustMethod": "repository_list_preview_import",
-            "requestType": "RepositoryListImportPreviewParams",
-            "resultType": "RepositoryListImportPreview",
-            "requestSchema": "m7-repository-list.schema.json#/$defs/previewListImportParams",
-            "resultSchema": "m7-repository-list.schema.json#/$defs/previewListImportResult",
             "errorProfiles": [
                 "repositoryList"
             ]
@@ -1633,6 +1668,34 @@
             "resultSchema": "system-status.response.schema.json#/properties/result",
             "errorProfiles": []
         },
+        "unity.getLaunchOptions": {
+            "kind": "read",
+            "capabilities": [
+                "unity.launch.v1"
+            ],
+            "rustMethod": "unity_get_launch_options",
+            "requestType": "UnityLaunchOptionsParams",
+            "resultType": "UnityLaunchOptionsResult",
+            "requestSchema": "m5-unity.schema.json#/$defs/launchOptionsParams",
+            "resultSchema": "m5-unity.schema.json#/$defs/launchOptionsResult",
+            "errorProfiles": [
+                "unity"
+            ]
+        },
+        "unity.getWriterState": {
+            "kind": "read",
+            "capabilities": [
+                "unity.read.v1"
+            ],
+            "rustMethod": "unity_get_writer_state",
+            "requestType": "UnityProjectIdParams",
+            "resultType": "UnityWriterState",
+            "requestSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigGetParams",
+            "resultSchema": "m5-unity.schema.json#/$defs/writerState",
+            "errorProfiles": [
+                "unity"
+            ]
+        },
         "unity.hub.open": {
             "kind": "write",
             "capabilities": [
@@ -1732,20 +1795,6 @@
                 "unity"
             ]
         },
-        "unity.launchOptions": {
-            "kind": "read",
-            "capabilities": [
-                "unity.launch.v1"
-            ],
-            "rustMethod": "unity_launch_options",
-            "requestType": "UnityLaunchOptionsParams",
-            "resultType": "UnityLaunchOptionsResult",
-            "requestSchema": "m5-unity.schema.json#/$defs/launchOptionsParams",
-            "resultSchema": "m5-unity.schema.json#/$defs/launchOptionsResult",
-            "errorProfiles": [
-                "unity"
-            ]
-        },
         "unity.projectLaunchConfig.clear": {
             "kind": "write",
             "capabilities": [
@@ -1784,20 +1833,6 @@
             "resultType": "ProjectUnityLaunchConfigMutationResult",
             "requestSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigSetParams",
             "resultSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigMutationResult",
-            "errorProfiles": [
-                "unity"
-            ]
-        },
-        "unity.writerState": {
-            "kind": "read",
-            "capabilities": [
-                "unity.read.v1"
-            ],
-            "rustMethod": "unity_writer_state",
-            "requestType": "UnityProjectIdParams",
-            "resultType": "UnityWriterState",
-            "requestSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigGetParams",
-            "resultSchema": "m5-unity.schema.json#/$defs/writerState",
             "errorProfiles": [
                 "unity"
             ]

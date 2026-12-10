@@ -124,7 +124,7 @@ test("Projects restores a ZIP outside the default directory and opens the regist
     await dialog.getByLabel("Project name", { exact: true }).fill("Restored Project");
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.h3Requests.find((request) => request.method === "backups.restore")?.params))
-        .toEqual({ archivePath: "C:/Outside/Unity Project.zip", projectName: "Restored Project", idempotencyKey: expect.any(String) });
+        .toEqual({ archivePath: "C:/Outside/Unity Project.zip", destinationDirectory: "C:\\Fixture\\Restored Project", idempotencyKey: expect.any(String) });
 
     await expect(page.getByText("Task completed.", { exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/projects$/);
@@ -132,6 +132,26 @@ test("Projects restores a ZIP outside the default directory and opens the regist
     await expect(page).toHaveURL(/\/projects\/00000000-0000-4000-8000-000000000109$/, { timeout: 5_000 });
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByRole("row").filter({ hasText: "Restored Project" })).toBeVisible();
+});
+
+test("backup restore accepts an explicit name and absolute destination when Core defaults are unavailable", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/projects&h3-restore-defaults-error=1");
+    await selectRestoreBackup(page);
+    await expect(page.getByRole("dialog", { name: "Restore project", exact: true })).toBeVisible();
+    const dialog = page.locator("md-dialog[open]");
+    const name = dialog.getByLabel("Project name", { exact: true });
+    const parent = dialog.getByLabel("Parent directory", { exact: true });
+    const submit = dialog.getByRole("button", { name: "Restore project", exact: true });
+    await expect(dialog.getByRole("status")).toContainText("Restore defaults could not be loaded.");
+    await expect(name).toHaveValue("");
+    await expect(parent).toHaveValue("");
+    await expect(submit).toBeDisabled();
+    await name.fill("Manually restored");
+    await parent.fill("D:\\Manual Projects");
+    await submit.click();
+    await expect.poll(() => page.evaluate(() => window.h3Requests.find(({ method }) => method === "backups.restore")?.params))
+        .toEqual({ archivePath: "C:/Outside/Unity Project.zip", destinationDirectory: "D:\\Manual Projects\\Manually restored", idempotencyKey: expect.any(String) });
+    await expect(dialog.getByText("Task completed.", { exact: true })).toBeVisible();
 });
 
 test("Create and Restore expose cancellation, missing input, and structured conflict errors", async ({ page }) => {

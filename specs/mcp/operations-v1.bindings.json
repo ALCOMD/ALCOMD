@@ -54,7 +54,7 @@
             ]
         },
         {
-            "method": "repositories.packages",
+            "method": "repositories.listPackages",
             "name": "alcomd_list_repository_packages",
             "title": "List repository packages",
             "description": "Read a page of the complete repository inventory. Pass the returned cursor for the next page.",
@@ -104,8 +104,8 @@
             ]
         },
         {
-            "method": "repositories.inspectListFile",
-            "name": "alcomd_inspect_repository_file",
+            "method": "repositories.listImport.inspect",
+            "name": "alcomd_inspect_repository_import",
             "title": "Inspect a repository list file",
             "description": "Inspect a repository exchange file on the Core machine before importing it.",
             "effect": "read",
@@ -114,25 +114,36 @@
             ]
         },
         {
-            "method": "repositories.previewListImport",
+            "method": "repositories.listImport.preview",
             "name": "alcomd_preview_repository_import",
             "title": "Preview repositories before import",
-            "description": "Download and parse repositories from an inspected exchange file without registering them. Return the preview ID, repository names, package summaries, and per-line outcomes. Supply previous_preview_id to retry failed items, or also supply package_line and package_offset to read a package page.",
-            "effect": "read",
+            "description": "Download and parse repositories from an inspected exchange file without registering them. Use previous_preview_id to retry failed items with a new key. Reuse the same request and key to recover a lost response.",
+            "effect": "plan",
             "permissions": [
                 "repositories.read",
                 "repositories.manage"
             ],
             "annotations": {
-                "readOnlyHint": true,
+                "readOnlyHint": false,
                 "destructiveHint": false,
                 "idempotentHint": true,
                 "openWorldHint": true
             }
         },
         {
-            "method": "repositories.importListFile",
-            "name": "alcomd_import_repository_file",
+            "method": "repositories.listImport.listPackages",
+            "name": "alcomd_list_repository_import_packages",
+            "title": "List packages in a repository import preview",
+            "description": "List a page of package names for one line in a repository import preview.",
+            "effect": "read",
+            "permissions": [
+                "repositories.read",
+                "repositories.manage"
+            ]
+        },
+        {
+            "method": "repositories.listImport.apply",
+            "name": "alcomd_apply_repository_import",
             "title": "Import a repository list file",
             "description": "Apply the successful items from the reviewed repository preview after explicit user confirmation.",
             "effect": "apply",
@@ -142,7 +153,7 @@
             ]
         },
         {
-            "method": "repositories.cancelListRegistration",
+            "method": "repositories.listImport.cancel",
             "name": "alcomd_cancel_repository_import",
             "title": "Stop repository import preparation or registration",
             "description": "Stop admitting new items in the preparation or registration stage identified by that stage's idempotency key.",
@@ -165,7 +176,7 @@
             "method": "repositories.exportListFile",
             "name": "alcomd_export_repository_file",
             "title": "Export a repository list file",
-            "description": "Write the reviewed ALCOMD repository configuration to a new file using the same scope as the preview.",
+            "description": "Write the reviewed ALCOMD repository configuration to a new file. Confirm the export because it may include credentials.",
             "effect": "apply",
             "permissions": [
                 "repositories.read",
@@ -213,7 +224,7 @@
             ]
         },
         {
-            "method": "unity.launchOptions",
+            "method": "unity.getLaunchOptions",
             "name": "alcomd_get_unity_launch_options",
             "title": "Get Unity launch options",
             "description": "Read the launch options for the specified project revision.",
@@ -223,7 +234,7 @@
             ]
         },
         {
-            "method": "unity.writerState",
+            "method": "unity.getWriterState",
             "name": "alcomd_get_unity_writer_state",
             "title": "Get Unity writer state",
             "description": "Read the current Unity writer state for the project.",
@@ -343,9 +354,9 @@
         },
         {
             "method": "repositories.unregister",
-            "name": "alcomd_remove_repository",
-            "title": "Remove a repository",
-            "description": "Remove the selected repository at its reviewed revision.",
+            "name": "alcomd_unregister_repository",
+            "title": "Unregister a repository",
+            "description": "Remove the repository registration at its reviewed revision and keep the repository source.",
             "effect": "apply",
             "permissions": [
                 "repositories.manage"

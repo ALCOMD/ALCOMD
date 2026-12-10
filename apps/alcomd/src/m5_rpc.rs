@@ -224,7 +224,7 @@ pub(super) async fn dispatch(
                 Err(error) => m5_error(request.id, error),
             }
         }
-        rpc::METHOD_UNITY_WRITER_STATE => {
+        rpc::METHOD_UNITY_GET_WRITER_STATE => {
             require!(request, state, rpc::CAPABILITY_UNITY_READ_V1);
             let params = parse!(request, rpc::UnityProjectIdParams);
             let id = match app::ProjectId::parse(&params.project_id) {
@@ -236,7 +236,7 @@ pub(super) async fn dispatch(
                 Err(error) => m5_error(request.id, error),
             }
         }
-        rpc::METHOD_UNITY_LAUNCH_OPTIONS => {
+        rpc::METHOD_UNITY_GET_LAUNCH_OPTIONS => {
             require!(request, state, rpc::CAPABILITY_UNITY_LAUNCH_V1);
             let params = parse!(request, rpc::UnityLaunchOptionsParams);
             let values = app::ProjectId::parse(&params.project_id)

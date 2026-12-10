@@ -16,7 +16,7 @@
         "revision": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 9223372036854775807
+            "maximum": 9007199254740991
         },
         "idempotencyKey": {
             "type": "string",
@@ -120,9 +120,16 @@
             "properties": {
                 "planId": {"$ref": "#/$defs/uuid"},
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
-                "inPlace": {"type": "boolean"},
-                "copyOperationId": {"$ref": "#/$defs/uuid"}
+                "target": {"$ref": "#/$defs/unityMigrationTarget"}
             }
+        },
+        "unityMigrationTarget": {
+            "oneOf": [
+                {"type": "object", "additionalProperties": false, "required": ["kind"],
+                 "properties": {"kind": {"const": "inPlace"}}},
+                {"type": "object", "additionalProperties": false, "required": ["kind", "operationId"],
+                 "properties": {"kind": {"const": "copy"}, "operationId": {"$ref": "#/$defs/uuid"}}}
+            ]
         },
         "applyUnityMigrationResult": {
             "type": "object",
@@ -192,12 +199,12 @@
                 "revision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9223372036854775807
+                    "maximum": 9007199254740991
                 },
                 "updatedAtMs": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9223372036854775807
+                    "maximum": 9007199254740991
                 }
             }
         },
@@ -217,7 +224,7 @@
                 "expectedRevision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9223372036854775807
+                    "maximum": 9007199254740991
                 },
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
@@ -231,7 +238,7 @@
                 "expectedRevision": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9223372036854775807
+                    "maximum": 9007199254740991
                 },
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
@@ -272,7 +279,7 @@
                     "projects.planUnityMigration",
                     "projects.applyUnityMigration"
                 ],
-                "unity.launch.v1": ["unity.launchOptions", "unity.launch"],
+                "unity.launch.v1": ["unity.getLaunchOptions", "unity.launch"],
                 "unity.read.v1": ["unity.projectLaunchConfig.get"],
                 "unity.manage.v1": [
                     "unity.projectLaunchConfig.set",
@@ -287,7 +294,7 @@
                 "unity.projectLaunchConfig.get",
                 "unity.projectLaunchConfig.set",
                 "unity.projectLaunchConfig.clear",
-                "unity.launchOptions",
+                "unity.getLaunchOptions",
                 "unity.launch"
             ]
         },
@@ -298,7 +305,7 @@
                 "unity.projectLaunchConfig.get": ["projects.read", "unity.read"],
                 "unity.projectLaunchConfig.set": ["projects.read", "unity.manage"],
                 "unity.projectLaunchConfig.clear": ["projects.read", "unity.manage"],
-                "unity.launchOptions": ["projects.read", "unity.read", "unity.launch"],
+                "unity.getLaunchOptions": ["projects.read", "unity.read", "unity.launch"],
                 "unity.launch": ["unity.launch"]
             }
         },

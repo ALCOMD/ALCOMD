@@ -1,6 +1,6 @@
 export interface ProjectInventoryParams {
     projectId: string;
-    expectedRevision: number;
+    expectedProjectRevision: number;
     cursor?: string;
     limit?: number;
 }

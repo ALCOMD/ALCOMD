@@ -135,6 +135,6 @@ test("restore formats the Windows destination only for display", async ({ page }
     await expect(destination).toHaveValue("C:\\Restores");
     await dialog.getByRole("button", { name: "Restore project", exact: true }).click();
     expect(await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.restore"))).toEqual([
-        { method: "backups.restore", params: { archivePath: "C:/Outside/Unity Project.zip", destinationPath: "\\\\?\\C:\\Restores\\New Project", idempotencyKey: expect.any(String) } }
+        { method: "backups.restore", params: { archivePath: "C:/Outside/Unity Project.zip", destinationDirectory: "\\\\?\\C:\\Restores\\New Project", idempotencyKey: expect.any(String) } }
     ]);
 });

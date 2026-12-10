@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 import type { GuiRpcClient } from "./rpc";
+import { normalizeRequestError, operationRequestOutcomeUnknown, writeRecoveryError } from "./request-errors";
 
 type KeyedMethod =
     | "stateCheck" | "operationCancel" | "projectRegister" | "projectsRefreshAll" | "projectInitializeVpm" | "projectSetFavorite" | "projectUnregister"
     | "projectPlanCopy" | "projectPlanDeleteDirectory" | "projectPlanUnityMigration"
     | "repositoryRegister" | "repositorySetCredentials" | "repositorySetDisplayName" | "repositoryMove"
     | "repositoryRefresh" | "repositoriesRefreshAll" | "repositoryUnregister"
-    | "userPackageEnroll" | "userPackageRefresh" | "userPackageRemove"
+    | "userPackageRegister" | "userPackageRefresh" | "userPackageUnregister"
     | "unityInstallationRegister" | "unityInstallationRemove" | "unityInstallationsRefresh"
     | "unityProjectLaunchConfigSet" | "unityProjectLaunchConfigClear" | "unityLaunch"
     | "extensionEnable" | "extensionDisable" | "extensionSetGrant" | "extensionRevokeGrant";
@@ -28,9 +29,9 @@ export function createGuiWriteAttempt<Methods extends KeyedMethod>(client: Pick<
             const invoke = client[method] as (...args: unknown[]) => Promise<WriteResult<Method>>;
             return await invoke.apply(client, attempt.args);
         } catch (error: unknown) {
-            attempt.unknown = typeof error === "object" && error !== null && "code" in error
-                && (error.code === "daemon_unavailable" || error.code === "internal_error");
-            throw error;
+            const failure = writeRecoveryError(normalizeRequestError(error), retry);
+            attempt.unknown = operationRequestOutcomeUnknown(failure);
+            throw failure;
         } finally {
             if (!attempt.unknown && attempts.get(method) === attempt) attempts.delete(method);
         }

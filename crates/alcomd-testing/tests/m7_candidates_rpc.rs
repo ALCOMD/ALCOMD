@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 fn request(project_id: &str, revision: u64, view: Value, limit: u32) -> ProjectCandidateRequest {
     serde_json::from_value(json!({
-        "projectId":project_id, "expectedRevision":revision,"view":view,"limit":limit
+        "projectId":project_id, "expectedContentRevision":revision,"view":view,"limit":limit
     }))
     .expect("query request")
 }
@@ -368,7 +368,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         json!({"kind":"locked", "version":"1.8.0-beta.1"})
     );
     let inventory = client
-        .repository_packages(repository_id.clone(), None, Some(64))
+        .repository_list_packages(repository_id.clone(), None, Some(64))
         .await
         .expect("repository inventory");
     assert!(
@@ -421,7 +421,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let remove_before_project_change = client
         .package_plan_remove(alcomd_protocol::PackagePlanRemoveParams {
             project_id: project_id.clone(),
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.candidate".to_owned(),
         })
         .await
@@ -452,7 +452,6 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let stale_apply = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: remove_before_project_change.plan_id,
-            expected_revision: Some(remove_before_project_change.project_revision),
             idempotency_key: "candidate-old-remove-plan-apply".to_owned(),
         })
         .await;
@@ -468,7 +467,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         .package_plan_upgrade(alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id: project_id.clone(),
-            expected_revision: 1,
+            expected_content_revision: 1,
             package_id: "com.example.candidate".to_owned(),
             version_range: Some("=1.10.0".to_owned()),
             repository_id: None,
@@ -497,7 +496,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     );
     assert_eq!(new_summary["items"][0]["update"]["kind"], "target");
     let bulk = serde_json::from_value(json!({
-        "projectId":project_id, "expectedRevision":2,
+        "projectId":project_id, "expectedContentRevision":2,
         "intents":[{"kind":"upgrade","packageId":"com.example.candidate"}]
     }))
     .expect("default bulk upgrade");
@@ -514,7 +513,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         .package_plan_upgrade(alcomd_protocol::PackagePlanInstallParams {
             allow_unity_incompatible: false,
             project_id: project_id.clone(),
-            expected_revision: 2,
+            expected_content_revision: 2,
             package_id: "com.example.candidate".to_owned(),
             version_range: Some("=1.10.0".to_owned()),
             repository_id: None,
@@ -664,7 +663,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let removal = client
         .package_plan_bulk(alcomd_protocol::PackagePlanBulkParams {
             project_id: project_id.clone(),
-            expected_revision: 2,
+            expected_content_revision: 2,
             intents: vec![alcomd_protocol::PackageBulkIntent::Remove {
                 package_id: "com.example.candidate".to_owned(),
             }],
@@ -673,7 +672,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         .expect("an unrelated rejected version does not block bulk planning");
     let mut paged = request(
         &project_id,
-        removal.project_revision,
+        removal.content_revision,
         json!({"kind":"versions","packageId":"com.example.candidate"}),
         1,
     );
@@ -695,7 +694,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         .expect("favorite between plan and apply")
         .project;
     assert_eq!(favorited.revision, Some(3));
-    assert_eq!(favorited.content_revision, Some(removal.project_revision));
+    assert_eq!(favorited.content_revision, Some(removal.content_revision));
     assert_eq!(fingerprints(&project, None), before_favorite);
     let continued = client
         .package_query_project_candidates(paged)
@@ -705,7 +704,6 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let operation = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
             plan_id: removal.plan_id,
-            expected_revision: Some(removal.project_revision),
             idempotency_key: "candidate-apply-after-favorite".into(),
         })
         .await

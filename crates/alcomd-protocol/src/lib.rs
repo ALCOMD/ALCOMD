@@ -21,6 +21,7 @@ mod m8_project_assets;
 mod m8_runtime;
 mod m8_tools;
 mod m8_transport;
+mod native_wire;
 mod operation_logs;
 mod project_create;
 mod repository_list;
@@ -35,6 +36,7 @@ pub use m8_runtime::*;
 pub use m8_tools::*;
 pub use m8_transport::*;
 pub use m8_workflows::*;
+pub use native_wire::*;
 pub use operation_logs::*;
 pub use project_create::*;
 pub use repository_list::*;
@@ -111,7 +113,7 @@ pub const METHOD_PROJECTS_UNREGISTER: &str = "projects.unregister";
 pub const METHOD_REPOSITORIES_INSPECT: &str = "repositories.inspect";
 pub const METHOD_REPOSITORIES_LIST: &str = "repositories.list";
 pub const METHOD_REPOSITORIES_GET: &str = "repositories.get";
-pub const METHOD_REPOSITORIES_PACKAGES: &str = "repositories.packages";
+pub const METHOD_REPOSITORIES_LIST_PACKAGES: &str = "repositories.listPackages";
 pub const METHOD_REPOSITORIES_REGISTER: &str = "repositories.register";
 pub const METHOD_REPOSITORIES_REFRESH: &str = "repositories.refresh";
 pub const METHOD_REPOSITORIES_REFRESH_ALL: &str = "repositories.refreshAll";
@@ -129,9 +131,9 @@ pub const METHOD_PACKAGES_PLAN_BULK: &str = "packages.planBulk";
 pub const METHOD_PACKAGES_APPLY_PLAN: &str = "packages.applyPlan";
 pub const METHOD_PACKAGES_USER_PACKAGES_LIST: &str = "packages.userPackages.list";
 pub const METHOD_PACKAGES_USER_PACKAGES_GET: &str = "packages.userPackages.get";
-pub const METHOD_PACKAGES_USER_PACKAGES_ENROLL: &str = "packages.userPackages.enroll";
+pub const METHOD_PACKAGES_USER_PACKAGES_REGISTER: &str = "packages.userPackages.register";
 pub const METHOD_PACKAGES_USER_PACKAGES_REFRESH: &str = "packages.userPackages.refresh";
-pub const METHOD_PACKAGES_USER_PACKAGES_REMOVE: &str = "packages.userPackages.remove";
+pub const METHOD_PACKAGES_USER_PACKAGES_UNREGISTER: &str = "packages.userPackages.unregister";
 pub const METHOD_UNITY_INSTALLATIONS_LIST: &str = "unity.installations.list";
 pub const METHOD_UNITY_INSTALLATIONS_GET: &str = "unity.installations.get";
 pub const METHOD_UNITY_INSTALLATIONS_REGISTER: &str = "unity.installations.register";
@@ -140,8 +142,8 @@ pub const METHOD_UNITY_INSTALLATIONS_REFRESH: &str = "unity.installations.refres
 pub const METHOD_UNITY_PROJECT_LAUNCH_CONFIG_GET: &str = "unity.projectLaunchConfig.get";
 pub const METHOD_UNITY_PROJECT_LAUNCH_CONFIG_SET: &str = "unity.projectLaunchConfig.set";
 pub const METHOD_UNITY_PROJECT_LAUNCH_CONFIG_CLEAR: &str = "unity.projectLaunchConfig.clear";
-pub const METHOD_UNITY_WRITER_STATE: &str = "unity.writerState";
-pub const METHOD_UNITY_LAUNCH_OPTIONS: &str = "unity.launchOptions";
+pub const METHOD_UNITY_GET_WRITER_STATE: &str = "unity.getWriterState";
+pub const METHOD_UNITY_GET_LAUNCH_OPTIONS: &str = "unity.getLaunchOptions";
 pub const METHOD_UNITY_LAUNCH: &str = "unity.launch";
 pub const METHOD_PROJECTS_CREATE: &str = "projects.create";
 pub const METHOD_PROJECT_TEMPLATES_LIST: &str = "projectTemplates.list";
@@ -151,6 +153,7 @@ pub const METHOD_PROJECT_TEMPLATES_REMOVE: &str = "projectTemplates.remove";
 pub const METHOD_BACKUPS_CREATE: &str = "backups.create";
 pub const METHOD_BACKUPS_CREATE_DEFAULTS: &str = "backups.createDefaults";
 pub const METHOD_BACKUPS_RESTORE: &str = "backups.restore";
+pub const METHOD_BACKUPS_RESTORE_DEFAULTS: &str = "backups.restoreDefaults";
 pub const METHOD_PROJECTS_PLAN_COPY: &str = "projects.planCopy";
 pub const METHOD_PROJECTS_APPLY_COPY: &str = "projects.applyCopy";
 pub const METHOD_PROJECTS_PLAN_DELETE_DIRECTORY: &str = "projects.planDeleteDirectory";
@@ -386,12 +389,15 @@ pub struct RequestEnvelope {
 }
 
 impl RequestEnvelope {
-    /// Validates the envelope limits that JSON Schema cannot express in UTF-8 bytes.
+    /// Validates the envelope structure, UTF-8 limits and public numeric range.
     pub fn validate(&self) -> Result<(), ContractViolation> {
         validate_non_empty_utf8("id", &self.id, MAX_REQUEST_ID_BYTES)?;
         validate_method(&self.method)?;
         if !self.params.is_object() {
             return Err(ContractViolation::ParamsMustBeObject);
+        }
+        if is_public_native_method(&self.method) && !has_safe_wire_numbers(&self.params) {
+            return Err(ContractViolation::UnsafeWireNumber);
         }
         Ok(())
     }
@@ -1053,10 +1059,18 @@ pub struct OperationsListCursor {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperationsListParams {
     /// Exclusive tuple cursor for the next page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub cursor: Option<OperationsListCursor>,
     /// Page size; defaults to 100 and cannot exceed 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_page_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub limit: Option<u32>,
     /// Restricts returned rows to nonterminal tasks; total active count is unchanged.
     #[serde(default)]
@@ -1071,7 +1085,7 @@ pub struct OperationsListResult {
     pub operations: Vec<Operation>,
     /// All visible nonterminal tasks, independently of pagination and filtering.
     pub active_count: u64,
-    /// Cursor for the final returned item, or absent when no item was returned.
+    /// Cursor for the next page, omitted when there are no more items.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<OperationsListCursor>,
 }
@@ -1105,7 +1119,11 @@ pub struct EventsListParams {
     /// Exclusive global Event sequence cursor.
     pub after_sequence: u64,
     /// Page size; defaults to 100 and cannot exceed 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_page_limit",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub limit: Option<u32>,
 }
 
@@ -1379,25 +1397,52 @@ pub struct RegistryListParams {
     pub limit: Option<u32>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectsListParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<ProjectRegistryCursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_optional_non_null",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<ProjectListView>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_optional_non_null",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_view_sequence: Option<u64>,
+}
+
+impl<'de> Deserialize<'de> for ProjectsListParams {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Fields {
+            #[serde(default, deserialize_with = "deserialize_optional_non_null")]
+            cursor: Option<ProjectRegistryCursor>,
+            #[serde(default, deserialize_with = "deserialize_optional_page_limit")]
+            limit: Option<u32>,
+            #[serde(default, deserialize_with = "deserialize_optional_non_null")]
+            view: Option<ProjectListView>,
+            #[serde(default, deserialize_with = "deserialize_optional_non_null")]
+            expected_view_sequence: Option<u64>,
+        }
+
+        let fields = Fields::deserialize(deserializer)?;
+        if fields.expected_view_sequence.is_some()
+            != (fields.view.is_some() && fields.cursor.is_some())
+        {
+            return Err(serde::de::Error::custom(
+                "expectedViewSequence is required only when continuing a project view",
+            ));
+        }
+        Ok(Self {
+            cursor: fields.cursor,
+            limit: fields.limit,
+            view: fields.view,
+            expected_view_sequence: fields.expected_view_sequence,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1805,7 +1850,7 @@ pub struct PackagePlan {
     pub state: PackagePlanState,
     pub project_id: String,
     /// Project content revision frozen by this plan.
-    pub project_revision: u64,
+    pub content_revision: u64,
     pub change_set_fingerprint: String,
     pub change_set: PackageChangeSet,
 }
@@ -1822,7 +1867,7 @@ pub struct PackagePlanInstallParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_unity_incompatible: bool,
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub package_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_range: Option<String>,
@@ -1844,7 +1889,7 @@ pub type PackagePlanUpgradeParams = PackagePlanInstallParams;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackagePlanRemoveParams {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub package_id: String,
 }
 
@@ -1854,7 +1899,7 @@ pub struct PackagePlanDowngradeParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_unity_incompatible: bool,
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub package_id: String,
     pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1867,7 +1912,7 @@ pub struct PackagePlanDowngradeParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackagePlanResolveParams {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     #[serde(
         default,
         deserialize_with = "optional_package_field",
@@ -1911,7 +1956,7 @@ pub struct PackageReinstallSource {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackagePlanReinstallParams {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub selection: PackageReinstallSelection,
     #[serde(default)]
     pub sources: Vec<PackageReinstallSource>,
@@ -1965,7 +2010,7 @@ pub enum PackageBulkIntent {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackagePlanBulkParams {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub intents: Vec<PackageBulkIntent>,
 }
 
@@ -1973,13 +2018,6 @@ pub struct PackagePlanBulkParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackageApplyPlanParams {
     pub plan_id: String,
-    /// When supplied, this must match the reviewed plan's project content revision.
-    #[serde(
-        default,
-        deserialize_with = "deserialize_optional_non_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub expected_revision: Option<u64>,
     pub idempotency_key: String,
 }
 
@@ -2007,7 +2045,7 @@ pub struct UserPackageGetParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UserPackageEnrollParams {
+pub struct UserPackageRegisterParams {
     pub source_path: String,
     pub idempotency_key: String,
 }
@@ -2058,10 +2096,10 @@ pub struct UserPackageWriteResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UserPackageRemoveResult {
+pub struct UserPackageUnregisterResult {
     pub user_package_id: String,
     pub revision: u64,
-    pub removed: bool,
+    pub unregistered: bool,
     pub replayed: bool,
 }
 
@@ -2377,7 +2415,7 @@ pub struct BackupCreateParams {
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub destination_path: Option<String>,
+    pub destination_file: Option<String>,
     pub idempotency_key: String,
 }
 
@@ -2410,8 +2448,21 @@ pub struct BackupRestoreParams {
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub destination_path: Option<String>,
+    pub destination_directory: Option<String>,
     pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackupRestoreDefaultsParams {
+    pub archive_path: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreDefaultsResult {
+    pub parent_directory: String,
+    pub project_name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -2642,14 +2693,24 @@ pub enum ProjectsPlanUnityMigrationResult {
 pub struct ProjectsApplyUnityMigrationParams {
     pub plan_id: String,
     pub idempotency_key: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub in_place: bool,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub copy_operation_id: Option<String>,
+    pub target: Option<UnityMigrationTarget>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum UnityMigrationTarget {
+    InPlace {},
+    Copy { operation_id: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3184,6 +3245,17 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
+fn deserialize_optional_page_limit<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let limit = u32::deserialize(deserializer)?;
+    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+        return Err(serde::de::Error::custom("page limit out of range"));
+    }
+    Ok(Some(limit))
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsUpdate {
@@ -3460,6 +3532,8 @@ pub enum ContractViolation {
     InvalidMethod,
     /// Params must be a JSON object.
     ParamsMustBeObject,
+    /// A public JSON number is outside the safe integer range.
+    UnsafeWireNumber,
     /// Too many capabilities were declared.
     TooManyCapabilities,
     /// A capability is empty, too long, malformed, or duplicated.
@@ -3473,6 +3547,7 @@ impl fmt::Display for ContractViolation {
             Self::TooLong(field) => write!(formatter, "{field} exceeds its byte limit"),
             Self::InvalidMethod => formatter.write_str("method has an invalid format"),
             Self::ParamsMustBeObject => formatter.write_str("params must be an object"),
+            Self::UnsafeWireNumber => formatter.write_str("number outside the public JSON range"),
             Self::TooManyCapabilities => formatter.write_str("too many capabilities"),
             Self::InvalidCapability => formatter.write_str("invalid capability set"),
         }

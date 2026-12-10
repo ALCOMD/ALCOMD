@@ -219,7 +219,7 @@ test("retrying a lost import response sends the same file and idempotency key", 
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("button", { name: "Select", exact: true }).click();
     await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expectRequestError(dialog.getByRole("alert"), "daemon_unavailable");
+    await expectRequestError(dialog.getByRole("alert"), "write_outcome_unknown");
     await expect(dialog.getByRole("button", { name: "Select", exact: true })).toBeDisabled();
     await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
     await closeCompletedTemplate(dialog);

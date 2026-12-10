@@ -407,7 +407,7 @@
                 "idempotency_key": {
                     "$ref": "#/$defs/key"
                 },
-                "destination_path": {
+                "destination_file": {
                     "type": "string",
                     "minLength": 1
                 }
@@ -497,7 +497,7 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "destination_path": {
+                "destination_directory": {
                     "type": "string",
                     "minLength": 1
                 },
@@ -511,7 +511,7 @@
             "not": {
                 "required": [
                     "project_name",
-                    "destination_path"
+                    "destination_directory"
                 ]
             }
         }

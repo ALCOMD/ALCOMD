@@ -21,7 +21,7 @@ try {
 }
 ```
 
-Each command connection runs one request at a time. Use separate connections for concurrent requests. A bridge error after dispatch can report `outcomeUnknown` for a mutation. Reconnect and use the original idempotency key and input when the RPC method supports recovery. The SDK never issues a replacement write or changes its key.
+Each command connection runs one request at a time. Use separate connections for concurrent requests. When a write may have reached Core and the SDK cannot confirm its result, Node reports code `write_outcome_unknown` with `outcomeUnknown: true`. Reconnect and submit the original input and idempotency key when the method supports recovery. The SDK does not replay writes automatically.
 
 Use `clientName` for the application's display name. The first successful named connection registers the application if its installer did not register it. Core groups connections that report the same name and keeps the catalog entry when the application goes offline. Fetch the catalog with `client.request("clients.catalog.list", {})`.
 

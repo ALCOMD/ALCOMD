@@ -3,7 +3,7 @@ import { closeIcon } from "@alcomd/ui/icons";
 import { Button, Icon, IconButton } from "./Material";
 import { activeNotificationDialog, AppNotifications, notificationAlreadyPresented } from "./app-notifications";
 import { useTranslation } from "./i18n";
-import { requestErrorMessage } from "./request-errors";
+import { operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
 import "./AppNotifications.css";
 
 export function AppNotificationOutlet({ notifications, navigate }: { notifications: AppNotifications; navigate(path: string): void }) {
@@ -48,7 +48,7 @@ export function AppNotificationOutlet({ notifications, navigate }: { notificatio
         : t("Completed: {action}", { action: t(current.action) });
     const detail = current?.summary ? t("{succeeded} succeeded · {failed} failed or not completed", current.summary)
         : current?.error ? t(requestErrorMessage(current.error.code)) : "";
-    const uncertain = current?.error && ["daemon_unavailable", "internal_error"].includes(current.error.code) && current.operationId === undefined;
+    const uncertain = operationRequestOutcomeUnknown(current?.error) && current?.operationId === undefined;
     useEffect(() => {
         const element = root.current;
         if (!element) return;

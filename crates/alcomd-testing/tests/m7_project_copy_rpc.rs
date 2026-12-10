@@ -362,7 +362,7 @@ async fn project_copy_plan_apply_registers_an_exact_independent_copy() {
     let writer = await_rpc(
         trace,
         "unity-writer-oracle-rpc",
-        client.unity_writer_state(source_id.clone()),
+        client.unity_get_writer_state(source_id.clone()),
     )
     .await
     .expect("observe real writer evidence independently of Copy");

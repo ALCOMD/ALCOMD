@@ -17,7 +17,7 @@
                     "after_sequence": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "limit": {
                         "type": "integer",
@@ -70,7 +70,7 @@
                             "next_sequence": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -92,7 +92,7 @@
                             "sequence": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "event_id": {
                                 "type": "string",
@@ -122,12 +122,12 @@
                             "aggregate_revision": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "occurred_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "payload": {
                                 "type": "object"
@@ -618,7 +618,7 @@
                     "m7-official-gui.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 18446744073709551615
+                        "maximum": 9007199254740991
                     },
                     "settings-v1.partialUpdate": {
                         "type": "object",
@@ -1043,7 +1043,7 @@
                     "m7-official-gui.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 18446744073709551615
+                        "maximum": 9007199254740991
                     },
                     "settings-v1.settings": {
                         "type": "object",
@@ -1842,7 +1842,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -2020,19 +2020,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -2555,7 +2555,7 @@
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m3-project-repository.idempotencyKey": {
                         "type": "string",
@@ -2709,7 +2709,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -2887,19 +2887,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -3146,7 +3146,7 @@
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m3-project-repository.idempotencyKey": {
                         "type": "string",
@@ -3320,7 +3320,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -3498,19 +3498,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -3559,7 +3559,7 @@
             ]
         },
         {
-            "name": "alcomd_inspect_repository_file",
+            "name": "alcomd_inspect_repository_import",
             "title": "Inspect a repository list file",
             "description": "Inspect a repository exchange file on the Core machine before importing it.",
             "inputSchema": {
@@ -3854,9 +3854,9 @@
         {
             "name": "alcomd_preview_repository_import",
             "title": "Preview repositories before import",
-            "description": "Download and parse repositories from an inspected exchange file without registering them. Return the preview ID, repository names, package summaries, and per-line outcomes. Supply previous_preview_id to retry failed items, or also supply package_line and package_offset to read a package page.",
+            "description": "Download and parse repositories from an inspected exchange file without registering them. Use previous_preview_id to retry failed items with a new key. Reuse the same request and key to recover a lost response.",
             "annotations": {
-                "readOnlyHint": true,
+                "readOnlyHint": false,
                 "destructiveHint": false,
                 "idempotentHint": true,
                 "openWorldHint": true
@@ -3885,36 +3885,7 @@
                     },
                     "previous_preview_id": {
                         "$ref": "#/$defs/m7-repository-list.uuid"
-                    },
-                    "package_line": {
-                        "$ref": "#/$defs/m7-repository-list.line"
-                    },
-                    "package_offset": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 4294967295
                     }
-                },
-                "if": {
-                    "anyOf": [
-                        {
-                            "required": [
-                                "package_line"
-                            ]
-                        },
-                        {
-                            "required": [
-                                "package_offset"
-                            ]
-                        }
-                    ]
-                },
-                "then": {
-                    "required": [
-                        "previous_preview_id",
-                        "package_line",
-                        "package_offset"
-                    ]
                 },
                 "$defs": {
                     "m7-repository-list.absolutePath": {
@@ -3934,11 +3905,6 @@
                     "m7-repository-list.uuid": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-                    },
-                    "m7-repository-list.line": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 1048576
                     }
                 }
             },
@@ -4080,6 +4046,130 @@
                     }
                 }
             },
+            "effect": "plan",
+            "requiredPermissions": [
+                "repositories.read",
+                "repositories.manage"
+            ]
+        },
+        {
+            "name": "alcomd_list_repository_import_packages",
+            "title": "List packages in a repository import preview",
+            "description": "List a page of package names for one line in a repository import preview.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "preview_id",
+                    "line",
+                    "offset"
+                ],
+                "properties": {
+                    "preview_id": {
+                        "$ref": "#/$defs/m7-repository-list.uuid"
+                    },
+                    "line": {
+                        "$ref": "#/$defs/m7-repository-list.line"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                    }
+                },
+                "$defs": {
+                    "m7-repository-list.uuid": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "m7-repository-list.line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1048576
+                    }
+                }
+            },
+            "outputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "data": {
+                        "$ref": "#/$defs/m7-repository-list.listImportPackagesResult"
+                    },
+                    "error": {
+                        "$ref": "#/$defs/toolError"
+                    }
+                },
+                "oneOf": [
+                    {
+                        "required": [
+                            "data"
+                        ]
+                    },
+                    {
+                        "required": [
+                            "error"
+                        ]
+                    }
+                ],
+                "$defs": {
+                    "m7-repository-list.listImportPackagesResult": {
+                        "type": "object",
+                        "required": [
+                            "packages"
+                        ],
+                        "properties": {
+                            "packages": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                }
+                            }
+                        }
+                    },
+                    "toolError": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "code": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "message": {
+                                "type": "string",
+                                "maxLength": 1024
+                            },
+                            "retryable": {
+                                "type": "boolean"
+                            },
+                            "diagnostic_id": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "details": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "subreason": {
+                                        "type": "string",
+                                        "maxLength": 128
+                                    }
+                                },
+                                "required": [
+                                    "subreason"
+                                ]
+                            }
+                        },
+                        "required": [
+                            "code",
+                            "message",
+                            "retryable"
+                        ]
+                    }
+                }
+            },
             "effect": "read",
             "requiredPermissions": [
                 "repositories.read",
@@ -4087,7 +4177,7 @@
             ]
         },
         {
-            "name": "alcomd_import_repository_file",
+            "name": "alcomd_apply_repository_import",
             "title": "Import a repository list file",
             "description": "Apply the successful items from the reviewed repository preview after explicit user confirmation.",
             "inputSchema": {
@@ -4485,18 +4575,18 @@
         {
             "name": "alcomd_export_repository_file",
             "title": "Export a repository list file",
-            "description": "Write the reviewed ALCOMD repository configuration to a new file using the same scope as the preview.",
+            "description": "Write the reviewed ALCOMD repository configuration to a new file. Confirm the export because it may include credentials.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                    "target_path",
+                    "destination_file",
                     "expected_fingerprint",
                     "idempotency_key",
                     "confirm"
                 ],
                 "properties": {
-                    "target_path": {
+                    "destination_file": {
                         "$ref": "#/$defs/m7-repository-list.absolutePath"
                     },
                     "idempotency_key": {
@@ -4505,15 +4595,15 @@
                         "maxLength": 128,
                         "pattern": "^[\\u0000-\\u007f]+$"
                     },
+                    "confirm": {
+                        "type": "boolean"
+                    },
                     "expected_fingerprint": {
                         "$ref": "#/$defs/m7-repository-list.fingerprint"
                     },
                     "include_intrinsic": {
                         "type": "boolean",
                         "default": false
-                    },
-                    "confirm": {
-                        "const": true
                     }
                 },
                 "$defs": {
@@ -4731,12 +4821,12 @@
                             "observed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -4768,7 +4858,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -4955,12 +5045,12 @@
                             "observed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -4992,7 +5082,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m5-unity.unityVersion": {
                         "type": "string",
@@ -5164,12 +5254,12 @@
                             "observed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -5201,7 +5291,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -5284,7 +5374,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m5-unity.idempotencyKey": {
                         "type": "string",
@@ -5413,7 +5503,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     }
                 }
             },
@@ -5482,7 +5572,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m5-unity.unityVersion": {
                         "type": "string",
@@ -5532,12 +5622,12 @@
                             "observed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -5716,7 +5806,7 @@
                             "checked_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -5842,7 +5932,7 @@
                     "m5-unity.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m5-unity.idempotencyKey": {
                         "type": "string",
@@ -5921,7 +6011,7 @@
                             "created_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -6001,7 +6091,7 @@
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 18446744073709551615
+                        "maximum": 9007199254740991
                     },
                     "expected_target_token": {
                         "type": [
@@ -6156,7 +6246,7 @@
                     "m5-unity.expectedOptionalRevision": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807,
+                        "maximum": 9007199254740991,
                         "description": "0 is the missing launch-config sentinel; positive values require the exact stored launch-config revision."
                     },
                     "m5-unity.idempotencyKey": {
@@ -6230,12 +6320,12 @@
                             "revision": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -6334,7 +6424,7 @@
                     "m5-unity.expectedOptionalRevision": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807,
+                        "maximum": 9007199254740991,
                         "description": "0 is the missing launch-config sentinel; positive values require the exact stored launch-config revision."
                     },
                     "m5-unity.idempotencyKey": {
@@ -6408,12 +6498,12 @@
                             "revision": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "updated_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -6518,7 +6608,7 @@
                             "registered_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "id": {
                                 "$ref": "#/$defs/m3-project-repository.uuid"
@@ -6697,7 +6787,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -6875,19 +6965,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m3-project-repository.registryCursor": {
                         "type": "object",
@@ -6901,7 +6991,7 @@
                             "registered_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "id": {
                                 "$ref": "#/$defs/m3-project-repository.uuid"
@@ -7191,7 +7281,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -7369,19 +7459,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -7615,7 +7705,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -7793,19 +7883,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -7894,7 +7984,7 @@
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m3-project-repository.idempotencyKey": {
                         "type": "string",
@@ -8048,7 +8138,7 @@
                             "refreshed_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
@@ -8226,19 +8316,19 @@
                             "line": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "column": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             }
                         }
                     },
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "toolError": {
                         "type": "object",
@@ -8287,9 +8377,9 @@
             ]
         },
         {
-            "name": "alcomd_remove_repository",
-            "title": "Remove a repository",
-            "description": "Remove the selected repository at its reviewed revision.",
+            "name": "alcomd_unregister_repository",
+            "title": "Unregister a repository",
+            "description": "Remove the repository registration at its reviewed revision and keep the repository source.",
             "annotations": {
                 "readOnlyHint": false,
                 "destructiveHint": true,
@@ -8327,7 +8417,7 @@
                     "m3-project-repository.revision": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m3-project-repository.idempotencyKey": {
                         "type": "string",
@@ -8370,7 +8460,7 @@
                             "revision": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 18446744073709551615
+                                "maximum": 9007199254740991
                             },
                             "unregistered": {
                                 "type": "boolean"
@@ -8478,7 +8568,7 @@
                     "m7-events-live.sequence": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     }
                 }
             },
@@ -8569,7 +8659,7 @@
                     "m7-events-live.sequence": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 9223372036854775807
+                        "maximum": 9007199254740991
                     },
                     "m7-events-live.notification": {
                         "oneOf": [
@@ -8687,7 +8777,7 @@
                             "sequence": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "event_id": {
                                 "type": "string",
@@ -8717,12 +8807,12 @@
                             "aggregate_revision": {
                                 "type": "integer",
                                 "minimum": 1,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "occurred_at_ms": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 9223372036854775807
+                                "maximum": 9007199254740991
                             },
                             "payload": {
                                 "type": "object"
@@ -8929,7 +9019,10 @@
                                     "repository_list_import_incomplete",
                                     "repository_list_invalid",
                                     "repository_list_io_error",
-                                    "user_package_already_enrolled",
+                                    "repository_list_preview_expired",
+                                    "repository_list_target_exists",
+                                    "repository_list_target_invalid",
+                                    "user_package_already_registered",
                                     "user_package_limit_exceeded",
                                     "user_package_manifest_invalid",
                                     "user_package_not_found",

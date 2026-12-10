@@ -209,7 +209,7 @@ fn native_sdk_package_plans_omit_automatic_options_and_preserve_explicit_values(
     let mut input = PackagePlanInstallParams {
         allow_unity_incompatible: false,
         project_id: "00000000-0000-4000-8000-000000000001".into(),
-        expected_revision: 1,
+        expected_content_revision: 1,
         package_id: "com.example.package".into(),
         version_range: None,
         repository_id: None,
@@ -1591,7 +1591,7 @@ fn m3_schema_freezes_project_repository_contract() {
     );
     assert_eq!(
         definitions["projectSnapshot"]["properties"]["registeredAtMs"]["maximum"],
-        9_223_372_036_854_775_807_i64
+        alcomd_protocol::MAX_WIRE_INTEGER
     );
     assert!(
         !definitions["projectSnapshot"]["required"]
@@ -1602,7 +1602,7 @@ fn m3_schema_freezes_project_repository_contract() {
     );
     assert_eq!(
         definitions["projectSnapshot"]["properties"]["lastModifiedAtMs"],
-        json!({"type": "integer", "minimum": 0, "maximum": 9_223_372_036_854_775_807_i64})
+        json!({"type": "integer", "minimum": 0, "maximum": alcomd_protocol::MAX_WIRE_INTEGER})
     );
     assert!(
         !definitions["projectSnapshot"]["required"]
@@ -1763,8 +1763,15 @@ fn m4_schema_freezes_methods_capabilities_and_bounded_changeset() {
         json!(["planId", "idempotencyKey"])
     );
     assert_eq!(
-        definitions["applyPlanParams"]["properties"]["expectedRevision"]["$ref"],
-        "#/$defs/revision"
+        definitions["applyPlanParams"]["properties"],
+        json!({
+            "planId": {"$ref": "#/$defs/uuid"},
+            "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+        })
+    );
+    assert_eq!(
+        definitions["applyPlanParams"]["additionalProperties"],
+        json!(false)
     );
     assert_eq!(
         definitions["plan"]["properties"]["state"]["enum"],
@@ -1995,8 +2002,8 @@ fn m5_unity_schema_freezes_methods_capabilities_and_honest_writer_states() {
             "unity.projectLaunchConfig.get",
             "unity.projectLaunchConfig.set",
             "unity.projectLaunchConfig.clear",
-            "unity.writerState",
-            "unity.launchOptions",
+            "unity.getWriterState",
+            "unity.getLaunchOptions",
             "unity.launch"
         ])
     );
@@ -2096,13 +2103,60 @@ fn m3_project_list_view_is_an_explicit_pagination_contract() {
         value
     );
     for invalid in [
+        json!({"cursor": null}),
+        json!({"limit": null}),
+        json!({"limit": 0}),
+        json!({"limit": MAX_PAGE_LIMIT + 1}),
         json!({"view": null}),
         json!({"view": {"sort": "random", "descending": false}}),
         json!({"view": {"search": null, "sort": "name", "descending": false}}),
         json!({"expectedViewSequence": null}),
+        json!({"expectedViewSequence": 8}),
+        json!({"view": value["view"], "expectedViewSequence": 8}),
+        json!({"view": value["view"], "cursor": value["cursor"]}),
     ] {
         assert!(serde_json::from_value::<alcomd_protocol::ProjectsListParams>(invalid).is_err());
     }
+}
+
+#[test]
+fn unity_migration_apply_has_one_explicit_target() {
+    use alcomd_protocol::ProjectsApplyUnityMigrationParams;
+
+    let base = json!({"planId": "00000000-0000-4000-8000-000000000001", "idempotencyKey": "apply"});
+    let copy_id = "00000000-0000-4000-8000-000000000002";
+    for target in [
+        json!({"kind": "inPlace"}),
+        json!({"kind": "copy", "operationId": copy_id}),
+    ] {
+        let mut input = base.clone();
+        input["target"] = target;
+        let decoded = serde_json::from_value::<ProjectsApplyUnityMigrationParams>(input.clone())
+            .expect("one migration target");
+        assert_eq!(
+            serde_json::to_value(decoded).expect("target round trip"),
+            input
+        );
+    }
+    let omitted = serde_json::from_value::<ProjectsApplyUnityMigrationParams>(base.clone())
+        .expect("operations without SDK preparation may omit the target");
+    assert_eq!(
+        serde_json::to_value(omitted).expect("omitted target round trip"),
+        base
+    );
+    for target in [
+        Value::Null,
+        json!({"kind": "unknown"}),
+        json!({"kind": "copy"}),
+        json!({"kind": "inPlace", "operationId": copy_id}),
+    ] {
+        let mut input = base.clone();
+        input["target"] = target;
+        assert!(serde_json::from_value::<ProjectsApplyUnityMigrationParams>(input).is_err());
+    }
+    let mut obsolete = base;
+    obsolete["inPlace"] = json!(true);
+    assert!(serde_json::from_value::<ProjectsApplyUnityMigrationParams>(obsolete).is_err());
 }
 
 #[test]
@@ -2369,7 +2423,7 @@ fn zip_backup_contract_uses_file_paths_and_shared_task_receipts() {
         json!(["archivePath", "idempotencyKey"])
     );
     assert_eq!(
-        contract["$defs"]["createParams"]["properties"]["destinationPath"]["type"],
+        contract["$defs"]["createParams"]["properties"]["destinationFile"]["type"],
         "string"
     );
     assert_eq!(
@@ -2563,6 +2617,14 @@ fn pagination_contracts_are_exclusive_and_bounded() {
     let operation_value = serde_json::to_value(operations).expect("operations.list params");
     assert_eq!(operation_value["cursor"]["createdAtMs"], 123);
     assert_eq!(operation_value["limit"], 1_000);
+    for invalid in [
+        json!({"cursor": null}),
+        json!({"limit": null}),
+        json!({"limit": 0}),
+        json!({"limit": MAX_PAGE_LIMIT + 1}),
+    ] {
+        assert!(serde_json::from_value::<OperationsListParams>(invalid).is_err());
+    }
 
     let events = EventsListParams {
         after_sequence: 40,
@@ -2577,6 +2639,51 @@ fn pagination_contracts_are_exclusive_and_bounded() {
         next_sequence: 40,
     };
     assert_eq!(empty_page.next_sequence, 40);
+    for invalid_limit in [Value::Null, json!(0), json!(MAX_PAGE_LIMIT + 1)] {
+        assert!(
+            serde_json::from_value::<EventsListParams>(
+                json!({"afterSequence": 40, "limit": invalid_limit})
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn public_json_integer_range_is_shared_by_requests_and_schemas() {
+    use alcomd_protocol::{
+        ContractViolation, MAX_WIRE_INTEGER, RequestEnvelope, has_safe_wire_numbers,
+    };
+
+    let mut request = RequestEnvelope {
+        id: "1".into(),
+        method: "events.list".into(),
+        params: json!({"afterSequence": MAX_WIRE_INTEGER}),
+    };
+    assert_eq!(request.validate(), Ok(()));
+    request.params["afterSequence"] = json!(MAX_WIRE_INTEGER + 1);
+    assert_eq!(request.validate(), Err(ContractViolation::UnsafeWireNumber));
+    request.method = "mcp.transport.report".into();
+    assert_eq!(request.validate(), Ok(()));
+
+    assert!(has_safe_wire_numbers(
+        &json!({"values": [MAX_WIRE_INTEGER, -(MAX_WIRE_INTEGER as i64), 0.25]})
+    ));
+    assert!(!has_safe_wire_numbers(
+        &json!({"values": [-(MAX_WIRE_INTEGER as i64) - 1]})
+    ));
+    assert!(!has_safe_wire_numbers(
+        &serde_json::from_str("[9.007199254740992e15]").expect("parse exponent")
+    ));
+
+    let events_schema: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/events-list.request.schema.json"
+    ))
+    .expect("events schema");
+    assert_eq!(
+        events_schema["properties"]["params"]["properties"]["afterSequence"]["maximum"],
+        json!(MAX_WIRE_INTEGER)
+    );
 }
 
 #[test]
@@ -2632,24 +2739,24 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
         "repositories.list-import.v1"
     );
     assert_eq!(
-        METHOD_REPOSITORIES_IMPORT_LIST_FILE,
-        "repositories.importListFile"
+        METHOD_REPOSITORIES_LIST_IMPORT_APPLY,
+        "repositories.listImport.apply"
     );
     assert_eq!(
-        METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION,
-        "repositories.cancelListRegistration"
+        METHOD_REPOSITORIES_LIST_IMPORT_CANCEL,
+        "repositories.listImport.cancel"
     );
     assert_eq!(
         contract["$defs"]["importListFileParams"]["required"],
         json!(["previewId", "idempotencyKey"])
     );
     assert_eq!(
-        METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT,
-        "repositories.previewListImport"
+        METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW,
+        "repositories.listImport.preview"
     );
     assert_eq!(
-        contract["$defs"]["previewListImportParams"]["then"]["required"],
-        json!(["previousPreviewId", "packageLine", "packageOffset"])
+        contract["$defs"]["listImportPackagesParams"]["required"],
+        json!(["previewId", "line", "offset"])
     );
     assert_eq!(
         contract["$defs"]["previewListImportItem"]["properties"]["packages"]["maxItems"],
@@ -2685,11 +2792,9 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
             idempotency_key: "preview-key".to_owned(),
             overwrite_existing: Some(false),
             previous_preview_id: Some("00000000-0000-0000-0000-000000000001".to_owned()),
-            package_line: Some(4),
-            package_offset: Some(8),
         })
         .expect("import preview params wire"),
-        json!({"path":"C:/list.txt","expectedFingerprint":"a".repeat(64),"idempotencyKey":"preview-key","overwriteExisting":false,"previousPreviewId":"00000000-0000-0000-0000-000000000001","packageLine":4,"packageOffset":8})
+        json!({"path":"C:/list.txt","expectedFingerprint":"a".repeat(64),"idempotencyKey":"preview-key","overwriteExisting":false,"previousPreviewId":"00000000-0000-0000-0000-000000000001"})
     );
     assert_eq!(
         serde_json::to_value(RepositoryListImportPreviewItem {
@@ -2727,8 +2832,8 @@ fn repository_list_approved_wire_shapes_are_closed_and_preserve_query_text() {
             .is_err()
     );
     assert_eq!(
-        METHOD_REPOSITORIES_INSPECT_LIST_FILE,
-        "repositories.inspectListFile"
+        METHOD_REPOSITORIES_LIST_IMPORT_INSPECT,
+        "repositories.listImport.inspect"
     );
     assert_eq!(
         METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT,

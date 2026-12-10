@@ -17,6 +17,9 @@ enum CliError {
     },
     OperationFailed(Box<alcomd_protocol::Operation>),
     OperationDetached(String),
+    PackageApplyOutcomeUnknown {
+        plan_id: String,
+    },
     LocalIo(std::io::Error),
     Usage(&'static str),
 }
@@ -37,6 +40,10 @@ impl std::fmt::Display for CliError {
             }
             Self::OperationFailed(_) => formatter.write_str("operation did not succeed"),
             Self::OperationDetached(_) => formatter.write_str("operation follow was interrupted"),
+            Self::PackageApplyOutcomeUnknown { plan_id } => write!(
+                formatter,
+                "The package apply result for plan {plan_id:?} is unknown. Run package apply-plan with this plan ID, the original --idempotency-key, and --yes."
+            ),
             Self::LocalIo(_) => formatter.write_str("local CLI I/O failed"),
             Self::Usage(message) => formatter.write_str(message),
         }
@@ -52,6 +59,7 @@ impl std::error::Error for CliError {
             | Self::ExtensionCommandFailed { .. }
             | Self::OperationFailed(_)
             | Self::OperationDetached(_)
+            | Self::PackageApplyOutcomeUnknown { .. }
             | Self::Usage(_) => None,
         }
     }
@@ -111,7 +119,7 @@ struct PackageSourceOptions {
     /// Restrict the selected version to this repository.
     #[arg(long)]
     repository_id: Option<String>,
-    /// Restrict the selected version to this enrolled user package.
+    /// Restrict the selected version to this registered user package.
     #[arg(long)]
     user_package_id: Option<String>,
 }
@@ -568,7 +576,6 @@ enum ProjectCommand {
         #[arg(long)]
         idempotency_key: String,
     },
-    #[command(visible_alias = "remove")]
     Unregister {
         project_id: String,
         #[arg(long)]
@@ -607,34 +614,38 @@ enum RepositoryCommand {
         idempotency_key: String,
     },
     /// Read a repository exchange file on the Core machine.
-    InspectListFile { path: String },
+    InspectListImport { path: PathBuf },
     /// Download and review repositories from an inspected file.
     PreviewListImport {
-        path: String,
+        path: PathBuf,
         #[arg(long)]
         expected_fingerprint: String,
         #[arg(long)]
         idempotency_key: String,
         #[arg(long,num_args=0..=1,default_missing_value="true",require_equals=true)]
         overwrite_existing: Option<bool>,
-        /// Retry failed items in this preview, or read a package page.
+        /// Retry failed items in this preview.
         #[arg(long)]
         previous_preview_id: Option<String>,
+    },
+    /// List packages from a reviewed repository without replacing the preview.
+    ListImportPackages {
+        preview_id: String,
         /// File line whose preview packages are requested.
-        #[arg(long, requires_all = ["previous_preview_id", "package_offset"])]
-        package_line: Option<u32>,
+        #[arg(long)]
+        line: u32,
         /// Zero-based offset in the selected preview row's packages.
-        #[arg(long, requires = "package_line")]
-        package_offset: Option<u32>,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
     },
     /// Apply the reviewed repository import preview.
-    ImportListFile {
+    ApplyListImport {
         preview_id: String,
         #[arg(long)]
         idempotency_key: String,
     },
     /// Stop admitting new items for a preparation or registration request.
-    CancelListRegistration {
+    CancelListImport {
         #[arg(long)]
         idempotency_key: String,
     },
@@ -642,9 +653,9 @@ enum RepositoryCommand {
         #[arg(long)]
         include_intrinsic: bool,
     },
-    /// Write the reviewed repository list to a new file on the Core machine.
+    /// Export the reviewed repository list. Confirm interactively or pass --yes. The file may contain credentials.
     ExportListFile {
-        target_path: String,
+        destination_file: PathBuf,
         #[arg(long)]
         expected_fingerprint: String,
         #[arg(long)]
@@ -702,7 +713,6 @@ enum RepositoryCommand {
         #[arg(long)]
         idempotency_key: String,
     },
-    #[command(visible_alias = "remove")]
     Unregister {
         repository_id: String,
         #[arg(long)]
@@ -729,7 +739,7 @@ enum PackageCommand {
     Inventory {
         project_id: String,
         #[arg(long)]
-        expected_revision: u64,
+        expected_project_revision: u64,
         #[arg(long)]
         cursor: Option<String>,
         #[arg(long)]
@@ -741,7 +751,7 @@ enum PackageCommand {
         package_id: String,
         /// The contentRevision returned by project get.
         #[arg(long)]
-        expected_revision: u64,
+        expected_content_revision: u64,
         /// Omit to let Core select the recommended compatible version.
         #[arg(long)]
         version_range: Option<String>,
@@ -761,7 +771,7 @@ enum PackageCommand {
         package_id: String,
         /// The contentRevision returned by project get.
         #[arg(long)]
-        expected_revision: u64,
+        expected_content_revision: u64,
         #[arg(long, required_unless_present = "dry_run")]
         idempotency_key: Option<String>,
     },
@@ -771,7 +781,7 @@ enum PackageCommand {
         package_id: String,
         /// The contentRevision returned by project get.
         #[arg(long)]
-        expected_revision: u64,
+        expected_content_revision: u64,
         /// Omit to let Core select the recommended compatible version.
         #[arg(long)]
         version_range: Option<String>,
@@ -795,7 +805,7 @@ enum PackageCommand {
         allow_unity_incompatible: bool,
         /// The contentRevision returned by project get.
         #[arg(long)]
-        expected_revision: u64,
+        expected_content_revision: u64,
         #[command(flatten)]
         source: PackageSourceOptions,
         #[arg(long, required_unless_present = "dry_run")]
@@ -806,7 +816,7 @@ enum PackageCommand {
         project_id: String,
         /// The contentRevision returned by project get.
         #[arg(long)]
-        expected_revision: u64,
+        expected_content_revision: u64,
         #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         include_prerelease: Option<bool>,
         #[arg(long, required_unless_present = "dry_run")]
@@ -814,9 +824,6 @@ enum PackageCommand {
     },
     ApplyPlan {
         plan_id: String,
-        /// The projectRevision from the reviewed package plan.
-        #[arg(long)]
-        expected_revision: Option<u64>,
         #[arg(long)]
         idempotency_key: String,
     },
@@ -928,16 +935,16 @@ enum BackupCommand {
         #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
         include_library: Option<bool>,
         #[arg(long)]
-        destination: Option<PathBuf>,
+        destination_file: Option<PathBuf>,
         #[arg(long)]
         idempotency_key: String,
     },
     Restore {
         archive: PathBuf,
-        #[arg(long, conflicts_with = "destination")]
+        #[arg(long, conflicts_with = "destination_directory")]
         name: Option<String>,
         #[arg(long)]
-        destination: Option<PathBuf>,
+        destination_directory: Option<PathBuf>,
         #[arg(long)]
         idempotency_key: String,
     },
@@ -1676,8 +1683,10 @@ async fn execute(
                     })
                     .await?,
             ),
-            RepositoryCommand::InspectListFile { path } => {
-                serde_json::to_value(client.repository_list_inspect_file(path).await?)
+            RepositoryCommand::InspectListImport { path } => {
+                serde_json::to_value(client
+                        .repository_list_import_inspect(absolute_path(path).map_err(CliError::LocalIo)?)
+                        .await?)
             }
             RepositoryCommand::PreviewListImport {
                 path,
@@ -1685,24 +1694,25 @@ async fn execute(
                 idempotency_key,
                 overwrite_existing,
                 previous_preview_id,
-                package_line,
-                package_offset,
             } => serde_json::to_value(
                 client
-                    .repository_list_preview_import(
+                    .repository_list_import_preview(
                         alcomd_protocol::RepositoryListImportPreviewParams {
-                            path,
+                            path: absolute_path(path).map_err(CliError::LocalIo)?,
                             expected_fingerprint,
                             idempotency_key,
                             overwrite_existing,
                             previous_preview_id,
-                            package_line,
-                            package_offset,
                         },
                     )
                     .await?,
             ),
-            RepositoryCommand::ImportListFile {
+            RepositoryCommand::ListImportPackages { preview_id, line, offset } => serde_json::to_value(
+                client.repository_list_import_list_packages(
+                    alcomd_protocol::RepositoryListImportPackagesParams { preview_id, line, offset }
+                ).await?,
+            ),
+            RepositoryCommand::ApplyListImport {
                 preview_id,
                 idempotency_key,
             } => {
@@ -1712,16 +1722,16 @@ async fn execute(
                 confirm_high_impact(options)?;
                 serde_json::to_value(
                     client
-                        .repository_list_import_file(alcomd_protocol::RepositoryListImportParams {
+                        .repository_list_import_apply(alcomd_protocol::RepositoryListImportParams {
                             preview_id,
                             idempotency_key,
                         })
                         .await?,
                 )
             }
-            RepositoryCommand::CancelListRegistration { idempotency_key } => serde_json::to_value(
+            RepositoryCommand::CancelListImport { idempotency_key } => serde_json::to_value(
                 client
-                    .repository_list_cancel_registration(
+                    .repository_list_import_cancel(
                         alcomd_protocol::RepositoryListCancelParams { idempotency_key },
                     )
                     .await?,
@@ -1743,20 +1753,26 @@ async fn execute(
                     .await?,
             ),
             RepositoryCommand::ExportListFile {
-                target_path,
+                destination_file,
                 expected_fingerprint,
                 include_intrinsic,
                 idempotency_key,
-            } => serde_json::to_value(
-                client
-                    .repository_configuration_export_file(
-                        target_path,
+            } => {
+                let destination_file = absolute_path(destination_file).map_err(CliError::LocalIo)?;
+                if !options.yes && options.output_mode == OutputMode::Human {
+                    eprintln!("Export the reviewed repository list to {:?}. The file may contain credentials.", destination_file);
+                }
+                confirm_high_impact(options)?;
+                serde_json::to_value(
+                    client.repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                        destination_file,
                         expected_fingerprint,
                         include_intrinsic,
                         idempotency_key,
-                    )
-                    .await?,
-            ),
+                        confirm: true,
+                    }).await?,
+                )
+            }
             RepositoryCommand::List { cursor, limit } => {
                 serde_json::to_value(client.repositories_list(cursor, limit).await?)
             }
@@ -1769,7 +1785,7 @@ async fn execute(
                 limit,
             } => serde_json::to_value(
                 client
-                    .repository_packages(repository_id, cursor, limit)
+                    .repository_list_packages(repository_id, cursor, limit)
                     .await?,
             ),
             RepositoryCommand::Register {
@@ -1835,14 +1851,14 @@ async fn execute(
             }
             PackageCommand::Inventory {
                 project_id,
-                expected_revision,
+                expected_project_revision,
                 cursor,
                 limit,
             } => serde_json::to_value(
                 client
-                    .project_inventory(alcomd_protocol::ProjectInventoryParams {
+                    .get_project_inventory(alcomd_protocol::ProjectInventoryParams {
                         project_id,
-                        expected_revision,
+                        expected_project_revision,
                         cursor,
                         limit,
                     })
@@ -1851,7 +1867,7 @@ async fn execute(
             PackageCommand::Install {
                 project_id,
                 package_id,
-                expected_revision,
+                expected_content_revision,
                 version_range,
                 source,
                 allow_unity_incompatible,
@@ -1862,7 +1878,7 @@ async fn execute(
                     .package_plan_install(alcomd_protocol::PackagePlanInstallParams {
                         allow_unity_incompatible,
                         project_id,
-                        expected_revision,
+                        expected_content_revision,
                         package_id,
                         version_range,
                         repository_id: None,
@@ -1878,13 +1894,13 @@ async fn execute(
             PackageCommand::Remove {
                 project_id,
                 package_id,
-                expected_revision,
+                expected_content_revision,
                 idempotency_key,
             } => {
                 let plan = client
                     .package_plan_remove(alcomd_protocol::PackagePlanRemoveParams {
                         project_id,
-                        expected_revision,
+                        expected_content_revision,
                         package_id,
                     })
                     .await?;
@@ -1896,7 +1912,7 @@ async fn execute(
             PackageCommand::Upgrade {
                 project_id,
                 package_id,
-                expected_revision,
+                expected_content_revision,
                 version_range,
                 source,
                 allow_unity_incompatible,
@@ -1907,7 +1923,7 @@ async fn execute(
                     .package_plan_upgrade(alcomd_protocol::PackagePlanUpgradeParams {
                         allow_unity_incompatible,
                         project_id,
-                        expected_revision,
+                        expected_content_revision,
                         package_id,
                         version_range,
                         repository_id: None,
@@ -1924,7 +1940,7 @@ async fn execute(
                 project_id,
                 package_id,
                 version,
-                expected_revision,
+                expected_content_revision,
                 source,
                 allow_unity_incompatible,
                 idempotency_key,
@@ -1933,7 +1949,7 @@ async fn execute(
                     .package_plan_downgrade(alcomd_protocol::PackagePlanDowngradeParams {
                         allow_unity_incompatible,
                         project_id,
-                        expected_revision,
+                        expected_content_revision,
                         package_id,
                         version,
                         repository_id: None,
@@ -1947,14 +1963,14 @@ async fn execute(
             }
             PackageCommand::Resolve {
                 project_id,
-                expected_revision,
+                expected_content_revision,
                 include_prerelease,
                 idempotency_key,
             } => {
                 let plan = client
                     .package_plan_resolve(alcomd_protocol::PackagePlanResolveParams {
                         project_id,
-                        expected_revision,
+                        expected_content_revision,
                         include_prerelease,
                     })
                     .await?;
@@ -1965,25 +1981,10 @@ async fn execute(
             }
             PackageCommand::ApplyPlan {
                 plan_id,
-                expected_revision,
                 idempotency_key,
             } => {
                 confirm_reviewed_plan(options)?;
-                let accepted = client
-                    .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
-                        plan_id,
-                        expected_revision,
-                        idempotency_key,
-                    })
-                    .await?;
-                if options.no_wait {
-                    serde_json::to_value(accepted)
-                } else {
-                    serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
-                            .await?,
-                    )
-                }
+                Ok(apply_package_plan(&mut client, plan_id, idempotency_key, options).await?)
             }
         },
         Command::Unity { command } => match command {
@@ -2080,7 +2081,7 @@ async fn execute(
                     .await?,
             ),
             UnityCommand::WriterState { project_id } => {
-                serde_json::to_value(client.unity_writer_state(project_id).await?)
+                serde_json::to_value(client.unity_get_writer_state(project_id).await?)
             }
             UnityCommand::Launch {
                 project_id,
@@ -2103,7 +2104,7 @@ async fn execute(
                 expected_project_revision,
             } => serde_json::to_value(
                 client
-                    .unity_launch_options(alcomd_protocol::UnityLaunchOptionsParams {
+                    .unity_get_launch_options(alcomd_protocol::UnityLaunchOptionsParams {
                         project_id,
                         expected_project_revision,
                         include_migration_version_options,
@@ -2118,7 +2119,7 @@ async fn execute(
                 compression,
                 exclude_vpm_packages,
                 include_library,
-                destination,
+                destination_file,
                 idempotency_key,
             } => {
                 let accepted = client
@@ -2137,7 +2138,7 @@ async fn execute(
                         }),
                         exclude_vpm_packages,
                         include_library,
-                        destination_path: destination
+                        destination_file: destination_file
                             .map(absolute_path)
                             .transpose()
                             .map_err(CliError::LocalIo)?,
@@ -2156,11 +2157,11 @@ async fn execute(
             BackupCommand::Restore {
                 archive,
                 name,
-                destination,
+                destination_directory,
                 idempotency_key,
             } => {
                 let archive_path = absolute_path(archive).map_err(CliError::LocalIo)?;
-                let destination_path = destination
+                let destination_directory = destination_directory
                     .map(absolute_path)
                     .transpose()
                     .map_err(CliError::LocalIo)?;
@@ -2169,7 +2170,7 @@ async fn execute(
                     .backup_restore(alcomd_protocol::BackupRestoreParams {
                         archive_path,
                         project_name: name,
-                        destination_path,
+                        destination_directory,
                         idempotency_key,
                     })
                     .await?;
@@ -2259,12 +2260,11 @@ impl Command {
                 RepositoryCommand::Move { .. } => "repository move",
                 RepositoryCommand::SetDisplayName { .. } => "repository set-display-name",
                 RepositoryCommand::RefreshAll { .. } => "repository refresh-all",
-                RepositoryCommand::InspectListFile { .. } => "repository inspect-list-file",
+                RepositoryCommand::InspectListImport { .. } => "repository inspect-list-import",
                 RepositoryCommand::PreviewListImport { .. } => "repository preview-list-import",
-                RepositoryCommand::ImportListFile { .. } => "repository import-list-file",
-                RepositoryCommand::CancelListRegistration { .. } => {
-                    "repository cancel-list-registration"
-                }
+                RepositoryCommand::ListImportPackages { .. } => "repository list-import-packages",
+                RepositoryCommand::ApplyListImport { .. } => "repository apply-list-import",
+                RepositoryCommand::CancelListImport { .. } => "repository cancel-list-import",
                 RepositoryCommand::PreviewListExport { .. } => "repository preview-list-export",
                 RepositoryCommand::Inspect { .. } => "repository inspect",
                 RepositoryCommand::List { .. } => "repository list",
@@ -2328,14 +2328,33 @@ async fn apply_or_return_package_plan(
         show_package_plan(&plan);
     }
     confirm_high_impact(options)?;
+    apply_package_plan(
+        client,
+        plan.plan_id,
+        idempotency_key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
+        options,
+    )
+    .await
+}
+
+async fn apply_package_plan(
+    client: &mut alcomd_client::AlcomdClient,
+    plan_id: String,
+    idempotency_key: String,
+    options: ExecutionOptions,
+) -> Result<serde_json::Value, CliError> {
     let accepted = client
         .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
-            plan_id: plan.plan_id,
-            expected_revision: Some(plan.project_revision),
-            idempotency_key: idempotency_key
-                .ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
+            plan_id: plan_id.clone(),
+            idempotency_key,
         })
-        .await?;
+        .await
+        .map_err(|error| match error {
+            alcomd_client::ClientError::WriteOutcomeUnknown => {
+                CliError::PackageApplyOutcomeUnknown { plan_id }
+            }
+            other => CliError::Client(other),
+        })?;
     if options.no_wait {
         serde_json::to_value(accepted)
     } else {
@@ -2643,8 +2662,14 @@ fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
         });
         return writeln!(output, "{document}");
     }
-    let stderr = io::stderr();
-    let mut output = stderr.lock();
+    write_error(&mut io::stderr().lock(), output_mode, error)
+}
+
+fn write_error(
+    output: &mut impl Write,
+    output_mode: OutputMode,
+    error: &CliError,
+) -> io::Result<()> {
     if matches!(output_mode, OutputMode::Json | OutputMode::Ndjson) {
         let (code, message) = match error {
             CliError::Usage(message) => ("invalid_arguments", *message),
@@ -2668,6 +2693,17 @@ fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
             ),
             CliError::OperationDetached(_) => {
                 ("operation_detached", "operation follow was interrupted")
+            }
+            CliError::PackageApplyOutcomeUnknown { plan_id } => {
+                let document = serde_json::json!({
+                    "type": "error",
+                    "error": {
+                        "code": alcomd_client::WRITE_OUTCOME_UNKNOWN,
+                        "message": "The package apply result is unknown. Recover with package apply-plan, the original idempotency key, and --yes.",
+                        "data": { "planId": plan_id },
+                    },
+                });
+                return writeln!(output, "{document}");
             }
             CliError::LocalIo(_) => ("local_io_error", "local CLI I/O failed"),
             CliError::Client(alcomd_client::ClientError::Remote(remote)) => {
@@ -2704,6 +2740,10 @@ fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
             CliError::Client(alcomd_client::ClientError::ReadTimeout) => (
                 "daemon_unavailable",
                 "the daemon read did not finish within its deadline",
+            ),
+            CliError::Client(alcomd_client::ClientError::WriteOutcomeUnknown) => (
+                alcomd_client::WRITE_OUTCOME_UNKNOWN,
+                "The write result is unknown. Recover with the original request and idempotency key when supported.",
             ),
             CliError::Client(
                 alcomd_client::ClientError::Transport(_)
@@ -2761,6 +2801,31 @@ fn write_completion(shell: CompletionShell) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_apply_uncertainty_preserves_the_plan_in_each_output_mode() {
+        let plan_id = "85a68889-c718-4f04-a68a-75aa589a7288";
+        let error = CliError::PackageApplyOutcomeUnknown {
+            plan_id: plan_id.to_owned(),
+        };
+        let mut human = Vec::new();
+        write_error(&mut human, OutputMode::Human, &error).expect("human error");
+        let human = String::from_utf8(human).expect("formatted error text");
+        assert!(human.contains(plan_id));
+        assert!(human.contains("package apply-plan"));
+        assert!(human.contains("original --idempotency-key"));
+        assert!(human.contains("--yes"));
+
+        for mode in [OutputMode::Json, OutputMode::Ndjson] {
+            let mut output = Vec::new();
+            write_error(&mut output, mode, &error).expect("machine error");
+            let document: serde_json::Value =
+                serde_json::from_slice(&output).expect("one error document");
+            assert_eq!(document["type"], "error");
+            assert_eq!(document["error"]["code"], "write_outcome_unknown");
+            assert_eq!(document["error"]["data"]["planId"], plan_id);
+        }
+    }
 
     #[test]
     fn result_output_reports_a_failure_deferred_until_flush() {
@@ -3002,34 +3067,46 @@ mod tests {
             "prepare",
             "--overwrite-existing=false",
         ];
-        let preview = Arguments::try_parse_from(preparation.into_iter().chain([
-            "--previous-preview-id",
-            "preview-id",
-            "--package-line",
-            "3",
-            "--package-offset",
-            "8",
-        ]))
-        .expect("repository package page options");
+        let preview = Arguments::try_parse_from(
+            preparation
+                .into_iter()
+                .chain(["--previous-preview-id", "preview-id"]),
+        )
+        .expect("repository preview options");
         assert!(matches!(
             preview.command,
             Command::Repository {
                 command: RepositoryCommand::PreviewListImport {
                     overwrite_existing: Some(false),
-                    package_line: Some(3),
-                    package_offset: Some(8),
                     ..
                 }
             }
         ));
-        assert!(
-            Arguments::try_parse_from(preparation.into_iter().chain(["--package-offset", "8"]))
-                .is_err()
-        );
+        let page = Arguments::try_parse_from([
+            "alcomd-cli",
+            "repository",
+            "list-import-packages",
+            "preview-id",
+            "--line",
+            "3",
+            "--offset",
+            "8",
+        ])
+        .expect("repository package page options");
+        assert!(matches!(
+            page.command,
+            Command::Repository {
+                command: RepositoryCommand::ListImportPackages {
+                    line: 3,
+                    offset: 8,
+                    ..
+                }
+            }
+        ));
         let apply = Arguments::try_parse_from([
             "alcomd-cli",
             "repository",
-            "import-list-file",
+            "apply-list-import",
             "preview-id",
             "--idempotency-key",
             "apply",
@@ -3039,7 +3116,7 @@ mod tests {
         assert!(matches!(
             apply.command,
             Command::Repository {
-                command: RepositoryCommand::ImportListFile { preview_id, .. }
+                command: RepositoryCommand::ApplyListImport { preview_id, .. }
             } if preview_id == "preview-id"
         ));
         assert!(apply.yes);
@@ -3047,7 +3124,7 @@ mod tests {
             Arguments::try_parse_from([
                 "alcomd-cli",
                 "repository",
-                "import-list-file",
+                "apply-list-import",
                 path,
                 "--expected-fingerprint",
                 "fingerprint",

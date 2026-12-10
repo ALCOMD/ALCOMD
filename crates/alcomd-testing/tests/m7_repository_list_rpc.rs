@@ -4,7 +4,8 @@ use alcomd_protocol::{
     RepositoryListEntryStatus, RepositoryListSource, RepositoryMoveParams, RepositorySource,
 };
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -73,13 +74,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     fs::write(&input, &input_bytes).expect("input");
     let inspected = client
-        .repository_list_inspect_file(input.to_str().expect("path").into())
+        .repository_list_import_inspect(input.to_str().expect("path").into())
         .await
         .expect("inspect list");
     let alcom_list = fixture.0.join("input.alcomrepositories");
     fs::write(&alcom_list, &input_bytes).expect("ALCOM exchange file");
     let alcom_inspection = client
-        .repository_list_inspect_file(alcom_list.to_str().expect("ALCOM path").into())
+        .repository_list_import_inspect(alcom_list.to_str().expect("ALCOM path").into())
         .await
         .expect("inspect ALCOM repository list");
     assert_eq!(alcom_inspection.fingerprint, inspected.fingerprint);
@@ -213,12 +214,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     let output = fixture.0.join("export.alcomdrepositories");
     assert_code(
         client
-            .repository_configuration_export_file(
-                output.to_str().expect("path").into(),
-                old_preview.fingerprint,
-                false,
-                "export-fixture-1".into(),
-            )
+            .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                destination_file: output.to_str().expect("path").into(),
+                expected_fingerprint: old_preview.fingerprint,
+                include_intrinsic: false,
+                idempotency_key: "export-fixture-1".into(),
+                confirm: true,
+            })
             .await
             .expect_err("stale preview"),
         "repository_list_changed",
@@ -229,22 +231,38 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         .await
         .expect("fresh preview");
     assert_eq!(preview.exportable_count, 2);
+    assert_code(
+        client
+            .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                destination_file: output.to_str().expect("path").into(),
+                expected_fingerprint: preview.fingerprint.clone(),
+                include_intrinsic: false,
+                idempotency_key: "export-fixture-2".into(),
+                confirm: false,
+            })
+            .await
+            .expect_err("export without confirmation"),
+        "confirmation_required",
+    );
+    assert!(!output.exists());
     let exported = client
-        .repository_configuration_export_file(
-            output.to_str().expect("path").into(),
-            preview.fingerprint.clone(),
-            false,
-            "export-fixture-2".into(),
-        )
+        .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+            destination_file: output.to_str().expect("path").into(),
+            expected_fingerprint: preview.fingerprint.clone(),
+            include_intrinsic: false,
+            idempotency_key: "export-fixture-2".into(),
+            confirm: true,
+        })
         .await
         .expect("export");
     let replay = client
-        .repository_configuration_export_file(
-            output.to_str().expect("path").into(),
-            preview.fingerprint.clone(),
-            false,
-            "export-fixture-2".into(),
-        )
+        .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+            destination_file: output.to_str().expect("path").into(),
+            expected_fingerprint: preview.fingerprint.clone(),
+            include_intrinsic: false,
+            idempotency_key: "export-fixture-2".into(),
+            confirm: true,
+        })
         .await
         .expect("replay successful publication even though the file now exists");
     assert_eq!(replay.exported_count, 2);
@@ -254,12 +272,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     assert_eq!(first_file["repositories"][0]["source"]["url"], url);
     assert_code(
         client
-            .repository_configuration_export_file(
-                output.to_str().expect("path").into(),
-                preview.fingerprint.clone(),
-                false,
-                "export-fixture-3".into(),
-            )
+            .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                destination_file: output.to_str().expect("path").into(),
+                expected_fingerprint: preview.fingerprint.clone(),
+                include_intrinsic: false,
+                idempotency_key: "export-fixture-3".into(),
+                confirm: true,
+            })
             .await
             .expect_err("no overwrite"),
         "repository_list_target_exists",
@@ -267,21 +286,23 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     assert_eq!(fs::read(&output).expect("preserved"), written);
     assert_code(
         client
-            .repository_configuration_export_file(
-                data.join("blocked.alcomdrepositories")
+            .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                destination_file: data
+                    .join("blocked.alcomdrepositories")
                     .to_str()
                     .expect("path")
                     .into(),
-                preview.fingerprint,
-                false,
-                "export-fixture-4".into(),
-            )
+                expected_fingerprint: preview.fingerprint,
+                include_intrinsic: false,
+                idempotency_key: "export-fixture-4".into(),
+                confirm: true,
+            })
             .await
             .expect_err("protected data"),
         "repository_list_target_invalid",
     );
     let after = client
-        .repository_list_inspect_file(output.to_str().expect("path").into())
+        .repository_list_import_inspect(output.to_str().expect("path").into())
         .await
         .expect("round trip");
     assert_eq!(
@@ -386,12 +407,13 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     let native_path = fixture.0.join("repositories.alcomdrepositories");
     let path = native_path.to_string_lossy().into_owned();
     client
-        .repository_configuration_export_file(
-            path.clone(),
-            preview.fingerprint,
-            false,
-            "native-export".into(),
-        )
+        .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+            destination_file: path.clone(),
+            expected_fingerprint: preview.fingerprint,
+            include_intrinsic: false,
+            idempotency_key: "native-export".into(),
+            confirm: true,
+        })
         .await
         .expect("native RPC export");
     let mut document: serde_json::Value =
@@ -407,7 +429,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     )
     .expect("owned edited file");
     let inspection = client
-        .repository_list_inspect_file(path.clone())
+        .repository_list_import_inspect(path.clone())
         .await
         .expect("native inspection");
     assert_eq!(inspection.format, native);
@@ -422,14 +444,12 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     let import_key = "native-rpc-apply";
     let prepared = actor
-        .repository_list_preview_import(alcomd_protocol::RepositoryListImportPreviewParams {
+        .repository_list_import_preview(alcomd_protocol::RepositoryListImportPreviewParams {
             path,
             expected_fingerprint: inspection.fingerprint,
             idempotency_key: "native-rpc-preview".into(),
             overwrite_existing: None,
             previous_preview_id: None,
-            package_line: None,
-            package_offset: None,
         })
         .await
         .expect("prepare without applying");
@@ -454,7 +474,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     };
     assert!(
         client
-            .repository_list_cancel_registration(cancel.clone())
+            .repository_list_import_cancel(cancel.clone())
             .await
             .expect("the local owner can request an early stop for its own import")
             .stopped
@@ -464,7 +484,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         idempotency_key: import_key.into(),
     };
     let imported = actor
-        .repository_list_import_file(application.clone())
+        .repository_list_import_apply(application.clone())
         .await
         .expect("default native overwrite");
     assert!(
@@ -474,7 +494,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     assert_eq!(
         actor
-            .repository_list_import_file(application)
+            .repository_list_import_apply(application)
             .await
             .expect("same-key receipt")
             .items,
@@ -482,14 +502,14 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     assert!(
         !actor
-            .repository_list_cancel_registration(cancel.clone())
+            .repository_list_import_cancel(cancel.clone())
             .await
             .expect("completed MCP import")
             .stopped
     );
     assert!(
         client
-            .repository_list_cancel_registration(cancel)
+            .repository_list_import_cancel(cancel)
             .await
             .expect("the owner's early cancellation remains independent")
             .stopped
@@ -597,6 +617,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
                 repository_id: local_id.clone()
             })
     );
+    assert_delayed_import_package_page(&mut client, &fixture.0).await;
     drop(actor);
     drop(client);
     stop.send(()).expect("stop");
@@ -654,6 +675,60 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     drop(client);
     stop.send(()).expect("stop reopened fixture");
     daemon.await.expect("join").expect("daemon result");
+}
+
+async fn assert_delayed_import_package_page(client: &mut AlcomdClient, fixture: &Path) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("slow repository listener");
+    let address = listener.local_addr().expect("slow repository address");
+    let server = tokio::spawn(async move {
+        for delay in [Duration::ZERO, Duration::from_secs(11)] {
+            let (mut stream, _) = listener.accept().await.expect("repository read");
+            let mut request = [0; 4096];
+            assert_ne!(
+                stream.read(&mut request).await.expect("read HTTP request"),
+                0
+            );
+            tokio::time::sleep(delay).await;
+            let body = r#"{"id":"slow-page","name":"Slow page","packages":{"com.example.slow":{"versions":{"1.0.0":{"name":"com.example.slow","version":"1.0.0","url":"https://example.invalid/pkg.zip"}}}}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
+        }
+    });
+    let list = fixture.join("slow-import.txt");
+    fs::write(&list, format!("http://{address}/repository.json\n")).expect("import file");
+    let path = list.to_str().expect("UTF-8 path").to_owned();
+    let inspection = client
+        .repository_list_import_inspect(path.clone())
+        .await
+        .expect("inspect slow repository list");
+    let preview = client
+        .repository_list_import_preview(alcomd_protocol::RepositoryListImportPreviewParams {
+            path,
+            expected_fingerprint: inspection.fingerprint,
+            idempotency_key: "slow-import-preview".to_owned(),
+            overwrite_existing: None,
+            previous_preview_id: None,
+        })
+        .await
+        .expect("prepare preview from the first response");
+    let page = client
+        .repository_list_import_list_packages(alcomd_protocol::RepositoryListImportPackagesParams {
+            preview_id: preview.preview_id,
+            line: 1,
+            offset: 0,
+        })
+        .await
+        .expect("read a package page after the second response takes eleven seconds");
+    assert_eq!(page.packages, ["com.example.slow"]);
+    server.await.expect("repository server");
 }
 
 #[tokio::test]

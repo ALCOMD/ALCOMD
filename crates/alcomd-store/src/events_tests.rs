@@ -608,6 +608,7 @@ async fn active_only_pages_find_old_tasks_and_counts_ignore_page_and_owner() {
         .expect("active next");
     assert_eq!(second.operations[0].operation_id, active[0]);
     assert_eq!(second.active_count, 2);
+    assert!(second.next_cursor.is_none());
 }
 
 #[tokio::test]

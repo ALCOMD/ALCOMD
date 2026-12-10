@@ -33,13 +33,13 @@ export function ProjectInventoryDialog({ client, projectId, revision, open, onCl
         let active = true;
         setPage(undefined);
         setError(undefined);
-        void client.projectInventory({ projectId, expectedRevision: revision }).then((result) => {
+        void client.projectInventory({ projectId, expectedProjectRevision: revision }).then((result) => {
             if (active) setPage(result);
         }).catch((caught: unknown) => { if (active) setError(normalizeRequestError(caught)); });
         return () => { active = false; };
     }, [client, open, projectId, revision, retry]);
 
-    return <Dialog open={open} onClose={onClose} returnFocus={origin} title={t("Installed packages")} wide
+    return <Dialog open={open} onClose={onClose} returnFocus={origin} title={t("Project package inventory")} wide
             actions={<DialogCloseButton variant="text">{t("Close")}</DialogCloseButton>}>
             {!open ? null : error !== undefined ? <>
                 <p role="alert">{t(requestErrorMessage(error.code))}</p>
@@ -47,12 +47,12 @@ export function ProjectInventoryDialog({ client, projectId, revision, open, onCl
             </> : page === undefined ? <p role="status">{t("Loading…")}</p> : <>
                 <p>{t(resolutionLabels[page.resolution])}</p>
                 <PagedItems initialItems={page.entries} initialCursor={page.nextCursor ?? undefined} loadMore={async (cursor) => {
-                    const next = await client.projectInventory({ projectId, expectedRevision: revision, cursor });
+                    const next = await client.projectInventory({ projectId, expectedProjectRevision: revision, cursor });
                     return { items: next.entries, nextCursor: next.nextCursor ?? undefined };
                 }}>
                     {(items, pagination) => <>
                         {items.length === 0 ? <p>{t("No packages in the project manifest")}</p> : <DesktopList minWidth={570}
-                            label={t("Installed packages")}
+                            label={t("Project package inventory")}
                             columns={[
                                 { key: "package", header: t("Package ID") },
                                 { key: "requested", header: t("Requested version") },

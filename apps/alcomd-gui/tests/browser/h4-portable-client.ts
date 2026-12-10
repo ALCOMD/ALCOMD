@@ -65,6 +65,7 @@ export function withH4PortableClient(base: GuiRpcClient, query: URLSearchParams)
         if (failure?.method === method) {
             const code = failure.code;
             failure = undefined;
+            if (method === "dispatch" && code === "write_outcome_unknown" && sessionId !== undefined) sessions.delete(sessionId);
             return Promise.reject({ code, message: "Fixture request refused.", diagnosticId: "h4-portable-diagnostic" });
         }
         if (!held.has(method)) return Promise.resolve(value);

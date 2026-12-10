@@ -132,7 +132,7 @@ export function withBrowserCoreEvents(client: GuiRpcClient): GuiRpcClient {
         projectRegister: ["project", "project.registered"], projectSetFavorite: ["project", "project.favorite_changed"], projectUnregister: ["project", "project.unregistered"],
         repositoryRegister: ["repository", "repository.registered"], repositoryRefresh: ["repository", "repository.refreshed"], repositoryUnregister: ["repository", "repository.unregistered"],
         repositorySetDisplayName: ["repository", "repository.display-name-changed"],
-        userPackageEnroll: ["user-package", "user_package.enrolled"], userPackageRefresh: ["user-package", "user_package.refreshed"], userPackageRemove: ["user-package", "user_package.removed"],
+        userPackageRegister: ["user-package", "user_package.registered"], userPackageRefresh: ["user-package", "user_package.refreshed"], userPackageUnregister: ["user-package", "user_package.unregistered"],
         unityInstallationRegister: ["unity-installation", "unity_installation.registered"], unityInstallationRemove: ["unity-installation", "unity_installation.removed"], unityInstallationsRefresh: ["unity-installation", "unity_installations.refreshed"],
         unityProjectLaunchConfigSet: ["project-unity-launch-config", "unity.project-launch-config.set"], unityProjectLaunchConfigClear: ["project-unity-launch-config", "unity.project-launch-config.cleared"]
     };

@@ -61,6 +61,9 @@ def check_native_sdk():
     for wire, entry in methods.items():
         assert entry["kind"] in ("read", "write", "stream"), wire
         assert entry["kind"] != "stream" or wire == "events.subscribe", wire
+        if "readDeadlineSeconds" in entry:
+            deadline = entry["readDeadlineSeconds"]
+            assert entry["kind"] == "read" and type(deadline) is int and 0 < deadline <= 65, wire
         assert wire not in service_methods, f"{wire} is reserved for the protocol adapter"
         assert wrappers[entry["rustMethod"]] == wire, wire
         assert capabilities.issuperset(entry["capabilities"]), wire

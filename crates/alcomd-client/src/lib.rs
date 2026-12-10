@@ -23,10 +23,15 @@ use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod events;
+mod method_catalog;
 #[doc(hidden)]
 pub mod sdk_stdio;
 pub use alcomd_platform::CoreStartupFailure;
 pub use events::EventSubscription;
+use method_catalog::{MethodKind, read_deadline};
+
+/// Shared adapter code for a write whose Core response could not be confirmed.
+pub const WRITE_OUTCOME_UNKNOWN: &str = "write_outcome_unknown";
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
@@ -132,6 +137,7 @@ pub struct AlcomdClient {
     stream: IpcStream,
     next_request_id: u64,
     usable: bool,
+    dispatched_write: bool,
 }
 
 impl AlcomdClient {
@@ -189,8 +195,14 @@ impl AlcomdClient {
         &mut self,
         params: alcomd_protocol::ExtensionMcpToolsCallParams,
     ) -> Result<alcomd_protocol::ExtensionMcpToolsCallResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSION_MCP_TOOLS_CALL, params)
-            .await
+        let writes = params.arguments.get("idempotency_key").is_some();
+        self.call_with_deadline(
+            alcomd_protocol::METHOD_EXTENSION_MCP_TOOLS_CALL,
+            params,
+            None,
+            writes,
+        )
+        .await
     }
 
     /// Whether the last exchange completed and this stream can serve another request.
@@ -198,6 +210,14 @@ impl AlcomdClient {
     #[must_use]
     pub fn is_usable(&self) -> bool {
         self.usable
+    }
+
+    /// Lets a request-scoped adapter classify a cancelled exchange. Create a
+    /// separate connection for each request when using this observation.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_dispatched_write(&self) -> bool {
+        self.dispatched_write
     }
 
     /// Connects to the per-user daemon, optionally starting its registered installation.
@@ -208,6 +228,7 @@ impl AlcomdClient {
             stream,
             next_request_id: 1,
             usable: true,
+            dispatched_write: false,
         };
         client
             .hello(&config.client_name, config.connection_role)
@@ -716,12 +737,12 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn user_package_enroll(
+    pub async fn user_package_register(
         &mut self,
-        params: alcomd_protocol::UserPackageEnrollParams,
+        params: alcomd_protocol::UserPackageRegisterParams,
     ) -> Result<alcomd_protocol::UserPackageWriteResult, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_PACKAGES_USER_PACKAGES_ENROLL,
+            alcomd_protocol::METHOD_PACKAGES_USER_PACKAGES_REGISTER,
             params,
         )
         .await
@@ -738,12 +759,12 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn user_package_remove(
+    pub async fn user_package_unregister(
         &mut self,
         params: alcomd_protocol::UserPackageMutationParams,
-    ) -> Result<alcomd_protocol::UserPackageRemoveResult, ClientError> {
+    ) -> Result<alcomd_protocol::UserPackageUnregisterResult, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_PACKAGES_USER_PACKAGES_REMOVE,
+            alcomd_protocol::METHOD_PACKAGES_USER_PACKAGES_UNREGISTER,
             params,
         )
         .await
@@ -828,12 +849,12 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn unity_writer_state(
+    pub async fn unity_get_writer_state(
         &mut self,
         project_id: String,
     ) -> Result<alcomd_protocol::UnityWriterState, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_UNITY_WRITER_STATE,
+            alcomd_protocol::METHOD_UNITY_GET_WRITER_STATE,
             alcomd_protocol::UnityProjectIdParams { project_id },
         )
         .await
@@ -847,11 +868,11 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn unity_launch_options(
+    pub async fn unity_get_launch_options(
         &mut self,
         params: alcomd_protocol::UnityLaunchOptionsParams,
     ) -> Result<alcomd_protocol::UnityLaunchOptionsResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_UNITY_LAUNCH_OPTIONS, params)
+        self.call(alcomd_protocol::METHOD_UNITY_GET_LAUNCH_OPTIONS, params)
             .await
     }
 
@@ -863,7 +884,7 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn project_inventory(
+    pub async fn get_project_inventory(
         &mut self,
         params: alcomd_protocol::ProjectInventoryParams,
     ) -> Result<alcomd_protocol::ProjectInventoryResult, ClientError> {
@@ -940,6 +961,14 @@ impl AlcomdClient {
         params: alcomd_protocol::BackupRestoreParams,
     ) -> Result<OperationAccepted, ClientError> {
         self.call(alcomd_protocol::METHOD_BACKUPS_RESTORE, params)
+            .await
+    }
+
+    pub async fn backup_restore_defaults(
+        &mut self,
+        params: alcomd_protocol::BackupRestoreDefaultsParams,
+    ) -> Result<alcomd_protocol::BackupRestoreDefaultsResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_BACKUPS_RESTORE_DEFAULTS, params)
             .await
     }
 
@@ -1106,12 +1135,12 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn repository_list_inspect_file(
+    pub async fn repository_list_import_inspect(
         &mut self,
         path: String,
     ) -> Result<alcomd_protocol::RepositoryListInspection, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_REPOSITORIES_INSPECT_LIST_FILE,
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_INSPECT,
             alcomd_protocol::RepositoryListInspectParams { path },
         )
         .await
@@ -1136,67 +1165,55 @@ impl AlcomdClient {
 
     pub async fn repository_configuration_export_file(
         &mut self,
-        target_path: String,
-        expected_fingerprint: String,
-        include_intrinsic: bool,
-        idempotency_key: String,
+        params: alcomd_protocol::RepositoryListExportParams,
     ) -> Result<alcomd_protocol::RepositoryListExportResult, ClientError> {
         self.call(
             alcomd_protocol::METHOD_REPOSITORIES_EXPORT_LIST_FILE,
-            alcomd_protocol::RepositoryListExportParams {
-                idempotency_key,
-                target_path,
-                expected_fingerprint,
-                include_intrinsic,
-            },
+            params,
         )
         .await
     }
 
-    pub async fn repository_list_import_file(
+    pub async fn repository_list_import_list_packages(
+        &mut self,
+        params: alcomd_protocol::RepositoryListImportPackagesParams,
+    ) -> Result<alcomd_protocol::RepositoryListImportPackagesResult, ClientError> {
+        self.call(
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_LIST_PACKAGES,
+            params,
+        )
+        .await
+    }
+
+    pub async fn repository_list_import_apply(
         &mut self,
         params: alcomd_protocol::RepositoryListImportParams,
     ) -> Result<alcomd_protocol::RepositoryListImportResult, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_REPOSITORIES_IMPORT_LIST_FILE,
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_APPLY,
             params,
         )
         .await
     }
 
-    pub async fn repository_list_preview_import(
+    pub async fn repository_list_import_preview(
         &mut self,
         params: alcomd_protocol::RepositoryListImportPreviewParams,
     ) -> Result<alcomd_protocol::RepositoryListImportPreview, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT,
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW,
             params,
         )
         .await
     }
 
-    pub async fn repository_list_cancel_registration(
+    pub async fn repository_list_import_cancel(
         &mut self,
         params: alcomd_protocol::RepositoryListCancelParams,
     ) -> Result<alcomd_protocol::RepositoryListCancelResult, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION,
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_IMPORT_CANCEL,
             params,
-        )
-        .await
-    }
-
-    pub async fn repository_list_export_file(
-        &mut self,
-        target_path: String,
-        expected_fingerprint: String,
-        idempotency_key: String,
-    ) -> Result<alcomd_protocol::RepositoryListExportResult, ClientError> {
-        self.repository_configuration_export_file(
-            target_path,
-            expected_fingerprint,
-            false,
-            idempotency_key,
         )
         .await
     }
@@ -1224,14 +1241,14 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn repository_packages(
+    pub async fn repository_list_packages(
         &mut self,
         repository_id: String,
         cursor: Option<alcomd_protocol::PackageCursor>,
         limit: Option<u32>,
     ) -> Result<alcomd_protocol::RepositoryPackagesResult, ClientError> {
         self.call(
-            alcomd_protocol::METHOD_REPOSITORIES_PACKAGES,
+            alcomd_protocol::METHOD_REPOSITORIES_LIST_PACKAGES,
             alcomd_protocol::RepositoryPackagesParams {
                 repository_id,
                 cursor,
@@ -1331,13 +1348,16 @@ impl AlcomdClient {
         T: DeserializeOwned,
     {
         let deadline = read_deadline(method);
-        self.call_with_deadline(method, params, deadline).await
+        let writes = method_catalog::kind(method) == Some(MethodKind::Write);
+        self.call_with_deadline(method, params, deadline, writes)
+            .await
     }
     async fn call_with_deadline<P: Serialize, T: DeserializeOwned>(
         &mut self,
         method: &str,
         params: P,
         deadline: Option<Duration>,
+        writes: bool,
     ) -> Result<T, ClientError> {
         if !self.usable {
             return Err(ClientError::InvalidResponse);
@@ -1346,16 +1366,21 @@ impl AlcomdClient {
         // not be reused with an unread response or a partially consumed frame.
         self.usable = false;
         let result = match deadline {
-            Some(duration) => tokio::time::timeout(duration, self.exchange(method, params))
+            Some(duration) => tokio::time::timeout(duration, self.exchange(method, params, writes))
                 .await
                 .unwrap_or(Err(ClientError::ReadTimeout)),
-            None => self.exchange(method, params).await,
+            None => self.exchange(method, params, writes).await,
         };
         self.usable = result.is_ok() || matches!(&result, Err(ClientError::Remote(_)));
         result
     }
 
-    async fn exchange<P, T>(&mut self, method: &str, params: P) -> Result<T, ClientError>
+    async fn exchange<P, T>(
+        &mut self,
+        method: &str,
+        params: P,
+        writes: bool,
+    ) -> Result<T, ClientError>
     where
         P: Serialize,
         T: DeserializeOwned,
@@ -1369,14 +1394,39 @@ impl AlcomdClient {
         };
         let payload = serde_json::to_vec(&request).map_err(|_| ClientError::InvalidResponse)?;
         let frame = encode_frame(&payload).map_err(|_| ClientError::InvalidResponse)?;
-        self.stream
-            .write_all(&frame)
-            .await
-            .map_err(ClientError::Transport)?;
-        self.stream.flush().await.map_err(ClientError::Transport)?;
-        let payload = read_frame(&mut self.stream).await?;
-        decode_response(&payload, &request.id)
+        let previously_dispatched = self.dispatched_write;
+        // From this point cancellation can race a completed transport write.
+        self.dispatched_write |= writes;
+        if let Err(error) = self.stream.write_all(&frame).await {
+            self.dispatched_write = previously_dispatched;
+            return Err(ClientError::Transport(error));
+        }
+        let result = async {
+            self.stream.flush().await.map_err(ClientError::Transport)?;
+            let payload = read_frame(&mut self.stream).await?;
+            if alcomd_protocol::is_public_native_method(method) {
+                validate_wire_numbers(&payload)?;
+            }
+            decode_response(&payload, &request.id)
+        }
+        .await;
+        // A complete write frame was sent. Without a reliable reply the caller
+        // cannot tell whether Core accepted it.
+        match result {
+            Err(error) if writes && !matches!(error, ClientError::Remote(_)) => {
+                Err(ClientError::WriteOutcomeUnknown)
+            }
+            result => result,
+        }
     }
+}
+
+fn validate_wire_numbers(payload: &[u8]) -> Result<(), ClientError> {
+    let wire = serde_json::from_slice(payload).map_err(|_| ClientError::InvalidResponse)?;
+    if !alcomd_protocol::has_safe_wire_numbers(&wire) {
+        return Err(ClientError::InvalidResponse);
+    }
+    Ok(())
 }
 
 fn decode_response<T: DeserializeOwned>(
@@ -1392,47 +1442,6 @@ fn decode_response<T: DeserializeOwned>(
         }
         Response::Success(_) | Response::Error(_) => Err(ClientError::InvalidResponse),
     }
-}
-
-fn read_deadline(method: &str) -> Option<Duration> {
-    use alcomd_protocol::*;
-    if matches!(method, METHOD_SYSTEM_HELLO | METHOD_EVENTS_SUBSCRIBE) {
-        return Some(Duration::from_secs(5));
-    }
-    matches!(
-        method,
-        METHOD_SYSTEM_STATUS
-            | METHOD_OPERATIONS_GET
-            | METHOD_OPERATIONS_LIST
-            | METHOD_MCP_TOOLS_CATALOG
-            | METHOD_CLIENT_CONNECTIONS_LIST
-            | METHOD_MCP_RUNTIME_SNAPSHOT
-            | METHOD_LOGS_READ
-            | METHOD_EVENTS_LIST
-            | METHOD_PROJECTS_LIST
-            | METHOD_PROJECTS_GET
-            | METHOD_BACKUPS_CREATE_DEFAULTS
-            | METHOD_REPOSITORIES_LIST
-            | METHOD_REPOSITORIES_GET
-            | METHOD_REPOSITORIES_PACKAGES
-            | METHOD_PACKAGES_QUERY_PROJECT_CANDIDATES
-            | METHOD_MCP_PACKAGES_QUERY
-            | METHOD_PACKAGES_USER_PACKAGES_LIST
-            | METHOD_PACKAGES_USER_PACKAGES_GET
-            | METHOD_UNITY_INSTALLATIONS_LIST
-            | METHOD_UNITY_INSTALLATIONS_GET
-            | METHOD_UNITY_PROJECT_LAUNCH_CONFIG_GET
-            | METHOD_UNITY_WRITER_STATE
-            | METHOD_UNITY_LAUNCH_OPTIONS
-            | METHOD_PROJECT_TEMPLATES_LIST
-            | alcomd_protocol::METHOD_PROJECT_INVENTORY
-            | alcomd_protocol::METHOD_TEMPLATE_GET
-            | METHOD_EXTENSIONS_LIST
-            | METHOD_EXTENSIONS_GET
-            | METHOD_EXTENSIONS_PERMISSIONS_LIST
-            | METHOD_SETTINGS_GET
-    )
-    .then_some(Duration::from_secs(10))
 }
 
 async fn connect_with_policy(config: &ClientConfig) -> Result<IpcStream, ClientError> {
@@ -1701,6 +1710,11 @@ pub enum ClientError {
     /// Local IPC failed. Callers should avoid exposing the source path verbatim.
     #[error("failed to communicate with the ALCOMD daemon")]
     Transport(#[source] io::Error),
+    /// A complete write was sent, but no trustworthy reply was received.
+    #[error(
+        "The write result is unknown. Recover with the original request and idempotency key when supported."
+    )]
+    WriteOutcomeUnknown,
     /// Starting the sibling daemon failed.
     #[error("failed to start the ALCOMD daemon")]
     StartDaemon(#[source] io::Error),
@@ -1747,6 +1761,7 @@ impl ClientError {
             Self::StartDaemon(_)
             | Self::DaemonPathUnavailable
             | Self::StartupRejected(_)
+            | Self::WriteOutcomeUnknown
             | Self::InvalidResponse => false,
         }
     }
@@ -1831,6 +1846,7 @@ mod connection_reuse_tests {
             stream,
             next_request_id: 1,
             usable: true,
+            dispatched_write: false,
         }
     }
 
@@ -1955,6 +1971,34 @@ mod connection_reuse_tests {
     }
 
     #[tokio::test]
+    async fn a_write_only_reports_uncertainty_after_a_complete_request_was_sent() {
+        let (stream, mut server) = pair().await;
+        let mut client = client(stream);
+        let task = tokio::spawn(async move {
+            let request: serde_json::Value =
+                serde_json::from_slice(&read_frame(&mut server).await.expect("request frame"))
+                    .expect("request JSON");
+            assert_eq!(request["params"]["idempotencyKey"], "original-key");
+        });
+        let result = client
+            .call::<_, serde_json::Value>(
+                METHOD_OPERATIONS_CANCEL,
+                json!({"idempotencyKey": "original-key"}),
+            )
+            .await;
+        assert!(matches!(result, Err(ClientError::WriteOutcomeUnknown)));
+        assert!(client.has_dispatched_write());
+        assert!(!client.is_usable());
+        assert!(matches!(
+            client
+                .call::<_, serde_json::Value>(METHOD_OPERATIONS_CANCEL, json!({}))
+                .await,
+            Err(ClientError::InvalidResponse)
+        ));
+        task.await.expect("server task");
+    }
+
+    #[tokio::test]
     async fn completed_success_and_remote_error_keep_the_connection_reusable() {
         let (stream, mut server) = pair().await;
         let mut client = client(stream);
@@ -1978,7 +2022,8 @@ mod connection_reuse_tests {
             }
         });
         for index in 0..3 {
-            let result: Result<serde_json::Value, _> = client.call("reuse-test", json!({})).await;
+            let result: Result<serde_json::Value, _> =
+                client.call(METHOD_OPERATIONS_CANCEL, json!({})).await;
             if index == 1 {
                 assert!(matches!(result, Err(ClientError::Remote(_))));
             } else {
@@ -1991,24 +2036,30 @@ mod connection_reuse_tests {
 
     #[tokio::test]
     async fn abandoning_an_in_flight_frame_marks_the_connection_unusable() {
-        let (stream, mut server) = pair().await;
-        let mut client = client(stream);
-        let mut request = Box::pin(client.call::<_, serde_json::Value>("blocked-test", json!({})));
-        tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::select! {
-                result = &mut request => panic!("no response was sent: {result:?}"),
-                frame = read_frame(&mut server) => { assert!(frame.is_ok()); }
-            }
-        })
-        .await
-        .expect("request reaches private server");
-        drop(request);
-        assert!(!client.is_usable());
-        assert!(matches!(
-            client
-                .call::<_, serde_json::Value>("next-test", json!({}))
-                .await,
-            Err(ClientError::InvalidResponse)
-        ));
+        for (method, dispatched_write) in [
+            (METHOD_SYSTEM_STATUS, false),
+            (METHOD_OPERATIONS_CANCEL, true),
+        ] {
+            let (stream, mut server) = pair().await;
+            let mut client = client(stream);
+            let mut request = Box::pin(client.call::<_, serde_json::Value>(method, json!({})));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::select! {
+                    result = &mut request => panic!("no response was sent: {result:?}"),
+                    frame = read_frame(&mut server) => { assert!(frame.is_ok()); }
+                }
+            })
+            .await
+            .expect("request reaches private server");
+            drop(request);
+            assert!(!client.is_usable());
+            assert_eq!(client.has_dispatched_write(), dispatched_write);
+            assert!(matches!(
+                client
+                    .call::<_, serde_json::Value>(METHOD_SYSTEM_STATUS, json!({}))
+                    .await,
+                Err(ClientError::InvalidResponse)
+            ));
+        }
     }
 }

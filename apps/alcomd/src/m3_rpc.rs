@@ -264,7 +264,7 @@ pub(super) async fn dispatch(
                 Err(error) => m3_error(request.id, error),
             }
         }
-        rpc::METHOD_REPOSITORIES_PACKAGES => {
+        rpc::METHOD_REPOSITORIES_LIST_PACKAGES => {
             require!(request, state, rpc::CAPABILITY_REPOSITORIES_READ_V1);
             let params: rpc::RepositoryPackagesParams = parse!(request);
             let id = match app::RepositoryId::parse(&params.repository_id) {

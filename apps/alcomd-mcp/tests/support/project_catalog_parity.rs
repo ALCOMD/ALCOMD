@@ -190,7 +190,7 @@ async fn project_catalog_parity() {
         "project_unity_migration_unsupported",
     );
     let enrolled = success!(
-        "enroll_user_package",
+        "register_user_package",
         json!({"source_path":local,"idempotency_key":"enroll","confirm":true})
     );
     let package = &enrolled["user_package"];
@@ -224,10 +224,10 @@ async fn project_catalog_parity() {
         json!({"user_package_id":source_id,"expected_revision":package["revision"],"idempotency_key":"refresh-source","confirm":true})
     );
     let removed = success!(
-        "remove_user_package",
+        "unregister_user_package",
         json!({"user_package_id":source_id,"expected_revision":package["user_package"]["revision"],"idempotency_key":"remove-source","confirm":true})
     );
-    assert_eq!(removed["removed"], true);
+    assert_eq!(removed["unregistered"], true);
     assert!(local.is_dir());
     let delete = success!(
         "plan_project_delete_directory",

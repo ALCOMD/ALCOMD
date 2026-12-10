@@ -218,6 +218,7 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
             json!({
                 "plan_id": missing,
                 "idempotency_key": "migration-missing-plan",
+                "target": {"kind": "copy", "operation_id": missing},
                 "confirm": true
             }),
         )
@@ -229,7 +230,7 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
     let backup = json!({
         "project_id": project_id,
         "expected_revision": registered["project"]["revision"],
-        "destination_path": archive,
+        "destination_file": archive,
         "idempotency_key": "workflow-backup"
     });
     let held_backup = daemon.hold_next_mcp_backup_response().await;
@@ -303,7 +304,7 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
             "restore_backup",
             json!({
                 "archive_path":archive,
-                "destination_path":restored_target,
+                "destination_directory":restored_target,
                 "idempotency_key":"workflow-restore",
                 "confirm":true
             }),
@@ -335,7 +336,7 @@ async fn frozen_sdk_http_project_and_backup_workflows_use_core() {
     let lost_archive = external.join("第二份 备份.zip");
     let mut lost_response = backup.clone();
     lost_response["idempotency_key"] = json!("workflow-backup-lost-response");
-    lost_response["destination_path"] = json!(lost_archive);
+    lost_response["destination_file"] = json!(lost_archive);
     let (fault_sdk, fault) = HttpResponseFault::start(&http.url).await;
     fault.armed.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(

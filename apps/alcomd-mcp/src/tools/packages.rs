@@ -63,14 +63,14 @@ impl Args {
     fn project(&mut self) -> Result<Option<rpc::McpPackageProject>, ErrorData> {
         match (
             self.optional::<String>("project_id")?,
-            self.optional::<u64>("expected_revision")?,
+            self.optional::<u64>("expected_content_revision")?,
         ) {
-            (Some(project_id), Some(expected_revision))
-                if canonical_id(&project_id) && revision(expected_revision) =>
+            (Some(project_id), Some(expected_content_revision))
+                if canonical_id(&project_id) && revision(expected_content_revision) =>
             {
                 Ok(Some(rpc::McpPackageProject {
                     project_id,
-                    expected_revision,
+                    expected_content_revision,
                 }))
             }
             (None, None) => Ok(None),

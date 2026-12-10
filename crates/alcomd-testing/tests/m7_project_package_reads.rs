@@ -130,7 +130,7 @@ async fn normal_reads_observe_project_changes_without_database_writes_and_pages_
     .with_locks(locks.clone());
     let request = ProjectCandidateRequest {
         project_id: record.project_id.to_string(),
-        expected_revision: 1,
+        expected_content_revision: 1,
         view: CandidateView::Summary {
             package_ids: None,
             sources: None,

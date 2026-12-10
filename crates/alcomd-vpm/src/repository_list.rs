@@ -832,7 +832,8 @@ mod tests {
                 &external,
                 "unknown.alcomdrepositories".into(),
                 "0".repeat(64),
-                false
+                false,
+                true,
             )
             .await
             .err(),

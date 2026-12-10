@@ -1,7 +1,7 @@
 use alcomd_application::{
     IdempotencyKey, Permission, PrincipalId, Revision, UserPackageCursor, UserPackageError,
-    UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord,
-    UserPackageRemoveResult, UserPackageSnapshot, UserPackageWriteResult, workflow_resource_owner,
+    UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord, UserPackageSnapshot,
+    UserPackageUnregisterResult, UserPackageWriteResult, workflow_resource_owner,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -9,9 +9,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-const ENROLL: &str = "packages.userPackages.enroll";
+const ENROLL: &str = "packages.userPackages.register";
 const REFRESH: &str = "packages.userPackages.refresh";
-const REMOVE: &str = "packages.userPackages.remove";
+const REMOVE: &str = "packages.userPackages.unregister";
 
 fn require(
     connection: &Connection,
@@ -223,7 +223,7 @@ pub(super) fn enroll(
         return Err(error(if source_changed {
             UserPackageErrorCode::SourceChanged
         } else {
-            UserPackageErrorCode::AlreadyEnrolled
+            UserPackageErrorCode::AlreadyRegistered
         }));
     }
     let id = UserPackageId::new();
@@ -246,7 +246,7 @@ pub(super) fn enroll(
         &owner,
         id,
         Revision::INITIAL,
-        "user_package.enrolled",
+        "user_package.registered",
         now_ms,
     )?;
     log_package(
@@ -373,12 +373,12 @@ pub(super) fn remove(
     expected: Revision,
     key: &IdempotencyKey,
     now_ms: u64,
-) -> Result<UserPackageRemoveResult, UserPackageError> {
+) -> Result<UserPackageUnregisterResult, UserPackageError> {
     let fingerprint = mutation_fingerprint(id, expected)?;
     let transaction = begin(connection)?;
     require(&transaction, caller, Permission::PackagesManage)?;
     let owner = workflow_resource_owner(caller);
-    if let Some(mut response) = existing_response::<UserPackageRemoveResult>(
+    if let Some(mut response) = existing_response::<UserPackageUnregisterResult>(
         &transaction,
         caller,
         REMOVE,
@@ -401,10 +401,10 @@ pub(super) fn remove(
             params![owner.as_str(), id.to_string(), integer(expected.get())?],
         )
         .map_err(sql_failure)?;
-    let response = UserPackageRemoveResult {
+    let response = UserPackageUnregisterResult {
         user_package_id: id,
         revision: next,
-        removed: true,
+        unregistered: true,
         replayed: false,
     };
     insert_event(
@@ -412,7 +412,7 @@ pub(super) fn remove(
         &owner,
         id,
         next,
-        "user_package.removed",
+        "user_package.unregistered",
         now_ms,
     )?;
     log_package(

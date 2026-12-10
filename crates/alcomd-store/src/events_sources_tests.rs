@@ -458,7 +458,7 @@ fn staged_operation(connection: &mut Connection, kind: &str) -> OperationId {
                 },
             )
             .expect("migration plan");
-            m7_unity_migration::accept(connection, &owner, plan, &key("apply"), 2)
+            m7_unity_migration::accept(connection, &owner, plan, None, &key("apply"), 2)
                 .expect("accept migration")
                 .operation_id
         }

@@ -66,19 +66,19 @@ pub(super) async fn dispatch(
             let Some((plan_id, key)) = parsed else {
                 return invalid(request.id);
             };
-            let copy_id = match params
-                .copy_operation_id
-                .as_deref()
-                .map(OperationId::parse)
-                .transpose()
-            {
-                Ok(value) => value,
-                Err(_) => return invalid(request.id),
+            let target = match params.target {
+                Some(rpc::UnityMigrationTarget::InPlace {}) => {
+                    Some(app::UnityMigrationTarget::InPlace)
+                }
+                Some(rpc::UnityMigrationTarget::Copy { operation_id }) => {
+                    let Ok(operation_id) = OperationId::parse(&operation_id) else {
+                        return invalid(request.id);
+                    };
+                    Some(app::UnityMigrationTarget::Copy { operation_id })
+                }
+                None => None,
             };
-            match application
-                .apply(access, plan_id, key, params.in_place, copy_id)
-                .await
-            {
+            match application.apply(access, plan_id, key, target).await {
                 Ok(value) => success_action(
                     request.id,
                     rpc::ProjectsApplyUnityMigrationResult {

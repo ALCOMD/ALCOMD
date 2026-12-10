@@ -564,7 +564,7 @@
                 "projectId": {
                     "$ref": "#/$defs/id"
                 },
-                "projectRevision": {
+                "contentRevision": {
                     "$ref": "#/$defs/revision"
                 },
                 "action": {
@@ -591,7 +591,7 @@
             "required": [
                 "planId",
                 "projectId",
-                "projectRevision",
+                "contentRevision",
                 "action",
                 "state",
                 "changeSetFingerprint",
@@ -634,14 +634,14 @@
                 "projectId": {
                     "$ref": "#/$defs/id"
                 },
-                "expectedRevision": {
+                "expectedContentRevision": {
                     "$ref": "#/$defs/revision",
                     "description": "The registered project's content revision."
                 }
             },
             "required": [
                 "projectId",
-                "expectedRevision"
+                "expectedContentRevision"
             ]
         },
         "view": {

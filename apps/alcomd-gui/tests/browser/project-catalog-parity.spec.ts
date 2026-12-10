@@ -28,7 +28,7 @@ test("a mixed package plan keeps intent order and leaves the default version, so
     await form.getByRole("textbox", { name: "Package ID" }).fill("com.example.avatar");
     await form.getByRole("button", { name: "Review package plan" }).click();
     await expect.poll(() => page.evaluate(() => window.packageRequests)).toEqual([{ method: "bulk", params: {
-        projectId: project, expectedRevision: 2, intents: [{ kind: "install", packageId: "com.example.new" }, { kind: "remove", packageId: "com.example.avatar" }]
+        projectId: project, expectedContentRevision: 2, intents: [{ kind: "install", packageId: "com.example.new" }, { kind: "remove", packageId: "com.example.avatar" }]
     } }]);
 });
 
@@ -43,7 +43,7 @@ test("custom package install sends a range and an explicit stable-only override 
     await page.getByRole("option", { name: "Stable versions only" }).click();
     await form.getByRole("button", { name: "Review package plan" }).click();
     await expect.poll(() => page.evaluate(() => window.packageRequests)).toEqual([{ method: "install", params: {
-        projectId: project, expectedRevision: 2, packageId: "com.example.avatar", versionRange: "^1.2.0", includePrerelease: false
+        projectId: project, expectedContentRevision: 2, packageId: "com.example.avatar", versionRange: "^1.2.0", includePrerelease: false
     } }]);
 });
 

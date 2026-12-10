@@ -2,7 +2,7 @@ import type { ProjectTemplatesListResult, ProjectTemplateAttachment, ProjectTemp
 import { closeIcon, moreVertIcon } from "@alcomd/ui/icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { AcceptedOperationProgress, operationRequestOutcomeUnknown, useAcceptedOperations, useActionScope } from "./CoreActions";
+import { AcceptedOperationProgress, useAcceptedOperations, useActionScope } from "./CoreActions";
 import { capabilities, useCapability } from "./capabilities";
 import { DesktopList, TableLoading } from "./DesktopList";
 import { adjacentActionTriggers, DialogCloseButton, Button, Checkbox, Dialog, Icon, IconButton, Menu, MenuItem, PathField, restoreDialogFocus, Select, TextField } from "./Material";
@@ -15,7 +15,7 @@ import { displayPath } from "./display-path";
 import { useTranslation } from "./i18n";
 import { useCoreEvents } from "./core-events-ui";
 import { navigationLabels } from "./navigation-labels";
-import { normalizeRequestError, requestErrorMessage } from "./request-errors";
+import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
 import { CreateUnityVersionField, isBlankProjectTemplate, templateOptions, useCreateUnityVersion } from "./use-create-unity-version";
 
@@ -269,8 +269,9 @@ function TemplateDialog({ client, onChanged, onClose, open: requestedOpen, selec
                         ? await client.projectTemplateEdit({ ...submitted.request.params, idempotencyKey: submitted.idempotencyKey })
                         : await client.projectTemplatesExport({ ...submitted.request.params, idempotencyKey: submitted.idempotencyKey });
             } catch (caught: unknown) {
-                if (!operationRequestOutcomeUnknown(normalizeRequestError(caught))) attempt.current = undefined;
-                throw caught;
+                const failure = writeRecoveryError(normalizeRequestError(caught), retrying);
+                if (!operationRequestOutcomeUnknown(failure)) attempt.current = undefined;
+                throw failure;
             }
             if (!current()) return;
             operations.accept(accepted.operationId, () => {

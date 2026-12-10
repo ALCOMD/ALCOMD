@@ -117,7 +117,7 @@ async fn reads_hint_background_refresh_without_waiting_and_existing_events_publi
     );
     let cached = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        client.repository_packages(record.repository_id.to_string(), None, Some(100)),
+        client.repository_list_packages(record.repository_id.to_string(), None, Some(100)),
     )
     .await
     .expect("cached response before HTTP release")
@@ -144,7 +144,7 @@ async fn reads_hint_background_refresh_without_waiting_and_existing_events_publi
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let page = client
-                .repository_packages(record.repository_id.to_string(), None, Some(100))
+                .repository_list_packages(record.repository_id.to_string(), None, Some(100))
                 .await
                 .expect("packages");
             if serde_json::to_value(page).expect("JSON")["packages"][0]["version"] == "2.0.0" {

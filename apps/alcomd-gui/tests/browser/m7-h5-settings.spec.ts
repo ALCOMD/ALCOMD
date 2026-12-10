@@ -64,7 +64,7 @@ test("H5 autosave preserves a failed intent across navigation and retries in Set
 
 test("closing a save notification retains the failure and an explicit Settings retry reconciles the unknown write", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "settings.update", "daemon_unavailable", true);
+    await fail(page, "settings.update", "write_outcome_unknown", true);
     await selectMotion(page, "full");
     await expect(page.getByRole("button", { name: "Retry saving settings", exact: true })).toBeVisible();
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
@@ -83,7 +83,7 @@ test("closing a save notification retains the failure and an explicit Settings r
 
 test("H5 unknown autosave reports uncertainty and checks Core before avoiding a duplicate committed write", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "settings.update", "daemon_unavailable", true);
+    await fail(page, "settings.update", "write_outcome_unknown", true);
     await selectMotion(page, "full");
     const feedback = page.getByRole("button", { name: "Retry saving settings", exact: true });
     await expect(feedback).toBeVisible();
@@ -102,7 +102,7 @@ test("H5 unknown autosave reports uncertainty and checks Core before avoiding a 
 
 test("H5 theme autosave reconciles one write without altering the Theme rows", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "settings.update", "internal_error", true);
+    await fail(page, "settings.update", "write_outcome_unknown", true);
     const theme = page.getByRole("form", { name: "Theme", exact: true });
     const rowsBefore = await theme.locator(".settings-row").evaluateAll((rows) => rows.map((row) => ({ width: row.getBoundingClientRect().width, height: row.getBoundingClientRect().height })));
     await page.locator("#theme-source").getByRole("textbox").fill("#E040A0");
@@ -123,7 +123,7 @@ test("H5 theme autosave reconciles one write without altering the Theme rows", a
 
 test("dismissing an unknown theme result still permits shared settings Retry", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "settings.update", "internal_error", true);
+    await fail(page, "settings.update", "write_outcome_unknown", true);
     const theme = page.getByRole("form", { name: "Theme", exact: true });
     await page.locator("#theme-source").getByRole("textbox").fill("#E040A0");
     await expect(page.getByRole("button", { name: "Retry saving settings", exact: true })).toBeVisible();
@@ -136,7 +136,7 @@ test("dismissing an unknown theme result still permits shared settings Retry", a
 
 test("H5 Hub unknown reply preserves original picker input and reconciles before any further write", async ({ page }) => {
     await openSettings(page);
-    await fail(page, "settings.update", "internal_error", true);
+    await fail(page, "settings.update", "write_outcome_unknown", true);
     await selectSettingsSection(page, "associations");
     await hub(page).getByRole("button", { name: "Select", exact: true }).click();
     const retryHub = hub(page).getByRole("button", { name: "Retry", exact: true });

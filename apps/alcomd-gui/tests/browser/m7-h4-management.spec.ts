@@ -115,7 +115,7 @@ test("H4 install preserves its raw path, reviews expected absence, and follows o
 test("H4 install retries an unknown Apply with the original consent and key and follows the accepted operation", async ({ page }) => {
     await open(page);
     await installReview(page);
-    await page.evaluate(() => window.h4Management.failNext("extensions.applyInstall", "daemon_unavailable"));
+    await page.evaluate(() => window.h4Management.failNext("extensions.applyInstall", "write_outcome_unknown"));
     await modal(page).getByRole("button", { name: "Agree and install", exact: true }).click();
     await expect(modal(page).getByRole("alert")).toContainText("The result of this request is unknown");
     await expect(modal(page).getByRole("button", { name: "Agree and install", exact: true })).toBeDisabled();
@@ -266,7 +266,7 @@ test("H4 permission read failure stays visible until an explicit refresh and nev
     await expect(projects(page).getByRole("switch", { name: "Read projects", exact: true })).toBeChecked();
     expect(await requests(page, "extensions.setGrant")).toHaveLength(0);
     expect(await requests(page, "extensions.revokeGrant")).toHaveLength(0);
-    await page.evaluate(() => window.h4Management.failNext("extensions.revokeGrant", "daemon_unavailable"));
+    await page.evaluate(() => window.h4Management.failNext("extensions.revokeGrant", "write_outcome_unknown"));
     await background(page).getByRole("switch", { name: "Run in background", exact: true }).click();
     await expect(modal(page).getByRole("alert")).toContainText("The permission change may have completed.");
     await expect(permissions(page)).toHaveCount(0);

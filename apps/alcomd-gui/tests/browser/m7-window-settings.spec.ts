@@ -71,7 +71,7 @@ test("failed window preference keeps the intent and uses explicit Retry after ch
 
 test("an unknown committed window setting is reconciled without another write", async ({ page }) => {
     await openSettings(page);
-    await page.evaluate(() => window.h5Settings.failNext("settings.update", "daemon_unavailable", true));
+    await page.evaluate(() => window.h5Settings.failNext("settings.update", "write_outcome_unknown", true));
     await page.getByRole("checkbox", { name: "Remember window size and maximized state", exact: true }).check();
     const feedback = page.getByRole("button", { name: "Retry saving settings", exact: true });
     await expect(feedback).toBeVisible();

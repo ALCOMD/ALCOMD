@@ -162,7 +162,7 @@ fn encode_batch(
     metadata: &BatchMetadata<'_>,
     events: &[rpc::Event],
 ) -> Result<Vec<u8>, rpc::RpcError> {
-    serde_json::to_vec(&rpc::NotificationEnvelope {
+    let message = serde_json::to_value(rpc::NotificationEnvelope {
         method: rpc::NOTIFICATION_EVENTS_BATCH.to_owned(),
         params: Batch {
             subscription_id: metadata.subscription_id,
@@ -179,7 +179,11 @@ fn encode_batch(
             },
         },
     })
-    .map_err(|_| internal())
+    .map_err(|_| internal())?;
+    if !rpc::has_safe_wire_numbers(&message) {
+        return Err(internal());
+    }
+    serde_json::to_vec(&message).map_err(|_| internal())
 }
 
 /// The full envelope, cursor, UTF-8 and escaped payload count toward the limit.
@@ -306,6 +310,16 @@ mod tests {
     fn an_oversized_single_event_is_an_error_not_an_empty_or_truncated_batch() {
         assert!(batch_frame(&metadata(1), &[event(1, rpc::MAX_FRAME_PAYLOAD_BYTES)]).is_err());
         assert!(batch_frame(&metadata(1), &[]).is_err());
+    }
+
+    #[test]
+    fn event_delivery_never_emits_an_unrepresentable_public_integer() {
+        let (_, sequence) = batch_frame(&metadata(1), &[event(rpc::MAX_WIRE_INTEGER, 0)])
+            .expect("largest interoperable integer");
+        assert_eq!(sequence, rpc::MAX_WIRE_INTEGER);
+        let error = batch_frame(&metadata(1), &[event(rpc::MAX_WIRE_INTEGER + 1, 0)])
+            .expect_err("unsafe cursor cannot be delivered");
+        assert_eq!(error.code, "internal_error");
     }
 
     #[test]

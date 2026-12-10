@@ -23,7 +23,7 @@ capability 已真实实现时才可进入 help；合同中存在名称不等于�
 
 ## 客户端连接
 
-`client list [--cursor CURSOR] [--limit N]` 查询当前原生 IPC 连接。每行返回临时连接 ID、连接时间和可用的客户端名称。续页沿用 Core 返回的 `nextCursor`。退出连接后，重新查询可看到更新的列表。
+`client list [--kind native|ai]` 查询 Core 的客户端目录。返回已知客户端和当前连接状态，离线客户端仍保留在目录中。
 
 `mcp transport [--limit N]` 查看 STDIO、HTTP 和 HTTPS 连接。通过观测者 ID 对应传输类型，连接行含连接 ID、当前阶段及可用的客户端名称。`mcp runtime [--limit N]` 查看 Core 侧仍活动的 MCP 调用和连接。两个命令均为只读查询。
 
@@ -57,6 +57,11 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 稳定 RPC/CLI `error.code` 是机器分类来源；不得为每个 error.code 分配 shell code。
 
+写入可能已提交但没有收到可验证的回包时，CLI 报告 `write_outcome_unknown`。
+支持幂等恢复的命令可显式用原命令、参数及 `--idempotency-key` 重试。CLI 不自动重发写入。
+
+包变更的预演和应用在同一命令中执行时，若 Apply 回包丢失，使用原计划 ID 恢复应用。人类可读错误会显示该 ID，JSON 和 NDJSON 从 stderr 的错误文档读取 `error.data.planId`。执行 `package apply-plan <PLAN_ID> --idempotency-key <原键> --yes`，复用原计划 ID 和原幂等键。
+
 ## 交互、Plan 与 Operation
 
 - 非 TTY 永不读取确认；stdin EOF 永不重试或等待。`--json`/`--ndjson` 总是 non-interactive。
@@ -86,7 +91,7 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 正式发布前 CLI 合同编号固定为 1。变更命令、参数、退出码或输出格式时，同步改写命令目录、调用方和测试。CLI 只接受当前命令树和参数定义。
 
-`package apply-plan`、`project apply-copy`、`project apply-delete-directory` 和 `project apply-unity-migration` 接受原预演返回的 planId、`--idempotency-key` 和 `--yes`。按 ID 执行时，`--yes` 明确确认已审阅原预演，各命令的一体化预演流程仍可交互确认。包候选与包计划的 `--expected-revision` 取 `project get` 返回的 `project.contentRevision`。包 Apply 省略修订时取原计划的 `projectRevision`。复制与删除省略修订时取原计划绑定的登记修订。Core 复验显式提供的 `--expected-revision`。历史预演的业务细节可在 `logs read` 的对应计划行查阅。
+`package apply-plan`、`project apply-copy`、`project apply-delete-directory` 和 `project apply-unity-migration` 接受原预演返回的 planId、`--idempotency-key` 和 `--yes`。按 ID 执行时，`--yes` 明确确认已审阅原预演，各命令的一体化预演流程仍可交互确认。包候选与包计划的 `--expected-content-revision` 取 `project get` 返回的 `project.contentRevision`。Core 根据原包计划的内容修订复验执行条件。复制与删除可选择传入 `--expected-revision`，Core 核对原计划绑定的登记修订。历史预演的业务细节可在 `logs read` 的对应计划行查阅。
 
 按 ID 执行 `extension apply-install` 和 `extension apply-uninstall` 也须通过 `--yes` 确认原预演。安装还须传原计划的 `--plan-fingerprint` 及适用的 `--accept-terms`、`--accept-required-permissions`。卸载修订在 `extension plan-uninstall` 时提供，由 Core 在 Apply 中复验。
 
@@ -103,12 +108,12 @@ NDJSON。普通日志不得污染任何 machine stdout。
 声明为 plan 的命令可用 `--dry-run` 获取真实计划。plan、apply、cancel 均需 `--idempotency-key`。apply 必须传入 `--plan-id`、原计划的 `--expected-revision` 和确认已审阅的 `--yes`。cancel 使用 `--operation-id`、`--expected-revision` 及确认。[声明 Schema](../extensions/cli-commands-v1.schema.json) · [原生 RPC](../rpc/extension-cli-commands-v1.schema.json)
 
 
-`settings update`、`unity hub-open` 和 `repository export-list-file` 要求 `--idempotency-key`。同一次操作的回执丢失时，发送原参数和原键。Hub 使用 `--expected-revision` 及设置中观察到的 `--expected-target-token`，目标为 null 时省略 token。仓库导出传入目标路径、`--expected-fingerprint`，默认原生格式，显式 `--format vcc-txt` 使用 VCC 交换格式。
+`settings update`、`unity hub-open` 和 `repository export-list-file` 要求 `--idempotency-key`。同一次操作的回执丢失时，发送原参数和原键。Hub 使用 `--expected-revision` 及设置中观察到的 `--expected-target-token`，目标为 null 时省略 token。仓库导出写入 `.alcomdrepositories`，需要目标文件路径和 `--expected-fingerprint`。交互模式中确认导出，自动化调用显式提供 `--yes`。
 
 ## 导入仓库清单
 
-1. `repository inspect-list-file <PATH>` 解析 Core 所在机器上的原生配置文件或 VCC TXT，返回文件指纹和逐行结果。
-2. `repository preview-list-import <PATH> --expected-fingerprint <FINGERPRINT> --idempotency-key <KEY>` 下载并解析仓库，返回 `previewId`、仓库名称、软件包摘要及逐行结果。用 `--overwrite-existing=false` 保留已有配置。重试失败项时提供 `--previous-preview-id <ID>`，并为新的准备请求指定新键。查看某行的后续包列表时，同时传入 `--previous-preview-id <ID>`、`--package-line <LINE>` 和从零开始的 `--package-offset <OFFSET>`。
-3. `repository import-list-file <PREVIEW_ID> --idempotency-key <KEY>` 提交已审阅的添加和更新项。交互模式下核对预览 ID 并确认，自动化调用显式提供 `--yes`。回执丢失时重用原预览 ID 和提交键。
+1. `repository inspect-list-import <PATH>` 解析 Core 所在机器上的原生配置文件或 VCC TXT，返回文件指纹和逐行结果。
+2. `repository preview-list-import <PATH> --expected-fingerprint <FINGERPRINT> --idempotency-key <KEY>` 下载并解析仓库，返回 `previewId`、仓库名称、软件包摘要及逐行结果。用 `--overwrite-existing=false` 保留已有配置。重试失败项时提供 `--previous-preview-id <ID>`，并为新的准备请求指定新键。准备回包丢失后重发原请求。查看后续包列表用 `repository list-import-packages <PREVIEW_ID> --line <LINE> --offset <OFFSET>`。
+3. `repository apply-list-import <PREVIEW_ID> --idempotency-key <KEY>` 提交已审阅的添加和更新项。交互模式下核对预览 ID 并确认，自动化调用显式提供 `--yes`。回执丢失时重用原预览 ID 和提交键。
 
-`repository cancel-list-registration --idempotency-key <KEY>` 用准备或登记阶段各自的键停止接纳新条目。
+`repository cancel-list-import --idempotency-key <KEY>` 用准备或登记阶段各自的键停止接纳新条目。

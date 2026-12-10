@@ -65,8 +65,8 @@ test("Package confirmation lists legacy paths and Cancel does not apply", async 
 test("Installed package observations are available from package actions", async ({ page }) => {
     await openHarness(page, "ready");
     const menu = page.getByRole("button", { name: "More package actions" });
-    await selectActionMenuItem(menu, page.getByRole("menuitem", { name: "Installed packages", exact: true }));
-    await expect(page.getByRole("dialog", { name: "Installed packages", exact: true })).toBeVisible();
+    await selectActionMenuItem(menu, page.getByRole("menuitem", { name: "Project package inventory", exact: true }));
+    await expect(page.getByRole("dialog", { name: "Project package inventory", exact: true })).toBeVisible();
     const dialog = page.locator("md-dialog[open]");
     await expect(dialog.getByText("Package resolution is needed")).toBeVisible();
     await expect(dialog.getByRole("row", { name: /com.example.package.*Package files missing/ })).toBeVisible();
@@ -536,7 +536,7 @@ test("Inline version selection pins the chosen source and preserves installed st
     await expect(review).toContainText("1.2.3 → 1.1.0");
     const requests = await page.evaluate(() => window.packageRequests);
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ method: "downgrade", params: { projectId: PROJECT_ID, expectedRevision: 2, packageId: "com.example.avatar", version: "1.1.0", source: { kind: "repository", repositoryId: "00000000-0000-4000-8000-000000000112" } } });
+    expect(requests[0]).toMatchObject({ method: "downgrade", params: { projectId: PROJECT_ID, expectedContentRevision: 2, packageId: "com.example.avatar", version: "1.1.0", source: { kind: "repository", repositoryId: "00000000-0000-4000-8000-000000000112" } } });
     await review.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(review).toHaveCount(0);
     await expect(trigger).toBeVisible();
@@ -620,12 +620,12 @@ test("a favorite change leaves the package workspace on the content revision", a
     await expect(review).toHaveCount(0);
     const requests = await page.evaluate(() => ({ candidates: window.candidateRequests, packages: window.packageRequests, unity: window.unityRequests }));
     expect(requests.candidates.length).toBeGreaterThan(0);
-    expect(requests.candidates.every(({ expectedRevision }) => expectedRevision === 2)).toBe(true);
+    expect(requests.candidates.every(({ expectedContentRevision }) => expectedContentRevision === 2)).toBe(true);
     expect(requests.packages).toMatchObject([
-        { method: "install", params: { expectedRevision: 2 } },
-        { method: "apply", params: { expectedRevision: 2 } },
+        { method: "install", params: { expectedContentRevision: 2 } },
+        { method: "apply", params: { planId: expect.any(String), idempotencyKey: expect.any(String) } },
     ]);
-    expect(requests.unity).toContainEqual(expect.objectContaining({ method: "unity.launchOptions", params: expect.objectContaining({ expectedProjectRevision: 3 }) }));
+    expect(requests.unity).toContainEqual(expect.objectContaining({ method: "unity.getLaunchOptions", params: expect.objectContaining({ expectedProjectRevision: 3 }) }));
 });
 
 test("an Apply failure stays in its existing review and closing it leaves no page feedback", async ({ page }) => {
@@ -680,5 +680,5 @@ test("User Package inline downgrade uses authoritative classification and pins i
     await page.getByRole("combobox", { name: "Version for Avatar tools: 1.2.3" }).click();
     await page.getByRole("option", { name: "1.1.0", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Apply package changes?" })).toBeVisible();
-    expect(await page.evaluate(() => window.packageRequests)).toMatchObject([{ method: "downgrade", params: { projectId: PROJECT_ID, expectedRevision: 2, packageId: "com.example.avatar", version: "1.1.0", source: { kind: "user_package" } } }]);
+    expect(await page.evaluate(() => window.packageRequests)).toMatchObject([{ method: "downgrade", params: { projectId: PROJECT_ID, expectedContentRevision: 2, packageId: "com.example.avatar", version: "1.1.0", source: { kind: "user_package" } } }]);
 });

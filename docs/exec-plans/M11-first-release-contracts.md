@@ -14,6 +14,27 @@
 - GUI、CLI 与 MCP 的同一业务操作具有相同权限，沿用同一 Core 用例、默认参数与计划。Core 检查真实身份、资源归属及撤销。扩展遵守授权和沙箱。
 - 本次对开发期间的自有格式是破坏性变更。旧工作区内符合当前定义的记录可以直接使用。结构不符时报告校验错误，独立的真实 v3 导入仍使用获准的迁移入口。
 
+### 2026-12-11 首发接口一致性
+
+所有者批准在首发 v1 内原位修订。Core、GUI、CLI、MCP 和两套 SDK 同步使用现行命名与输入，公开 Schema、CLI 命令目录和 MCP 工具合同随实现更新。
+
+| 范围 | 合同 |
+|---|---|
+| ZIP | 保留 `backups.createDefaults`。`backups.restoreDefaults` 和直接恢复共用 Core 的文件名推导。创建的 `destinationFile` 是完整 ZIP 文件，恢复的 `destinationDirectory` 是完整新项目目录。 |
+| 仓库交换 | `repositories.listImport` 下统一使用 `inspect`、`preview`、`listPackages`、`apply` 和 `cancel`。准备在当前 Core 保存短期同键回执，查看包页不替换预览。导出显式确认，目标字段为 `destinationFile`。CLI 在提交前把相对路径解析为绝对路径。 |
+| 修订与操作 | 包清单使用 `expectedProjectRevision`。包候选和计划使用 `expectedContentRevision`。包 Apply 读取计划冻结的修订，只接收计划 ID 与幂等键。Unity 迁移确认使用带类型的 `target`，同键更换模式或复制任务触发冲突。 |
+| 业务命名 | 项目、仓库及本地用户包使用登记和取消登记。删除目录、移除项目包和卸载扩展使用各自的操作名。模板创建与覆盖共用保存。Unity 查询和项目包清单名称标明实际返回内容。 |
+| 分页与传输 | 分页请求使用省略表示缺省。操作列表末页省略下一游标。共享客户端按发送阶段返回 `write_outcome_unknown`，显式恢复沿用原请求和幂等键。公开 JSON 整数使用 JavaScript 安全整数范围。 |
+
+本轮对开发客户端有破坏性影响。状态表与配置形状沿用现行版本。用真实 IPC、Schema 门禁和 Chromium 核对改动前各端行为差异，验收结果以项目状态为准。
+
+交叉评审后的接入修订沿用上述 v1 合同。
+
+- 扩展 WIT 的参数保留原语义。Host 以现行 Core 字段提交包预演和 Apply，省略项目分页的缺省参数。Apply 在存储事务内继续核验扩展已经确认的内容修订。
+- CLI 包 Apply 丢失回包时返回原计划 ID。GUI 保留尚未确认的请求及原键，重连失败后仍可恢复。Portable UI 会话绑定原连接，断线后提供重新打开并读取状态的入口。
+- 仓库预览包页使用方法目录声明的专用读取预算。MCP 保留仓库预览过期和导出确认错误。扩展工具输出非法时保留 Core 已受理的操作和重放信息。
+- 备份默认值读取失败时，GUI 允许用户填写项目名称和选择绝对目标目录。
+
 ## 公共合同差异
 
 | 首发入口 | 保留的语义 | 同步与验收 |
@@ -42,19 +63,19 @@
 
 以生产注册和握手为最终核对来源。以下是当前 SDK 方法目录（连接服务与 MCP 适配方法见操作矩阵）。
 
-- backups：`backups.create`, `backups.restore`
+- backups：`backups.create`, `backups.createDefaults`, `backups.restore`, `backups.restoreDefaults`
 - events：`events.list`, `events.subscribe`
 - extensions：`extensions.applyInstall`, `extensions.applyUninstall`, `extensions.disable`, `extensions.enable`, `extensions.get`, `extensions.inspectSource`, `extensions.list`, `extensions.permissions.list`, `extensions.planInstall`, `extensions.planInstallFromSource`, `extensions.planUninstall`, `extensions.revokeGrant`, `extensions.setGrant`, `extensions.ui.close`, `extensions.ui.dispatch`, `extensions.ui.open`, `extensions.ui.refresh`
 - logs：`logs.read`
 - operations：`operations.cancel`, `operations.get`, `operations.list`
-- packages：`packages.applyPlan`, `packages.planBulk`, `packages.planDowngrade`, `packages.planInstall`, `packages.planReinstall`, `packages.planRemove`, `packages.planResolve`, `packages.planUpgrade`, `packages.projectInventory`, `packages.queryProjectCandidates`, `packages.userPackages.enroll`, `packages.userPackages.get`, `packages.userPackages.list`, `packages.userPackages.refresh`, `packages.userPackages.remove`
+- packages：`packages.applyPlan`, `packages.planBulk`, `packages.planDowngrade`, `packages.planInstall`, `packages.planReinstall`, `packages.planRemove`, `packages.planResolve`, `packages.planUpgrade`, `packages.getProjectInventory`, `packages.queryProjectCandidates`, `packages.userPackages.register`, `packages.userPackages.get`, `packages.userPackages.list`, `packages.userPackages.refresh`, `packages.userPackages.unregister`
 - projectTemplates：`projectTemplates.edit`, `projectTemplates.export`, `projectTemplates.get`, `projectTemplates.list`, `projectTemplates.remove`, `projectTemplates.save`
 - projects：`projects.applyCopy`, `projects.applyDeleteDirectory`, `projects.applyUnityMigration`, `projects.create`, `projects.get`, `projects.initializeVpm`, `projects.list`, `projects.planCopy`, `projects.planDeleteDirectory`, `projects.planUnityMigration`, `projects.refreshAll`, `projects.register`, `projects.setFavorite`, `projects.unregister`
-- repositories：`repositories.cancelListRegistration`, `repositories.exportListFile`, `repositories.get`, `repositories.importListFile`, `repositories.inspect`, `repositories.inspectListFile`, `repositories.list`, `repositories.packages`, `repositories.previewListExport`, `repositories.previewListImport`, `repositories.refresh`, `repositories.refreshAll`, `repositories.register`, `repositories.setCredentials`, `repositories.move`, `repositories.setDisplayName`, `repositories.unregister`
+- repositories：`repositories.exportListFile`, `repositories.get`, `repositories.inspect`, `repositories.list`, `repositories.listImport.apply`, `repositories.listImport.cancel`, `repositories.listImport.inspect`, `repositories.listImport.listPackages`, `repositories.listImport.preview`, `repositories.listPackages`, `repositories.move`, `repositories.previewListExport`, `repositories.refresh`, `repositories.refreshAll`, `repositories.register`, `repositories.setCredentials`, `repositories.setDisplayName`, `repositories.unregister`
 - settings：`settings.get`, `settings.update`
 - state：`state.check`
 - system：`system.status`
-- unity：`unity.hub.open`, `unity.installations.get`, `unity.installations.list`, `unity.installations.refresh`, `unity.installations.register`, `unity.installations.remove`, `unity.launch`, `unity.launchOptions`, `unity.projectLaunchConfig.clear`, `unity.projectLaunchConfig.get`, `unity.projectLaunchConfig.set`, `unity.writerState`
+- unity：`unity.hub.open`, `unity.installations.get`, `unity.installations.list`, `unity.installations.refresh`, `unity.installations.register`, `unity.installations.remove`, `unity.launch`, `unity.getLaunchOptions`, `unity.projectLaunchConfig.clear`, `unity.projectLaunchConfig.get`, `unity.projectLaunchConfig.set`, `unity.getWriterState`
 
 ## 补充核定
 

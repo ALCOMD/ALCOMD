@@ -22,12 +22,16 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
     pub async fn export_file(
         &self,
         access: &AccessContext,
-        path: String,
+        destination_file: String,
         expected_fingerprint: String,
         include_intrinsic: bool,
+        confirm: bool,
     ) -> Result<RepositoryListExport, RepositoryListError> {
         require(access, true)?;
-        if !std::path::Path::new(&path)
+        if !confirm {
+            return Err(RepositoryListError("confirmation_required"));
+        }
+        if !std::path::Path::new(&destination_file)
             .extension()
             .is_some_and(|value| value.eq_ignore_ascii_case("alcomdrepositories"))
         {
@@ -57,9 +61,9 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         crate::log_execution_step(
             "repositories.exportListFile",
             "write_repository_configuration",
-            Some(crate::log_path("file", path.clone())),
+            Some(crate::log_path("file", destination_file.clone())),
             self.files
-                .create_new(path, prepared.bytes, snapshot.project_roots),
+                .create_new(destination_file, prepared.bytes, snapshot.project_roots),
             |_| None,
         )
         .await?;
@@ -528,7 +532,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             .collect();
         let _guard = registry.locks.acquire(repository_keys).await;
         crate::log_execution_step(
-            "repositories.importListFile",
+            "repositories.listImport.apply",
             "restore_repository_configuration",
             None,
             self.store.apply_repository_list_metadata(

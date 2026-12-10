@@ -273,6 +273,17 @@ impl std::error::Error for M7UnityMigrationError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum UnityMigrationTarget {
+    InPlace,
+    Copy { operation_id: OperationId },
+}
+
 pub trait M7UnityMigrationStore: Clone + Send + Sync + 'static {
     fn create_unity_migration_plan(
         &self,
@@ -288,12 +299,14 @@ pub trait M7UnityMigrationStore: Clone + Send + Sync + 'static {
         &self,
         owner: PrincipalId,
         plan_id: PlanId,
+        target: Option<UnityMigrationTarget>,
         key: IdempotencyKey,
     ) -> impl Future<Output = Result<Option<UnityMigrationApplyOutcome>, M7UnityMigrationError>> + Send;
     fn accept_unity_migration(
         &self,
         owner: PrincipalId,
         plan_id: PlanId,
+        target: Option<UnityMigrationTarget>,
         key: IdempotencyKey,
         now_ms: u64,
     ) -> impl Future<Output = Result<UnityMigrationApplyOutcome, M7UnityMigrationError>> + Send;
@@ -526,17 +539,18 @@ where
         access: &AccessContext,
         plan_id: PlanId,
         key: IdempotencyKey,
-        in_place: bool,
-        copy_operation_id: Option<OperationId>,
+        migration_target: Option<UnityMigrationTarget>,
     ) -> Result<UnityMigrationApplyOutcome, M7UnityMigrationError> {
         require(access, Permission::ProjectsUnityMigrate)?;
         require_interactive_client(access)?;
-        if in_place && copy_operation_id.is_some() {
-            return Err(error(M7UnityMigrationErrorCode::InvalidInput));
-        }
         if let Some(outcome) = self
             .store
-            .replay_unity_migration_apply(access.principal().clone(), plan_id, key.clone())
+            .replay_unity_migration_apply(
+                access.principal().clone(),
+                plan_id,
+                migration_target,
+                key.clone(),
+            )
             .await?
         {
             return Ok(outcome);
@@ -545,12 +559,13 @@ where
             .store
             .get_unity_migration_plan(access.principal().clone(), plan_id)
             .await?;
-        if plan.draft.target_sdk_version.is_some() && !in_place {
-            let copy_id =
-                copy_operation_id.ok_or_else(|| error(M7UnityMigrationErrorCode::InvalidInput))?;
+        if plan.draft.target_sdk_version.is_some() && migration_target.is_none() {
+            return Err(error(M7UnityMigrationErrorCode::InvalidInput));
+        }
+        if let Some(UnityMigrationTarget::Copy { operation_id }) = migration_target {
             let copy = self
                 .store
-                .get_operation(access.principal().clone(), copy_id)
+                .get_operation(access.principal().clone(), operation_id)
                 .await
                 .map_err(|cause| {
                     error(M7UnityMigrationErrorCode::InvalidInput).with_source(cause)
@@ -615,7 +630,13 @@ where
         self.adapter.revalidate(plan, project, target).await?;
         let outcome = self
             .store
-            .accept_unity_migration(access.principal().clone(), plan_id, key, now_ms()?)
+            .accept_unity_migration(
+                access.principal().clone(),
+                plan_id,
+                migration_target,
+                key,
+                now_ms()?,
+            )
             .await?;
         if outcome.schedule {
             self.schedule(outcome.operation_id);

@@ -111,17 +111,17 @@ test("ALCOM links and files open their native confirmation flows in order", asyn
     await expect(page.getByRole("dialog", { name: "Import list", exact: true })).toBeVisible();
     const list = dialog;
     await expect(list.getByRole("textbox", { name: "Repository list file", exact: true })).toBeVisible();
-    const listRequests = () => page.evaluate(() => window.resourceRequests.filter(({ method }) => ["repositories.inspectListFile", "repositories.previewListImport", "repositories.importListFile"].includes(method)));
+    const listRequests = () => page.evaluate(() => window.resourceRequests.filter(({ method }) => ["repositories.listImport.inspect", "repositories.listImport.preview", "repositories.listImport.apply"].includes(method)));
     expect(await listRequests()).toEqual([]);
     await list.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(list.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
-    expect(await listRequests()).toEqual([{ method: "repositories.inspectListFile", params: { path: repositoryList } }]);
+    expect(await listRequests()).toEqual([{ method: "repositories.listImport.inspect", params: { path: repositoryList } }]);
     await list.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(list.getByText("Parsed repository 1", { exact: true })).toBeVisible();
-    expect((await listRequests()).map(({ method }) => method)).toEqual(["repositories.inspectListFile", "repositories.previewListImport"]);
+    expect((await listRequests()).map(({ method }) => method)).toEqual(["repositories.listImport.inspect", "repositories.listImport.preview"]);
     await list.getByRole("button", { name: "Add 3 repositories", exact: true }).click();
     await expect(list.getByRole("button", { name: "Close", exact: true })).toBeVisible();
-    expect((await listRequests()).map(({ method }) => method)).toEqual(["repositories.inspectListFile", "repositories.previewListImport", "repositories.importListFile"]);
+    expect((await listRequests()).map(({ method }) => method)).toEqual(["repositories.listImport.inspect", "repositories.listImport.preview", "repositories.listImport.apply"]);
     await list.getByRole("button", { name: "Close", exact: true }).click();
 
     await expect(page.getByRole("dialog", { name: "Import template", exact: true })).toBeVisible();

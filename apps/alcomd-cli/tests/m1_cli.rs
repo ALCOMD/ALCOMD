@@ -219,7 +219,7 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
             created_id,
             "--expected-revision",
             "1",
-            "--destination",
+            "--destination-file",
             archive,
             "--idempotency-key",
             "must-not-write",
@@ -344,7 +344,7 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
             created_id,
             "--expected-revision",
             "1",
-            "--destination",
+            "--destination-file",
             archive,
             "--idempotency-key",
             "cli-backup-file",
@@ -368,7 +368,7 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
             "backup",
             "restore",
             archive,
-            "--destination",
+            "--destination-directory",
             restored.to_str().expect("UTF-8 project path"),
             "--idempotency-key",
             "cli-restore-file",
@@ -554,7 +554,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
     let enroll = run(&[
         "package",
         "user-package",
-        "enroll",
+        "register",
         source.to_str().expect("fixture path"),
         "--idempotency-key",
         "catalog-enroll",
@@ -575,7 +575,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "package",
         "candidates",
         project_id,
-        "--expected-revision",
+        "--expected-content-revision",
         &content_revision.to_string(),
         "--view",
         r#"{"kind":"summary","packageIds":["com.example.parity"]}"#,
@@ -589,7 +589,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "package",
         "bulk",
         project_id,
-        "--expected-revision",
+        "--expected-content-revision",
         &content_revision.to_string(),
         "--intent",
         intent,
@@ -597,7 +597,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "--yes",
     ]);
     let plan_id = plan["planId"].as_str().expect("reviewed plan");
-    assert_eq!(plan["projectRevision"], content_revision);
+    assert_eq!(plan["contentRevision"], content_revision);
     let logs = run(&["logs", "read"]);
     let logged_plan = logs["entries"]
         .as_array()
@@ -611,7 +611,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         .expect("reviewed plan details in the operation log");
     assert_eq!(logged_plan["action"], plan["action"]);
     assert_eq!(logged_plan["projectId"], project_id);
-    assert_eq!(logged_plan["projectRevision"], content_revision);
+    assert_eq!(logged_plan["contentRevision"], content_revision);
     assert_eq!(
         logged_plan["mutations"][0]["packageId"],
         "com.example.parity"
@@ -621,8 +621,6 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "package",
         "apply-plan",
         plan_id,
-        "--expected-revision",
-        &plan["projectRevision"].to_string(),
         "--idempotency-key",
         "catalog-apply",
         "--yes",
@@ -638,7 +636,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "package",
         "reinstall",
         project_id,
-        "--expected-revision",
+        "--expected-content-revision",
         &next_content_revision.to_string(),
         "--package-id",
         "com.example.parity",
@@ -658,7 +656,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
     let removed = run(&[
         "package",
         "user-package",
-        "remove",
+        "unregister",
         id,
         "--expected-revision",
         &refreshed["userPackage"]["revision"].to_string(),
@@ -666,7 +664,7 @@ fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, pro
         "catalog-remove",
         "--yes",
     ]);
-    assert_eq!(removed["removed"], true);
+    assert_eq!(removed["unregistered"], true);
     assert!(source.is_dir());
 }
 
@@ -1038,4 +1036,17 @@ fn isolated_configuration() -> (IpcConfig, ClientConfig, Option<PathBuf>) {
         ClientConfig::default().without_daemon_start(),
         None,
     )
+}
+
+#[test]
+fn repository_export_help_identifies_the_destination_and_confirmation() {
+    let output = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"))
+        .args(["repository", "export-list-file", "--help"])
+        .output()
+        .expect("read export help");
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).expect("UTF-8 help");
+    assert!(help.contains("<DESTINATION_FILE>"), "{help}");
+    assert!(help.contains("--yes"), "{help}");
+    assert!(help.contains("may contain credentials"), "{help}");
 }

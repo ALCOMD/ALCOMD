@@ -44,7 +44,7 @@ pub(super) const PROJECT_INITIALIZE_VPM: &str = "projects.initializeVpm";
 const PROJECT_SET_FAVORITE: &str = "projects.setFavorite";
 const PROJECT_UNREGISTER: &str = "projects.unregister";
 const REPOSITORY_REGISTER: &str = "repositories.register";
-const REPOSITORY_IMPORT: &str = "repositories.importListFile";
+const REPOSITORY_IMPORT: &str = "repositories.listImport.apply";
 const REPOSITORY_REFRESH: &str = "repositories.refresh";
 const REPOSITORY_UNREGISTER: &str = "repositories.unregister";
 const REPOSITORY_SET_CREDENTIALS: &str = "repositories.setCredentials";
@@ -2949,7 +2949,7 @@ pub(super) fn apply_repository_list_metadata(
             scope.caller(),
             now_ms,
             CommittedStep::succeeded(
-                "repositories.importListFile",
+                "repositories.listImport.apply",
                 "restore_repository_configuration",
                 Some(repository_target(id, &current.observation)),
             ),

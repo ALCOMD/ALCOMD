@@ -16,7 +16,9 @@ pub(super) async fn dispatch(
         rpc::METHOD_BACKUPS_CREATE | rpc::METHOD_BACKUPS_CREATE_DEFAULTS => {
             rpc::CAPABILITY_BACKUPS_CREATE_V1
         }
-        rpc::METHOD_BACKUPS_RESTORE => rpc::CAPABILITY_BACKUPS_RESTORE_V1,
+        rpc::METHOD_BACKUPS_RESTORE | rpc::METHOD_BACKUPS_RESTORE_DEFAULTS => {
+            rpc::CAPABILITY_BACKUPS_RESTORE_V1
+        }
         _ => return error_action(Some(request.id), rpc::RpcError::method_not_found(), false),
     };
     if let Some(action) = require_capability(&request.id, state, capability) {
@@ -70,13 +72,34 @@ pub(super) async fn dispatch(
                         compression_mode: params.compression_mode.map(backup_compression_from_rpc),
                         exclude_vpm_packages: params.exclude_vpm_packages,
                         include_library: params.include_library,
-                        destination_path: params.destination_path,
+                        destination_path: params.destination_file,
                     },
                     key,
                 )
                 .await
         }
-        _ => {
+        rpc::METHOD_BACKUPS_RESTORE_DEFAULTS => {
+            let Ok(params) =
+                serde_json::from_value::<rpc::BackupRestoreDefaultsParams>(request.params)
+            else {
+                return invalid(request.id);
+            };
+            return match application
+                .restore_defaults(access, &params.archive_path)
+                .await
+            {
+                Ok(value) => success_action(
+                    request.id,
+                    rpc::BackupRestoreDefaultsResult {
+                        parent_directory: value.parent_directory,
+                        project_name: value.project_name,
+                    },
+                    None,
+                ),
+                Err(source) => backup_error(request.id, source),
+            };
+        }
+        rpc::METHOD_BACKUPS_RESTORE => {
             let Ok(params) = serde_json::from_value::<rpc::BackupRestoreParams>(request.params)
             else {
                 return invalid(request.id);
@@ -89,11 +112,12 @@ pub(super) async fn dispatch(
                     access,
                     params.archive_path,
                     params.project_name,
-                    params.destination_path,
+                    params.destination_directory,
                     key,
                 )
                 .await
         }
+        _ => return error_action(Some(request.id), rpc::RpcError::method_not_found(), false),
     };
     match outcome {
         Ok(value) => success_action(

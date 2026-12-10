@@ -91,6 +91,12 @@ impl Default for BackupDefaults {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackupRestoreDefaults {
+    pub parent_directory: String,
+    pub project_name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BackupCreateDefaults {
     pub backup_directory: String,
     pub file_name: String,
@@ -104,6 +110,24 @@ pub trait BackupDirectoryProvider: Send + Sync + 'static {
     fn defaults(
         &self,
     ) -> Pin<Box<dyn Future<Output = Result<BackupDefaults, M5BackupError>> + Send + '_>>;
+}
+
+fn require_restore_access(access: &AccessContext) -> Result<(), M5BackupError> {
+    require(access, Permission::BackupsRead)?;
+    require(access, Permission::BackupsManage)?;
+    require(access, Permission::ProjectsCreate)?;
+    if !access.is_mcp_client() && access.principal() != &PrincipalId::local_owner() {
+        return Err(error(M5BackupErrorCode::PermissionDenied));
+    }
+    Ok(())
+}
+
+fn suggested_restore_name(archive_path: &str) -> &str {
+    std::path::Path::new(archive_path)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::trim)
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -711,6 +735,29 @@ where
         Ok(outcome)
     }
 
+    pub async fn restore_defaults(
+        &self,
+        access: &AccessContext,
+        archive_path: &str,
+    ) -> Result<BackupRestoreDefaults, M5BackupError> {
+        require_restore_access(access)?;
+        let archive = std::path::Path::new(archive_path);
+        if !archive.is_absolute() || archive.file_name().is_none() {
+            return Err(error(M5BackupErrorCode::InvalidInput));
+        }
+        Ok(BackupRestoreDefaults {
+            parent_directory: self.restore_parent_directory().await?,
+            project_name: suggested_restore_name(archive_path).to_owned(),
+        })
+    }
+
+    async fn restore_parent_directory(&self) -> Result<String, M5BackupError> {
+        self.backup_defaults()
+            .await?
+            .project_directory
+            .ok_or_else(|| error(M5BackupErrorCode::BackupRestoreTargetUnsafe))
+    }
+
     pub async fn restore(
         &self,
         access: &AccessContext,
@@ -719,12 +766,7 @@ where
         destination_path: Option<String>,
         key: IdempotencyKey,
     ) -> Result<BackupCreateOutcome, M5BackupError> {
-        require(access, Permission::BackupsRead)?;
-        require(access, Permission::BackupsManage)?;
-        require(access, Permission::ProjectsCreate)?;
-        if !access.is_mcp_client() && access.principal() != &PrincipalId::local_owner() {
-            return Err(error(M5BackupErrorCode::PermissionDenied));
-        }
+        require_restore_access(access)?;
         if project_name.is_some() && destination_path.is_some() {
             return Err(error(M5BackupErrorCode::InvalidInput));
         }
@@ -744,23 +786,11 @@ where
         let target = if let Some(path) = &input.destination_path {
             PathBuf::from(path)
         } else {
-            let directory = self
-                .directories
-                .as_ref()
-                .ok_or_else(|| error(M5BackupErrorCode::BackupRestoreTargetUnsafe))?
-                .defaults()
-                .await?
-                .project_directory
-                .ok_or_else(|| error(M5BackupErrorCode::BackupRestoreTargetUnsafe))?;
+            let directory = self.restore_parent_directory().await?;
             let name = input
                 .project_name
                 .as_deref()
-                .or_else(|| {
-                    std::path::Path::new(&input.archive_path)
-                        .file_stem()?
-                        .to_str()
-                })
-                .ok_or_else(|| error(M5BackupErrorCode::BackupRestoreTargetUnsafe))?;
+                .unwrap_or_else(|| suggested_restore_name(&input.archive_path));
             if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
                 return Err(error(M5BackupErrorCode::BackupRestoreTargetUnsafe));
             }

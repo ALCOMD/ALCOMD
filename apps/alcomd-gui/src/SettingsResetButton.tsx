@@ -1,9 +1,8 @@
-import { requestErrorMessage } from "./request-errors";
+import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RpcError } from "@alcomd/sdk";
 import { DialogCloseButton, Button, Dialog } from "./Material";
 import { useTranslation } from "./i18n";
-import { normalizeRequestError } from "./request-errors";
 
 const ResetContext = createContext<{ current: boolean } | undefined>(undefined);
 
@@ -39,6 +38,7 @@ export function SettingsResetButton({ title, disabled, onRestore }: {
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<RpcError>();
+    const unknown = operationRequestOutcomeUnknown(error);
     useEffect(() => () => { if (scope) scope.current = false; }, [scope]);
     const restore = async () => {
         if (pending.current || disabled) return;
@@ -60,7 +60,7 @@ export function SettingsResetButton({ title, disabled, onRestore }: {
             onClose={() => { setOpen(false); setError(undefined); if (scope) scope.current = false; }}>
             <p>{t("Restore the default settings for {name}?", { name: title })}</p>
             <p>{t("Only this card's settings will be reset.")}</p>
-            {error === undefined ? null : <div role="alert" data-notification-error={error.code}><strong>{t(error.code === "internal_error" || error.code === "daemon_unavailable" ? "Restore result is unknown" : "Defaults could not be restored.")}</strong><p>{t((error.code === "internal_error" || error.code === "daemon_unavailable" ? "Retry checks the current settings before writing again." : undefined) ?? requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
+            {error === undefined ? null : <div role="alert" data-notification-error={error.code}><strong>{t(unknown ? "Restore result is unknown" : "Defaults could not be restored.")}</strong><p>{t(unknown ? "Retry checks the current settings before writing again." : requestErrorMessage(error.code))}</p><code>{error.code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>}
             <div className="dialog-actions">
                 <DialogCloseButton disabled={busy} variant="text">{t("Cancel")}</DialogCloseButton>
                 <Button disabled={busy || disabled} onClick={() => void restore()} type="button">{t("Restore defaults")}</Button>

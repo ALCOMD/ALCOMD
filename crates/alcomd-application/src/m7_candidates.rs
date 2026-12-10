@@ -13,7 +13,7 @@ const MAX_CANDIDATE_PAGE_BYTES: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectCandidateRequest {
     pub project_id: String,
-    pub expected_revision: u64,
+    pub expected_content_revision: u64,
     pub view: CandidateView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
@@ -80,7 +80,7 @@ pub struct CandidateCursor {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CandidateSnapshot {
     pub fingerprint: String,
-    pub project_revision: u64,
+    pub content_revision: u64,
     pub config_revision: u64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -434,7 +434,7 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
                     config.settings.packages.clone(),
                 )
                 .await?;
-            if snapshot.project.content_revision.get() != request.expected_revision {
+            if snapshot.project.content_revision.get() != request.expected_content_revision {
                 return Err(
                     if request.cursor.is_some() || request.expected_snapshot.is_some() {
                         CandidateQueryError::EvidenceStale
@@ -625,7 +625,7 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
             project_id: request.project_id,
             snapshot: CandidateSnapshot {
                 fingerprint,
-                project_revision: request.expected_revision,
+                content_revision: request.expected_content_revision,
                 config_revision: config.revision,
             },
             show_prerelease: config.settings.packages.show_prerelease,
@@ -654,7 +654,7 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
         revision: Revision,
         registered: &ProjectObservation,
     ) -> Result<Arc<CandidateProjectRead>, CandidateQueryError> {
-        if revision.get() != request.expected_revision {
+        if revision.get() != request.expected_content_revision {
             return Err(
                 if request.cursor.is_some() || request.expected_snapshot.is_some() {
                     CandidateQueryError::EvidenceStale
@@ -709,7 +709,7 @@ impl<S: CandidateStore, E: CandidateEvidenceEngine, R: CandidateProjectReader>
         revision: Revision,
         mut records: Vec<String>,
     ) -> Result<String, CandidateQueryError> {
-        if revision.get() != request.expected_revision {
+        if revision.get() != request.expected_content_revision {
             return Err(
                 if request.cursor.is_some() || request.expected_snapshot.is_some() {
                     CandidateQueryError::EvidenceStale
@@ -821,8 +821,8 @@ fn matches_filter(
 
 fn validate_request(request: &ProjectCandidateRequest) -> Result<Vec<String>, CandidateQueryError> {
     let invalid = CandidateQueryError::InvalidInput;
-    if request.expected_revision == 0
-        || request.expected_revision > i64::MAX as u64
+    if request.expected_content_revision == 0
+        || request.expected_content_revision > i64::MAX as u64
         || request.limit.is_some_and(|v| !(1..=128).contains(&v))
         || request
             .expected_snapshot
@@ -955,7 +955,7 @@ mod tests {
             project_id: "project".into(),
             snapshot: CandidateSnapshot {
                 fingerprint: "a".repeat(64),
-                project_revision: 1,
+                content_revision: 1,
                 config_revision: 1,
             },
             show_prerelease: false,
@@ -1002,7 +1002,7 @@ mod tests {
     fn request() -> ProjectCandidateRequest {
         ProjectCandidateRequest {
             project_id: "11111111-1111-4111-8111-111111111111".into(),
-            expected_revision: 1,
+            expected_content_revision: 1,
             view: CandidateView::Summary {
                 package_ids: Some(vec!["com.example.b".into(), "com.example.a".into()]),
                 sources: None,

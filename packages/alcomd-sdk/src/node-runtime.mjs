@@ -159,19 +159,21 @@ export class FramedBridge {
         this.#nextId++;
         let stop;
         const interrupted = new Promise((_resolve, reject) => {
-            stop = (kind, message) => reject(new AlcomdSdkError(kind, message, { outcomeUnknown: mutates }));
+            stop = (kind, message) => reject(new AlcomdSdkError(kind, message));
         });
         const abort = () => stop("cancelled", "The request was cancelled.");
         this.#pending = stop;
         options.signal?.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(() => stop("timeout", "The request exceeded its deadline."), timeout);
         let response;
+        let dispatched = false;
         try {
             const query = new Promise((resolve, reject) => {
                 this.#child.stdin.write(frame, (error) => {
                     if (error) reject(new AlcomdSdkError("transport", "The SDK bridge could not send the request."));
                     else resolve();
                 });
+                dispatched = true;
             }).then(() => this.#reader.read()).then((message) => extractResponse(message, id));
             response = await Promise.race([query, interrupted]);
         } catch (cause) {
@@ -179,8 +181,10 @@ export class FramedBridge {
             const error = cause instanceof AlcomdSdkError
                 ? cause
                 : new AlcomdSdkError("transport", "The SDK bridge could not complete the request.");
-            if (mutates && !error.outcomeUnknown) {
-                throw new AlcomdSdkError(error.kind, error.message, { ...error, outcomeUnknown: true });
+            if (mutates && dispatched) {
+                throw new AlcomdSdkError(error.kind, error.message, {
+                    code: "write_outcome_unknown", outcomeUnknown: true
+                });
             }
             throw error;
         } finally {
@@ -192,9 +196,6 @@ export class FramedBridge {
             if (response.kind === "transport" || response.kind === "protocol" || response.kind === "unavailable"
                 || response.kind === "timeout" || response.kind === "cancelled") {
                 this.close();
-                if (mutates && !response.outcomeUnknown) {
-                    throw new AlcomdSdkError(response.kind, response.message, { ...response, outcomeUnknown: true });
-                }
             }
             throw response;
         }

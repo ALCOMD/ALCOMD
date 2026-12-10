@@ -47,7 +47,7 @@ const candidateItemLimit = 100_000;
 export async function readCandidateSummaryPage(client: GuiRpcClient, request: ProjectCandidateRequest): Promise<CandidateSummaryPage> {
     const page = await queryCandidates(client, { ...request, limit: 64 });
     const next = page.nextCursor;
-    if (page.view !== "summary" || page.projectId !== request.projectId || page.snapshot.projectRevision !== request.expectedRevision
+    if (page.view !== "summary" || page.projectId !== request.projectId || page.snapshot.contentRevision !== request.expectedContentRevision
         || (request.expectedSnapshot !== undefined && page.snapshot.fingerprint !== request.expectedSnapshot)
         || (next !== null && (!Number.isSafeInteger(next.offset) || next.offset <= (request.cursor?.offset ?? 0) || next.snapshotFingerprint !== page.snapshot.fingerprint))) {
         throw { code: "package_candidate_evidence_stale" };
@@ -82,7 +82,7 @@ export function actionableVersion(candidate: PackageCandidateEvidence): boolean 
     return candidate.eligibility === "eligible" && ["not_installed", "newer", "older"].includes(candidate.relation);
 }
 
-export function validateVersionPage(page: ProjectCandidatePage, expected: { projectId: string; projectRevision: number; packageId: string; fingerprint: string; count: number; offset: number }): asserts page is Extract<ProjectCandidatePage, { view: "versions" }> {
+export function validateVersionPage(page: ProjectCandidatePage, expected: { projectId: string; contentRevision: number; packageId: string; fingerprint: string; count: number; offset: number }): asserts page is Extract<ProjectCandidatePage, { view: "versions" }> {
     if (expected.count + page.items.length > candidateItemLimit || (page.nextCursor?.offset ?? 0) > candidateItemLimit) throw { code: "package_candidate_limit_exceeded" };
-    if (page.view !== "versions" || page.projectId !== expected.projectId || page.packageId !== expected.packageId || page.snapshot.projectRevision !== expected.projectRevision || page.snapshot.fingerprint !== expected.fingerprint || (page.nextCursor !== null && (!Number.isSafeInteger(page.nextCursor.offset) || page.nextCursor.offset <= expected.offset || page.nextCursor.snapshotFingerprint !== expected.fingerprint))) throw { code: "package_candidate_evidence_stale" };
+    if (page.view !== "versions" || page.projectId !== expected.projectId || page.packageId !== expected.packageId || page.snapshot.contentRevision !== expected.contentRevision || page.snapshot.fingerprint !== expected.fingerprint || (page.nextCursor !== null && (!Number.isSafeInteger(page.nextCursor.offset) || page.nextCursor.offset <= expected.offset || page.nextCursor.snapshotFingerprint !== expected.fingerprint))) throw { code: "package_candidate_evidence_stale" };
 }

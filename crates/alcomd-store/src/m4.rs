@@ -428,7 +428,7 @@ pub(super) fn create_package_plan_inner(
             "planId": plan_id,
             "action": draft.action.as_str(),
             "projectId": draft.project_id,
-            "projectRevision": draft.project_revision.get(),
+            "contentRevision": draft.project_revision.get(),
             "mutations": mutations,
             "dependencyEdges": changes.dependency_edges,
             "removalConflicts": changes.removal_conflicts,

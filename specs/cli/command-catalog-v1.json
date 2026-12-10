@@ -84,7 +84,7 @@
                 {"name": "register", "aliases": ["add"]},
                 {"name": "refresh-all", "aliases": []},
                 {"name": "set-favorite", "aliases": []},
-                {"name": "unregister", "aliases": ["remove"]}
+                {"name": "unregister", "aliases": []}
             ]
         },
         {
@@ -94,10 +94,11 @@
                 {"name": "move", "aliases": []},
                 {"name": "set-display-name", "aliases": []},
                 {"name": "refresh-all", "aliases": []},
-                {"name": "inspect-list-file", "aliases": []},
+                {"name": "inspect-list-import", "aliases": []},
                 {"name": "preview-list-import", "aliases": []},
-                {"name": "import-list-file", "aliases": []},
-                {"name": "cancel-list-registration", "aliases": []},
+                {"name": "list-import-packages", "aliases": []},
+                {"name": "apply-list-import", "aliases": []},
+                {"name": "cancel-list-import", "aliases": []},
                 {"name": "preview-list-export", "aliases": []},
                 {"name": "export-list-file", "aliases": []},
                 {"name": "inspect", "aliases": []},
@@ -107,7 +108,7 @@
                 {"name": "register", "aliases": ["add"]},
                 {"name": "set-credentials", "aliases": []},
                 {"name": "refresh", "aliases": []},
-                {"name": "unregister", "aliases": ["remove"]}
+                {"name": "unregister", "aliases": []}
             ]
         },
         {
@@ -120,9 +121,9 @@
                 {"name": "reinstall", "aliases": []},
                 {"name": "user-package list", "aliases": []},
                 {"name": "user-package get", "aliases": []},
-                {"name": "user-package enroll", "aliases": []},
+                {"name": "user-package register", "aliases": []},
                 {"name": "user-package refresh", "aliases": []},
-                {"name": "user-package remove", "aliases": []},
+                {"name": "user-package unregister", "aliases": []},
                 {"name": "install", "aliases": ["i"]},
                 {"name": "remove", "aliases": ["rm"]},
                 {"name": "upgrade", "aliases": []},

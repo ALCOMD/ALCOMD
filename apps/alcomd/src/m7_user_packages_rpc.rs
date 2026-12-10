@@ -22,9 +22,9 @@ pub(super) async fn dispatch(
     match request.method.as_str() {
         rpc::METHOD_PACKAGES_USER_PACKAGES_LIST => list(request, application, access).await,
         rpc::METHOD_PACKAGES_USER_PACKAGES_GET => get(request, application, access).await,
-        rpc::METHOD_PACKAGES_USER_PACKAGES_ENROLL => enroll(request, application, access).await,
+        rpc::METHOD_PACKAGES_USER_PACKAGES_REGISTER => enroll(request, application, access).await,
         rpc::METHOD_PACKAGES_USER_PACKAGES_REFRESH => refresh(request, application, access).await,
-        rpc::METHOD_PACKAGES_USER_PACKAGES_REMOVE => remove(request, application, access).await,
+        rpc::METHOD_PACKAGES_USER_PACKAGES_UNREGISTER => remove(request, application, access).await,
         _ => error_action(Some(request.id), rpc::RpcError::method_not_found(), false),
     }
 }
@@ -92,7 +92,7 @@ async fn enroll(
     application: &UserPackageApplication,
     access: &AccessContext,
 ) -> DispatchAction {
-    let params: rpc::UserPackageEnrollParams = match serde_json::from_value(request.params) {
+    let params: rpc::UserPackageRegisterParams = match serde_json::from_value(request.params) {
         Ok(value) => value,
         Err(_) => return invalid(request.id),
     };
@@ -136,10 +136,10 @@ async fn remove(
     match application.remove(access, id, revision, key).await {
         Ok(value) => success_action(
             request.id,
-            rpc::UserPackageRemoveResult {
+            rpc::UserPackageUnregisterResult {
                 user_package_id: value.user_package_id.to_string(),
                 revision: value.revision.get(),
-                removed: value.removed,
+                unregistered: value.unregistered,
                 replayed: value.replayed,
             },
             None,

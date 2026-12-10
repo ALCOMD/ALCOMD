@@ -14,7 +14,7 @@
             "type": "string",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
-        "revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "idempotencyKey": {
             "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"
         },
@@ -188,7 +188,7 @@
             "type": "object",
             "additionalProperties": true,
             "required": [
-                "planId", "action", "state", "projectId", "projectRevision",
+                "planId", "action", "state", "projectId", "contentRevision",
                 "changeSetFingerprint", "changeSet"
             ],
             "properties": {
@@ -196,17 +196,17 @@
                 "action": {"enum": ["install", "remove", "upgrade", "downgrade", "resolve", "reinstall", "bulk"]},
                 "state": {"enum": ["unapplied", "applied"]},
                 "projectId": {"$ref": "#/$defs/uuid"},
-                "projectRevision": {"$ref": "#/$defs/revision", "description": "The project content revision bound to this plan."},
+                "contentRevision": {"$ref": "#/$defs/revision", "description": "The project content revision bound to this plan."},
                 "changeSetFingerprint": {"$ref": "#/$defs/sha256"},
                 "changeSet": {"$ref": "#/$defs/changeSet"}
             }
         },
         "planBaseParams": {
             "type": "object",
-            "required": ["projectId", "expectedRevision"],
+            "required": ["projectId", "expectedContentRevision"],
             "properties": {
                 "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."}
+                "expectedContentRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."}
             }
         },
         "planInstallParams": {
@@ -215,10 +215,10 @@
                 {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["projectId", "expectedRevision", "packageId"],
+                    "required": ["projectId", "expectedContentRevision", "packageId"],
                     "properties": {
                         "projectId": {"$ref": "#/$defs/uuid"},
-                        "expectedRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
+                        "expectedContentRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
                         "packageId": {"$ref": "#/$defs/packageId"},
                         "versionRange": {"oneOf": [{"$ref": "#/$defs/versionText"}, {"type": "null"}]},
                         "repositoryId": {"oneOf": [{"$ref": "#/$defs/uuid"}, {"type": "null"}]},
@@ -232,10 +232,10 @@
         "planRemoveParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "expectedRevision", "packageId"],
+            "required": ["projectId", "expectedContentRevision", "packageId"],
             "properties": {
                 "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
+                "expectedContentRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
                 "packageId": {"$ref": "#/$defs/packageId"}
             }
         },
@@ -245,10 +245,10 @@
         "planDowngradeParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "expectedRevision", "packageId", "version"],
+            "required": ["projectId", "expectedContentRevision", "packageId", "version"],
             "properties": {
                 "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
+                "expectedContentRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
                 "packageId": {"$ref": "#/$defs/packageId"},
                 "version": {"$ref": "#/$defs/versionText"},
                 "allowUnityIncompatible": {"type": "boolean", "default": false},
@@ -259,10 +259,10 @@
         "planResolveParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "expectedRevision"],
+            "required": ["projectId", "expectedContentRevision"],
             "properties": {
                 "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
+                "expectedContentRevision": {"$ref": "#/$defs/revision", "description": "The registered project's content revision."},
                 "includePrerelease": {"type": "boolean", "default": true}
             }
         },
@@ -272,7 +272,6 @@
             "required": ["planId", "idempotencyKey"],
             "properties": {
                 "planId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision", "description": "When supplied, this must match the project content revision from the reviewed plan."},
                 "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
             }
         },

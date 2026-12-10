@@ -75,7 +75,7 @@ test("User Package directory selection uses its current path and cancellation do
     await dialog.getByRole("button", { name: "Select", exact: true }).click();
     await expect(field).toHaveValue("D:\\Packages\\Edited Folder");
     expect(await requests(page)).toEqual([{ kind: "directory", currentPath: "D:\\Packages\\Edited Folder" }]);
-    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "packages.userPackages.enroll"))).toEqual([]);
+    expect(await page.evaluate(() => window.resourceRequests.filter((request) => request.method === "packages.userPackages.register"))).toEqual([]);
 });
 
 test("repository list selection receives the current filename and cancellation keeps it", async ({ page }) => {

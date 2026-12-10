@@ -89,12 +89,12 @@ fn candidate_v2_contract_is_approved_breaking_and_permission_names_are_reused() 
 #[test]
 fn candidate_request_rejects_unknown_fields_and_foreign_source_shape() {
     for params in [
-        serde_json::json!({"projectId":"p","expectedRevision":1,"view":{"kind":"summary"},"refresh":true}),
+        serde_json::json!({"projectId":"p","expectedContentRevision":1,"view":{"kind":"summary"},"refresh":true}),
         serde_json::json!({"projectId":"p","view":{"kind":"summary"}}),
-        serde_json::json!({"projectId":"p","expectedRevision":1,"view":{"kind":"versions","packageId":"com.example","source":{"kind":"user_package","path":"private"}}}),
-        serde_json::json!({"projectId":"p","expectedRevision":1,"view":{"kind":"versions","packageId":"com.example","filter":{"search":"name"}}}),
-        serde_json::json!({"projectId":"p","expectedRevision":1,"view":{"kind":"summary","filter":{"status":null}}}),
-        serde_json::json!({"projectId":"p","expectedRevision":1,"view":{"kind":"summary","filter":{"source":"anything"}}}),
+        serde_json::json!({"projectId":"p","expectedContentRevision":1,"view":{"kind":"versions","packageId":"com.example","source":{"kind":"user_package","path":"private"}}}),
+        serde_json::json!({"projectId":"p","expectedContentRevision":1,"view":{"kind":"versions","packageId":"com.example","filter":{"search":"name"}}}),
+        serde_json::json!({"projectId":"p","expectedContentRevision":1,"view":{"kind":"summary","filter":{"status":null}}}),
+        serde_json::json!({"projectId":"p","expectedContentRevision":1,"view":{"kind":"summary","filter":{"source":"anything"}}}),
     ] {
         assert!(serde_json::from_value::<ProjectCandidateRequest>(params).is_err());
     }
@@ -165,7 +165,7 @@ fn candidate_sources_keep_snake_case_independently_of_p6_selectors() {
         ] {
             let request = serde_json::json!({
                 "projectId": "33333333-3333-4333-8333-333333333333",
-                "expectedRevision": 7,
+                "expectedContentRevision": 7,
                 "view": view,
             });
             let decoded: ProjectCandidateRequest =

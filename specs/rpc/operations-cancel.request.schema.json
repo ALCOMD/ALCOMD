@@ -14,7 +14,7 @@
             "required": ["operationId", "expectedRevision", "idempotencyKey"],
             "properties": {
                 "operationId": {"type": "string", "format": "uuid"},
-                "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+                "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
                 "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128}
             }
         }

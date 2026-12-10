@@ -1,14 +1,15 @@
 //! Approved repository-list exchange DTOs; no persisted workflow or State Schema.
 use serde::{Deserialize, Serialize};
 
-pub const METHOD_REPOSITORIES_INSPECT_LIST_FILE: &str = "repositories.inspectListFile";
-pub const METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT: &str = "repositories.previewListImport";
+pub const METHOD_REPOSITORIES_LIST_IMPORT_INSPECT: &str = "repositories.listImport.inspect";
+pub const METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW: &str = "repositories.listImport.preview";
+pub const METHOD_REPOSITORIES_LIST_IMPORT_LIST_PACKAGES: &str =
+    "repositories.listImport.listPackages";
 pub const METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT: &str = "repositories.previewListExport";
 pub const METHOD_REPOSITORIES_EXPORT_LIST_FILE: &str = "repositories.exportListFile";
 pub const CAPABILITY_REPOSITORIES_LIST_FILES_V1: &str = "repositories.list-files.v1";
-pub const METHOD_REPOSITORIES_IMPORT_LIST_FILE: &str = "repositories.importListFile";
-pub const METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION: &str =
-    "repositories.cancelListRegistration";
+pub const METHOD_REPOSITORIES_LIST_IMPORT_APPLY: &str = "repositories.listImport.apply";
+pub const METHOD_REPOSITORIES_LIST_IMPORT_CANCEL: &str = "repositories.listImport.cancel";
 pub const CAPABILITY_REPOSITORIES_LIST_IMPORT_V1: &str = "repositories.list-import.v1";
 
 pub const REPOSITORY_CONFIGURATION_EXTENSION: &str = "alcomdrepositories";
@@ -39,10 +40,20 @@ pub struct RepositoryListImportPreviewParams {
     pub overwrite_existing: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_preview_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub package_line: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub package_offset: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryListImportPackagesParams {
+    pub preview_id: String,
+    pub line: u32,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryListImportPackagesResult {
+    pub packages: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -132,7 +143,8 @@ pub struct RepositoryListExportParams {
     pub idempotency_key: String,
     #[serde(default)]
     pub include_intrinsic: bool,
-    pub target_path: String,
+    pub destination_file: String,
+    pub confirm: bool,
     pub expected_fingerprint: String,
 }
 

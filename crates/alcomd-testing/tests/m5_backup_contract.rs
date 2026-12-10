@@ -15,7 +15,7 @@ fn backup_create_wire_contract_has_optional_absolute_destination_and_operation_r
         "compressionMode": "level7",
         "excludeVpmPackages": true,
         "includeLibrary": true,
-        "destinationPath": "/external folder/项目.zip",
+        "destinationFile": "/external folder/项目.zip",
         "idempotencyKey": "retry-backup",
     });
     let params: BackupCreateParams = serde_json::from_value(request.clone()).expect("wire request");
@@ -28,10 +28,10 @@ fn backup_create_wire_contract_has_optional_absolute_destination_and_operation_r
     default
         .as_object_mut()
         .expect("valid isolated fixture or result")
-        .remove("destinationPath");
+        .remove("destinationFile");
     let params: BackupCreateParams =
         serde_json::from_value(default.clone()).expect("default destination");
-    assert_eq!(params.destination_path, None);
+    assert_eq!(params.destination_file, None);
     assert_eq!(
         serde_json::to_value(params).expect("valid isolated fixture or result"),
         default

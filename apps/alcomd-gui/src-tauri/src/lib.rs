@@ -464,53 +464,66 @@ fn select_local_file(
 }
 
 #[tauri::command]
-async fn gui_repository_list_inspect_file(
+async fn gui_repository_list_import_inspect(
     state: State<'_, GuiClientState>,
     path: String,
 ) -> Result<alcomd_protocol::RepositoryListInspection, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.repository_list_inspect_file(path).await,
+        Some(client) => client.repository_list_import_inspect(path).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_repository_list_preview_import(
+async fn gui_repository_list_import_preview(
     params: alcomd_protocol::RepositoryListImportPreviewParams,
 ) -> Result<alcomd_protocol::RepositoryListImportPreview, RpcError> {
     let mut client = None;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.repository_list_preview_import(params).await,
+        Some(client) => client.repository_list_import_preview(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_repository_list_import_file(
+async fn gui_repository_list_import_list_packages(
+    params: alcomd_protocol::RepositoryListImportPackagesParams,
+) -> Result<alcomd_protocol::RepositoryListImportPackagesResult, RpcError> {
+    let mut client = None;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.repository_list_import_list_packages(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_repository_list_import_apply(
     params: alcomd_protocol::RepositoryListImportParams,
 ) -> Result<alcomd_protocol::RepositoryListImportResult, RpcError> {
     let mut client = None;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.repository_list_import_file(params).await,
+        Some(client) => client.repository_list_import_apply(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_repository_list_cancel_registration(
+async fn gui_repository_list_import_cancel(
     params: alcomd_protocol::RepositoryListCancelParams,
 ) -> Result<alcomd_protocol::RepositoryListCancelResult, RpcError> {
     let mut client = None;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.repository_list_cancel_registration(params).await,
+        Some(client) => client.repository_list_import_cancel(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -537,22 +550,24 @@ async fn gui_repository_list_preview_export(
 #[tauri::command]
 async fn gui_repository_list_export_file(
     state: State<'_, GuiClientState>,
-    target_path: String,
+    destination_file: String,
     expected_fingerprint: String,
     include_intrinsic: Option<bool>,
     idempotency_key: String,
+    confirm: bool,
 ) -> Result<alcomd_protocol::RepositoryListExportResult, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .repository_configuration_export_file(
-                    target_path,
+                .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                    destination_file,
                     expected_fingerprint,
-                    include_intrinsic.unwrap_or_default(),
+                    include_intrinsic: include_intrinsic.unwrap_or_default(),
                     idempotency_key,
-                )
+                    confirm,
+                })
                 .await
         }
         None => return Err(daemon_unavailable()),
@@ -795,7 +810,7 @@ async fn gui_repository_packages(
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .repository_packages(params.repository_id, params.cursor, params.limit)
+                .repository_list_packages(params.repository_id, params.cursor, params.limit)
                 .await
         }
         None => return Err(daemon_unavailable()),
@@ -1085,7 +1100,7 @@ async fn gui_user_package_get(
 }
 
 #[tauri::command]
-async fn gui_user_package_enroll(
+async fn gui_user_package_register(
     state: State<'_, GuiClientState>,
     source_path: String,
     idempotency_key: String,
@@ -1095,7 +1110,7 @@ async fn gui_user_package_enroll(
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .user_package_enroll(alcomd_protocol::UserPackageEnrollParams {
+                .user_package_register(alcomd_protocol::UserPackageRegisterParams {
                     source_path,
                     idempotency_key,
                 })
@@ -1131,18 +1146,18 @@ async fn gui_user_package_refresh(
 }
 
 #[tauri::command]
-async fn gui_user_package_remove(
+async fn gui_user_package_unregister(
     state: State<'_, GuiClientState>,
     user_package_id: String,
     expected_revision: u64,
     idempotency_key: String,
-) -> Result<alcomd_protocol::UserPackageRemoveResult, RpcError> {
+) -> Result<alcomd_protocol::UserPackageUnregisterResult, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .user_package_remove(alcomd_protocol::UserPackageMutationParams {
+                .user_package_unregister(alcomd_protocol::UserPackageMutationParams {
                     user_package_id,
                     expected_revision,
                     idempotency_key,
@@ -1306,7 +1321,7 @@ async fn gui_unity_launch_options(
     let mut client = state.reads.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.unity_launch_options(params).await,
+        Some(client) => client.unity_get_launch_options(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1320,7 +1335,7 @@ async fn gui_unity_writer_state(
     let mut client = state.reads.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.unity_writer_state(project_id).await,
+        Some(client) => client.unity_get_writer_state(project_id).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1365,7 +1380,7 @@ async fn gui_project_inventory(
     let mut client = state.reads.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.project_inventory(params).await,
+        Some(client) => client.get_project_inventory(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1478,6 +1493,20 @@ async fn gui_backup_create_defaults(
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
         Some(client) => client.backup_create_defaults(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_backup_restore_defaults(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::BackupRestoreDefaultsParams,
+) -> Result<alcomd_protocol::BackupRestoreDefaultsResult, RpcError> {
+    let mut client = state.reads.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.backup_restore_defaults(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1768,6 +1797,9 @@ fn finish_call<T>(
 fn client_error(error: ClientError) -> RpcError {
     match error {
         ClientError::Remote(error) => error,
+        ClientError::WriteOutcomeUnknown => {
+            RpcError::extension(alcomd_client::WRITE_OUTCOME_UNKNOWN)
+        }
         ClientError::StartupRejected(alcomd_client::CoreStartupFailure::DataSchemaUnsupported) => {
             RpcError {
                 code: "data_schema_unsupported".into(),
@@ -1901,10 +1933,11 @@ pub fn run() {
             gui_select_directory,
             gui_select_repository_list_file,
             gui_select_project_template_file,
-            gui_repository_list_inspect_file,
-            gui_repository_list_preview_import,
-            gui_repository_list_import_file,
-            gui_repository_list_cancel_registration,
+            gui_repository_list_import_inspect,
+            gui_repository_list_import_preview,
+            gui_repository_list_import_list_packages,
+            gui_repository_list_import_apply,
+            gui_repository_list_import_cancel,
             gui_repository_list_preview_export,
             gui_repository_list_export_file,
             gui_select_unity_hub,
@@ -1945,9 +1978,9 @@ pub fn run() {
             gui_package_apply_plan,
             gui_user_packages_list,
             gui_user_package_get,
-            gui_user_package_enroll,
+            gui_user_package_register,
             gui_user_package_refresh,
-            gui_user_package_remove,
+            gui_user_package_unregister,
             gui_unity_installations_list,
             gui_unity_installation_get,
             gui_unity_installation_register,
@@ -1973,6 +2006,7 @@ pub fn run() {
             gui_project_templates_remove,
             gui_backup_create,
             gui_backup_create_defaults,
+            gui_backup_restore_defaults,
             gui_backup_restore,
             gui_extensions_list,
             gui_extension_get,

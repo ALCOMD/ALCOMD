@@ -318,7 +318,7 @@ export interface PackagePlan {
     state: "unapplied" | "applied";
     projectId: string;
     /** The project content revision frozen by this plan. */
-    projectRevision: number;
+    contentRevision: number;
     changeSetFingerprint: string;
     changeSet: PackageChangeSet;
 }
@@ -327,7 +327,7 @@ export interface PackagePlanInstallParams {
     allowUnityIncompatible?: boolean;
     projectId: string;
     /** Use the registered project's contentRevision. */
-    expectedRevision: number;
+    expectedContentRevision: number;
     packageId: string;
     versionRange?: string | null;
     repositoryId?: string | null;
@@ -335,22 +335,20 @@ export interface PackagePlanInstallParams {
     includePrerelease?: boolean;
 }
 
-export interface PackagePlanRemoveParams { projectId: string; expectedRevision: number; packageId: string }
-export interface PackagePlanDowngradeParams { allowUnityIncompatible?: boolean; projectId: string; expectedRevision: number; packageId: string; version: string; repositoryId?: string | null; source?: PackageSourceSelector | null }
-export interface PackagePlanResolveParams { projectId: string; expectedRevision: number; includePrerelease?: boolean }
+export interface PackagePlanRemoveParams { projectId: string; expectedContentRevision: number; packageId: string }
+export interface PackagePlanDowngradeParams { allowUnityIncompatible?: boolean; projectId: string; expectedContentRevision: number; packageId: string; version: string; repositoryId?: string | null; source?: PackageSourceSelector | null }
+export interface PackagePlanResolveParams { projectId: string; expectedContentRevision: number; includePrerelease?: boolean }
 export type PackageReinstallSelection = { kind: "packages"; packageIds: string[] } | { kind: "all" };
 export interface PackageReinstallSource { packageId: string; source: PackageSourceSelector }
-export interface PackagePlanReinstallParams { projectId: string; expectedRevision: number; selection: PackageReinstallSelection; sources?: PackageReinstallSource[] }
+export interface PackagePlanReinstallParams { projectId: string; expectedContentRevision: number; selection: PackageReinstallSelection; sources?: PackageReinstallSource[] }
 export type PackageBulkIntent =
     | { kind: "install"; packageId: string; versionRange?: string | null; source?: PackageSourceSelector | null; includePrerelease?: boolean }
     | { kind: "upgrade"; packageId: string; versionRange?: string | null; source?: PackageSourceSelector | null; includePrerelease?: boolean }
     | { kind: "remove"; packageId: string }
     | { kind: "reinstall"; packageId: string; source?: PackageSourceSelector | null };
-export interface PackagePlanBulkParams { projectId: string; expectedRevision: number; intents: PackageBulkIntent[] }
+export interface PackagePlanBulkParams { projectId: string; expectedContentRevision: number; intents: PackageBulkIntent[] }
 export interface PackageApplyPlanParams {
     planId: string;
-    /** If supplied, this must match projectRevision from the reviewed package plan. */
-    expectedRevision?: number;
     idempotencyKey: string;
 }
 
@@ -369,7 +367,7 @@ export interface UserPackageCursor { updatedAtMs: number; userPackageId: string 
 export interface UserPackagesListResult { userPackages: UserPackageRecord[]; nextCursor?: UserPackageCursor }
 export interface UserPackageResult { userPackage: UserPackageRecord }
 export interface UserPackageWriteResult { userPackage: UserPackageRecord; replayed: boolean }
-export interface UserPackageRemoveResult { userPackageId: string; revision: number; removed: boolean; replayed: boolean }
+export interface UserPackageUnregisterResult { userPackageId: string; revision: number; unregistered: boolean; replayed: boolean }
 
 export interface UnityInstallation {
     installationId: string;

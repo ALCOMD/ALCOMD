@@ -74,10 +74,10 @@ pub struct UserPackageWriteResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UserPackageRemoveResult {
+pub struct UserPackageUnregisterResult {
     pub user_package_id: UserPackageId,
     pub revision: Revision,
-    pub removed: bool,
+    pub unregistered: bool,
     pub replayed: bool,
 }
 
@@ -86,7 +86,7 @@ pub enum UserPackageErrorCode {
     InvalidInput,
     PermissionDenied,
     NotFound,
-    AlreadyEnrolled,
+    AlreadyRegistered,
     SourceUnavailable,
     SourceUnsafe,
     SourceChanged,
@@ -105,7 +105,7 @@ impl UserPackageErrorCode {
             Self::InvalidInput => "invalid_request",
             Self::PermissionDenied => "permission_denied",
             Self::NotFound => "user_package_not_found",
-            Self::AlreadyEnrolled => "user_package_already_enrolled",
+            Self::AlreadyRegistered => "user_package_already_registered",
             Self::SourceUnavailable => "user_package_source_unavailable",
             Self::SourceUnsafe => "user_package_source_unsafe",
             Self::SourceChanged => "user_package_source_changed",
@@ -199,7 +199,7 @@ impl From<StoreErrorKind> for UserPackageError {
 }
 
 pub trait UserPackageStore: Clone + Send + Sync + 'static {
-    fn replay_user_package_enroll(
+    fn replay_user_package_register(
         &self,
         caller: PrincipalId,
         source_path: String,
@@ -227,7 +227,7 @@ pub trait UserPackageStore: Clone + Send + Sync + 'static {
         user_package_id: UserPackageId,
     ) -> impl Future<Output = Result<UserPackageRecord, UserPackageError>> + Send;
 
-    fn enroll_user_package(
+    fn register_user_package(
         &self,
         caller: PrincipalId,
         snapshot: UserPackageSnapshot,
@@ -245,14 +245,14 @@ pub trait UserPackageStore: Clone + Send + Sync + 'static {
         now_ms: u64,
     ) -> impl Future<Output = Result<UserPackageWriteResult, UserPackageError>> + Send;
 
-    fn remove_user_package(
+    fn unregister_user_package(
         &self,
         caller: PrincipalId,
         user_package_id: UserPackageId,
         expected_revision: Revision,
         key: IdempotencyKey,
         now_ms: u64,
-    ) -> impl Future<Output = Result<UserPackageRemoveResult, UserPackageError>> + Send;
+    ) -> impl Future<Output = Result<UserPackageUnregisterResult, UserPackageError>> + Send;
 }
 
 pub trait UserPackageAdapter: Clone + Send + Sync + 'static {
@@ -313,7 +313,7 @@ where
         require_interactive_manager(access)?;
         if let Some(response) = self
             .store
-            .replay_user_package_enroll(
+            .replay_user_package_register(
                 access.principal().clone(),
                 source_path.clone(),
                 key.clone(),
@@ -323,7 +323,7 @@ where
             return Ok(response);
         }
         let snapshot = crate::log_execution_step(
-            "packages.userPackages.enroll",
+            "packages.userPackages.register",
             "inspect_package",
             Some(crate::log_path("package", source_path.clone())),
             self.adapter.snapshot(source_path),
@@ -331,7 +331,7 @@ where
         )
         .await?;
         self.store
-            .enroll_user_package(access.principal().clone(), snapshot, key, now_ms()?)
+            .register_user_package(access.principal().clone(), snapshot, key, now_ms()?)
             .await
     }
 
@@ -390,10 +390,10 @@ where
         user_package_id: UserPackageId,
         expected_revision: Revision,
         key: IdempotencyKey,
-    ) -> Result<UserPackageRemoveResult, UserPackageError> {
+    ) -> Result<UserPackageUnregisterResult, UserPackageError> {
         require_interactive_manager(access)?;
         self.store
-            .remove_user_package(
+            .unregister_user_package(
                 access.principal().clone(),
                 user_package_id,
                 expected_revision,

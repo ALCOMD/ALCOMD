@@ -26,7 +26,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
         ToolAuthentication::LocalMcp,
         with_log_caller(store.clone(), &access, async {
             store
-                .enroll_user_package(caller.clone(), source.clone(), key.clone(), 3)
+                .register_user_package(caller.clone(), source.clone(), key.clone(), 3)
                 .await
                 .expect("MCP stores a shared package")
         }),
@@ -45,7 +45,11 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert!(
         store
-            .replay_user_package_enroll(owner.principal().clone(), source_path.clone(), key.clone())
+            .replay_user_package_register(
+                owner.principal().clone(),
+                source_path.clone(),
+                key.clone()
+            )
             .await
             .expect("owner has no receipt")
             .is_none()
@@ -55,7 +59,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
         with_log_caller(store.clone(), &access, async {
             assert!(
                 store
-                    .replay_user_package_enroll(caller.clone(), source_path.clone(), key.clone())
+                    .replay_user_package_register(caller.clone(), source_path.clone(), key.clone())
                     .await
                     .expect("read own enrollment")
                     .expect("receipt")
@@ -73,7 +77,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
                 .await
                 .expect("refresh");
             store
-                .remove_user_package(
+                .unregister_user_package(
                     caller.clone(),
                     id,
                     refreshed.user_package.revision,
@@ -104,7 +108,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert_eq!(
         store
-            .replay_user_package_enroll(caller.clone(), source_path, key.clone())
+            .replay_user_package_register(caller.clone(), source_path, key.clone())
             .await
             .expect_err("early enrollment replay")
             .code(),
@@ -120,7 +124,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert_eq!(
         store
-            .enroll_user_package(caller.clone(), source.clone(), key, 7)
+            .register_user_package(caller.clone(), source.clone(), key, 7)
             .await
             .expect_err("final enroll replay")
             .code(),
@@ -136,7 +140,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert_eq!(
         store
-            .remove_user_package(caller.clone(), id, revision, remove, 7)
+            .unregister_user_package(caller.clone(), id, revision, remove, 7)
             .await
             .expect_err("remove replay")
             .code(),
@@ -145,7 +149,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     let new_key = IdempotencyKey::parse("missing-context").expect("key");
     assert_eq!(
         store
-            .enroll_user_package(caller.clone(), source, new_key, 7)
+            .register_user_package(caller.clone(), source, new_key, 7)
             .await
             .expect_err("new enrollment")
             .code(),
@@ -157,9 +161,9 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
         .expect("read shared package events")
         .events;
     for kind in [
-        "user_package.enrolled",
+        "user_package.registered",
         "user_package.refreshed",
-        "user_package.removed",
+        "user_package.unregistered",
     ] {
         assert!(
             events
@@ -233,7 +237,7 @@ async fn enrollment_refresh_noop_change_and_remove_are_durable() {
     let store = StateStoreHandle::open(root.join("state.db")).expect("store");
     let owner = PrincipalId::local_owner();
     let enrolled = store
-        .enroll_user_package(
+        .register_user_package(
             owner.clone(),
             snapshot("1.0.0", b"one"),
             IdempotencyKey::parse("enroll").expect("key"),
@@ -244,7 +248,7 @@ async fn enrollment_refresh_noop_change_and_remove_are_durable() {
     assert_eq!(enrolled.user_package.revision, Revision::INITIAL);
     let id = enrolled.user_package.user_package_id;
     let replay = store
-        .replay_user_package_enroll(
+        .replay_user_package_register(
             owner.clone(),
             "C:/fixture/local".to_owned(),
             IdempotencyKey::parse("enroll").expect("key"),
@@ -323,7 +327,7 @@ async fn enrollment_refresh_noop_change_and_remove_are_durable() {
         2
     );
     let removed = store
-        .remove_user_package(
+        .unregister_user_package(
             owner.clone(),
             id,
             Revision::new(2).expect("revision"),
@@ -350,9 +354,9 @@ async fn enrollment_refresh_noop_change_and_remove_are_durable() {
             .map(|event| event.kind.as_str())
             .collect::<Vec<_>>(),
         [
-            "user_package.enrolled",
+            "user_package.registered",
             "user_package.refreshed",
-            "user_package.removed"
+            "user_package.unregistered"
         ]
     );
     assert_eq!(events.events.len(), 3);
@@ -375,7 +379,7 @@ async fn duplicate_identity_or_package_id_is_rejected() {
     let store = StateStoreHandle::open(root.join("state.db")).expect("store");
     let owner = PrincipalId::local_owner();
     store
-        .enroll_user_package(
+        .register_user_package(
             owner.clone(),
             snapshot("1.0.0", b"one"),
             IdempotencyKey::parse("first").expect("key"),
@@ -384,7 +388,7 @@ async fn duplicate_identity_or_package_id_is_rejected() {
         .await
         .expect("first");
     let duplicate = store
-        .enroll_user_package(
+        .register_user_package(
             owner,
             snapshot("2.0.0", b"two"),
             IdempotencyKey::parse("second").expect("key"),
@@ -392,7 +396,7 @@ async fn duplicate_identity_or_package_id_is_rejected() {
         )
         .await
         .expect_err("duplicate");
-    assert_eq!(duplicate.code(), UserPackageErrorCode::AlreadyEnrolled);
+    assert_eq!(duplicate.code(), UserPackageErrorCode::AlreadyRegistered);
     drop(store);
     std::fs::remove_dir_all(root).expect("cleanup");
 }

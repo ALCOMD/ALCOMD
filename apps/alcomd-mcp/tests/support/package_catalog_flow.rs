@@ -60,7 +60,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         };
         packages.push(
             writer
-                .user_package_enroll(UserPackageEnrollParams {
+                .user_package_register(UserPackageRegisterParams {
                     source_path: source.to_string_lossy().into_owned(),
                     idempotency_key: "same-key-for-different-callers".into(),
                 })
@@ -115,7 +115,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         second
     );
     let details_request = json!({
-        "package_id":"com.example.catalog", "project_id":project_id, "expected_revision":revision
+        "package_id":"com.example.catalog", "project_id":project_id, "expected_content_revision":revision
     });
     let details = data(
         call(&sa, &mut trace, "get_package", details_request.clone())
@@ -133,12 +133,12 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     );
     let selector = json!({"kind":"user_package","user_package_id":packages[0].user_package_id});
     let plan = data(call(&sa, &mut trace, "plan_package_install", json!({
-        "project_id":project_id, "expected_revision":revision, "package_id":"com.example.catalog",
+        "project_id":project_id, "expected_content_revision":revision, "package_id":"com.example.catalog",
         "source":selector, "version_selector":{"kind":"exact", "version":"1.0.0"},
     })).await.expect("exact install plan"));
     assert!(!installed.exists());
     let recommended = data(call(&sa, &mut trace, "plan_package_install", json!({
-        "project_id":project_id, "expected_revision":revision, "package_id":"com.example.catalog",
+        "project_id":project_id, "expected_content_revision":revision, "package_id":"com.example.catalog",
         "source":selector,
     })).await.expect("recommended install plan"));
     assert_eq!(recommended["sources"], plan["sources"]);
@@ -193,14 +193,14 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             "plan_package_install",
             json!({
                 "project_id":project_id, "package_id":"com.example.catalog", "source":selector,
-                "expected_revision":favorited.revision
+                "expected_content_revision":favorited.revision
             }),
         )
         .await
         .expect("registry revision cannot authorize package planning"),
         "revision_conflict",
     );
-    let apply = json!({"plan_id":plan["plan"]["plan_id"],"expected_revision":plan["plan"]["project_revision"],"idempotency_key":"catalog-install","confirm":true});
+    let apply = json!({"plan_id":plan["plan"]["plan_id"],"idempotency_key":"catalog-install","confirm":true});
     let result = data(
         call(&sb, &mut trace, "apply_package_changes", apply.clone())
             .await
@@ -230,10 +230,10 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     std::fs::remove_file(installed.join("fixture.txt"))
         .expect("simulate disposable missing package file");
     let plan = data(call(&sa, &mut trace, "plan_package_reinstall", json!({
-        "project_id":project_id, "expected_revision":revision, "package_id":"com.example.catalog", "source":selector,
+        "project_id":project_id, "expected_content_revision":revision, "package_id":"com.example.catalog", "source":selector,
     })).await.expect("reinstall original version"));
     let result = data(call(&sa, &mut trace, "apply_package_changes", json!({
-        "plan_id":plan["plan"]["plan_id"],"expected_revision":revision,"idempotency_key":"catalog-reinstall","confirm":true,
+        "plan_id":plan["plan"]["plan_id"],"idempotency_key":"catalog-reinstall","confirm":true,
     })).await.expect("apply original reinstall"));
     let reinstalled = terminal(
         &sa,
@@ -319,7 +319,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             owner
                 .package_plan_upgrade(alcomd_protocol::PackagePlanInstallParams {
                     project_id: project_id.clone(),
-                    expected_revision: revision,
+                    expected_content_revision: revision,
                     package_id: "com.example.catalog".into(),
                     version_range: Some("^2.0.0".into()),
                     repository_id: None,
@@ -332,7 +332,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             owner
                 .package_plan_downgrade(alcomd_protocol::PackagePlanDowngradeParams {
                     project_id: project_id.clone(),
-                    expected_revision: revision,
+                    expected_content_revision: revision,
                     package_id: "com.example.catalog".into(),
                     version: version.into(),
                     repository_id: None,
@@ -344,7 +344,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         .expect("original native package use case");
         if action == "upgrade" {
             let recommended = data(call(&sa, &mut trace, "plan_package_changes", json!({
-                "project_id":project_id, "expected_revision":revision, "package_id":"com.example.catalog",
+                "project_id":project_id, "expected_content_revision":revision, "package_id":"com.example.catalog",
                 "source":selected, "intent":{"kind":"upgrade"},
             })).await.expect("recommended upgrade plan"));
             assert_eq!(
@@ -358,7 +358,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             json!({"kind":action,"version":version})
         };
         let plan = data(call(&sa,&mut trace,"plan_package_changes",json!({
-            "project_id":project_id,"expected_revision":revision,"package_id":"com.example.catalog",
+            "project_id":project_id,"expected_content_revision":revision,"package_id":"com.example.catalog",
             "source":selected,"intent":intent,
         })).await.expect("same Core plan through frozen SDK"));
         assert_eq!(
@@ -366,7 +366,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
             native.change_set_fingerprint
         );
         let accepted = data(call(&sa,&mut trace,"apply_package_changes",json!({
-            "plan_id":plan["plan"]["plan_id"],"expected_revision":revision,"confirm":true,"idempotency_key":action,
+            "plan_id":plan["plan"]["plan_id"],"confirm":true,"idempotency_key":action,
         })).await.expect("apply the reviewed plan"));
         let state = terminal(
             &sa,
@@ -388,13 +388,13 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
         .content_revision
         .expect("content revision");
     let bulk = data(call(&sa,&mut trace,"plan_package_changes",json!({
-        "project_id":project_id,"expected_revision":revision,"intent":{"kind":"bulk","intents":[
+        "project_id":project_id,"expected_content_revision":revision,"intent":{"kind":"bulk","intents":[
             {"kind":"remove","package_id":"com.example.fixture"},
             {"kind":"reinstall","package_id":"com.example.catalog","source":selector},
         ]},
     })).await.expect("same Core bulk plan"));
     let accepted = data(call(&sa,&mut trace,"apply_package_changes",json!({
-        "plan_id":bulk["plan"]["plan_id"],"expected_revision":revision,"confirm":true,"idempotency_key":"catalog-bulk",
+        "plan_id":bulk["plan"]["plan_id"],"confirm":true,"idempotency_key":"catalog-bulk",
     })).await.expect("apply reviewed bulk plan"));
     let state = terminal(
         &sa,
@@ -414,13 +414,13 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     let native = owner
         .package_plan_resolve(alcomd_protocol::PackagePlanResolveParams {
             project_id: project_id.clone(),
-            expected_revision: revision,
+            expected_content_revision: revision,
             include_prerelease: Some(false),
         })
         .await
         .expect("native resolve");
     let resolved = data(call(&sa,&mut trace,"plan_package_changes",json!({
-        "project_id":project_id,"expected_revision":revision,"intent":{"kind":"resolve","include_prerelease":false},
+        "project_id":project_id,"expected_content_revision":revision,"intent":{"kind":"resolve","include_prerelease":false},
     })).await.expect("same resolver"));
     assert_eq!(
         resolved["plan"]["change_set_fingerprint"],
@@ -464,7 +464,7 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     let native_plan = authenticated
         .package_plan_resolve(alcomd_protocol::PackagePlanResolveParams {
             project_id: project_id.clone(),
-            expected_revision: revision,
+            expected_content_revision: revision,
             include_prerelease: Some(false),
         })
         .await
@@ -475,7 +475,6 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     );
     let apply_native = alcomd_protocol::PackageApplyPlanParams {
         plan_id: native_plan.plan_id,
-        expected_revision: Some(revision),
         idempotency_key: "catalog-native-apply".into(),
     };
     let receipt = authenticated

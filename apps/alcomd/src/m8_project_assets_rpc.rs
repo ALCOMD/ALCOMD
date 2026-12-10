@@ -156,12 +156,12 @@ async fn inventory_page(
     use app::CandidateQueryError as Error;
     let project = app::ProjectId::parse(&params.project_id).map_err(|_| Error::InvalidInput)?;
     let limit = validate_page(params.limit, params.cursor.as_deref())?;
-    if !(1..=9_007_199_254_740_991).contains(&params.expected_revision) {
+    if !(1..=9_007_199_254_740_991).contains(&params.expected_project_revision) {
         return Err(Error::InvalidInput);
     }
     let connection = access.principal().as_str();
     let evidence = registry
-        .project_inventory(access, project, params.expected_revision)
+        .project_inventory(access, project, params.expected_project_revision)
         .await?;
     let snapshot = fingerprint(
         key,
@@ -169,7 +169,7 @@ async fn inventory_page(
             "projectInventory",
             connection,
             project,
-            params.expected_revision,
+            params.expected_project_revision,
             &evidence,
         ),
     )?;

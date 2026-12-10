@@ -17,6 +17,7 @@
 | `backups.create` | 已提供 · 项目备份对话框选择目的地及覆盖项，确认创建 | 已提供 · backup create | 已提供 · alcomd_create_backup；项目修订、可选目的地和备份选项 |
 | `backups.createDefaults` | 已提供 · 打开项目备份对话框时从 Core 读取建议文件名、父目录和默认选项 | 仅本机交互 · 原生 SDK 提供只读预填，backup create 可直接采用 Core 默认值 | 仅本机交互 · alcomd_create_backup 可直接采用 Core 默认值 |
 | `backups.restore` | 已提供 · 项目列表「恢复备份」选择 ZIP、名称或目的地 | 已提供 · backup restore | 已提供 · alcomd_restore_backup；确认源 ZIP 及恢复目标 |
+| `backups.restoreDefaults` | 已提供 · 选择 ZIP 后由 Core 返回建议名称和父目录 | 仅本机交互 · 原生 SDK 可读取，backup restore 可直接采用 Core 默认值 | 仅本机交互 · alcomd_restore_backup 可直接采用 Core 默认值 |
 | `events.list` | 已提供 · 任务页查看历史事件，按上一页的末序号续读 | 已提供 · events list | 已提供 · alcomd_list_events |
 | `events.subscribe` | 已提供 · 应用连接到 Core 后订阅任务和资源变化，按会话游标续接 | 已提供 · events subscribe 等待一个通知 | 已提供 · alcomd_subscribe_events 最多等待十秒，在 HTTP 请求期限内返回。CLI 和 MCP 使用返回的游标续接 |
 | `extensions.cliCommands.invoke` | 协议专用 · GUI 按已签名的可移植界面声明展示并分派控件动作 | 已提供 · `extension run` | 协议专用 · MCP 使用单独签名的工具声明和导出 |
@@ -42,27 +43,27 @@
 | `operations.cancel` | 已提供 · 任务详情确认取消 | 已提供 · operation cancel | 已提供 · alcomd_cancel_operation |
 | `operations.get` | 已提供 · 打开任务、查看进度和终态 | 已提供 · operation get 和 operation follow 按同一任务 ID 查询 | 已提供 · alcomd_get_operation |
 | `operations.list` | 已提供 · 任务列表及活动任务指示器读取分页 | 已提供 · operation list | 已提供 · alcomd_list_operations |
-| `packages.applyPlan` | 已提供 · 软件包审阅窗口提交当前预演所得计划 | 已提供 · package apply-plan；或各预演命令确认后提交 | 已提供 · alcomd_apply_package_changes；确认原计划、修订和幂等键 |
+| `packages.applyPlan` | 已提供 · 软件包审阅窗口提交当前预演所得计划 | 已提供 · package apply-plan；或各预演命令确认后提交 | 已提供 · alcomd_apply_package_changes；确认原计划并提交幂等键 |
 | `packages.planBulk` | 已提供 · 自定义软件包计划可组合多个有序意图 | 已提供 · package bulk | 已提供 · alcomd_plan_package_changes；使用 bulk 意图，经 mcp.packages.plan |
 | `packages.planDowngrade` | 已提供 · 软件包版本菜单选择较低版本，可确认精确 Unity 例外 | 已提供 · package downgrade | 已提供 · alcomd_plan_package_changes；降级意图，经 mcp.packages.plan |
 | `packages.planInstall` | 已提供 · 软件包表采用 Core 推荐；自定义计划可指定范围、来源及预发布策略 | 已提供 · package install；省略版本走 Core，可显式传范围、来源或精确例外 | 已提供 · alcomd_plan_package_install 或 alcomd_plan_package_changes；缺省版本由 Core 选择 |
 | `packages.planReinstall` | 已提供 · 软件包行菜单重装选中包；工作区菜单可全部重装 | 已提供 · package reinstall | 已提供 · alcomd_plan_package_reinstall 或 alcomd_plan_package_changes；按锁定包重装 |
-| `packages.planRemove` | 已提供 · 软件包行的移除动作预演连带变更 | 已提供 · package remove | 已提供 · alcomd_plan_package_uninstall；通用 changes 工具也接受移除意图 |
+| `packages.planRemove` | 已提供 · 软件包行的移除动作预演连带变更 | 已提供 · package remove | 已提供 · alcomd_plan_package_remove；通用 changes 工具也接受移除意图 |
 | `packages.planResolve` | 已提供 · 软件包菜单或自定义计划，后者支持本次解析的显式策略 | 已提供 · package resolve | 已提供 · alcomd_plan_package_changes；解析意图，经 mcp.packages.plan |
 | `packages.planUpgrade` | 已提供 · 软件包表采用 Core 推荐；自定义计划可指定范围、来源及预发布策略 | 已提供 · package upgrade；省略版本走 Core，可显式传范围、来源或精确例外 | 已提供 · alcomd_plan_package_changes；升级意图可省略版本 |
-| `packages.projectInventory` | 已提供 · 项目详情打开已安装软件包清单 | 已提供 · package inventory；支持项目修订及分页 | 已提供 · alcomd_list_installed_packages；直接读取项目清单 |
+| `packages.getProjectInventory` | 已提供 · 项目详情打开软件包清单 | 已提供 · package inventory；支持项目修订及分页 | 已提供 · alcomd_get_project_package_inventory；直接读取项目清单 |
 | `packages.queryProjectCandidates` | 已提供 · 项目包表、版本和来源选择器按当前项目快照查询 | 已提供 · package candidates；项目、修订与候选视图 | 已提供 · alcomd_query_project_candidates 接受原生候选视图及分页。alcomd_search_packages、alcomd_get_package 和 alcomd_list_package_sources 提供搜索、详情和来源视图 |
-| `packages.userPackages.enroll` | 已提供 · 资源页的用户包列表选择本地目录登记 | 已提供 · package user-package enroll | 已提供 · alcomd_enroll_user_package |
+| `packages.userPackages.register` | 已提供 · 资源页的用户包列表选择本地目录登记 | 已提供 · package user-package register | 已提供 · alcomd_register_user_package |
 | `packages.userPackages.get` | 已提供 · 用户包详情查询选定来源 | 已提供 · package user-package get | 已提供 · alcomd_get_user_package |
 | `packages.userPackages.list` | 已提供 · 资源页读取本地用户包清单 | 已提供 · package user-package list | 已提供 · alcomd_list_user_packages |
 | `packages.userPackages.refresh` | 已提供 · 用户包详情重新读取目录 | 已提供 · package user-package refresh | 已提供 · alcomd_refresh_user_package |
-| `packages.userPackages.remove` | 已提供 · 用户包详情移除登记 | 已提供 · package user-package remove | 已提供 · alcomd_remove_user_package |
+| `packages.userPackages.unregister` | 已提供 · 用户包详情移除登记 | 已提供 · package user-package unregister | 已提供 · alcomd_unregister_user_package |
 | `projectTemplates.edit` | 已提供 · 模板详情编辑并确认保存 | 已提供 · template edit | 已提供 · alcomd_edit_project_template |
 | `projectTemplates.export` | 已提供 · 模板详情选择输出位置后导出 | 已提供 · template export | 已提供 · alcomd_export_project_template |
 | `projectTemplates.get` | 已提供 · 模板详情读取定义与附件 | 已提供 · template get | 已提供 · alcomd_get_project_template |
 | `projectTemplates.list` | 已提供 · 模板工作区和创建项目对话框列出可用模板 | 已提供 · template list | 已提供 · alcomd_list_project_templates |
 | `projectTemplates.remove` | 已提供 · 模板工作区确认移除所选模板 | 已提供 · template remove | 已提供 · alcomd_remove_project_template |
-| `projectTemplates.save` | 已提供 · 模板工作区创建并保存用户模板 | 已提供 · template save | 已提供 · alcomd_create_project_template |
+| `projectTemplates.save` | 已提供 · 模板工作区创建并保存用户模板 | 已提供 · template save | 已提供 · alcomd_save_project_template |
 | `projects.applyCopy` | 已提供 · 复制对话框确认原计划 | 已提供 · project apply-copy；或 project copy 确认后提交 | 已提供 · alcomd_apply_project_copy；确认原计划 |
 | `projects.applyDeleteDirectory` | 已提供 · 项目目录删除对话框确认原计划 | 已提供 · project apply-delete-directory；或 project delete-directory 确认后提交 | 已提供 · alcomd_apply_project_delete_directory |
 | `projects.applyUnityMigration` | 已提供 · 确认迁移对话框中已审阅的计划 | 已提供 · project apply-unity-migration；或 project migrate-unity 确认后提交 | 已提供 · alcomd_apply_project_unity_migration |
@@ -77,23 +78,24 @@
 | `projects.register` | 已提供 · 项目列表选择现有目录登记 | 已提供 · project register | 已提供 · alcomd_register_project；返回原登记快照 |
 | `projects.setFavorite` | 已提供 · 项目行或卡片的收藏按钮 | 已提供 · project set-favorite | 已提供 · alcomd_set_project_favorite |
 | `projects.unregister` | 已提供 · 项目操作菜单从列表移除登记 | 已提供 · project unregister | 已提供 · alcomd_unregister_project |
-| `repositories.cancelListRegistration` | 已提供 · 导入对话框按导入键停止后续登记 | 已提供 · repository cancel-list-registration | 已提供 · alcomd_cancel_repository_import |
-| `repositories.exportListFile` | 已提供 · 导出对话框确认预览、格式和目标文件 | 已提供 · repository export-list-file | 已提供 · alcomd_export_repository_file |
+| `repositories.listImport.cancel` | 已提供 · 导入对话框按导入键停止后续登记 | 已提供 · repository cancel-list-import | 已提供 · alcomd_cancel_repository_import |
+| `repositories.exportListFile` | 已提供 · 导出对话框确认预览、格式和目标文件 | 已提供 · repository export-list-file，交互确认或传入 --yes | 已提供 · alcomd_export_repository_file |
 | `repositories.get` | 已提供 · 打开仓库详情 | 已提供 · repository get | 已提供 · alcomd_get_repository |
-| `repositories.importListFile` | 已提供 · 确认已解析的仓库预览后提交预览 ID | 已提供 · repository import-list-file | 已提供 · alcomd_import_repository_file |
+| `repositories.listImport.apply` | 已提供 · 确认已解析的仓库预览后提交预览 ID | 已提供 · repository apply-list-import | 已提供 · alcomd_apply_repository_import |
 | `repositories.inspect` | 已提供 · 添加对话框检查本地或远程来源，可指定请求头 | 已提供 · repository inspect | 已提供 · alcomd_inspect_repository |
-| `repositories.inspectListFile` | 已提供 · 选择仓库文件，查看逐行结果 | 已提供 · repository inspect-list-file | 已提供 · alcomd_inspect_repository_file |
+| `repositories.listImport.inspect` | 已提供 · 选择仓库文件，查看逐行结果 | 已提供 · repository inspect-list-import | 已提供 · alcomd_inspect_repository_import |
 | `repositories.list` | 已提供 · 资源页按 Core 顺序列出仓库 | 已提供 · repository list | 已提供 · alcomd_list_repositories |
 | `repositories.move` | 已提供 · 仓库列表按顺序指纹移动选中仓库 | 已提供 · repository move | 已提供 · alcomd_move_repository |
-| `repositories.packages` | 已提供 · 仓库详情查看完整的包版本分页 | 已提供 · repository packages | 已提供 · alcomd_list_repository_packages |
+| `repositories.listPackages` | 已提供 · 仓库详情查看完整的包版本分页 | 已提供 · repository packages | 已提供 · alcomd_list_repository_packages |
 | `repositories.previewListExport` | 已提供 · 导出对话框预览选定格式 | 已提供 · repository preview-list-export | 已提供 · alcomd_preview_repository_export |
-| `repositories.previewListImport` | 已提供 · 确认清单后只读下载并预览仓库和软件包 | 已提供 · repository preview-list-import | 已提供 · alcomd_preview_repository_import |
+| `repositories.listImport.preview` | 已提供 · 下载并冻结短期预览，原请求和键可恢复 | 已提供 · repository preview-list-import | 已提供 · alcomd_preview_repository_import |
+| `repositories.listImport.listPackages` | 已提供 · 展开预览条目后只读翻页 | 已提供 · repository list-import-packages | 已提供 · alcomd_list_repository_import_packages |
 | `repositories.refresh` | 已提供 · 仓库详情刷新原目标 | 已提供 · repository refresh | 已提供 · alcomd_refresh_repository |
 | `repositories.refreshAll` | 已提供 · 资源页刷新全部仓库 | 已提供 · repository refresh-all | 已提供 · alcomd_refresh_all_repositories |
 | `repositories.register` | 已提供 · 确认同一调用者检查过的预览 ID | 已提供 · repository register | 已提供 · alcomd_register_repository |
 | `repositories.setCredentials` | 已提供 · 仓库详情修改或清除请求凭据 | 已提供 · repository set-credentials | 已提供 · alcomd_set_repository_credentials |
 | `repositories.setDisplayName` | 已提供 · 仓库详情修改显示名称 | 已提供 · repository set-display-name | 已提供 · alcomd_set_repository_display_name |
-| `repositories.unregister` | 已提供 · 仓库详情确认移除目标和修订 | 已提供 · repository unregister | 已提供 · alcomd_remove_repository |
+| `repositories.unregister` | 已提供 · 仓库详情确认移除目标和修订 | 已提供 · repository unregister | 已提供 · alcomd_unregister_repository |
 | `settings.get` | 已提供 · 设置页读取快照和修订 | 已提供 · settings get | 已提供 · alcomd_get_settings |
 | `settings.update` | 已提供 · 设置页按修订保存用户更改的字段 | 已提供 · settings update | 已提供 · alcomd_update_settings |
 | `state.check` | 已提供 · 任务页发起 Core 检查并转到已受理的任务 | 已提供 · state check | 已提供 · alcomd_check_state |
@@ -105,11 +107,11 @@
 | `unity.installations.register` | 已提供 · Unity 设置指定编辑器路径登记 | 已提供 · unity register | 已提供 · alcomd_register_unity_installation |
 | `unity.installations.remove` | 已提供 · Unity 设置确认移除已选安装 | 已提供 · unity remove | 已提供 · alcomd_remove_unity_installation |
 | `unity.launch` | 已提供 · 项目列表及详情选择编辑器启动项目 | 已提供 · unity launch | 已提供 · alcomd_launch_unity |
-| `unity.launchOptions` | 已提供 · 项目启动与迁移前读取匹配项、可选版本 | 已提供 · unity launch-options | 已提供 · alcomd_get_unity_launch_options |
+| `unity.getLaunchOptions` | 已提供 · 项目启动与迁移前读取匹配项、可选版本 | 已提供 · unity launch-options | 已提供 · alcomd_get_unity_launch_options |
 | `unity.projectLaunchConfig.clear` | 已提供 · 项目启动参数对话框清除覆盖 | 已提供 · unity project-launch-config-clear | 已提供 · alcomd_clear_project_launch_config |
 | `unity.projectLaunchConfig.get` | 已提供 · 项目详情与启动参数对话框读取生效值 | 已提供 · unity project-launch-config-get | 已提供 · alcomd_get_project_launch_config |
 | `unity.projectLaunchConfig.set` | 已提供 · 项目启动参数对话框保存覆盖 | 已提供 · unity project-launch-config-set | 已提供 · alcomd_set_project_launch_config |
-| `unity.writerState` | 已提供 · 项目详情读取 Unity 写入状态 | 已提供 · unity writer-state | 已提供 · alcomd_get_unity_writer_state |
+| `unity.getWriterState` | 已提供 · 项目详情读取 Unity 写入状态 | 已提供 · unity writer-state | 已提供 · alcomd_get_unity_writer_state |
 
 ## 本机交互
 

@@ -69,7 +69,6 @@ async fn repository_list_file_requires_matching_preview_and_preserves_line_numbe
                 key,
                 overwrite_existing: true,
                 previous: None,
-                package_page: None,
             },
         )
     };
@@ -112,8 +111,41 @@ async fn repository_list_file_requires_matching_preview_and_preserves_line_numbe
     let ready = preview(reviewed_again.fingerprint.clone(), key("review"))
         .await
         .expect("prepare import");
+    let prepare_count = counters.requests.load(Ordering::SeqCst);
+    let replay = preview(reviewed_again.fingerprint.clone(), key("review"))
+        .await
+        .expect("recover the prepared preview using the same key");
+    assert_eq!(ready.id, replay.id);
+    assert_eq!(counters.requests.load(Ordering::SeqCst), prepare_count);
+    assert!(matches!(
+        preview("a".repeat(64), key("review")).await,
+        Err(RepositoryListError("idempotency_conflict"))
+    ));
+    let replace = || {
+        files.preview_import(
+            &access,
+            &registry,
+            alcomd_application::ImportReviewRequest {
+                path: path.clone(),
+                fingerprint: reviewed_again.fingerprint.clone(),
+                key: key("review-replacement"),
+                overwrite_existing: true,
+                previous: Some(ready.id),
+            },
+        )
+    };
+    let replacement = replace().await.expect("replace the reviewed handle");
+    assert_ne!(ready.id, replacement.id);
+    assert_eq!(
+        replace().await.expect("recover a replacement preview").id,
+        replacement.id
+    );
+    assert!(matches!(
+        preview(reviewed_again.fingerprint.clone(), key("review")).await,
+        Err(RepositoryListError("repository_list_preview_expired"))
+    ));
     let applied = files
-        .apply_import(&access, &registry, ready.id, key("import"))
+        .apply_import(&access, &registry, replacement.id, key("import"))
         .await
         .expect("apply reviewed TXT list");
     assert!(applied.contains(&(3, RepositoryBatchItem::Added)));

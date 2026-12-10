@@ -27,9 +27,9 @@ export interface RepositoryListImportPreviewParams {
     idempotencyKey: string;
     overwriteExisting?: boolean;
     previousPreviewId?: string;
-    packageLine?: number;
-    packageOffset?: number;
 }
+export interface RepositoryListImportPackagesParams { previewId: string; line: number; offset: number }
+export interface RepositoryListImportPackagesResult { packages: string[] }
 export interface RepositoryListImportPreviewItem {
     line: number;
     status: "ready" | "update" | "existing" | "failed" | "unprocessed";

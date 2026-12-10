@@ -95,7 +95,7 @@ test("interrupted writes close the connection and report an unknown outcome", as
     assert.equal((await request()).params.idempotencyKey, "keep-this");
     await assert.rejects(client.exchange("system.status", {}), kind("invalid_request"));
     cancellation.abort();
-    await assert.rejects(write, kind("cancelled", true));
+    await assert.rejects(write, (error) => kind("cancelled", true)(error) && error.code === "write_outcome_unknown");
     await assert.rejects(client.exchange("system.status", {}), kind("transport"));
 });
 
@@ -103,8 +103,23 @@ test("a deadline does not retry or re-key a dispatched write", async () => {
     const { client, request } = connection();
     const write = client.exchange("packages.apply", { idempotencyKey: "same-key" }, { timeoutMs: 30 }, true);
     assert.equal((await request()).params.idempotencyKey, "same-key");
-    await assert.rejects(write, kind("timeout", true));
+    await assert.rejects(write, (error) => kind("timeout", true)(error) && error.code === "write_outcome_unknown");
     await assert.rejects(client.exchange("system.status", {}), kind("transport"));
+});
+
+test("preserves the helper's distinction between pre-send failure and an unknown write result", async () => {
+    for (const status of [{}, { code: "write_outcome_unknown", outcomeUnknown: true }]) {
+        const { client, request, respond } = connection();
+        try {
+            const pending = client.exchange("settings.update", { idempotencyKey: "same-key" }, {}, true);
+            const sent = await request();
+            respond({ id: sent.id, error: { kind: "transport", message: "Transport failure.", ...status } });
+            await assert.rejects(pending, (error) =>
+                kind("transport", status.outcomeUnknown)(error) && error.code === status.code);
+        } finally {
+            client.close();
+        }
+    }
 });
 
 test("a mismatched response or competing result and error fields invalidate the connection", async () => {

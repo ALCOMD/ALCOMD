@@ -35,7 +35,7 @@ use alcomd_application::{
     UnityMigrationOperationRecord, UnityMigrationPhase, UnityMigrationPlanDraft,
     UnityMigrationPlanOutcome, UnityMigrationPlanRecord, UnregisterResult, UserPackageCursor,
     UserPackageError, UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord,
-    UserPackageRemoveResult, UserPackageSnapshot, UserPackageStore, UserPackageWriteResult,
+    UserPackageSnapshot, UserPackageStore, UserPackageUnregisterResult, UserPackageWriteResult,
 };
 use alcomd_application::{ProjectRefreshItem, ProjectRefreshProgress, ProjectRefreshStore};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, mpsc, oneshot, watch};
@@ -1106,7 +1106,7 @@ impl M4Store for StateStoreHandle {
 }
 
 impl UserPackageStore for StateStoreHandle {
-    async fn replay_user_package_enroll(
+    async fn replay_user_package_register(
         &self,
         caller: PrincipalId,
         source_path: String,
@@ -1168,7 +1168,7 @@ impl UserPackageStore for StateStoreHandle {
         .await
     }
 
-    async fn enroll_user_package(
+    async fn register_user_package(
         &self,
         caller: PrincipalId,
         snapshot: UserPackageSnapshot,
@@ -1208,14 +1208,14 @@ impl UserPackageStore for StateStoreHandle {
         .await
     }
 
-    async fn remove_user_package(
+    async fn unregister_user_package(
         &self,
         caller: PrincipalId,
         user_package_id: UserPackageId,
         expected_revision: Revision,
         key: IdempotencyKey,
         now_ms: u64,
-    ) -> Result<UserPackageRemoveResult, UserPackageError> {
+    ) -> Result<UserPackageUnregisterResult, UserPackageError> {
         self.request_worker(
             move |connection| {
                 m7_user_packages::remove(
@@ -2570,10 +2570,13 @@ impl M7UnityMigrationStore for StateStoreHandle {
         &self,
         owner: PrincipalId,
         plan_id: PlanId,
+        target: Option<alcomd_application::UnityMigrationTarget>,
         key: IdempotencyKey,
     ) -> Result<Option<UnityMigrationApplyOutcome>, M7UnityMigrationError> {
         self.request_worker(
-            move |connection| m7_unity_migration::replay_apply(connection, &owner, plan_id, &key),
+            move |connection| {
+                m7_unity_migration::replay_apply(connection, &owner, plan_id, target, &key)
+            },
             m7_unity_migration::unavailable,
         )
         .await
@@ -2583,11 +2586,14 @@ impl M7UnityMigrationStore for StateStoreHandle {
         &self,
         owner: PrincipalId,
         plan_id: PlanId,
+        target: Option<alcomd_application::UnityMigrationTarget>,
         key: IdempotencyKey,
         now_ms: u64,
     ) -> Result<UnityMigrationApplyOutcome, M7UnityMigrationError> {
         self.request_worker(
-            move |connection| m7_unity_migration::accept(connection, &owner, plan_id, &key, now_ms),
+            move |connection| {
+                m7_unity_migration::accept(connection, &owner, plan_id, target, &key, now_ms)
+            },
             m7_unity_migration::unavailable,
         )
         .await

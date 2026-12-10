@@ -26,6 +26,10 @@ export interface EventSubscription {
 
 export type CommandMethod = Exclude<keyof NativeRpcMethods, "events.subscribe">;
 
+// Let the native client enforce each method's read budget. This longer timer
+// covers an unresponsive bridge whose own deadline cannot reach this process.
+const READ_BRIDGE_TIMEOUT_MS = 70_000;
+
 export interface AlcomdClient {
     readonly hello: HelloResponse;
     request<M extends CommandMethod>(
@@ -39,6 +43,7 @@ export interface AlcomdClient {
 class NativeClient implements AlcomdClient {
     readonly #helperPath: string | undefined;
     readonly #clientName: string | undefined;
+    readonly #requestTimeout: number | undefined;
     readonly #timeout: number;
     readonly #bridge: FramedBridge;
     readonly #subscriptions = new Set<FramedBridge>();
@@ -50,6 +55,7 @@ class NativeClient implements AlcomdClient {
         this.#bridge = bridge;
         this.#helperPath = options.helperPath;
         this.#clientName = options.clientName;
+        this.#requestTimeout = options.timeoutMs;
         this.#timeout = timeout;
     }
 
@@ -61,7 +67,8 @@ class NativeClient implements AlcomdClient {
         if (kind !== "read" && kind !== "write") {
             throw new AlcomdSdkError("invalid_request", "The method is not an SDK command.");
         }
-        const timeoutMs = requestTimeout(options.timeoutMs, this.#timeout);
+        const defaultTimeout = this.#requestTimeout ?? (kind === "read" ? READ_BRIDGE_TIMEOUT_MS : this.#timeout);
+        const timeoutMs = requestTimeout(options.timeoutMs, defaultTimeout);
         return await this.#bridge.exchange(method, params, { ...options, timeoutMs }, kind === "write") as NativeRpcMethods[M]["result"];
     }
 

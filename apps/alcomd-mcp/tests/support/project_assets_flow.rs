@@ -46,7 +46,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
         call(
             &connection,
             &mut trace,
-            "create_project_template",
+            "save_project_template",
             save.clone(),
         )
         .await
@@ -117,7 +117,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
     );
     error(
         lost.expect("MCP reports the interrupted Core response"),
-        "core_write_outcome_unknown",
+        "write_outcome_unknown",
     );
     let removed = data(
         call(
@@ -144,7 +144,7 @@ async fn frozen_sdk_template_lifecycle_replays_removal_after_recreation() {
         call(
             &connection,
             &mut trace,
-            "create_project_template",
+            "save_project_template",
             json!({
                 "source":{"kind":"file","source_file":output.to_string_lossy()},
                 "confirm":true,"idempotency_key":"template-lifecycle-reimport"
@@ -293,11 +293,11 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     let connection = sdk(Some(&http.url), &core).await;
     let mut trace = Vec::new();
     let mut inventory_args =
-        json!({"project_id":project_id,"expected_revision":revision,"limit":1});
+        json!({"project_id":project_id,"expected_project_revision":revision,"limit":1});
     let native = owner
-        .project_inventory(ProjectInventoryParams {
+        .get_project_inventory(ProjectInventoryParams {
             project_id: project_id.into(),
-            expected_revision: revision,
+            expected_project_revision: revision,
             cursor: None,
             limit: Some(1),
         })
@@ -309,7 +309,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
         call(
             &connection,
             &mut trace,
-            "list_installed_packages",
+            "get_project_package_inventory",
             inventory_args.clone(),
         )
         .await
@@ -326,7 +326,7 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
         call(
             &connection,
             &mut trace,
-            "list_installed_packages",
+            "get_project_package_inventory",
             inventory_args.clone(),
         )
         .await
@@ -341,16 +341,16 @@ async fn frozen_sdk_project_inventory_and_template_edit_share_core() {
     let stale = call(
         &connection,
         &mut trace,
-        "list_installed_packages",
+        "get_project_package_inventory",
         inventory_args.clone(),
     )
     .await
     .expect("isolated project assets fixture");
     error(stale, "package_candidate_evidence_stale");
     let new = owner
-        .project_inventory(ProjectInventoryParams {
+        .get_project_inventory(ProjectInventoryParams {
             project_id: project_id.into(),
-            expected_revision: revision,
+            expected_project_revision: revision,
             cursor: None,
             limit: Some(50),
         })

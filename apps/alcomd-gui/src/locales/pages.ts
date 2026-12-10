@@ -2,7 +2,7 @@ import type { TranslationTable } from "../i18n-types";
 
 // Existing terms follow the frozen v3 resources; v4-only text is authored for this GUI.
 export const pageMessages: TranslationTable = {
-    "Installed packages": { "zh-CN": "已安装的软件包", "ja-JP": "インストール済みのパッケージ" },
+    "Project package inventory": { "zh-CN": "项目软件包清单", "ja-JP": "プロジェクトのパッケージ一覧" },
     "Requested version": { "zh-CN": "要求的版本", "ja-JP": "要求バージョン" },
     "Locked version": { "zh-CN": "锁定版本", "ja-JP": "ロック済みバージョン" },
     "Detected version": { "zh-CN": "检测到的版本", "ja-JP": "検出されたバージョン" },
@@ -827,7 +827,7 @@ export const pageMessages: TranslationTable = {
         "ja-JP": "パッケージを入れ直す"
     },
     "Reinstall All Installed Packages…": {
-        "zh-CN": "重装全部已安装的软件包…",
+        "zh-CN": "重装全部项目软件包清单…",
         "ja-JP": "インストール済みのすべてのパッケージを再インストール…"
     },
     "Reinstall selected": {

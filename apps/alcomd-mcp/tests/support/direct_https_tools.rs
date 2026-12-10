@@ -285,7 +285,7 @@ async fn https_repository_registry_confirmation_and_replay() {
         );
     }
     let unknown_id = alcomd_application::RepositoryId::new();
-    error(call(&writer,&mut trace,"remove_repository",json!({"repository_id":unknown_id.to_string(),"expected_revision":1,"idempotency_key":"unknown-remove","confirm":true})).await.expect("unknown repository ID"),"repository_not_registered");
+    error(call(&writer,&mut trace,"unregister_repository",json!({"repository_id":unknown_id.to_string(),"expected_revision":1,"idempotency_key":"unknown-remove","confirm":true})).await.expect("unknown repository ID"),"repository_not_registered");
     let refresh = json!({"repository_id":id,"expected_revision":refresh_revision,"idempotency_key":"refresh-registered","confirm":true});
     source.set_changed(false);
     let requests_before_refresh = source.requests.lock().await.len();
@@ -309,7 +309,7 @@ async fn https_repository_registry_confirmation_and_replay() {
     );
     let remove = json!({"repository_id":id,"expected_revision":refreshed["repository"]["revision"],"idempotency_key":"remove-registered","confirm":true});
     let removed = data(
-        call(&writer, &mut trace, "remove_repository", remove.clone())
+        call(&writer, &mut trace, "unregister_repository", remove.clone())
             .await
             .expect("remove original registry row"),
     );
@@ -317,7 +317,7 @@ async fn https_repository_registry_confirmation_and_replay() {
     assert!(removed.get("repository").is_none());
     assert_eq!(
         data(
-            call(&writer, &mut trace, "remove_repository", remove)
+            call(&writer, &mut trace, "unregister_repository", remove)
                 .await
                 .expect("remove recovery")
         )["replayed"],
@@ -561,7 +561,7 @@ async fn package_catalog_and_https_download(protected: bool) {
     let owner_plan = owner
         .package_plan_install(PackagePlanInstallParams {
             project_id: project_id.clone(),
-            expected_revision: revision,
+            expected_content_revision: revision,
             package_id: PACKAGE.into(),
             version_range: None,
             repository_id: None,
@@ -602,7 +602,7 @@ async fn package_catalog_and_https_download(protected: bool) {
             .iter()
             .any(|tool| tool.name == "alcomd_apply_package_changes")
     );
-    let arguments = json!({"project_id":project_id,"expected_revision":revision,"package_id":PACKAGE,
+    let arguments = json!({"project_id":project_id,"expected_content_revision":revision,"package_id":PACKAGE,
         "version_selector":{"kind":"latest_compatible"},"source":{"kind":"repository","repository_id":repository_id}});
     let plan = data(
         call(&reader, &mut trace, "plan_package_install", arguments)
@@ -624,7 +624,7 @@ async fn package_catalog_and_https_download(protected: bool) {
     );
     assert!(!plan.to_string().contains("isolated-vpm-package-fixture"));
     assert!(!installed.exists(), "planning does not publish files");
-    let apply = json!({"plan_id":plan["plan"]["plan_id"],"expected_revision":revision,"idempotency_key":"https-package-apply","confirm":true});
+    let apply = json!({"plan_id":plan["plan"]["plan_id"],"idempotency_key":"https-package-apply","confirm":true});
     let mut unconfirmed = apply.clone();
     unconfirmed["confirm"] = json!(false);
     assert!(

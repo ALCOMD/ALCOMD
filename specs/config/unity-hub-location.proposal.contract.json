@@ -531,7 +531,7 @@
                         "expectedRevision": {
                             "type": "integer",
                             "minimum": 1,
-                            "maximum": 18446744073709551615
+                            "maximum": 9007199254740991
                         },
                         "expectedTargetToken": {
                             "type": [

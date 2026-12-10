@@ -78,9 +78,9 @@ fn p6_methods_capabilities_errors_and_source_shapes_are_exact() {
             "packages.planBulk",
             "packages.userPackages.list",
             "packages.userPackages.get",
-            "packages.userPackages.enroll",
+            "packages.userPackages.register",
             "packages.userPackages.refresh",
-            "packages.userPackages.remove"
+            "packages.userPackages.unregister"
         ])
     );
     assert_eq!(
@@ -97,7 +97,7 @@ fn p6_methods_capabilities_errors_and_source_shapes_are_exact() {
             "package_not_installed",
             "package_intent_conflict",
             "user_package_not_found",
-            "user_package_already_enrolled",
+            "user_package_already_registered",
             "user_package_source_unavailable",
             "user_package_source_unsafe",
             "user_package_source_changed",

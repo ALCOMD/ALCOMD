@@ -127,7 +127,7 @@
             "type": "string",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
-        "revision": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "locale": {
             "type": "string", "minLength": 2, "maxLength": 15,
             "pattern": "^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$"
@@ -195,7 +195,7 @@
             "properties": {
                 "sessionId": {"$ref": "#/$defs/sessionId"},
                 "expectedSnapshotRevision": {"$ref": "#/$defs/revision"},
-                "sequence": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+                "sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
                 "requestId": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[!-~]+$"},
                 "action": {
                     "$ref": "https://alcomd.vrclearn.com/schema/extensions/portable-ui-v1.json#/$defs/action"

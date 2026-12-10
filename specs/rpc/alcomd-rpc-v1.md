@@ -62,6 +62,7 @@ payload_length bytes UTF-8 JSON payload
 - 完整 payload 的非 UTF-8、JSON 语法、envelope 或 params 错误是 RPC-level
   `invalid_request`，服务器返回结构化 error 后可继续处理该连接。
 - 服务器必须在按声明长度分配 payload 前检查上限。
+- 公共 RPC 与 MCP 的 JSON 整数范围为 `-9007199254740991` 至 `9007199254740991`。各字段继续遵守其 Schema 的具体范围。Core、GUI、CLI 和 SDK 不截断或舍入超出公共范围的整数。
 - M1 不支持 batch、compression、notification 或 server-initiated request。
 
 ## 4. Envelope
@@ -305,7 +306,8 @@ GUI 和 CLI 使用受平台保护的同账号端点，对应 `builtin:local-owne
 需要 capability `operations.v1` 与 permission `operations.read`。默认 limit 100、最大 1000，
 按 `(createdAtMs DESC, operationId DESC)` 排序。可选 cursor 是 opaque DTO，包含上一页最后一项
 的 createdAtMs/operationId；下一页使用严格 tuple comparison。客户端不得构造或解释 cursor，
-只应原样回传。新 Operation 插入不改变已继续向后的分页边界。
+只应原样回传。有后续记录时返回 `nextCursor`，末页和空页均省略。首次请求省略 `cursor`。
+新 Operation 插入不改变已继续向后的分页边界。
 
 M7 已批准的 `activeOnly` 默认为 false；true 只返回非终态任务，仍使用同一排序与独立分页。
 `activeCount` 是当前 Principal 可见的全部非终态任务数量，不受分页或 activeOnly 过滤影响，
@@ -323,6 +325,7 @@ expectedRevision 与 idempotencyKey。接受取消意图不承诺最终 cancelle
 需要 capability `events.replay.v1` 与 permission `events.read`。`afterSequence` 是 exclusive
 cursor，limit 默认 100、最大 1000，结果严格 sequence ASC。非空页 nextSequence 是本页最后
 Event sequence；空页等于输入。下一页直接把 nextSequence 作为 afterSequence，不做 `+1`。
+可选的 `limit` 省略时使用默认值。
 事件读取同时受4MiB字节预算限制，可在数量上限之前返回有界前缀；nextSequence仍只推进到
 已返回事件。单条事件无法容纳时明确失败，不静默跳过。订阅发送另检查完整编码帧大小。
 
@@ -404,6 +407,10 @@ scope 固定为 `(PrincipalId, method, idempotencyKey)`。key 是非空 ASCII，
 不同 fingerprint 返回 `idempotency_conflict`。M2 不删除记录、不按时间过期，也不允许 key 因时间
 经过重新使用。fingerprint 不使用 Rust DefaultHasher 或随机 hash。
 
+当写入请求可能已经到达 Core，而客户端没有收到可验证的回包时，客户端报告 `write_outcome_unknown`。
+支持幂等恢复的方法可用原方法、原参数和原幂等键显式恢复。连接适配器不自动重发写入。
+Core 返回的业务结果继续使用业务错误码，包括 `external_write_outcome_unknown`。
+
 ## 15. M2 稳定错误
 
 除 M1 错误外，M2 冻结：
@@ -448,7 +455,7 @@ M11 在 RPC major 1 上增加 `projects.initialize-vpm.v1`。
 | `repositories.inspect` | `repositories.read.v1` | `repositories.read` | 读取 local/remote source，不修改 registry；远程预览可供同一连接确认登记时复用 |
 | `repositories.list` | `repositories.read.v1` | `repositories.read` | 按实际来源优先级分页，固有来源区在用户附加来源区之前 |
 | `repositories.get` | `repositories.read.v1` | `repositories.read` | 读取一个 last-known-good snapshot |
-| `repositories.packages` | `repositories.read.v1` | `repositories.read` | raw package/version identity 分页 |
+| `repositories.listPackages` | `repositories.read.v1` | `repositories.read` | raw package/version identity 分页 |
 | `repositories.register` | `repositories.registry.v1` | `repositories.manage` | 完整读取成功后写 registry/cache；同一连接可复用 60 秒内同一规范化远程来源的预览 |
 | `repositories.refresh` | `repositories.registry.v1` | `repositories.manage` | 条件刷新并保留 last-known-good |
 | `repositories.refreshAll` | `repositories.registry.v1` | `repositories.read` + `repositories.manage` | Core 滚动刷新调用者已登记的仓库，复用共享下载额度 |
@@ -602,8 +609,8 @@ Apply继续复验原项目身份、修订、清单、包目录身份和包元数
 
 该轮更新了普通包元数据指纹域，既有未执行包计划需重新生成。
 
-包 Plan 请求的 `expectedRevision` 取注册项目的 `contentRevision`。Plan 的 action 与 method 一一对应，返回
-`planId`、`state=unapplied`、`projectRevision`（计划绑定的内容修订）和 byte-stable
+包 Plan 请求的 `expectedContentRevision` 取注册项目的 `contentRevision`。Plan 的 action 与 method 一一对应，返回
+`planId`、`state=unapplied`、`contentRevision`（计划绑定的内容修订）和 byte-stable
 ChangeSet 与 SHA-256 fingerprint。ChangeSet 最多 1,024 package mutation 与 4,096 dependency edge，
 同时受 4 MiB RPC frame 限制；超限返回 `plan_too_large`，不得截断。Plan 无 TTL/expiry/自动清理，
 状态只有 `unapplied`/`applied`，一个 Plan 最多绑定一个 Apply Operation。
@@ -613,19 +620,18 @@ ChangeSet 与 SHA-256 fingerprint。ChangeSet 最多 1,024 package mutation 与 
 ```json
 {
     "planId": "00000000-0000-4000-8000-000000000401",
-    "expectedRevision": 7,
     "idempotencyKey": "apply-package-plan-once"
 }
 ```
 
-Apply 可省略 `expectedRevision`，由 Core 使用此计划的 `projectRevision`。显式提供时须与原计划修订一致。Apply 需要 `packages.apply.v1` 及
+Core 使用原计划保存的 `contentRevision`。Apply 需要 `packages.apply.v1` 及
 `packages.manage` 能力，并重新验证 read 权限、Plan owner、项目身份、内容修订和文件指纹，以及每个 pinned repository ID/revision、source
 identity、manifest fingerprint、package version、artifact URL 与 SHA-256。任一前提变化返回
 `plan_stale` 与 `m4-package-transaction.schema.json#/$defs/planStaleReason` 中的稳定 subreason；Apply
 不得重新 resolve、fallback source、改变版本或产生新 ChangeSet。
 
 成功接受返回 `{operationId,replayed}`。永久幂等 scope 仍为
-`(PrincipalId, packages.applyPlan, idempotencyKey)`；fingerprint 包含 planId 与 expectedRevision。
+`(PrincipalId, packages.applyPlan, idempotencyKey)`；fingerprint 绑定 planId 和原计划的内容修订。
 请求连接断开不取消已返回的 OperationId。Apply Operation kind 是 `packages.apply`，复用 M2 state、
 revision、Event、cancel/recovery 语义；公开 progress 只暴露脱敏 phase，不含完整 path/URL/entry。
 
@@ -682,9 +688,9 @@ M5 在 RPC major 1 上兼容增加并实现三项 capability：
 
 | capability | method | permission |
 |---|---|---|
-| `unity.read.v1` | `unity.installations.list/get`、`unity.projectLaunchConfig.get`、`unity.writerState` | `unity.read` |
+| `unity.read.v1` | `unity.installations.list/get`、`unity.projectLaunchConfig.get`、`unity.getWriterState` | `unity.read` |
 | `unity.manage.v1` | `unity.installations.register/remove/refresh`、`unity.projectLaunchConfig.set/clear` | `unity.manage` |
-| `unity.launch.v1` | `unity.launchOptions`、`unity.launch` | `unity.launch` |
+| `unity.launch.v1` | `unity.getLaunchOptions`、`unity.launch` | `unity.launch` |
 
 manual register 与 discovery candidate 必须经同一 executable validator。`unity.installations.register`
 只接受绝对 executable path 与 idempotencyKey；path、Hub/CLI 声明或显示版本本身不能证明 identity。
@@ -697,7 +703,7 @@ stored revision。same-value set 与 clear-missing 是 semantic no-op。参数�
 project selector；daemon 固定把已验证 absolute project root 作为独立 `-projectPath` argv 传给已验证 Editor，
 不得经 shell。
 
-`unity.writerState` 返回 `running_confirmed`、`running_suspected`、`not_observed` 或 `unknown` 及有界、
+`unity.getWriterState` 返回 `running_confirmed`、`running_suspected`、`not_observed` 或 `unknown` 及有界、
 脱敏 evidence。process/path/argv 检查失败必须为 unknown；not_observed 不表示 definitely not running。
 `running_suspected` 需要正向项目关联证据：进程的项目目录身份匹配目标，但 executable 身份尚未核实。
 已明确属于其他项目的进程不影响目标项目；无法关联的同名进程或进程观察失败保留为 `unknown`，不谎称未运行。
@@ -718,7 +724,7 @@ flag 和 value 各占一项，通过无 shell 的 argv 数组传递；带空格�
 `versionOptions`，覆盖调用者所有已登记安装的有效规范版本。版本去重后按规范字符串顺序排列，仅有一个版本时返回
 `defaultVersion`。默认版本按版本数判定，同版本存在多个安装也可预选该版本。
 
-`unity.launchOptions` 由 Core 按 canonical exact Unity version 返回确定排序的匹配 installation。设置
+`unity.getLaunchOptions` 由 Core 按 canonical exact Unity version 返回确定排序的匹配 installation。设置
 `includeMigrationVersionOptions: true` 时，另返回 `migrationVersionOptions`。Core 按规范版本分组，排除当前版本，
 按规范字符串排序，每组返回安装 ID 和架构。仅有一个安装的组同时返回 `defaultInstallationId`。候选用于迁移审阅，
 迁移计划和应用仍各自检查版本、安装、权限和项目修订。`unity.launch`
@@ -778,9 +784,9 @@ All clients call `projects.register` with an absolute project path on the Core m
 
 `backups.create` negotiates `backups.create.v1`. It accepts `projectId`, `expectedRevision`,
 `idempotencyKey`, and optional `compressionMode`, `excludeVpmPackages`, `includeLibrary`, and
-`destinationPath`. Core freezes the effective defaults at acceptance. The compression choices are
+`destinationFile`. Core freezes the effective defaults at acceptance. The compression choices are
 `store`, `fast`, `level3`, `level5`, `level7`, and `maximum`, with levels 0, 1, 3, 5, 7, and 9.
-`destinationPath` specifies a new absolute ZIP file. With no explicit destination, Core uses its
+`destinationFile` specifies a new absolute ZIP file. With no explicit destination, Core uses its
 configured backup directory and generates a file name from the project directory name and the
 local creation time to the second. A file with the same name is never overwritten.
 
@@ -792,9 +798,15 @@ Clients that show a confirmation can submit the displayed or edited path and opt
 `backups.create`. Creation still checks the revision, permissions, and destination.
 
 `backups.restore` negotiates `backups.restore.v1`. It accepts `archivePath`, `idempotencyKey`,
-and optional `projectName` or `destinationPath`. `archivePath` identifies an absolute ZIP file
+and optional `projectName` or `destinationDirectory`. `archivePath` identifies an absolute ZIP file
 on the Core host. The archive must have a Unity project at its root. Core restores into a
 new directory and registers it. The MCP tool confirms the request before calling `backups.restore`.
+
+`backups.restoreDefaults` uses the same capability and permissions. Given `archivePath`, it
+returns the effective `parentDirectory` and a suggested `projectName` without reading the ZIP or
+submitting a task. Core derives the suggestion from the file stem with surrounding space removed.
+Automatic restore uses the same rule. Supply an explicit name or directory if the suggestion
+cannot be used.
 
 Both methods return `operationId` and `replayed`. Recover an interrupted reply using the original
 input and idempotency key. A successful create task returns `archiveName` and `archiveBytes`. A
@@ -991,11 +1003,11 @@ M7 在 RPC major 1 上实现并广告 `projects.unity-migration.v1`：
 | method | params | result | permission |
 |---|---|---|---|
 | `projects.planUnityMigration` | ProjectId、target InstallationId、expected Project revision、idempotency key | no-change 或 immutable bounded Plan | `projects.read + unity.read + projects.unity-migrate` |
-| `projects.applyUnityMigration` | PlanId、idempotency key、可选 `inPlace` 或 `copyOperationId` | durable OperationId、`replayed` | `projects.unity-migrate` |
+| `projects.applyUnityMigration` | `planId`、`idempotencyKey`、可选 `target` | durable `operationId`、`replayed` | `projects.unity-migrate` |
 
 Plan 只接受 verified InstallationId，target canonical version 由 Core 推导；TTL 固定 900000ms。Apply 不重新
 Plan，不创建 public package child Operation，由 Core 复验计划归属并执行文件变更。
-Unity 6 SDK 迁移须通过 `inPlace: true` 明确确认原地写入，或提供原调用者已成功完成的项目复制任务 `copyOperationId`。该任务的目标项目必须与此迁移计划的项目一致。两项证明互斥。
+Unity 6 SDK 迁移必须指定 `target`。原地写入使用 `{ "kind": "inPlace" }`，副本写入使用 `{ "kind": "copy", "operationId": "…" }`。复制任务必须由原调用者成功完成，其目标项目必须与迁移计划一致。重试使用同一 `planId`、`target` 和幂等键。
 版本降级默认 `supportedForApply=false`；writer state 只有 `not_observed` 可进入 Plan/Apply。
 
 `projects.unity-migration` Operation 复用既有 Project Resource Lock，并使用 State1 的 immutable Plan 与 append-only
@@ -1014,7 +1026,7 @@ permission 与稳定错误由 `m7-unity-project-version.proposal.schema.json`、
 项目所有者批准单个只读 `packages.queryProjectCandidates`，协商 capability
 `packages.candidates.v1`；RPC major 仍为 1，复用原读权限。候选列表使用当前项目和来源快照。
 
-候选 summary 新增 `description?`、`installedYanked?` 和必需的 `presentationState`（complete/partial/unobserved）；缺失撤回信息表示未知。provider 提供 `displayName?`、`name?`、`origin`、`sourceKind` 和 `displayOrder`，只返回可见来源。所有候选页必需返回 `presentationComplete`。summary 的可选 `requestedRange` 与 installed 均来自本次正常读取的项目清单。关键词/别名仅由 Core 搜索，不下发；完整仓库清单只供管理/筛选。Core 在普通首读直接读取项目文件，分页/筛选使用有界内存快照。请求的 `expectedRevision` 与响应 `snapshot.projectRevision` 都是项目内容修订。候选快照绑定项目内容、来源和设置证据，收藏或活动时间变化不使现有游标失效。规范形状见候选 Schema。
+候选 summary 新增 `description?`、`installedYanked?` 和必需的 `presentationState`（complete/partial/unobserved）；缺失撤回信息表示未知。provider 提供 `displayName?`、`name?`、`origin`、`sourceKind` 和 `displayOrder`，只返回可见来源。所有候选页必需返回 `presentationComplete`。summary 的可选 `requestedRange` 与 installed 均来自本次正常读取的项目清单。关键词/别名仅由 Core 搜索，不下发；完整仓库清单只供管理/筛选。Core 在普通首读直接读取项目文件，分页/筛选使用有界内存快照。请求的 `expectedContentRevision` 与响应 `snapshot.contentRevision` 都是项目内容修订。候选快照绑定项目内容、来源和设置证据，收藏或活动时间变化不使现有游标失效。规范形状见候选 Schema。
 所有调用必须同时满足 `projects.read + repositories.read + packages.read + settings.read`
 及既有 Principal / Project / source scope。此查询与后续 Package Plan 使用同一应用层。
 
@@ -1064,30 +1076,35 @@ P6 snake_case wire 的直接替换，不接受旧字段或混合格式，不增�
 
 | Method | Params / Result | Access |
 | --- | --- | --- |
-| repositories.inspectListFile | inspectListFileParams / inspectListFileResult | 已认证 local-owner + repositories.read |
-| repositories.previewListImport | previewListImportParams / previewListImportResult | 已认证 local-owner + repositories.read + repositories.manage |
-| repositories.importListFile | importListFileParams / importListFileResult | 已认证 local-owner + repositories.read + repositories.manage |
-| repositories.cancelListRegistration | cancelListRegistrationParams / cancelListRegistrationResult | 已认证 local-owner + repositories.manage |
+| repositories.listImport.inspect | inspectListFileParams / inspectListFileResult | repositories.read |
+| repositories.listImport.preview | previewListImportParams / previewListImportResult | repositories.read + repositories.manage |
+| repositories.listImport.listPackages | listImportPackagesParams / listImportPackagesResult | repositories.read + repositories.manage |
+| repositories.listImport.apply | importListFileParams / importListFileResult | repositories.read + repositories.manage |
+| repositories.listImport.cancel | cancelListRegistrationParams / cancelListRegistrationResult | repositories.manage |
 | repositories.previewListExport | previewListExportParams / previewListExportResult | repositories.read |
-| repositories.exportListFile | exportListFileParams / exportListFileResult | 已认证 local-owner + repositories.read |
+| repositories.exportListFile | exportListFileParams / exportListFileResult | 同用户原生客户端或 MCP + repositories.read / settings.read |
+
+仓库清单导入供本机所有者与 MCP 调用身份使用。原生清单的准备、包页和提交还按现行设置权限检查配置。
 
 旧兼容输入为最多 1 MiB、4096 个非空条目的 UTF-8 文本，接受可选 BOM、LF/CRLF、trim 与 `#` 行内注释。
 普通 HTTP(S) URL 与 `vcc://vpm/addRepo?url=...` 可以成为 candidate。添加链接可通过 `headers[]`
 为内层 HTTP(S) 仓库携带请求头，预览只显示是否配置认证。重复来源标为 duplicate，无效或不支持条目
 保留行号和稳定原因。含 userinfo 或无法完整表达的认证项不降级为匿名 URL。不返回或记录原始无效行和认证秘密。
-`inspectListFile` 只读解析并返回文件精确
+`repositories.listImport.inspect` 只读解析并返回文件精确
 字节的 SHA-256 fingerprint，不登记、不下载。
-确认文件清单后调用 `previewListImport`。Core 复验文件指纹，在共享的 64 路下载额度内下载并解析仓库，
+确认文件清单后调用 `repositories.listImport.preview`。Core 复验文件指纹，在共享的 64 路下载额度内下载并解析仓库，
 返回 `previewId` 和按原行号排列的逐项预览。预览不写登记、配置或凭据。条目状态为 `ready`、`update`、
 `existing`、`failed` 或 `unprocessed`。每项可带仓库名、完整包数量、包名摘要和稳定错误码。单项最多返回
-8 个包名。提供 `previousPreviewId`、`packageLine` 与从零开始的 `packageOffset` 可读取对应仓库的后续包页，
-同一请求中页号和偏移必须成对提供。仅提供 `previousPreviewId` 时只重试前次失败项。
+8 个包名。用 `repositories.listImport.listPackages` 提交 `previewId`、`line` 与从零开始的 `offset` 读取后续包名。
+包页读取可能重新下载仓库以核对预览证据。原生客户端为包页设置 45 秒总读取时限，供排队和下载使用。
+重试前次失败项时提交 `previousPreviewId` 和新键。若准备回包丢失，使用原请求和键在当前 Core 中恢复仍有效的预览。
+预览有效期为 10 分钟，短期回执随同 Core 进程和有界记录收敛。Core 重启后重新准备。
 
-再次确认后，以 `{previewId, idempotencyKey}` 调用 `importListFile`。Core 复核当前权限、文件指纹及本次导入相关证据，
-只登记或更新预览中可写的条目。变化或过期需要重新预览，使用 `repository_list_changed` 表示预览失效。
+再次确认后，以 `{previewId, idempotencyKey}` 调用 `repositories.listImport.apply`。Core 复核当前权限、文件指纹及本次导入相关证据，
+只登记或更新预览中可写的条目。来源变化返回 `repository_list_changed`，预览无法再使用时返回 `repository_list_preview_expired`。
 回执按原文件行号报告 `added`、`updated`、`existing`、`failed`、`unknown` 或 `unprocessed`，失败或未知项带有界错误码。
 预览和写入结果均最多 4096 项，继续受 RPC 帧限制。重用同一确认键恢复丢失的写入回执。
-`cancelListRegistration` 按准备或写入阶段的键停止接纳新项。`stopped: true` 表示 Core 已记录停止，包括停止先于请求到达。
+`repositories.listImport.cancel` 按准备或写入阶段的键停止接纳新项。`stopped: true` 表示 Core 已记录停止，包括停止先于请求到达。
 
 仅允许新建输出文件：已存在目标返回 repository_list_target_exists 并保持原文件；Core 数据和
 已登记项目内目标拒绝。写入失败只清理本次创建且身份匹配的半成品，不删除其他文件；保存选择
@@ -1097,11 +1114,11 @@ repository_list_io_error；普通错误与日志均不包含原始秘密。
 仓库导出使用 `.alcomdrepositories`。`previewListExport` 和 `exportListFile` 接受可选
 `includeIntrinsic: boolean`，默认 false。先按范围取记录，再按当前顺序保留同源首项。
 导出文件不存类别或提供者。预览指纹绑定范围与实际输出配置，无关索引刷新不使预览过期。
-写入要求本机所有者，现有设置读取权限继续适用。格式参见 [存储库配置文件 v1](../formats/repository-configuration-v1.md)。
-`inspectListFile` 按内容识别，native 结果带 `format: native`，每项可带 `configuration`，
+导出可能写出明文凭据。写入时提供 `destinationFile` 绝对路径、预览指纹、幂等键与 `confirm: true`。未确认返回 `confirmation_required`。同用户原生客户端与 MCP 复用仓库和设置读取权限及这项确认。格式参见 [存储库配置文件 v1](../formats/repository-configuration-v1.md)。
+`repositories.listImport.inspect` 按内容识别，native 结果带 `format: native`，每项可带 `configuration`，
 source 另支持 `{kind: local, path}`；认证仍仅预览 `credentialsConfigured`，不返回值。
 native 导入按来源映射本机 ID 并恢复已有项，保留文件未包含的仓库，逐项结果新增 `updated`。
-`previewListImport` 的 `overwriteExisting` 默认 true。false 时只新增并将新来源追加，已有配置和认证保持。
+`repositories.listImport.preview` 的 `overwriteExisting` 默认 true。false 时只新增并将新来源追加，已有配置和认证保持。
 VCC TXT 导入继续使用追加语义。
 配置保存不宣称跨 SQLite/设置文件原子性，未完整保存返回
 `repository_list_configuration_failed`，已生效项保留并要求核对后重新预览。
@@ -1172,7 +1189,7 @@ permissions. Config1 and existing business tool/identity contracts are unchanged
 ## M8 installed package inventory and template editing
 
 [Project assets Schema](m8-project-assets-v1.schema.json) describes the three shared IPC
-methods. Negotiate `packages.project-inventory.v1` for `packages.projectInventory` and
+methods. Negotiate `packages.project-inventory.v1` for `packages.getProjectInventory` and
 `project-templates.edit.v1` for `projectTemplates.get` and `projectTemplates.edit`.
 
 Inventory compares the registered project's direct VPM declarations and lock with verified

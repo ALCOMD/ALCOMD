@@ -76,8 +76,8 @@ pub(super) async fn execute(
             ),
             "Requested the Unity download page in the Core machine's browser.",
         ),
-        "alcomd_list_installed_packages" => (
-            result(client.project_inventory(params(fields)?).await),
+        "alcomd_get_project_package_inventory" => (
+            result(client.get_project_inventory(params(fields)?).await),
             "Locally observed packages and resolution evidence.",
         ),
         "alcomd_get_project_template" => (
@@ -94,7 +94,7 @@ pub(super) async fn execute(
                 "Template edit accepted. Check its Operation for the result.",
             )
         }
-        "alcomd_create_project_template" => (
+        "alcomd_save_project_template" => (
             write_result(client.project_templates_save(confirmed(fields)?).await),
             "Template save accepted. Check its Operation for the result.",
         ),

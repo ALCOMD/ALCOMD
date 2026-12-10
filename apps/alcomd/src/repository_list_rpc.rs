@@ -13,9 +13,10 @@ pub(super) async fn dispatch(
     access: &AccessContext,
 ) -> DispatchAction {
     let capability = match request.method.as_str() {
-        rpc::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT
-        | rpc::METHOD_REPOSITORIES_IMPORT_LIST_FILE
-        | rpc::METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION => {
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW
+        | rpc::METHOD_REPOSITORIES_LIST_IMPORT_LIST_PACKAGES
+        | rpc::METHOD_REPOSITORIES_LIST_IMPORT_APPLY
+        | rpc::METHOD_REPOSITORIES_LIST_IMPORT_CANCEL => {
             rpc::CAPABILITY_REPOSITORIES_LIST_IMPORT_V1
         }
         _ => rpc::CAPABILITY_REPOSITORIES_LIST_FILES_V1,
@@ -24,7 +25,7 @@ pub(super) async fn dispatch(
         return action;
     }
     match request.method.as_str() {
-        rpc::METHOD_REPOSITORIES_INSPECT_LIST_FILE => {
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_INSPECT => {
             let Ok(params) =
                 serde_json::from_value::<rpc::RepositoryListInspectParams>(request.params)
             else {
@@ -82,7 +83,7 @@ pub(super) async fn dispatch(
                 Err(error) => failure(request.id, error),
             }
         }
-        rpc::METHOD_REPOSITORIES_PREVIEW_LIST_IMPORT => {
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_PREVIEW => {
             let Ok(params) =
                 serde_json::from_value::<rpc::RepositoryListImportPreviewParams>(request.params)
             else {
@@ -100,13 +101,6 @@ pub(super) async fn dispatch(
                 Ok(previous) => previous,
                 Err(_) => return invalid(request.id),
             };
-            let package_page = match (params.package_line, params.package_offset) {
-                (Some(line), Some(offset)) if line != 0 && previous.is_some() => {
-                    Some((line, offset))
-                }
-                (None, None) => None,
-                _ => return invalid(request.id),
-            };
             if !valid_fingerprint(&params.expected_fingerprint) {
                 return invalid(request.id);
             }
@@ -116,7 +110,6 @@ pub(super) async fn dispatch(
                 key,
                 overwrite_existing: params.overwrite_existing.unwrap_or(true),
                 previous,
-                package_page,
             };
             match application.preview_import(access, registry, review).await {
                 Ok(result) => success_action(
@@ -159,7 +152,31 @@ pub(super) async fn dispatch(
                 Err(error) => failure(request.id, error),
             }
         }
-        rpc::METHOD_REPOSITORIES_IMPORT_LIST_FILE => {
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_LIST_PACKAGES => {
+            let Ok(params) =
+                serde_json::from_value::<rpc::RepositoryListImportPackagesParams>(request.params)
+            else {
+                return invalid(request.id);
+            };
+            let Ok(preview) = app::OperationId::parse(&params.preview_id) else {
+                return invalid(request.id);
+            };
+            if !(1..=1_048_576).contains(&params.line) {
+                return invalid(request.id);
+            }
+            match application
+                .list_import_packages(access, registry, preview, params.line, params.offset)
+                .await
+            {
+                Ok(packages) => success_action(
+                    request.id,
+                    rpc::RepositoryListImportPackagesResult { packages },
+                    None,
+                ),
+                Err(error) => failure(request.id, error),
+            }
+        }
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_APPLY => {
             let Ok(params) =
                 serde_json::from_value::<rpc::RepositoryListImportParams>(request.params)
             else {
@@ -210,7 +227,7 @@ pub(super) async fn dispatch(
                 Err(error) => failure(request.id, error),
             }
         }
-        rpc::METHOD_REPOSITORIES_CANCEL_LIST_REGISTRATION => {
+        rpc::METHOD_REPOSITORIES_LIST_IMPORT_CANCEL => {
             let Ok(params) =
                 serde_json::from_value::<rpc::RepositoryListCancelParams>(request.params)
             else {
@@ -262,9 +279,10 @@ pub(super) async fn dispatch(
             match application
                 .export_file(
                     access,
-                    params.target_path,
+                    params.destination_file,
                     params.expected_fingerprint,
                     params.include_intrinsic,
+                    params.confirm,
                 )
                 .await
             {

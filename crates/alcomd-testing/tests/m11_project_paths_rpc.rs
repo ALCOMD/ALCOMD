@@ -226,7 +226,6 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         actor
             .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
                 plan_id: plan.plan_id.clone(),
-                expected_revision: None,
                 idempotency_key: "reject-copy-as-package".into(),
             })
             .await

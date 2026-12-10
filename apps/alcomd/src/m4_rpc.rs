@@ -57,17 +57,13 @@ async fn apply(
         Ok(value) => value,
         Err(_) => return invalid(request.id),
     };
-    let revision = match super::optional_apply_revision(params.expected_revision) {
-        Ok(value) => value,
-        Err(()) => return invalid(request.id),
-    };
     let key = match IdempotencyKey::parse(params.idempotency_key) {
         Ok(value) => value,
         Err(_) => return invalid(request.id),
     };
     let authentication = super::m8_tools_rpc::auth(access).ok();
     match application
-        .apply_plan_authenticated(access, plan_id, revision, key, authentication)
+        .apply_plan_authenticated(access, plan_id, key, authentication)
         .await
     {
         Ok(value) => success_action(
@@ -104,7 +100,7 @@ pub(super) fn plan_request(
             allow_unity_incompatible: false,
             action,
             project_id: app::ProjectId::parse(&value.project_id).map_err(|_| ())?,
-            expected_revision: Revision::new(value.expected_revision).ok_or(())?,
+            expected_content_revision: Revision::new(value.expected_content_revision).ok_or(())?,
             package_id: None,
             version_range: None,
             repository_id: None,
@@ -127,7 +123,7 @@ pub(super) fn plan_request(
             allow_unity_incompatible: false,
             action,
             project_id: app::ProjectId::parse(&value.project_id).map_err(|_| ())?,
-            expected_revision: Revision::new(value.expected_revision).ok_or(())?,
+            expected_content_revision: Revision::new(value.expected_content_revision).ok_or(())?,
             package_id: None,
             version_range: None,
             repository_id: None,
@@ -141,7 +137,7 @@ pub(super) fn plan_request(
     }
     let (
         project_id,
-        expected_revision,
+        expected_content_revision,
         package_id,
         version_range,
         repository_id,
@@ -154,7 +150,7 @@ pub(super) fn plan_request(
                 serde_json::from_value(params).map_err(|_| ())?;
             (
                 value.project_id,
-                value.expected_revision,
+                value.expected_content_revision,
                 Some(value.package_id),
                 value.version_range,
                 value.repository_id,
@@ -168,7 +164,7 @@ pub(super) fn plan_request(
                 serde_json::from_value(params).map_err(|_| ())?;
             (
                 value.project_id,
-                value.expected_revision,
+                value.expected_content_revision,
                 Some(value.package_id),
                 None,
                 None,
@@ -182,7 +178,7 @@ pub(super) fn plan_request(
                 serde_json::from_value(params).map_err(|_| ())?;
             (
                 value.project_id,
-                value.expected_revision,
+                value.expected_content_revision,
                 Some(value.package_id),
                 Some(format!("={}", value.version)),
                 value.repository_id,
@@ -196,7 +192,7 @@ pub(super) fn plan_request(
                 serde_json::from_value(params).map_err(|_| ())?;
             (
                 value.project_id,
-                value.expected_revision,
+                value.expected_content_revision,
                 None,
                 None,
                 None,
@@ -214,7 +210,7 @@ pub(super) fn plan_request(
         allow_unity_incompatible,
         action,
         project_id: app::ProjectId::parse(&project_id).map_err(|_| ())?,
-        expected_revision: Revision::new(expected_revision).ok_or(())?,
+        expected_content_revision: Revision::new(expected_content_revision).ok_or(())?,
         package_id,
         version_range,
         repository_id,
@@ -293,7 +289,7 @@ pub(super) fn plan_to_rpc(value: app::PackagePlanRecord) -> rpc::PackagePlan {
             app::PlanState::Applied => rpc::PackagePlanState::Applied,
         },
         project_id: value.project_id.to_string(),
-        project_revision: value.project_revision.get(),
+        content_revision: value.project_revision.get(),
         change_set_fingerprint: hex(&value.change_set_fingerprint),
         change_set: rpc::PackageChangeSet {
             removal_conflicts: value
@@ -478,7 +474,7 @@ mod tests {
     fn manual_unity_flag_defaults_to_false_and_only_enters_the_three_approved_methods() {
         let base = serde_json::json!({
             "projectId": "00000000-0000-4000-8000-000000000001",
-            "expectedRevision": 1,
+            "expectedContentRevision": 1,
             "packageId": "com.example.package",
             "versionRange": "=2.0.0"
         });
@@ -514,7 +510,7 @@ mod tests {
             app::PlanAction::Reinstall,
             app::PlanAction::Bulk,
         ] {
-            let value = serde_json::json!({"projectId": "00000000-0000-4000-8000-000000000001", "expectedRevision": 1, "packageId": "com.example.package", "allowUnityIncompatible": true});
+            let value = serde_json::json!({"projectId": "00000000-0000-4000-8000-000000000001", "expectedContentRevision": 1, "packageId": "com.example.package", "allowUnityIncompatible": true});
             assert!(plan_request(action, value).is_err());
         }
     }

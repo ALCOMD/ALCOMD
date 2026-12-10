@@ -46,7 +46,7 @@ fn builtin() -> Result<Vec<Entry>, E> {
             let op = match name {
                 "alcomd_list_projects" => O::ProjectsList,
                 "alcomd_get_project" => O::ProjectsGet,
-                "alcomd_plan_package_uninstall" => O::PlanUninstall,
+                "alcomd_plan_package_remove" => O::PlanUninstall,
                 "alcomd_apply_package_changes" => O::ApplyPlan,
                 "alcomd_get_operation" | "alcomd_list_operations" => O::OperationGet,
                 "alcomd_cancel_operation" => O::OperationCancel,
@@ -623,12 +623,18 @@ pub(super) async fn business(
             return Ok(json!({"error":"invalid_input"}));
         }
         let control = &authority.control;
-        input = json!({"expectedRevision":control["expected_revision"],"idempotencyKey":control["idempotency_key"]});
-        if op == O::ApplyPlan {
-            input["planId"] = control["plan_id"].clone();
+        input = if op == O::ApplyPlan {
+            json!({
+                "planId": control["plan_id"],
+                "idempotencyKey": control["idempotency_key"],
+            })
         } else {
-            input["operationId"] = control["operation_id"].clone();
-        }
+            json!({
+                "operationId": control["operation_id"],
+                "expectedRevision": control["expected_revision"],
+                "idempotencyKey": control["idempotency_key"],
+            })
+        };
     }
     let dispatch = app::with_tool_invocation(
         authority.clone(),
@@ -712,7 +718,7 @@ mod connection_access_tests {
         for (capability, published, absent) in [
             (
                 rpc::CAPABILITY_PROJECT_TEMPLATES_V1,
-                "alcomd_create_project_template",
+                "alcomd_save_project_template",
                 "alcomd_edit_project_template",
             ),
             (

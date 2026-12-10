@@ -102,7 +102,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
     assert_eq!(inherited.default_arguments, default_arguments);
     assert_eq!(inherited.effective_arguments, default_arguments);
     let no_candidate = client
-        .unity_launch_options(UnityLaunchOptionsParams {
+        .unity_get_launch_options(UnityLaunchOptionsParams {
             project_id: project_id.clone(),
             expected_project_revision: project.project.revision.expect("project revision"),
             include_migration_version_options: Some(true),
@@ -199,7 +199,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
     assert_eq!(versions.default_version, None);
 
     let migration = actor
-        .unity_launch_options(UnityLaunchOptionsParams {
+        .unity_get_launch_options(UnityLaunchOptionsParams {
             project_id: project_id.clone(),
             expected_project_revision: project.project.revision.expect("project revision"),
             include_migration_version_options: Some(true),
@@ -249,8 +249,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
             .project_apply_unity_migration(alcomd_protocol::ProjectsApplyUnityMigrationParams {
                 plan_id: plan.plan_id,
                 idempotency_key: "reject-foreign-unity-plan".into(),
-                in_place: false,
-                copy_operation_id: None,
+                target: None,
             })
             .await
             .is_err(),
@@ -290,7 +289,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
     assert_eq!(inherited.config.revision, 0);
     assert_eq!(inherited.effective_arguments, default_arguments);
     let writer = actor
-        .unity_writer_state(project_id.clone())
+        .unity_get_writer_state(project_id.clone())
         .await
         .expect("observe writer state");
     match writer.state {
@@ -359,7 +358,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
     assert!(replay.replayed);
     assert_eq!(replay.launch.launch_id, launch.launch.launch_id);
     let multiple = client
-        .unity_launch_options(UnityLaunchOptionsParams {
+        .unity_get_launch_options(UnityLaunchOptionsParams {
             project_id: launch.launch.project_id,
             expected_project_revision: project.project.revision.expect("project revision"),
             include_migration_version_options: None,

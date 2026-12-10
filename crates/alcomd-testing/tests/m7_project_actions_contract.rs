@@ -579,7 +579,7 @@ fn current_project_preferences_keep_favorite_and_launch_arguments() {
 
     assert!(ACTIVE_RPC.contains("projects.setFavorite"));
     assert!(ACTIVE_RPC.contains("unity.projectLaunchConfig.get"));
-    assert!(ACTIVE_RPC.contains("unity.launchOptions"));
+    assert!(ACTIVE_RPC.contains("unity.getLaunchOptions"));
     assert!(ACTIVE_PROTOCOL.contains("METHOD_PROJECTS_SET_FAVORITE"));
     assert!(ACTIVE_PROTOCOL.contains("METHOD_UNITY_PROJECT_LAUNCH_CONFIG_CLEAR"));
     assert!(!ACTIVE_PROTOCOL.contains("METHOD_UNITY_PROJECT_EDITOR_CLEAR"));
@@ -594,7 +594,7 @@ fn current_project_preferences_keep_favorite_and_launch_arguments() {
         "unity.projectLaunchConfig.get",
         "unity.projectLaunchConfig.set",
         "unity.projectLaunchConfig.clear",
-        "unity.launchOptions",
+        "unity.getLaunchOptions",
     ] {
         assert!(active_methods.iter().any(|candidate| candidate == method));
     }

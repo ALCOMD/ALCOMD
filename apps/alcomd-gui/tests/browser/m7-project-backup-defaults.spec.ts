@@ -106,7 +106,7 @@ test("new backups inherit saved defaults and a one-time override does not rewrit
     await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(await page.evaluate(() => window.h3Requests.filter((request) => request.method === "backups.create"))).toEqual([
-        { method: "backups.create", params: { projectId, expectedRevision: 2, compressionMode: "level3", excludeVpmPackages: false, includeLibrary: false, destinationPath: "C:\\Fixture\\Backups\\" + suggestedName, idempotencyKey: expect.any(String) } }
+        { method: "backups.create", params: { projectId, expectedRevision: 2, compressionMode: "level3", excludeVpmPackages: false, includeLibrary: false, destinationFile: "C:\\Fixture\\Backups\\" + suggestedName, idempotencyKey: expect.any(String) } }
     ]);
     expect(await page.evaluate(() => window.settingsWrites.length)).toBe(3);
     await navigation(page, "Settings").click();

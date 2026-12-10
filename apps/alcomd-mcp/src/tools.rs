@@ -1,6 +1,8 @@
 //! Built-in MCP tools and extension dispatch through the typed Core client.
 use alcomd_client::{AlcomdClient, ClientError};
-use alcomd_protocol as rpc;
+use alcomd_protocol::{
+    self as rpc, MAX_WIRE_INTEGER as MAX_SAFE, has_safe_wire_numbers as safe_numbers,
+};
 use rmcp::{
     ErrorData,
     model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool},
@@ -24,7 +26,6 @@ mod packages;
 mod project_catalog;
 mod tool_fields;
 mod workflows;
-const MAX_SAFE: u64 = 9_007_199_254_740_991;
 static DIAGNOSTICS: AtomicU64 = AtomicU64::new(1);
 
 /// Static HTTP admission metadata. Discovery still uses Core's authorized directory.
@@ -47,13 +48,13 @@ pub(crate) fn builtin_definition(name: &str) -> Result<Option<Tool>, ErrorData> 
         operations::CONTRACT
     } else if workflows::recognized(name) {
         WORKFLOW_CONTRACT
-    } else if name == "alcomd_list_installed_packages" {
+    } else if name == "alcomd_get_project_package_inventory" {
         INVENTORY_CONTRACT
     } else if matches!(
         name,
         "alcomd_get_project_template"
             | "alcomd_edit_project_template"
-            | "alcomd_create_project_template"
+            | "alcomd_save_project_template"
             | "alcomd_export_project_template"
             | "alcomd_remove_project_template"
     ) {
@@ -136,14 +137,13 @@ struct Project {
 #[serde(deny_unknown_fields)]
 struct Plan {
     project_id: String,
-    expected_revision: u64,
+    expected_content_revision: u64,
     package_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Apply {
     plan_id: String,
-    expected_revision: u64,
     idempotency_key: String,
     confirm: bool,
 }
@@ -187,7 +187,7 @@ fn parse(params: CallToolRequestParams) -> Result<Input, ErrorData> {
         params.name.as_ref(),
         "alcomd_list_projects"
             | "alcomd_get_project"
-            | "alcomd_plan_package_uninstall"
+            | "alcomd_plan_package_remove"
             | "alcomd_apply_package_changes"
             | "alcomd_get_operation"
             | "alcomd_list_operations"
@@ -213,7 +213,7 @@ fn parse(params: CallToolRequestParams) -> Result<Input, ErrorData> {
         "alcomd_get_project" => {
             Input::Project(serde_json::from_value(value).map_err(|_| invalid())?)
         }
-        "alcomd_plan_package_uninstall" => {
+        "alcomd_plan_package_remove" => {
             Input::Plan(serde_json::from_value(value).map_err(|_| invalid())?)
         }
         "alcomd_apply_package_changes" => {
@@ -250,16 +250,11 @@ fn parse(params: CallToolRequestParams) -> Result<Input, ErrorData> {
         Input::Project(p) => canonical_id(&p.project_id),
         Input::Plan(p) => {
             canonical_id(&p.project_id)
-                && revision(p.expected_revision)
+                && revision(p.expected_content_revision)
                 && !p.package_id.is_empty()
                 && p.package_id.chars().count() <= 128
         }
-        Input::Apply(p) => {
-            canonical_id(&p.plan_id)
-                && revision(p.expected_revision)
-                && key(&p.idempotency_key)
-                && p.confirm
-        }
+        Input::Apply(p) => canonical_id(&p.plan_id) && key(&p.idempotency_key) && p.confirm,
         Input::Operation(p) => canonical_id(&p.operation_id),
         Input::OperationsList(p) => {
             p.limit.is_none_or(|v| (1..=1000).contains(&v))
@@ -441,14 +436,6 @@ fn operation(mut value: rpc::Operation) -> Result<Value, Failure> {
         serde_json::to_value(value).map_err(|_| Failure::InvalidCore)?,
     ))
 }
-fn safe_numbers(value: &Value) -> bool {
-    match value {
-        Value::Number(n) => n.as_u64().is_some_and(|v| v <= MAX_SAFE),
-        Value::Array(a) => a.iter().all(safe_numbers),
-        Value::Object(o) => o.values().all(safe_numbers),
-        _ => true,
-    }
-}
 fn success(data: Value, summary: String, plan: bool) -> CallToolResult {
     if !safe_numbers(&data) {
         return failure(Failure::InvalidCore);
@@ -602,14 +589,14 @@ fn failure_with_profile(cause: Failure, profile: Option<&str>) -> CallToolResult
             }
             result
         }
-        Failure::Remote(_, true) => error(
-            "core_write_outcome_unknown",
+        Failure::Remote(ClientError::WriteOutcomeUnknown, _) => error(
+            alcomd_client::WRITE_OUTCOME_UNKNOWN,
             "Core's write response was lost. Do not retry automatically. For an idempotent write, recover with the original key and arguments. For a lost plan response, review the project before explicitly creating another plan.",
             false,
             None,
             true,
         ),
-        Failure::Remote(_, false) => error(
+        Failure::Remote(_, _) => error(
             "core_unavailable",
             "The Core connection is unavailable. Reconnect with the same client identity.",
             true,
@@ -627,13 +614,68 @@ fn failure_with_profile(cause: Failure, profile: Option<&str>) -> CallToolResult
 }
 
 pub(crate) fn interrupted(writing: bool) -> CallToolResult {
-    failure(Failure::Remote(
-        ClientError::Transport(std::io::Error::from(std::io::ErrorKind::TimedOut)),
-        writing,
-    ))
+    let error = if writing {
+        ClientError::WriteOutcomeUnknown
+    } else {
+        ClientError::Transport(std::io::Error::from(std::io::ErrorKind::TimedOut))
+    };
+    failure(Failure::Remote(error, writing))
+}
+
+fn extension_result(mut value: rpc::ExtensionMcpToolsCallResult) -> CallToolResult {
+    if !safe_numbers(&value.data) {
+        value.data = Value::Null;
+        value.error = Some("mcp_tool_output_invalid".into());
+    }
+    let mut result = if value.error.is_some() {
+        CallToolResult::error(vec![ContentBlock::text(if value.core_effect.is_some() {
+            "Core accepted an action, but the extension did not complete. Inspect coreEffect; do not retry automatically."
+        } else {
+            "The extension tool did not complete."
+        })])
+    } else {
+        CallToolResult::success(vec![ContentBlock::text(if value.replayed {
+            "Restored the accepted Core effect without rerunning the extension."
+        } else {
+            "Extension tool completed."
+        })])
+    };
+    let error = value
+        .error
+        .map(|code| json!({"code":code,"retryable":false}));
+    result.structured_content = Some(json!({
+        "data": value.data,
+        "coreEffect": value.core_effect,
+        "replayed": value.replayed,
+        "error": error
+    }));
+    result
 }
 
 pub async fn execute(
+    client: &mut AlcomdClient,
+    params: CallToolRequestParams,
+    events_config: Option<&alcomd_client::ClientConfig>,
+) -> Result<CallToolResult, ErrorData> {
+    if params
+        .arguments
+        .as_ref()
+        .is_some_and(|fields| !fields.values().all(safe_numbers))
+    {
+        return Err(invalid());
+    }
+    let result = execute_validated(client, params, events_config).await?;
+    if result
+        .structured_content
+        .as_ref()
+        .is_some_and(|value| !safe_numbers(value))
+    {
+        return Ok(failure(Failure::InvalidCore));
+    }
+    Ok(result)
+}
+
+async fn execute_validated(
     client: &mut AlcomdClient,
     params: CallToolRequestParams,
     events_config: Option<&alcomd_client::ClientConfig>,
@@ -658,26 +700,7 @@ pub async fn execute(
             Ok(value) => value,
             Err(error) => return Ok(failure(Failure::Remote(error, writing))),
         };
-        let accepted = value.core_effect.is_some();
-        let mut result = if value.error.is_some() {
-            CallToolResult::error(vec![ContentBlock::text(if accepted {
-                "Core accepted an action, but the extension did not complete. Inspect coreEffect; do not retry automatically."
-            } else {
-                "The extension tool did not complete."
-            })])
-        } else {
-            CallToolResult::success(vec![ContentBlock::text(if value.replayed {
-                "Restored the accepted Core effect without rerunning the extension."
-            } else {
-                "Extension tool completed."
-            })])
-        };
-        let mut output = json!({"data":value.data,"coreEffect":value.core_effect,"replayed":value.replayed,"error":null});
-        if let Some(error) = value.error {
-            output["error"] = json!({"code":error,"retryable":false});
-        }
-        result.structured_content = Some(output);
-        return Ok(result);
+        return Ok(extension_result(value));
     }
     if let Some(capability) = rpc::mcp_workflows_tool_capability(params.name.as_ref()) {
         if !client.supports_capability(capability) {
@@ -753,13 +776,13 @@ async fn execute_builtin(
             }
             Input::Project(p) => Ok((project(client.project_get(p.project_id).await.map_err(read)?.project)?,"Registered package snapshot; planning rechecks current project files.".into(),false)),
             Input::Plan(p) => {
-                let plan=client.package_plan_remove(rpc::PackagePlanRemoveParams{project_id:p.project_id,expected_revision:p.expected_revision,package_id:p.package_id}).await.map_err(write)?;
+                let plan=client.package_plan_remove(rpc::PackagePlanRemoveParams{project_id:p.project_id,expected_content_revision:p.expected_content_revision,package_id:p.package_id}).await.map_err(write)?;
                 if plan.action!=rpc::PackagePlanAction::Remove || plan.change_set.mutations.iter().any(|m|m.kind!=rpc::PackageMutationKind::Remove || m.source.is_some()) {return Err(Failure::InvalidCore);}
                 let summary=format!("Removal plan {}: {} package changes, {} dependency-removal warnings, {} legacy paths. Review the entire structured change set and confirm before applying. No project files have been changed.",plan.plan_id,plan.change_set.mutations.len(),plan.change_set.removal_conflicts.len(),plan.change_set.legacy_removals.len());
                 Ok((snake(serde_json::to_value(plan).map_err(|_|Failure::InvalidCore)?),summary,true))
             }
             Input::Apply(p) => {
-                let value=client.package_apply_plan(rpc::PackageApplyPlanParams{plan_id:p.plan_id,expected_revision:Some(p.expected_revision),idempotency_key:p.idempotency_key}).await.map_err(write)?;
+                let value=client.package_apply_plan(rpc::PackageApplyPlanParams{plan_id:p.plan_id,idempotency_key:p.idempotency_key}).await.map_err(write)?;
                 Ok((json!({"operation_id":value.operation_id,"replayed":value.replayed}),"Operation accepted. Query its state to learn whether the package changes succeeded.".into(),false))
             }
             Input::Operation(p) => Ok((operation(client.operation_get(p.operation_id).await.map_err(read)?)?,"Authoritative operation state and available result.".into(),false)),
@@ -841,11 +864,37 @@ pub(crate) async fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_output_outside_the_wire_range_keeps_the_accepted_effect() {
+        let effect = json!({"kind":"apply","operationId":"11111111-1111-4111-8111-111111111111"});
+        for replayed in [false, true] {
+            let result = extension_result(rpc::ExtensionMcpToolsCallResult {
+                data: json!({"report":[MAX_SAFE + 1]}),
+                core_effect: Some(effect.clone()),
+                replayed,
+                error: None,
+            });
+            assert_eq!(result.is_error, Some(true));
+            let wire = result.structured_content.expect("extension reply");
+            assert!(safe_numbers(&wire));
+            assert_eq!(
+                wire,
+                json!({
+                    "data":null,
+                    "coreEffect":effect,
+                    "replayed":replayed,
+                    "error":{"code":"mcp_tool_output_invalid","retryable":false}
+                })
+            );
+        }
+    }
+
     #[test]
     fn template_write_hints_reflect_destructive_and_idempotent_behavior() {
         for (name, destructive) in [
             ("alcomd_edit_project_template", true),
-            ("alcomd_create_project_template", true),
+            ("alcomd_save_project_template", true),
             ("alcomd_remove_project_template", true),
             ("alcomd_export_project_template", false),
         ] {
@@ -863,10 +912,10 @@ mod tests {
     fn input_contract_rejects_missing_confirmation_unknown_fields_and_unsafe_revisions() {
         let id = "11111111-1111-4111-8111-111111111111";
         for args in [
-            json!({"plan_id":id,"expected_revision":1,"idempotency_key":"key"}),
-            json!({"plan_id":id,"expected_revision":1,"idempotency_key":"key","confirm":false}),
-            json!({"plan_id":id,"expected_revision":MAX_SAFE+1,"idempotency_key":"key","confirm":true}),
-            json!({"plan_id":id,"expected_revision":1,"idempotency_key":"key","confirm":true,"force":true}),
+            json!({"plan_id":id,"idempotency_key":"key"}),
+            json!({"plan_id":id,"idempotency_key":"key","confirm":false}),
+            json!({"plan_id":id,"expected_content_revision":1,"idempotency_key":"key","confirm":true}),
+            json!({"plan_id":id,"idempotency_key":"key","confirm":true,"force":true}),
         ] {
             assert!(
                 parse(
@@ -889,7 +938,7 @@ mod tests {
         let names = [
             "alcomd_list_projects",
             "alcomd_get_project",
-            "alcomd_plan_package_uninstall",
+            "alcomd_plan_package_remove",
             "alcomd_apply_package_changes",
             "alcomd_get_operation",
             "alcomd_cancel_operation",
@@ -930,13 +979,16 @@ mod tests {
         let wire = serde_json::to_value(result).expect("result");
         assert_eq!(wire["isError"], true);
         assert_eq!(wire["resultType"], "complete");
-        assert_eq!(wire["structuredContent"]["error"]["outcome"], "unknown");
-        assert_eq!(wire["structuredContent"]["error"]["retryable"], false);
+        assert_eq!(
+            wire["structuredContent"]["error"]["code"],
+            "core_unavailable"
+        );
+        assert!(wire["structuredContent"]["error"].get("outcome").is_none());
         assert!(
             wire["structuredContent"]["error"]["message"]
                 .as_str()
                 .expect("message")
-                .contains("lost plan response")
+                .contains("Reconnect")
         );
         assert!(!wire.to_string().contains("secret-path-must-not-leak"));
         let unknown = parse(
@@ -944,6 +996,17 @@ mod tests {
                 .with_arguments(json!({"value":null}).as_object().expect("object").clone()),
         );
         assert!(matches!(unknown,Err(e) if e.code==rmcp::model::ErrorCode::METHOD_NOT_FOUND));
+        let result = interrupted(true);
+        let error = &result.structured_content.expect("write error")["error"];
+        assert_eq!(error["code"], alcomd_client::WRITE_OUTCOME_UNKNOWN);
+        assert_eq!(error["outcome"], "unknown");
+        assert_eq!(error["retryable"], false);
+        assert!(
+            error["message"]
+                .as_str()
+                .expect("recovery guidance")
+                .contains("lost plan response")
+        );
         assert!(safe_numbers(&json!({"revision":MAX_SAFE})));
         assert!(!safe_numbers(&json!({"revision":MAX_SAFE+1})));
     }

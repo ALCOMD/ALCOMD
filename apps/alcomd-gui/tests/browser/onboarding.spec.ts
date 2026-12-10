@@ -161,7 +161,7 @@ test("retry after a lost install response reuses the reviewed consent and idempo
     await reachVrchat(page);
     const dialog = await startReview(page);
     await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
-    await page.evaluate(() => window.h4Management.failNext("extensions.applyInstall", "internal_error"));
+    await page.evaluate(() => window.h4Management.failNext("extensions.applyInstall", "write_outcome_unknown"));
     await dialog.getByRole("button", { name: "Agree and install" }).click();
     await expect(dialog.getByText("The result of this request is unknown.")).toBeVisible();
     await page.keyboard.press("Escape");

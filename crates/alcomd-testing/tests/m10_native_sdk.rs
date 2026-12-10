@@ -96,14 +96,13 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
     let plan = rust
         .package_plan_remove(PackagePlanRemoveParams {
             project_id: rust_id.clone(),
-            expected_revision: *content_revision,
+            expected_content_revision: *content_revision,
             package_id: PACKAGE.into(),
         })
         .await
         .expect("create a reviewed package Plan");
     let params = PackageApplyPlanParams {
         plan_id: plan.plan_id,
-        expected_revision: Some(plan.project_revision),
         idempotency_key: "m10-rust-recover-apply".into(),
     };
     let mut events = EventSubscription::connect(config.clone(), EventsSubscribeParams::default())
@@ -199,7 +198,7 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
             compression_mode: None,
             exclude_vpm_packages: None,
             include_library: None,
-            destination_path: Some(archive.to_str().expect("Unicode archive path").into()),
+            destination_file: Some(archive.to_str().expect("Unicode archive path").into()),
             idempotency_key: "m11-rust-backup".into(),
         })
         .await
@@ -214,7 +213,7 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
             compression_mode: None,
             exclude_vpm_packages: None,
             include_library: None,
-            destination_path: None,
+            destination_file: None,
             idempotency_key: "native-default-backup".into(),
         })
         .await
@@ -228,11 +227,19 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
     assert!(Path::new(&defaults.backup_directory).join(name).is_file());
 
     let destination = root.path.join("SDK Restored Project");
+    let restore_defaults = rust
+        .backup_restore_defaults(alcomd_protocol::BackupRestoreDefaultsParams {
+            archive_path: archive.to_str().expect("Unicode archive path").into(),
+        })
+        .await
+        .expect("restore defaults through native SDK");
+    assert_eq!(restore_defaults.project_name, "SDK Archive");
+    assert!(Path::new(&restore_defaults.parent_directory).is_absolute());
     let accepted = rust
         .backup_restore(BackupRestoreParams {
             archive_path: archive.to_str().expect("Unicode archive path").into(),
             project_name: None,
-            destination_path: Some(destination.to_str().expect("Unicode project path").into()),
+            destination_directory: Some(destination.to_str().expect("Unicode project path").into()),
             idempotency_key: "m11-rust-restore".into(),
         })
         .await
@@ -412,16 +419,24 @@ async fn run_node_consumer(root: &Path, consumer: &Path, identities: &[(String, 
             const second = await client.request('projects.list', {limit: 1, cursor: first.nextCursor});
             assert.deepEqual([...first.projects, ...second.projects].map(p => p.projectId).sort(), input.ids.sort());
             assert.equal(second.nextCursor, undefined);
-            const [projectId, expectedRevision] = input.node;
+            for (const [method, params] of [
+                ['projects.list', {cursor: null}],
+                ['operations.list', {limit: null}],
+                ['events.list', {afterSequence: 0, limit: null}],
+            ]) {
+                await assert.rejects(client.request(method, params), error =>
+                    error.kind === 'remote' && error.code === 'invalid_request');
+            }
+            const [projectId, expectedContentRevision] = input.node;
             const own = await client.request('projects.get', {projectId});
             assert.equal(own.project.projectId, projectId);
-            assert.equal(own.project.contentRevision, expectedRevision);
+            assert.equal(own.project.contentRevision, expectedContentRevision);
             const rejectedId = 'm10-invalid-project-id';
             await assert.rejects(client.request('projects.get', {projectId: rejectedId}), error =>
                 error.kind === 'remote' && error.code === 'invalid_request' && !error.message.includes(rejectedId));
-            const plan = await client.request('packages.planRemove', {projectId, expectedRevision, packageId: input.packageId});
+            const plan = await client.request('packages.planRemove', {projectId, expectedContentRevision, packageId: input.packageId});
             stream = await client.subscribeEvents();
-            const params = {planId: plan.planId, expectedRevision: plan.projectRevision, idempotencyKey: 'm10-node-apply'};
+            const params = {planId: plan.planId, idempotencyKey: 'm10-node-apply'};
             const accepted = await client.request('packages.applyPlan', params);
             let completed = false;
             for await (const event of stream.notifications) {
@@ -450,10 +465,13 @@ async fn run_node_consumer(root: &Path, consumer: &Path, identities: &[(String, 
             assert.match(defaults.fileName, /^NodeFixture-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.zip$/);
             assert.equal(defaults.options.compressionMode, 'level5');
             const zip = await client.request('backups.create', {
-                projectId, expectedRevision: updated.revision, destinationPath: input.archivePath, idempotencyKey: 'm11-node-backup'
+                projectId, expectedRevision: updated.revision, destinationFile: input.archivePath, idempotencyKey: 'm11-node-backup'
             });
             assert.equal((await waitForTask(zip.operationId)).state, 'succeeded');
-            const restore = {archivePath: input.archivePath, destinationPath: input.restorePath, idempotencyKey: 'm11-node-restore'};
+            const restoreDefaults = await client.request('backups.restoreDefaults', {archivePath: input.archivePath});
+            assert.equal(restoreDefaults.projectName, input.archivePath.split(/[\\/]/).at(-1).replace(/\.zip$/i, '').trim());
+            assert.ok(restoreDefaults.parentDirectory);
+            const restore = {archivePath: input.archivePath, destinationDirectory: input.restorePath, idempotencyKey: 'm11-node-restore'};
             const restored = await client.request('backups.restore', restore);
             assert.equal((await waitForTask(restored.operationId)).state, 'succeeded');
             assert.deepEqual(await client.request('backups.restore', restore), {...restored, replayed: true});

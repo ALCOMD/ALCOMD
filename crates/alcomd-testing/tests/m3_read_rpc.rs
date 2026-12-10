@@ -527,7 +527,7 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         .repository_id
         .expect("registered repository ID");
     let packages = client
-        .repository_packages(repository_id.clone(), None, Some(100))
+        .repository_list_packages(repository_id.clone(), None, Some(100))
         .await
         .expect("list package identities");
     assert_eq!(packages.packages.len(), 1);
@@ -556,7 +556,7 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
             if error.code == alcomd_protocol::error_code::REPOSITORY_DOCUMENT_INVALID
     ));
     let preserved = client
-        .repository_packages(repository_id.clone(), None, Some(100))
+        .repository_list_packages(repository_id.clone(), None, Some(100))
         .await
         .expect("last-known-good packages");
     assert_eq!(preserved.packages, packages.packages);

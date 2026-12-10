@@ -1,6 +1,6 @@
 import { useGuiWrite } from "./gui-write-attempt";
 import type { BackupCreateDefaultsResult, BackupCreateParams } from "@alcomd/sdk";
-import { requestErrorMessage } from "./request-errors";
+import { operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import { useCoreEvents } from "./core-events-ui";
 import { Translated, useTranslation } from "./i18n";
 import type { ExtensionActivationConsent, ExtensionRecord, RepositoryCredentials, RpcError } from "@alcomd/sdk";
@@ -339,28 +339,28 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
             const removalOnly = action === "remove" || (action === "bulk-candidates" && selection?.intents?.length && selection.intents.every((intent) => intent.kind === "remove"));
             if (selection?.candidateSnapshot && !removalOnly) {
                 const ids = selection.intents?.map((intent) => intent.packageId) ?? (selectedPackageId ? [selectedPackageId] : undefined);
-                const evidence = await queryCandidates(client, { projectId, expectedRevision: revision, expectedSnapshot: selection.candidateSnapshot, view: { kind: "summary", ...(ids ? { packageIds: ids } : {}) }, limit: 1 });
+                const evidence = await queryCandidates(client, { projectId, expectedContentRevision: revision, expectedSnapshot: selection.candidateSnapshot, view: { kind: "summary", ...(ids ? { packageIds: ids } : {}) }, limit: 1 });
                 if (!current()) return;
                 if (!evidence.catalogComplete) throw { code: "package_catalog_incomplete" };
             }
             let result: PackagePlan;
             if (action === "bulk-candidates") {
                 if (!selection?.intents?.length) throw { code: "invalid_input" };
-                result = await client.packagePlanBulk({ projectId, expectedRevision: revision, intents: selection.intents });
+                result = await client.packagePlanBulk({ projectId, expectedContentRevision: revision, intents: selection.intents });
             }
-            else if (action === "remove") result = await client.packagePlanRemove({ projectId, expectedRevision: revision, packageId: selectedPackageId });
-            else if (action === "resolve") result = await client.packagePlanResolve({ projectId, expectedRevision: revision, ...(includePrerelease === undefined ? {} : { includePrerelease }) });
+            else if (action === "remove") result = await client.packagePlanRemove({ projectId, expectedContentRevision: revision, packageId: selectedPackageId });
+            else if (action === "resolve") result = await client.packagePlanResolve({ projectId, expectedContentRevision: revision, ...(includePrerelease === undefined ? {} : { includePrerelease }) });
             else if (action === "reinstall-all" || action === "reinstall") {
                 const sources = selection?.reinstallSources ?? (selectedSource ? [{ packageId: selectedPackageId, source: selectedSource }] : undefined);
                 result = await client.packagePlanReinstall({
-                    projectId, expectedRevision: revision,
+                    projectId, expectedContentRevision: revision,
                     selection: action === "reinstall-all" ? { kind: "all" } : { kind: "packages", packageIds: selection?.packageIds ?? [selectedPackageId] },
                     ...(sources ? { sources } : {})
                 });
             }
-            else if (action === "downgrade") result = await client.packagePlanDowngrade({ projectId, expectedRevision: revision, packageId: selectedPackageId, version: selectedVersion, ...(allowUnityIncompatible ? { allowUnityIncompatible: true } : {}), ...(selectedSource === undefined ? {} : { source: selectedSource }) });
+            else if (action === "downgrade") result = await client.packagePlanDowngrade({ projectId, expectedContentRevision: revision, packageId: selectedPackageId, version: selectedVersion, ...(allowUnityIncompatible ? { allowUnityIncompatible: true } : {}), ...(selectedSource === undefined ? {} : { source: selectedSource }) });
             else {
-                const params = { projectId, expectedRevision: revision, packageId: selectedPackageId, ...(includePrerelease === undefined ? {} : { includePrerelease }), ...(allowUnityIncompatible ? { allowUnityIncompatible: true } : {}), ...(selectedVersion.length === 0 ? {} : { versionRange: selectedVersion }), ...(selectedSource === undefined ? {} : { source: selectedSource }) };
+                const params = { projectId, expectedContentRevision: revision, packageId: selectedPackageId, ...(includePrerelease === undefined ? {} : { includePrerelease }), ...(allowUnityIncompatible ? { allowUnityIncompatible: true } : {}), ...(selectedVersion.length === 0 ? {} : { versionRange: selectedVersion }), ...(selectedSource === undefined ? {} : { source: selectedSource }) };
                 result = action === "upgrade" ? await client.packagePlanUpgrade(params) : await client.packagePlanInstall(params);
             }
             if (!current()) return;
@@ -385,15 +385,16 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
         void prepareChanges(selection.action, selection.packageId, selection.version, selection.source, selection.includePrerelease);
     }, [prepareChanges, selection]);
     const apply = async () => {
-        if (plan === undefined || feedback.busy || (feedback.error !== undefined && !operationRequestOutcomeUnknown(feedback.error))) return;
+        const recovering = operationRequestOutcomeUnknown(feedback.error);
+        if (plan === undefined || feedback.busy || (feedback.error !== undefined && !recovering)) return;
         setFeedback({ busy: true });
         try {
-            const result = await client.packageApplyPlan({ planId: plan.planId, expectedRevision: plan.projectRevision, idempotencyKey: plan.planId });
+            const result = await client.packageApplyPlan({ planId: plan.planId, idempotencyKey: plan.planId });
             setPlan(undefined);
             setFeedback({ busy: false, operationId: result.operationId });
             onChanged?.();
         } catch (caught: unknown) {
-            setFeedback({ busy: false, error: safeError(caught) });
+            setFeedback({ busy: false, error: writeRecoveryError(safeError(caught), recovering) });
         }
     };
     const closeChanges = () => {
@@ -582,7 +583,7 @@ function Unity6MigrationReview({ client, initialPlan, project, onBusyChange, onF
                 setMigration(undefined);
                 setMigrationState(undefined);
             } else {
-                const mode = inPlace ? { inPlace: true } as const : reviewedMigration && copy && { copyOperationId: copy.operationId };
+                const mode = inPlace ? { kind: "inPlace" } as const : reviewedMigration && copy && { kind: "copy", operationId: copy.operationId } as const;
                 if (mode) {
                     setMigration((await client.projectApplyUnityMigration(selected.planId, selected.planId, "inline", mode)).operationId);
                 }
@@ -797,7 +798,8 @@ export function ProjectUnityWorkspaceActions({ client, launchOptions, navigate, 
         setMigrationChooserOpen(true);
     };
     const applyMigration = async () => {
-        if (!canMigrate || pending.current || (submitted && !operationRequestOutcomeUnknown(feedback.error)) || migrationPlan === undefined || !migrationPlan.classification.supportedForApply) return;
+        const recovering = operationRequestOutcomeUnknown(feedback.error);
+        if (!canMigrate || pending.current || (submitted && !recovering) || migrationPlan === undefined || !migrationPlan.classification.supportedForApply) return;
         pending.current = true; setSubmitted(true);
         setFeedback({ busy: true });
         try {
@@ -806,7 +808,7 @@ export function ProjectUnityWorkspaceActions({ client, launchOptions, navigate, 
             setMigrationPlan(undefined);
             setFeedback({ busy: false, operationId: result.operationId });
         } catch (caught: unknown) {
-            if (isCurrent()) setFeedback({ busy: false, error: safeError(caught) });
+            if (isCurrent()) setFeedback({ busy: false, error: writeRecoveryError(safeError(caught), recovering) });
         } finally { pending.current = false; }
     };
 
@@ -929,7 +931,7 @@ export function BackupCreateDialog({ client, onClose, project }: { client: GuiRp
             compressionMode: options.compressionMode,
             excludeVpmPackages: !options.includeVpmPackages,
             includeLibrary: options.includeLibrary,
-            destinationPath: childPath(directory, zipName),
+            destinationFile: childPath(directory, zipName),
             idempotencyKey: crypto.randomUUID(),
         };
         if (params === undefined) return;
@@ -939,11 +941,16 @@ export function BackupCreateDialog({ client, onClose, project }: { client: GuiRp
         try {
             await client.backupCreate(params);
             if (!isCurrent()) return;
+            attempt.current = undefined;
             setFeedback(INITIAL_FEEDBACK);
             setCompleted(true);
-        }
-        catch (caught: unknown) { if (isCurrent()) setFeedback({ busy: false, error: safeError(caught) }); }
-        finally { pending.current = false; }
+        } catch (caught: unknown) {
+            if (isCurrent()) {
+                const failure = writeRecoveryError(safeError(caught), unknown);
+                if (!operationRequestOutcomeUnknown(failure)) attempt.current = undefined;
+                setFeedback({ busy: false, error: failure });
+            }
+        } finally { pending.current = false; }
     };
     return <MaterialDialog dismissible={!feedback.busy && !choosing} onClose={onClose} open={!completed} title={t("Create backup")}>
         <div className="project-create-flow">
@@ -1043,6 +1050,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const hasInstallResources = (reviewed: ExtensionPlan) => reviewed.resources.repositories.length + reviewed.resources.templates.length > 0;
     const reviewingResources = !reviewingTerms && !reviewingPermissions && plan !== undefined && hasInstallResources(plan);
     const apply = async (reviewed: ExtensionPlan, acceptedTerms: boolean) => {
+        const recovering = submitted && operationRequestOutcomeUnknown(feedback.error);
         setSubmitted(true);
         setApplying(true);
         const consent = {
@@ -1055,8 +1063,9 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
             if (!current()) return;
         }
         const result = await client.extensionApplyInstall(reviewed.planId, consent, reviewed.planId).catch(async (caught: unknown) => {
-            if (pinnedSource !== undefined && !operationRequestOutcomeUnknown(safeError(caught))) await pinnedSource.rejected(reviewed.planId);
-            throw caught;
+            const failure = writeRecoveryError(safeError(caught), recovering);
+            if (pinnedSource !== undefined && !operationRequestOutcomeUnknown(failure)) await pinnedSource.rejected(reviewed.planId);
+            throw failure;
         });
         if (pinnedSource !== undefined) await pinnedSource.accepted(reviewed.planId, result.operationId);
         if (!current()) return;
@@ -1066,7 +1075,8 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         completeDialog?.();
     };
     const run = async () => {
-        if (!available || pending.current || (submitted && !operationRequestOutcomeUnknown(feedback.error)) || (plan === undefined && (mode === "local" ? path.trim().length === 0 : !remoteAvailable || source === undefined || version.length === 0))) return;
+        const recovering = submitted && operationRequestOutcomeUnknown(feedback.error);
+        if (!available || pending.current || (submitted && !recovering) || (plan === undefined && (mode === "local" ? path.trim().length === 0 : !remoteAvailable || source === undefined || version.length === 0))) return;
         pending.current = true;
         setFeedback({ busy: true });
         setRefusal(undefined);
@@ -1093,7 +1103,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         } catch (caught: unknown) {
             if (!current()) return;
             setApplying(false);
-            const error = safeError(caught);
+            const error = writeRecoveryError(safeError(caught), recovering);
             if (mode === "online" && plan === undefined && error.code === "revision_conflict") { setSource(undefined); setVersion(""); }
             if (!operationRequestOutcomeUnknown(error)) setSubmitted(false);
             setFeedback({ busy: false, error });
@@ -1202,7 +1212,8 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
     const open = (next: "permissions" | "uninstall") => { if (!pending.current && !permissionsBusy && !operationActive) { setMode(next); setPlan(undefined); setSubmitted(false); setDeleteData(false); setFeedback(INITIAL_FEEDBACK); } };
     const run = async (kind: "enable" | "disable" | "plan" | "apply") => {
         if (pending.current || operationActive || !canManageLifecycle) return;
-        if (kind === "apply" && (plan === undefined || (submitted && !operationRequestOutcomeUnknown(feedback.error)))) return;
+        const recovering = kind === "apply" && submitted && operationRequestOutcomeUnknown(feedback.error);
+        if (kind === "apply" && (plan === undefined || (submitted && !recovering))) return;
         pending.current = true;
         setFeedback({ busy: true });
         try {
@@ -1225,8 +1236,13 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
                 setFeedback({ busy: false });
                 onChanged?.();
             }
-        } catch (caught: unknown) { if (current()) { const error = safeError(caught); if (!operationRequestOutcomeUnknown(error)) setSubmitted(false); setFeedback({ busy: false, error }); } }
-        finally { pending.current = false; }
+        } catch (caught: unknown) {
+            if (current()) {
+                const error = writeRecoveryError(safeError(caught), recovering);
+                if (!operationRequestOutcomeUnknown(error)) setSubmitted(false);
+                setFeedback({ busy: false, error });
+            }
+        } finally { pending.current = false; }
     };
     const blocked = extension.desiredState === "uninstalling" || operationActive;
     const quarantined = extension.quarantineState === "quarantined";
@@ -1355,10 +1371,6 @@ export function operationResultProjectId(operation: Operation | undefined): stri
 }
 
 function canonicalUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value); }
-
-export function operationRequestOutcomeUnknown(error: RpcError | undefined): boolean {
-    return error?.code === "daemon_unavailable" || error?.code === "internal_error";
-}
 
 export function AcceptedOperationProgress({ operationId, operations }: { operationId: string; operations: AcceptedOperations }) {
     const { t } = useTranslation();

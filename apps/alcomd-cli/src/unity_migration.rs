@@ -25,7 +25,8 @@ pub(super) async fn run(
         if copy_name.is_some() {
             return Err(CliError::Usage("--copy-name requires a Unity 6 migration"));
         }
-        return finish(client, config, reviewed, apply_key, in_place, None, options).await;
+        let target = in_place.then_some(rpc::UnityMigrationTarget::InPlace {});
+        return finish(client, config, reviewed, apply_key, target, options).await;
     }
 
     let source = client.project_get(plan.project_id.clone()).await?.project;
@@ -43,7 +44,15 @@ pub(super) async fn run(
                 source.root_path
             );
         }
-        return finish(client, config, reviewed, apply_key, true, None, options).await;
+        return finish(
+            client,
+            config,
+            reviewed,
+            apply_key,
+            Some(rpc::UnityMigrationTarget::InPlace {}),
+            options,
+        )
+        .await;
     }
 
     let root = Path::new(&source.root_path);
@@ -109,7 +118,8 @@ pub(super) async fn run(
             target_installation_id: plan.target_installation_id.clone(),
             idempotency_key: receipt.operation_id.clone(),
         }).await?;
-        let migration = finish(client, config, reviewed, apply_key, false, Some(receipt.operation_id.clone()), options).await?;
+        let migration_target = rpc::UnityMigrationTarget::Copy { operation_id: receipt.operation_id.clone() };
+        let migration = finish(client, config, reviewed, apply_key, Some(migration_target), options).await?;
         Ok(json!({
             "copy": { "operationId": receipt.operation_id, "targetProjectId": receipt.target_project_id,
                 "destinationPath": target.root_path },
@@ -128,6 +138,16 @@ pub(super) async fn apply_reviewed(
     key: String,
     options: ExecutionOptions,
 ) -> Result<Value, CliError> {
+    let target = match (in_place, copy_operation_id) {
+        (true, Some(_)) => {
+            return Err(CliError::Usage(
+                "--in-place and --copy-operation-id are mutually exclusive",
+            ));
+        }
+        (true, None) => Some(rpc::UnityMigrationTarget::InPlace {}),
+        (false, Some(operation_id)) => Some(rpc::UnityMigrationTarget::Copy { operation_id }),
+        (false, None) => None,
+    };
     confirm_reviewed_plan(options)?;
     apply(
         client,
@@ -135,8 +155,7 @@ pub(super) async fn apply_reviewed(
         rpc::ProjectsApplyUnityMigrationParams {
             plan_id,
             idempotency_key: key,
-            in_place,
-            copy_operation_id,
+            target,
         },
         options,
     )
@@ -148,8 +167,7 @@ async fn finish(
     config: &ClientConfig,
     reviewed: rpc::ProjectsPlanUnityMigrationResult,
     key: Option<String>,
-    in_place: bool,
-    copy_operation_id: Option<String>,
+    target: Option<rpc::UnityMigrationTarget>,
     options: ExecutionOptions,
 ) -> Result<Value, CliError> {
     let rpc::ProjectsPlanUnityMigrationResult::Planned { plan, .. } = &reviewed else {
@@ -168,8 +186,7 @@ async fn finish(
         rpc::ProjectsApplyUnityMigrationParams {
             plan_id: plan.plan_id.clone(),
             idempotency_key: key.ok_or(CliError::Usage("Apply requires --idempotency-key"))?,
-            in_place,
-            copy_operation_id,
+            target,
         },
         options,
     )

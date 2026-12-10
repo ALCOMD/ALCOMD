@@ -13,8 +13,8 @@ use alcomd_application::{
     StateStore, UnityArchitecture, UnityInstallationObservation, UnityInstallationRecord,
     UnityMigrationClassificationKind, UnityMigrationEvidence, UnityMigrationPhase,
     UnityMigrationPlanAuthority, UnityMigrationPlanDraft, UnityMigrationPlanRecord,
-    UnityMigrationRecoveryDisposition, UnityMigrationReobservation, UnitySourceKind,
-    UnityWriterState, UnityWriterStateKind,
+    UnityMigrationRecoveryDisposition, UnityMigrationReobservation, UnityMigrationTarget,
+    UnitySourceKind, UnityWriterState, UnityWriterStateKind,
 };
 use alcomd_store::StateStoreHandle;
 use tokio::sync::Notify;
@@ -62,18 +62,18 @@ async fn vrchat_sdk_migration_rejects_missing_or_unrelated_copy_evidence() {
         ObservedWriter(UnityWriterStateKind::NotObserved),
         Arc::new(ResourceLockCoordinator::default()),
     );
-    for (in_place, copy_operation_id) in [
-        (false, None),
-        (false, Some(OperationId::new())),
-        (true, Some(OperationId::new())),
+    for target in [
+        None,
+        Some(UnityMigrationTarget::Copy {
+            operation_id: OperationId::new(),
+        }),
     ] {
         let error = application
             .apply(
                 &AccessContext::local_owner(),
                 draft.plan_id,
                 key("unconfirmed-unity-6"),
-                in_place,
-                copy_operation_id,
+                target,
             )
             .await
             .expect_err("require confirmation or a completed copy of the target project");
@@ -106,7 +106,6 @@ async fn exercise_successful_worker(state: UnityWriterStateKind) {
             &AccessContext::local_owner(),
             draft.plan_id,
             key("worker-apply"),
-            false,
             None,
         )
         .await
@@ -183,6 +182,7 @@ async fn restart_recovery_resumes_each_durable_forward_phase_without_replanning(
             .accept_unity_migration(
                 owner.clone(),
                 draft.plan_id,
+                None,
                 key(&format!("recovery-apply-{}", start_phase.as_str())),
                 20,
             )
@@ -296,7 +296,13 @@ async fn restart_recovery_required_never_reports_success_or_commits_project() {
         .await
         .expect("create durable migration Plan");
     let accepted = store
-        .accept_unity_migration(owner.clone(), draft.plan_id, key("required-apply"), 20)
+        .accept_unity_migration(
+            owner.clone(),
+            draft.plan_id,
+            Some(UnityMigrationTarget::InPlace),
+            key("required-apply"),
+            20,
+        )
         .await
         .expect("accept migration");
     store
@@ -360,7 +366,13 @@ async fn observed_exit_with_conclusively_unchanged_project_is_an_ordinary_failur
         .await
         .expect("create durable migration Plan");
     let accepted = store
-        .accept_unity_migration(owner.clone(), draft.plan_id, key("unchanged-apply"), 20)
+        .accept_unity_migration(
+            owner.clone(),
+            draft.plan_id,
+            Some(UnityMigrationTarget::InPlace),
+            key("unchanged-apply"),
+            20,
+        )
         .await
         .expect("accept migration");
     store
@@ -554,7 +566,6 @@ async fn migration_rejects_target_linked_writers_before_any_adapter_mutation() {
                 &AccessContext::local_owner(),
                 draft.plan_id,
                 key("occupied-apply"),
-                false,
                 None,
             )
             .await
@@ -630,13 +641,7 @@ async fn removed_registrations_preserve_the_plan_and_reject_apply_before_work_st
             original
         );
         let error = app
-            .apply(
-                &access,
-                draft.plan_id,
-                key("reject-removed-input"),
-                false,
-                None,
-            )
+            .apply(&access, draft.plan_id, key("reject-removed-input"), None)
             .await
             .expect_err("removed input must stop Apply");
         assert_eq!(error.code(), expected);

@@ -84,9 +84,11 @@ def catalogue(bindings):
         inputs = copy.deepcopy(definitions.definitions[request["$ref"].removeprefix("#/$defs/")])
         while "$ref" in inputs:
             inputs = copy.deepcopy(definitions.definitions[inputs["$ref"].removeprefix("#/$defs/")])
-        if entry["effect"] == "apply":
+        if entry["effect"] == "apply" and "confirm" not in inputs.get("properties", {}):
             inputs.setdefault("properties", {})["confirm"] = {"const": True}
-            inputs.setdefault("required", []).append("confirm")
+            required = inputs.setdefault("required", [])
+            if "confirm" not in required:
+                required.append("confirm")
         data = definitions.reference(RPC / "native-sdk-v1.methods.json", method["resultSchema"])
         if "notificationSchema" in entry:
             notification = definitions.reference(RPC / "native-sdk-v1.methods.json", entry["notificationSchema"])

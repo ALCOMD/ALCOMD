@@ -3,7 +3,7 @@
     "$id": "https://alcomd.vrclearn.com/schema/rpc/v1/m8-project-assets-v1.json",
     "title": "M8 shared project inventory and template editing",
     "x-alcomd-methods": {
-        "packages.projectInventory": {
+        "packages.getProjectInventory": {
             "capability": "packages.project-inventory.v1",
             "params": {
                 "$ref": "#/$defs/inventoryParams"
@@ -40,7 +40,7 @@
                     "type": "string",
                     "format": "uuid"
                 },
-                "expectedRevision": {
+                "expectedProjectRevision": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 9007199254740991
@@ -72,7 +72,7 @@
             },
             "required": [
                 "projectId",
-                "expectedRevision"
+                "expectedProjectRevision"
             ]
         },
         "inventoryEntry": {

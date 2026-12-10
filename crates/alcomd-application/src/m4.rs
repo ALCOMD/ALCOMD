@@ -444,7 +444,7 @@ pub struct PackagePlanRequest {
     pub action: PlanAction,
     pub project_id: ProjectId,
     /// The expected project content revision.
-    pub expected_revision: Revision,
+    pub expected_content_revision: Revision,
     pub package_id: Option<String>,
     pub version_range: Option<String>,
     pub repository_id: Option<String>,
@@ -1111,7 +1111,7 @@ where
         let project = self
             .package_project(access, request.project_id, authentication.as_ref())
             .await?;
-        if project.content_revision != request.expected_revision {
+        if project.content_revision != request.expected_content_revision {
             return Err(M4Error::new(M4ErrorCode::RevisionConflict));
         }
         let catalog = if request.is_removal_only() {
@@ -1192,24 +1192,16 @@ where
         &self,
         access: &AccessContext,
         plan_id: PlanId,
-        expected_revision: Revision,
         idempotency_key: IdempotencyKey,
     ) -> Result<ApplyPlanOutcome, M4Error> {
-        self.apply_plan_authenticated(
-            access,
-            plan_id,
-            Some(expected_revision),
-            idempotency_key,
-            None,
-        )
-        .await
+        self.apply_plan_authenticated(access, plan_id, idempotency_key, None)
+            .await
     }
 
     pub async fn apply_plan_authenticated(
         &self,
         access: &AccessContext,
         plan_id: PlanId,
-        expected_revision: Option<Revision>,
         idempotency_key: IdempotencyKey,
         authentication: Option<crate::ToolAuthentication>,
     ) -> Result<ApplyPlanOutcome, M4Error> {
@@ -1224,7 +1216,7 @@ where
             .store
             .get_package_plan(access.principal().clone(), plan_id)
             .await?;
-        let expected_revision = expected_revision.unwrap_or(plan.project_revision);
+        let expected_content_revision = plan.project_revision;
         let authentication = package_authentication(access, authentication)?;
         if crate::tool_invocation().is_some()
             && (plan.action != PlanAction::Remove || !plan.source_set.is_empty())
@@ -1238,7 +1230,7 @@ where
                         access.principal().clone(),
                         authentication,
                         plan_id,
-                        expected_revision,
+                        expected_content_revision,
                         idempotency_key,
                         m4_time_ms()?,
                     )
@@ -1248,7 +1240,7 @@ where
                     .accept_package_plan(
                         access.principal().clone(),
                         plan_id,
-                        expected_revision,
+                        expected_content_revision,
                         idempotency_key,
                         m4_time_ms()?,
                     )

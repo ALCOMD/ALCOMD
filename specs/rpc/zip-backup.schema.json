@@ -15,6 +15,11 @@
             "backups.manage",
             "backups.read",
             "projects.create"
+        ],
+        "backups.restoreDefaults": [
+            "backups.manage",
+            "backups.read",
+            "projects.create"
         ]
     },
     "$defs": {
@@ -25,7 +30,7 @@
         "revision": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 9223372036854775807
+            "maximum": 9007199254740991
         },
         "idempotencyKey": {
             "type": "string",
@@ -70,7 +75,7 @@
                 "idempotencyKey": {
                     "$ref": "#/$defs/idempotencyKey"
                 },
-                "destinationPath": {
+                "destinationFile": {
                     "type": "string",
                     "minLength": 1
                 }
@@ -119,7 +124,7 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "destinationPath": {
+                "destinationDirectory": {
                     "type": "string",
                     "minLength": 1
                 },
@@ -130,8 +135,25 @@
             "not": {
                 "required": [
                     "projectName",
-                    "destinationPath"
+                    "destinationDirectory"
                 ]
+            }
+        },
+        "restoreDefaultsParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["archivePath"],
+            "properties": {
+                "archivePath": { "type": "string", "minLength": 1 }
+            }
+        },
+        "restoreDefaultsResult": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["parentDirectory", "projectName"],
+            "properties": {
+                "parentDirectory": { "type": "string", "minLength": 1 },
+                "projectName": { "type": "string" }
             }
         }
     }
