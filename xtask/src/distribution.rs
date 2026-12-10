@@ -442,11 +442,22 @@ mod tests {
     fn inno_authoring_uses_native_maintenance_and_stable_layout() -> anyhow::Result<()> {
         let (source, candidate) = fixture(Target::Windows)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
-        let verified = verify_fixture(
+        // Releases sign both app-local DLLs. Include them to exercise the
+        // corresponding hash checks in the extracted install worker.
+        let mut dll = synthetic_executable(Target::Windows);
+        dll[87] = 0x20;
+        for name in [WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {
+            fs::write(source.path().join(name), dll)?;
+        }
+        fs::remove_file(source.path().join(MANIFEST_NAME))?;
+        fs::remove_file(source.path().join(SIGNATURE_NAME))?;
+        let signing = SigningKey::from_bytes(&FIXTURE_KEY);
+        sign_fixture(
             source.path(),
-            &candidate,
-            &SigningKey::from_bytes(&FIXTURE_KEY).verifying_key(),
+            &prepare_fixture(source.path(), &candidate)?,
+            &signing,
         )?;
+        let verified = verify_fixture(source.path(), &candidate, &signing.verifying_key())?;
         let layout = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let runtime = layout.path().join("runtime");
         let bin = layout.path().join("bin");
@@ -455,7 +466,6 @@ mod tests {
         for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
             fs::copy(source.path().join(relative), runtime.join(relative))?;
         }
-        fs::write(runtime.join(WINDOWS_CRT_FILE), b"compile-only test DLL")?;
         fs::copy(runtime.join(WINDOWS_CRT_FILE), bin.join(WINDOWS_CRT_FILE))?;
         let cli = format!("{}.exe", product.binaries.cli);
         fs::copy(runtime.join(&cli), bin.join(&cli))?;
@@ -467,6 +477,12 @@ mod tests {
         assert!(script.contains("skipifsilent runasoriginaluser"));
         assert!(script.contains("if RemoveLocalData then FinishLocalDataCleanup;"));
         assert!(script.contains("if ImpersonateLoggedOnUser(Token) then"));
+        for name in [WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {
+            let digest = format_digest(verified.file_sha256(name).context("signed DLL")?);
+            assert!(script.contains(&format!(
+                "PlainFileMatches(WorkerDirectory + '\\{name}', '{digest}')"
+            )));
+        }
         for removed in [
             "active-runtime-v1",
             "PrepareOfflineUpdate",

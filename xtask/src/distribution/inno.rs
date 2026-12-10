@@ -165,7 +165,7 @@ pub(super) fn export(
         if let Some(digest) = verified.file_sha256(file) {
             write!(
                 root_worker_checks,
-                " and\n    PlainFileMatches(Directory + '\\{file}', '{}')",
+                " and\n    PlainFileMatches(WorkerDirectory + '\\{file}', '{}')",
                 format_digest(digest)
             )?;
         }
