@@ -76,16 +76,20 @@ pub fn registered_core_executable(config: &DataConfig) -> io::Result<Option<Path
     macos_external_core_executable()
 }
 #[cfg(windows)]
+#[path = "windows_installation_processes.rs"]
+mod processes;
+#[cfg(windows)]
 #[path = "windows_installation_registration.rs"]
 mod registration;
 #[cfg(windows)]
+pub use processes::{WindowsInstalledProcess, windows_installed_executables};
+#[cfg(windows)]
 pub use registration::{
     WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
-    WindowsInnoInstallation, WindowsInnoUninstallWatch, WindowsInstalledProcess,
-    ensure_windows_installation_available, hold_windows_installation,
-    wait_for_windows_inno_shutdown, windows_inno_uninstall_watch, windows_installation_core,
-    windows_installation_directory_has_files, windows_installation_runtime,
-    windows_installed_executables, windows_managed_installation, windows_native_inno_installation,
+    WindowsInnoInstallation, WindowsInnoUninstallWatch, ensure_windows_installation_available,
+    hold_windows_installation, wait_for_windows_inno_shutdown, windows_inno_uninstall_watch,
+    windows_installation_core, windows_installation_directory_has_files,
+    windows_installation_runtime, windows_managed_installation, windows_native_inno_installation,
 };
 
 #[cfg(target_os = "linux")]

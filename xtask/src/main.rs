@@ -330,12 +330,17 @@ fn check_unsafe_boundary(
         "crates/alcomd-platform/src/windows_store_installation.rs",
         // Windows Installer and App Model inventory, verified uninstall and conflict UI.
         "crates/alcomd-platform/src/windows_install_conflicts.rs",
-        "crates/alcomd-platform/src/windows_machine_update_io.rs",
+        // Native setup UI, bounded registry reads and current process elevation queries.
+        "crates/alcomd-platform/src/windows_installation_ui.rs",
+        // Installer diagnostics: enumerate and query process images with read-only access.
+        "crates/alcomd-platform/src/windows_installation_processes.rs",
         // Registry: read-only registration lookup and ownership-checked VCC opt-out.
         "crates/alcomd-platform/src/windows_url_handler.rs",
         "crates/alcomd-platform/src/windows_security.rs",
         // Desktop association fallback on macOS 11: one read-only Launch Services lookup.
         "crates/alcomd-platform/src/macos_launch_services.rs",
+        // Load the installed bundle's Sparkle controller on the Cocoa main thread.
+        "crates/alcomd-platform/src/macos_updates.rs",
         "crates/alcomd-platform/src/windows_known_folder.rs",
         "crates/alcomd-platform/src/windows_file_identity.rs",
         // H3: bounded read-only version.dll adapter; every unsafe block is documented.

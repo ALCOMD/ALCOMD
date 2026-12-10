@@ -1,5 +1,7 @@
 //! Native Sparkle controller for the complete installed app bundle.
 
+#![allow(unsafe_code)]
+
 use std::cell::OnceCell;
 use std::ptr;
 
@@ -14,20 +16,23 @@ thread_local! {
 
 /// Starts Sparkle's own preference-aware update cycle on the main thread. Dev
 /// executables without the bundled framework have no updater.
-pub(crate) fn start(_main_thread: MainThreadMarker) {
+pub fn start_macos_updates() {
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
     UPDATER.with(|updater| {
         if updater.get().is_some() {
             return;
         }
-        if let Some(controller) = load_controller() {
+        if let Some(controller) = load_controller(main_thread) {
             let _ = updater.set(controller);
         }
     });
 }
 
-fn load_controller() -> Option<Retained<AnyObject>> {
+fn load_controller(_main_thread: MainThreadMarker) -> Option<Retained<AnyObject>> {
     let gui = std::env::current_exe().ok()?;
-    alcomd_platform::macos_installation_core(&gui).ok()??;
+    crate::macos_installation_core(&gui).ok()??;
     let contents = gui.parent()?.parent()?;
     let framework = contents.join("Frameworks/Sparkle.framework");
     let framework = NSBundle::bundleWithPath(&NSString::from_str(framework.to_str()?))?;

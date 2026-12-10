@@ -11,8 +11,6 @@ mod client_catalog;
 mod desktop_associations;
 mod desktop_links;
 mod events;
-#[cfg(target_os = "macos")]
-mod macos_updates;
 mod onboarding;
 mod picker_location;
 mod portable_cli;
@@ -1868,9 +1866,7 @@ pub fn run() {
         .setup(|app| {
             window_startup::watch(app.handle().clone());
             #[cfg(target_os = "macos")]
-            if let Some(main_thread) = objc2::MainThreadMarker::new() {
-                macos_updates::start(main_thread);
-            }
+            alcomd_platform::start_macos_updates();
             #[cfg(windows)]
             {
                 let app = app.handle().clone();

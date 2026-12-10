@@ -270,9 +270,39 @@ fn conflicting_installations() -> io::Error {
     )
 }
 
+/// Reports actual contents for the installation notice without requiring maintenance access.
+pub fn windows_installation_directory_has_files(path: &Path) -> io::Result<bool> {
+    walk_installation_directory(path, |path| {
+        resolve_plain_storage_directory(path).map(|(directory, _)| directory)
+    })
+}
+
+fn walk_installation_directory(
+    path: &Path,
+    mut resolve: impl FnMut(&Path) -> io::Result<PathBuf>,
+) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let mut directories = vec![fs::read_dir(resolve(path)?)?];
+    while let Some(entries) = directories.last_mut() {
+        let Some(entry) = entries.next().transpose()? else {
+            directories.pop();
+            continue;
+        };
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(true);
+        }
+        directories.push(fs::read_dir(resolve(&entry.path())?)?);
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core_installation::windows_installed_executables;
 
     #[test]
     fn windows_native_layout_has_a_shared_root_for_cli_and_runtime() {
@@ -377,94 +407,4 @@ mod tests {
         assert!(!watch.request.exists());
         Ok(())
     }
-}
-
-/// Reports actual contents for the installation notice without requiring maintenance access.
-pub fn windows_installation_directory_has_files(path: &Path) -> io::Result<bool> {
-    walk_installation_directory(path, |path| {
-        resolve_plain_storage_directory(path).map(|(directory, _)| directory)
-    })
-}
-
-fn walk_installation_directory(
-    path: &Path,
-    mut resolve: impl FnMut(&Path) -> io::Result<PathBuf>,
-) -> io::Result<bool> {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
-    let mut directories = vec![fs::read_dir(resolve(path)?)?];
-    while let Some(entries) = directories.last_mut() {
-        let Some(entry) = entries.next().transpose()? else {
-            directories.pop();
-            continue;
-        };
-        let metadata = fs::symlink_metadata(entry.path())?;
-        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Ok(true);
-        }
-        directories.push(fs::read_dir(resolve(&entry.path())?)?);
-    }
-    Ok(false)
-}
-
-/// A running product executable identified by its native image path.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WindowsInstalledProcess {
-    pub executable: PathBuf,
-    pub process_id: u32,
-}
-
-/// Lists product processes for installer diagnostics. File replacement remains
-/// governed by the native file locks, including processes we cannot query.
-#[allow(unsafe_code)]
-pub fn windows_installed_executables(
-    paths: &[PathBuf],
-) -> io::Result<Vec<WindowsInstalledProcess>> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
-    let canonical = paths
-        .iter()
-        .map(fs::canonicalize)
-        .collect::<io::Result<Vec<_>>>()?;
-    if canonical.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut ids = vec![0u32; 1024];
-    loop {
-        let capacity = u32::try_from(ids.len() * size_of::<u32>()).map_err(io::Error::other)?;
-        let mut used = 0;
-        // SAFETY: The ID array and writable size output match the documented call.
-        if unsafe { K32EnumProcesses(ids.as_mut_ptr(), capacity, &mut used) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if used < capacity {
-            ids.truncate(used as usize / size_of::<u32>());
-            break;
-        }
-        ids.resize(ids.len() * 2, 0);
-    }
-    Ok(ids
-        .into_iter()
-        .filter(|&id| id != 0 && id != std::process::id())
-        .filter_map(|process_id| {
-            // SAFETY: The kernel validates the ID and supplies a newly owned handle.
-            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
-            if handle.is_null() {
-                return None;
-            }
-            // SAFETY: Ownership of the non-null handle transfers here.
-            let process = unsafe { OwnedHandle::from_raw_handle(handle) };
-            let image = crate::windows::executable_path(process.as_raw_handle()).ok()?;
-            let executable = fs::canonicalize(image).ok()?;
-            canonical
-                .contains(&executable)
-                .then_some(WindowsInstalledProcess {
-                    executable,
-                    process_id,
-                })
-        })
-        .collect())
 }

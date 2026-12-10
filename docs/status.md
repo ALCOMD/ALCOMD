@@ -4,7 +4,9 @@
 
 ## 当前阶段
 
-**2026-12-11：首发接口一致性的交叉评审修复已接通。** Windows 真实签名扩展验证了通过 Host 读取项目、预演和应用包计划，并用原键恢复丢失的回执。STDIO 和回环 HTTP 丢回包回归通过，仓库包页收到 11 秒的正常响应，长路径包计划、备份恢复及中断恢复通过。82 项 Chromium 回归验证 GUI 重连、仓库导出恢复、Portable UI 重新打开和手动恢复位置。整仓严格 Clippy、SDK 与 MCP 合同检查及 GUI 生产构建通过。聚合门禁仍报告主线既有平台文件的 `unsafe` 白名单问题。[首发接口合同](exec-plans/M11-first-release-contracts.md#2026-12-11-首发接口一致性)
+**2026-12-11：首发接口一致性的交叉评审修复已接通。** Windows 真实签名扩展验证了通过 Host 读取项目、预演和应用包计划，并用原键恢复丢失的回执。STDIO 和回环 HTTP 丢回包回归通过，仓库包页收到 11 秒的正常响应，长路径包计划、备份恢复及中断恢复通过。82 项 Chromium 回归验证 GUI 重连、仓库导出恢复、Portable UI 重新打开和手动恢复位置。整仓严格 Clippy、SDK 与 MCP 合同检查及 GUI 生产构建通过。[首发接口合同](exec-plans/M11-first-release-contracts.md#2026-12-11-首发接口一致性)
+
+**2026-12-11：平台原生调用边界已收拢，聚合门禁通过。** Windows 安装进程查询和安装界面、macOS Sparkle 初始化均限制在专用平台文件。Windows 安装相关的 5 项定向测试和 macOS arm64 交叉 Clippy 通过。Windows 平台全量测试中，4 项因当前账号无法创建符号链接而失败，3 项按测试标记忽略。实包验收留待后续。[平台边界复验](exec-plans/M12-full-product-distribution.md#平台原生调用边界2026-12-11)
 
 **2026-12-11：首发接口一致性改造已接通。** Core、GUI、CLI、MCP 和 Rust／Node SDK 统一备份默认值、文件和目录参数、仓库预览、软件包修订语义、Unity 迁移确认、分页和丢回包处理。公开目录覆盖 112 个 RPC、95 个 MCP 工具和 106 个原生 SDK 方法。Windows 整仓编译、严格 Clippy、前端检查和生产构建、288 项 Chromium 及 17 项补充回归通过。真实 IPC 覆盖独立安装的本地 Node SDK 与 Rust SDK，验证项目、包计划、任务、事件和 ZIP。Hosted 验收与发行按原候选流程执行。[首发接口合同](exec-plans/M11-first-release-contracts.md#2026-12-11-首发接口一致性)
 

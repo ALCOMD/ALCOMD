@@ -16,6 +16,8 @@ mod linux_portable_cli;
 mod linux_portable_origin;
 #[cfg(target_os = "macos")]
 mod macos_launch_services;
+#[cfg(target_os = "macos")]
+mod macos_updates;
 mod process;
 mod project_delete;
 mod project_discovery;
@@ -52,6 +54,8 @@ pub use core_installation::{
     windows_installation_directory_has_files, windows_installation_runtime,
     windows_installed_executables, windows_managed_installation, windows_native_inno_installation,
 };
+#[cfg(target_os = "macos")]
+pub use macos_updates::start_macos_updates;
 
 pub use credential_vault::{delete_credential, read_credential, write_credential};
 pub use external_path::external_filesystem_path;
