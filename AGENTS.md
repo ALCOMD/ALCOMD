@@ -17,6 +17,8 @@
 ## 架构与代码
 
 - `alcomd` 是唯一权威状态持有者、数据库和 Unity 项目写入者。GUI、CLI、MCP、Local API、外部应用和扩展统一通过 `alcomd-application` 用例，不直接访问数据库或写项目。业务校验、资格与范围、调度、冲突恢复和结果由 Core 实现，GUI 只负责交互、呈现和本地视图状态。
+- ALCOMD 作为一个整体实施和验收。GUI、CLI、MCP、SDK 及其他受影响入口遵循同一业务合同。在等价输入、相同授权和相同初始状态下，同一操作应采用一致的默认值、校验和错误语义，并产生等效的状态变更与业务结果。各入口按自身的交互、传输和脱敏合同呈现这些结果。
+- 修改业务行为或公共合同时，沿 Core 到各入口核对影响，并在同一轮交付中同步受影响的实现、客户端、SDK、Schema、文档和回归用例。验收应覆盖相应的用户入口和共享用例，确认各端与现行合同一致。
 - `alcomd-mcp` 独立于 GUI 和扩展。原生客户端经同账号本机 IPC 直连 Core，AI 客户端经 STDIO 或回环 HTTP／HTTPS 直连 MCP。两类连接均无需应用登记、凭据或审批。Core 维护只读的活跃连接，GUI 在「客户端」页展示，CLI 提供查询。第三方扩展可按获授权限调用只读观察接口。Discord 是第一方扩展，遵循与第三方相同的公开 API、权限、宿主和沙箱。
 - 正常运行时代码与安装产物排除旧解析器。v3、VCC 与旧 ALCOM 的配置迁移解析器只留在 `migrations/v3/`。用户可显式选择导入 VCC TXT 仓库清单，仓库清单导出统一使用 `.alcomdrepositories`。
 - 从 `alcomd.product.toml` 派生产品身份。永久技术身份是 `ALCOMD`、`alcomd`、`com.vrclearn.alcomd`、`VRCLearn`、`vrclearn.ALCOMD`。生产代码不得引入 `com.cqmhv.*`、`CQMHV`、`CQMHV.ALCOMD*`、`alcomd3-mcp` 或 `ALCOMD3.exe`。迁移输入与历史证据保留真实旧值。
