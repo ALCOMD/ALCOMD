@@ -10,7 +10,7 @@ lock_snapshot="$(get_lock_file_snapshot)"
 cargo run --locked --package xtask -- check
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo test --locked --workspace --no-fail-fast
 cargo check --locked --package alcomd-gui
 
 runtime_fixture="crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml"

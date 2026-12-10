@@ -9,7 +9,7 @@ $lockSnapshot = Get-LockFileSnapshot
 cargo run --locked --package xtask -- check
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo test --locked --workspace --no-fail-fast
 cargo check --locked --package alcomd-gui
 
 $runtimeFixture = "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml"
