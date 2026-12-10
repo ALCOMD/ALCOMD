@@ -18,14 +18,14 @@ void useInstalledSdk;
 
 const install = {
     projectId: "project",
-    expectedRevision: 1,
+    expectedContentRevision: 1,
     packageId: "com.example.package",
     versionRange: null,
     source: null
 } satisfies NativeRpcMethods["packages.planInstall"]["params"];
 const resolve = {
     projectId: install.projectId,
-    expectedRevision: 1,
+    expectedContentRevision: install.expectedContentRevision,
 } satisfies NativeRpcMethods["packages.planResolve"]["params"];
 // @ts-expect-error The native owner can select a local package but cannot claim a bundled source.
 const bundled: NativeRpcMethods["extensions.planInstall"]["params"]["sourceKind"] = "first_party_packaged";

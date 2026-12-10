@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -127,8 +127,8 @@ function success(result, step) {
     return result.stdout;
 }
 
-function rustProbe(mode) {
-    return run(rustExample, [mode], { cwd: external, capture: true, env: fixtureEnvironment });
+function rustProbe(mode, ...args) {
+    return run(rustExample, [mode, ...args], { cwd: external, capture: true, env: fixtureEnvironment });
 }
 
 function nodeProbe(mode, capture = false) {
@@ -169,14 +169,14 @@ async function assertIdleExit() {
     assertStopped();
 }
 
-async function waitForInstallerCore(initialExit) {
-    // First-run initialization precedes the installation receipt. Each probe still
-    // uses the SDK's no-autostart mode and its normal five-second deadline.
+async function waitForStagedCore(initialExit) {
+    // Let first-run initialization settle before testing cold starts against the
+    // prepared state. Each probe uses the SDK's normal no-autostart deadline.
     const started = performance.now();
     const elapsed = () => `${Math.round(performance.now() - started)} ms`;
     const probe = new AbortController();
     const prematureExit = initialExit.then(([code, signal]) => {
-        throw new Error(`Installer Core exited before readiness (code ${code}, signal ${signal}, ${elapsed()}).`);
+        throw new Error(`Staged Core exited before readiness (code ${code}, signal ${signal}, ${elapsed()}).`);
     });
     const probeUntilReady = async () => {
         for (let attempt = 1; ; attempt++) {
@@ -189,18 +189,18 @@ async function waitForInstallerCore(initialExit) {
                 const reason = error.stderr?.trim();
                 if (error.code !== 1 || reason !== "the ALCOMD daemon did not become ready within five seconds") {
                     const status = `code ${error.code ?? "none"}, signal ${error.signal ?? "none"}`;
-                    throw new Error(`Installer Core probe ${attempt} failed after ${elapsed()} (${status})${reason ? `: ${reason}` : "."}`);
+                    throw new Error(`Staged Core probe ${attempt} failed after ${elapsed()} (${status})${reason ? `: ${reason}` : "."}`);
                 }
-                phase(`Installer Core still initializing after probe ${attempt} (${elapsed()})`);
+                phase(`Staged Core still initializing after probe ${attempt} (${elapsed()})`);
                 continue;
             }
             const ready = probeResult(output);
-            phase(`Installer Core became ready on probe ${attempt} (${elapsed()})`);
+            phase(`Staged Core became ready on probe ${attempt} (${elapsed()})`);
             return ready;
         }
     };
     try {
-        return await within(Promise.race([prematureExit, probeUntilReady()]), 30_000, "Installer Core readiness");
+        return await within(Promise.race([prematureExit, probeUntilReady()]), 30_000, "Staged Core readiness");
     } finally {
         probe.abort();
     }
@@ -261,20 +261,29 @@ async function readReadyLine(child, exited, timeout, label) {
     }
 }
 
-async function openNodeConsumer(mode) {
-    const child = start(node, ["probe.mjs", mode], ["pipe", "pipe", "inherit"]);
+async function openConsumer(command, args, label) {
+    const child = start(command, args, ["pipe", "pipe", "inherit"]);
     const exited = observeExit(child);
     try {
-        const line = await readReadyLine(child, exited, 35_000, "Node cold consumer");
+        const line = await readReadyLine(child, exited, 35_000, label);
         return { child, exited, result: probeResult(line) };
     } catch (error) {
-        await stopChild(child, exited, "Stop failed Node cold consumer");
+        await stopChild(child, exited, label);
         throw error;
     }
 }
 
+async function closeConsumer({ child, exited }, label) {
+    child.stdin.end();
+    try {
+        await expectExit(exited, 25_000, label);
+    } finally {
+        await stopChild(child, exited, label);
+    }
+}
+
 async function connectColdRust() {
-    const child = start(rustExample, ["probe"], ["ignore", "pipe", "inherit"]);
+    const child = start(rustExample, ["fixture-launch", daemon], ["ignore", "pipe", "inherit"]);
     const exited = observeExit(child);
     try {
         // The Core started by the Rust consumer can outlive the probe. Read its
@@ -294,17 +303,17 @@ async function prepareProfile() {
         await mkdir(profileBase, { mode: 0o700 });
         await verifyDirectory(profileBase, stage);
     }
-    const registration = success(rustProbe("registration-path"), "Locate Core registration").trim();
-    const expected = windows ? join(profileBase, "ALCOMD", "data", "core-installation-v1")
-        : macos ? join(profileBase, "Library", "Application Support", "ALCOMD", "core-installation-v1")
-        : join(environment.XDG_DATA_HOME, "alcomd", "core-installation-v1");
-    assert(samePath(registration, expected), "The registration resolves outside the expected fixture data location.");
+    const database = success(rustProbe("state-path"), "Locate Core state").trim();
+    const expected = windows ? join(profileBase, "ALCOMD", "data", "state.db")
+        : macos ? join(profileBase, "Library", "Application Support", "ALCOMD", "state.db")
+        : join(environment.XDG_DATA_HOME, "alcomd", "state.db");
+    assert(samePath(database, expected), "Core state resolves outside the expected fixture data location.");
     assertStopped();
-    const data = dirname(registration);
-    assert.equal(await metadata(data), undefined, "Refusing to start with existing Core data or registration.");
+    const data = dirname(database);
+    assert.equal(await metadata(data), undefined, "Refusing to start with existing Core data.");
     const components = windows ? ["ALCOMD"] : macos ? ["Library", "Application Support"] : ["xdg-data"];
     let parent = await realpath(profileBase);
-    assert(samePath(join(parent, ...components), dirname(data)), "The registration's parent resolves outside the fixture.");
+    assert(samePath(join(parent, ...components), dirname(data)), "The Core data directory resolves outside the fixture.");
     for (const component of components) {
         const directory = join(parent, component);
         if (!await metadata(directory)) {
@@ -318,7 +327,7 @@ async function prepareProfile() {
     // existing account's Core data can never be mistaken for our fixture.
     await mkdir(data, { mode: 0o700 });
     ownedData = data;
-    return registration;
+    return database;
 }
 
 try {
@@ -364,33 +373,31 @@ try {
 
     phase("Check that the fixture endpoint and profile are unused");
     await isolateRepositoryNetwork();
-    const registration = await prepareProfile();
+    const database = await prepareProfile();
     canClean = false;
-    phase("Start staged Core before registration and probe readiness");
+    phase("Verify missing native discovery fails closed for both consumers");
+    assert.notEqual(rustProbe("probe").status, 0, "Rust found an unexpected Core installation.");
+    success(nodeProbe("unavailable"), "Node reports the absence of a Core installation");
+    const missing = join(stage, "missing-runtime", basename(daemon));
+    assert.notEqual(rustProbe("fixture-launch", missing).status, 0, "Rust started Core from a missing executable.");
+    assertStopped();
+
+    phase("Start staged Core and probe first-run readiness");
     const initial = start(daemon, [], ["ignore", "ignore", "inherit"], runtime);
     const initialExit = observeExit(initial);
     try {
-        const initialized = await waitForInstallerCore(initialExit);
+        const initialized = await waitForStagedCore(initialExit);
         phase("Wait for initialized Core to exit after disconnecting");
         await expectExit(initialExit, 45_000, "Initialized Core idle shutdown");
-        assert((await metadata(join(ownedData, "state.db")))?.isFile(), "Core must initialize the fixture state before registration.");
-        assert.equal(await metadata(registration), undefined);
-        phase("Verify missing and stale registration cannot start Core");
-        success(nodeProbe("unavailable"), "Node rejects a missing registration");
+        assert((await metadata(database))?.isFile(), "Core must initialize the fixture state.");
 
-        const missing = join(stage, "missing-runtime");
-        await writeFile(registration, `${missing}\n`, { flag: "wx", mode: 0o600 });
-        assert.notEqual(rustProbe("probe").status, 0, "Rust accepted a stale registration.");
-        success(nodeProbe("unavailable"), "Node rejects stale registration");
-        assertStopped();
-        await unlink(registration);
-        await writeFile(registration, `${runtime}\n`, { flag: "wx", mode: 0o600 });
-
-        phase("Connect Node and Rust in parallel from a cold start");
-        const nodeReady = openNodeConsumer("hold");
+        // Native installation discovery has its own package and platform checks.
+        // Exercise the startup lock using the staged executable and the public Rust SDK.
+        phase("Race two Rust cold starts and attach the installed Node SDK");
+        const heldRust = openConsumer(rustExample, ["fixture-hold", daemon], "Rust holding consumer");
         const parallelRust = connectColdRust();
         parallelRust.catch(() => {});
-        const held = await nodeReady.catch(async (error) => {
+        const held = await heldRust.catch(async (error) => {
             await parallelRust.catch(() => {});
             throw error;
         });
@@ -398,23 +405,29 @@ try {
             const parallel = await parallelRust;
             assert.equal(parallel.instanceId, held.result.instanceId);
             assert.notEqual(parallel.instanceId, initialized.instanceId);
-            phase("Attach Rust to the running Core during the Node event subscription");
-            assert.equal(probeResult(success(rustProbe("probe-running"), "Running Core connection")).instanceId, parallel.instanceId);
-        } finally {
-            phase("Release Node event subscription and wait for the consumer to exit");
-            held.child.stdin.end();
+            const attached = await openConsumer(node, ["probe.mjs", "hold"], "Node consumer");
             try {
-                await expectExit(held.exited, 25_000, "Node cold consumer shutdown");
+                assert.equal(attached.result.instanceId, parallel.instanceId);
+                const running = probeResult(success(rustProbe("probe-running"), "Running Core connection"));
+                assert.equal(running.instanceId, parallel.instanceId);
             } finally {
-                await stopChild(held.child, held.exited, "Stop Node cold consumer");
+                await closeConsumer(attached, "Node consumer shutdown");
             }
+        } finally {
+            await closeConsumer(held, "Rust holding consumer shutdown");
         }
         phase("Verify Core exited after both consumers disconnected");
         await assertIdleExit();
 
-        phase("Restart Core from the installed Node package and verify it idles again");
-        const restart = probeResult(success(nodeProbe("probe", true), "Restart from Node"));
-        assert.notEqual(restart.instanceId, held.result.instanceId);
+        phase("Restart the fixture Core and reconnect through the installed Node package");
+        const restarted = await openConsumer(rustExample, ["fixture-hold", daemon], "Rust restart consumer");
+        try {
+            const nodeRestart = probeResult(success(nodeProbe("probe", true), "Reconnect Node"));
+            assert.notEqual(restarted.result.instanceId, held.result.instanceId);
+            assert.equal(nodeRestart.instanceId, restarted.result.instanceId);
+        } finally {
+            await closeConsumer(restarted, "Rust restart consumer shutdown");
+        }
         await assertIdleExit();
         canClean = true;
     } finally {
@@ -432,7 +445,7 @@ try {
     const verifiedArchives = join(target, "m10-sdk");
     await mkdir(verifiedArchives, { recursive: true });
     await copyFile(join(archive, tarballs[0]), join(verifiedArchives, tarballs[0]));
-    process.stdout.write("Native SDK archives, external consumers, installation startup and idle restart passed.\n");
+    process.stdout.write("Native SDK archives, external consumers, isolated Core startup and idle restart passed.\n");
 } finally {
     if (repositoryProxy) await stopChild(repositoryProxy.child, repositoryProxy.exited, "Stop Repository fixture proxy");
     if (canClean) {

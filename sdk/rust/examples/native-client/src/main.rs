@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use alcomd_client::{AlcomdClient, ClientConfig, EventSubscription};
-use alcomd_platform::{DataConfig, core_installation_registration};
+use alcomd_platform::{DataConfig, state_database_location};
 use alcomd_protocol::EventsSubscribeParams;
 use serde_json::json;
 
@@ -15,11 +15,12 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let command = std::env::args().nth(1).unwrap_or_else(|| "probe".into());
-    if command == "registration-path" {
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap_or_else(|| "probe".into());
+    if command == "state-path" {
         println!(
             "{}",
-            core_installation_registration(&DataConfig::default())?.display()
+            state_database_location(&DataConfig::default())?.display()
         );
         return Ok(());
     }
@@ -27,6 +28,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = match command.as_str() {
         "probe" => config,
         "probe-running" => config.without_daemon_start(),
+        "fixture-launch" | "fixture-hold" => {
+            let path = args.next().ok_or("missing staged Core executable")?;
+            config.with_daemon_path(path.into())
+        }
         _ => return Err("unknown native SDK example command".into()),
     };
     let mut client = AlcomdClient::connect(config.clone()).await?;
@@ -42,5 +47,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "projectCount": page.projects.len(),
         })
     );
+    if command == "fixture-hold" {
+        std::io::stdin().read_line(&mut String::new())?;
+    }
     Ok(())
 }
