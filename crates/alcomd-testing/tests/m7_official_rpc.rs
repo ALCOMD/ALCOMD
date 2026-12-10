@@ -810,12 +810,28 @@ proxy_mode = "direct"
     let mut reopened = connect_with_retry(config).await;
     let persisted = reopened.settings_get().await.expect("reopened settings");
     assert_eq!(persisted.config_schema, 1);
-    assert_eq!(persisted.revision, 14);
-    assert_eq!(persisted.settings, hub_cleared.settings);
+    // Startup reconciles visibility entries against the current repository registry.
+    let mut expected_settings = hub_cleared.settings;
+    let expected_packages = &mut expected_settings.packages;
+    expected_packages.hidden_repository_ids.clear();
+    expected_packages.hidden_repository_packages.clear();
+    let expected_revision = hub_cleared.revision + 1;
+    assert_eq!(persisted.revision, expected_revision);
+    assert_eq!(persisted.settings, expected_settings);
     assert!(!persisted.settings.window.fullscreen);
+    let revision_line = format!("revision = {expected_revision}\n");
+    let reconciled_file = settings_file
+        .split_inclusive('\n')
+        .map(|line| match line.split_once(" = ").map(|(key, _)| key) {
+            Some("revision") => revision_line.as_str(),
+            Some("hidden_repository_packages") => "hidden_repository_packages = []\n",
+            Some("hidden_repository_ids") => "hidden_repository_ids = []\n",
+            _ => line,
+        })
+        .collect::<String>();
     assert_eq!(
         fs::read_to_string(&settings_path).expect("current settings"),
-        settings_file
+        reconciled_file
     );
     restarted_shutdown.store(true, Ordering::Relaxed);
     restarted
