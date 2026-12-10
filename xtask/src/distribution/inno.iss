@@ -21,10 +21,10 @@ DirExistsWarning=no
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 UsePreviousAppDir=yes
-UsePreviousPrivileges=yes
 UsePreviousTasks=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline
+ShowLanguageDialog=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupMutex=Global\@FAMILY_NAME@.ProductSetup
@@ -143,6 +143,53 @@ function RegisteredRoot(var Root: String): Boolean;
 begin
   Result := RegQueryStringValue(HKA64, UninstallKey, 'InstallLocation', Root) and (Root <> '');
   Root := RemoveBackslashUnlessRoot(Root);
+end;
+
+function InitializeSetup: Boolean;
+var
+  I, Choice, Status: Integer;
+  UserInstalled, MachineInstalled: Boolean;
+  Argument, Arguments: String;
+begin
+  Result := True;
+  for I := 1 to ParamCount do begin
+    Argument := ParamStr(I);
+    if (CompareText(Argument, '/CURRENTUSER') = 0) or
+      (CompareText(Argument, '/ALLUSERS') = 0) then Exit;
+  end;
+
+  // Inno's native mode dialog runs before its language dialog. At this
+  // event the selected language is active and SetupMutex is not held yet.
+  UserInstalled := RegKeyExists(HKCU64, UninstallKey);
+  MachineInstalled := RegKeyExists(HKLM64, UninstallKey);
+  if UserInstalled <> MachineInstalled then begin
+    if UserInstalled then Exit;
+  end else begin
+    Choice := SuppressibleTaskDialogMsgBox(SetupMessage(msgPrivilegesRequiredOverrideInstruction),
+      FmtMessage(SetupMessage(msgPrivilegesRequiredOverrideText2), ['@APP_NAME@']),
+      mbInformation, MB_YESNOCANCEL, [SetupMessage(msgPrivilegesRequiredOverrideCurrentUserRecommended),
+       SetupMessage(msgPrivilegesRequiredOverrideAllUsers)], IDNO, IDYES);
+    if Choice <> IDNO then begin
+      Result := Choice = IDYES;
+      Exit;
+    end;
+  end;
+
+  // ParamStr omits Inno's internal loader and elevation arguments.
+  // The initial instance holds any fixed log open; the next uses its own log.
+  Arguments := '';
+  for I := 1 to ParamCount do begin
+    Argument := ParamStr(I);
+    if CompareText(Copy(Argument, 1, 5), '/LOG=') <> 0 then
+      Arguments := Arguments + '"' + Argument + '" ';
+  end;
+  Arguments := Arguments + '/ALLUSERS /LANG=' + ActiveLanguage;
+  Result := False;
+  if not ExecAsOriginalUser(ExpandConstant('{srcexe}'), Arguments, GetCurrentDir,
+    SW_SHOWNORMAL, ewWaitUntilTerminated, Status) then
+    SuppressibleMsgBox(SysErrorMessage(Status), mbError, MB_OK, IDOK)
+  else
+    Log('All-users setup exited with code ' + IntToStr(Status));
 end;
 
 function RootOfWizard: String;
