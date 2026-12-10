@@ -1,0 +1,95 @@
+.onboarding {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: clamp(16px, 4vw, 48px);
+    background: var(--md-sys-color-surface-container-low);
+}
+
+.onboarding-page {
+    box-sizing: border-box;
+    width: min(100%, 780px);
+    margin-inline: auto;
+    display: grid;
+    gap: 20px;
+    padding: clamp(16px, 4vw, 32px);
+    border-radius: 24px;
+    background: var(--md-sys-color-surface-container-lowest);
+}
+
+.onboarding-page h1 {
+    margin: 4px 0 0;
+    font-size: clamp(1.5rem, 4vw, 2.25rem);
+    line-height: 1.2;
+}
+
+.onboarding-progress {
+    margin: 0;
+    color: var(--md-sys-color-on-surface-variant);
+}
+
+.onboarding-content,
+.onboarding-resources,
+.onboarding-purpose fieldset {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+}
+
+.onboarding-content > p,
+.onboarding-resources > p {
+    margin: 0;
+}
+
+.onboarding-purpose {
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.onboarding-purpose .alcomd-radio-options {
+    display: grid;
+    gap: 12px;
+}
+
+.onboarding-purpose .material-toggle {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    padding: 16px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: 16px;
+    cursor: pointer;
+}
+
+.onboarding-purpose .material-toggle:has(md-radio[aria-checked="true"]) {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+.alcomd-radio-option-text {
+    display: grid;
+    gap: 4px;
+}
+
+.onboarding-actions,
+.onboarding-forward {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.onboarding-actions {
+    justify-content: space-between;
+}
+
+.onboarding-forward {
+    margin-inline-start: auto;
+    justify-content: end;
+}
+
+.onboarding-resources > button,
+.onboarding-resources > md-filled-tonal-button {
+    justify-self: start;
+}

@@ -11,11 +11,12 @@ import { settingsH5Messages } from "./locales/settings-h5";
 import { notificationMessages } from "./locales/notifications";
 import { productUpdateMessages } from "./locales/product-updates";
 import { selectiveImportMessages } from "./locales/selective-import";
+import { onboardingMessages } from "./locales/onboarding";
 
 export type { SupportedLocale, Translate } from "./i18n-types";
 
 // English messages are the source keys. External package/project/extension text never enters this catalog.
-export const messages: TranslationTable = { ...shellMessages, ...pageMessages, ...actionMessages, ...formMessages, ...errorMessages, ...utilityMessages, ...settingsH5Messages, ...notificationMessages, ...productUpdateMessages, ...selectiveImportMessages };
+export const messages: TranslationTable = { ...shellMessages, ...pageMessages, ...actionMessages, ...formMessages, ...errorMessages, ...utilityMessages, ...settingsH5Messages, ...notificationMessages, ...productUpdateMessages, ...selectiveImportMessages, ...onboardingMessages };
 const LocaleContext = createContext<SupportedLocale>("en-US");
 
 export function preferredLocale(value: string): SupportedLocale {

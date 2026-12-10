@@ -13,6 +13,7 @@ mod desktop_links;
 mod events;
 #[cfg(target_os = "macos")]
 mod macos_updates;
+mod onboarding;
 mod picker_location;
 mod portable_cli;
 mod product_updates;
@@ -1871,6 +1872,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_startup::gui_reveal_main_window,
+            onboarding::gui_onboarding_get,
+            onboarding::gui_onboarding_save,
             desktop_links::gui_take_desktop_link,
             desktop_associations::gui_desktop_associations,
             desktop_associations::gui_open_default_apps_settings,

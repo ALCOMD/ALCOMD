@@ -30,6 +30,7 @@ import discordDocumentJson from "../../../../crates/alcomd-testing/fixtures/m7/d
 import mcpDocumentJson from "../../../../crates/alcomd-testing/fixtures/m7/mcp-management-snapshot.json" with { type: "json" };
 import { App } from "../../src/App";
 import type { DesktopLink } from "../../src/DesktopLinkDialog";
+import type { OnboardingProgress, OnboardingStore } from "../../src/onboarding-progress";
 import type { Operation, PackagePlan, ProjectListView, ProjectsListResult, ProjectSnapshot, RegistryCursor, RepositorySnapshot, SettingsGetResult } from "../../src/core-models";
 import { queryCandidates } from "../../src/package-candidates";
 import type { FileDrag, GuiRpcClient, NativeFileKind } from "../../src/rpc";
@@ -1958,7 +1959,7 @@ const root = document.getElementById("root");
 if (root === null) throw new Error("Missing #root element");
 const baseClient = new DeterministicGuiClient(mode);
 window.completeGuiTask = (id, state) => baseClient.completeGuiTask(id, state);
-const managementClient = query.has("h4-management") ? withH4ManagementClient(baseClient, query) : baseClient;
+const managementClient = query.has("h4-management") || query.has("onboarding-fixture") ? withH4ManagementClient(baseClient, query) : baseClient;
 const browserClient = query.has("h4-portable") ? withH4PortableClient(managementClient, query) : managementClient;
 const utilitiesClient = query.has("h5-utilities") ? withH5UtilitiesClient(browserClient, query) : browserClient;
 const settingsClient = query.has("h5-settings") ? withH5SettingsClient(utilitiesClient, query) : utilitiesClient;
@@ -2095,12 +2096,21 @@ const desktopLinks = query.has("desktop-link-fixture") || query.has("repository-
         return () => window.removeEventListener("fixture-desktop-link", receive);
     },
 } : undefined;
+const onboardingStore: OnboardingStore | undefined = query.has("onboarding-fixture") ? {
+    async read() {
+        const saved = localStorage.getItem("fixture-onboarding");
+        return saved === null ? { completed: [], purpose: null, pendingInstall: null } : JSON.parse(saved) as OnboardingProgress;
+    },
+    async save(progress) {
+        localStorage.setItem("fixture-onboarding", JSON.stringify(progress));
+    }
+} : undefined;
 ReactDOM.createRoot(root).render(
     <React.StrictMode>
         {refreshFeedbackEvidence ? <RefreshFeedbackEvidence /> : query.has("file-picker-evidence") ? <FilePickerEvidence /> : materialEvidence
             ? <MaterialFoundationEvidence />
             : operationLogEvidence ? <OperationLogEvidence />
-            : <App client={window.fixtureCore} desktopLinks={desktopLinks} />}
+            : <App client={window.fixtureCore} desktopLinks={desktopLinks} onboardingStore={onboardingStore} />}
     </React.StrictMode>
 );
 

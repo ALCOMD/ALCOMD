@@ -179,7 +179,7 @@ export function RadioGroup({ disabled, id, label, options, value, onChange }: {
     disabled?: boolean;
     id: string;
     label: string;
-    options: readonly { value: string; label: string }[];
+    options: readonly { value: string; label: string; description?: string }[];
     value: string;
     onChange(value: string): void;
 }) {
@@ -189,6 +189,9 @@ export function RadioGroup({ disabled, id, label, options, value, onChange }: {
             {options.map((option) => <label className="material-toggle" key={option.value}>
                 {createElement(materialElements.radio, {
                     ariaLabel: option.label,
+                    role: "radio",
+                    "aria-checked": value === option.value,
+                    "aria-describedby": option.description === undefined ? undefined : `${id}-${option.value}-description`,
                     checked: value === option.value,
                     disabled,
                     id: `${id}-${option.value}`,
@@ -198,7 +201,10 @@ export function RadioGroup({ disabled, id, label, options, value, onChange }: {
                         if (!disabled && event.currentTarget.checked) onChange(option.value);
                     }
                 } as MaterialProps)}
-                <span>{option.label}</span>
+                {option.description === undefined ? <span>{option.label}</span> : <span className="alcomd-radio-option-text">
+                    <strong>{option.label}</strong>
+                    <span id={`${id}-${option.value}-description`}>{option.description}</span>
+                </span>}
             </label>)}
         </div>
     </fieldset>;

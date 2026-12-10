@@ -1,6 +1,8 @@
 import { isCoreStartupError, normalizeRequestError, requestErrorMessage } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
+import { OnboardingGate } from "./Onboarding";
+import { createOnboardingPreview, nativeOnboardingStore, type OnboardingStore } from "./onboarding-progress";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
 import { localizedDisplayText } from "./localized-display";
 import type {
@@ -91,10 +93,12 @@ type Route =
 interface AppProps {
     client?: GuiRpcClient;
     desktopLinks?: DesktopLinkInbox;
+    onboardingStore?: OnboardingStore;
 }
 
-export function App({ client: sourceClient = guiRpcClient, desktopLinks = nativeDesktopLinks }: AppProps) {
+export function App({ client: sourceClient = guiRpcClient, desktopLinks = nativeDesktopLinks, onboardingStore = nativeOnboardingStore }: AppProps) {
     const [connectionGeneration, setConnectionGeneration] = useState(0);
+    const [onboardingPreview, setOnboardingPreview] = useState<OnboardingStore>();
     const events = useMemo(() => new CoreEvents(sourceClient), [sourceClient]);
     const notifications = useMemo(() => new AppNotifications(events), [events]);
     const client = notifications.client;
@@ -343,11 +347,20 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             <PreloadContext.Provider value={preloads}><RoutePreloadContext.Provider value={describePreload}>
             <div className="app-shell">
                 <WindowTitleBar />
+                <OnboardingGate key={onboardingPreview === undefined ? "profile" : "preview"} store={onboardingPreview ?? onboardingStore}
+                    client={client} settingsWriter={settingsWriter} onSettingsApplied={applySettings}
+                    onExitPreview={onboardingPreview === undefined ? undefined : () => setOnboardingPreview(undefined)}
+                    onComplete={() => {
+                        setOnboardingPreview(undefined);
+                        window.history.replaceState(null, "", "/projects");
+                        setRoute({ kind: "projects" });
+                    }}>
                 <div className="app-body">
                     <PrimaryNavigation
                         client={client}
                         current={route}
                         navigate={navigate}
+                        previewOnboarding={import.meta.env.DEV && !hasUnsavedChanges ? () => setOnboardingPreview(createOnboardingPreview()) : undefined}
                     />
                     <main className="main-content" id="main-content" aria-busy={navigating} tabIndex={-1}>
                         <div className="route-content" inert={navigating && navigation.workspaceRead !== visibleNavigation.workspaceRead}>
@@ -379,6 +392,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
                 </MaterialDialog>
                 {desktopLinks ? <DesktopLinkDialog client={client} inbox={desktopLinks} blocked={hasUnsavedChanges} /> : null}
                 <TaskProgressDialog events={events} navigate={navigate} />
+                </OnboardingGate>
                 <AppNotificationOutlet notifications={notifications} navigate={navigate} />
             </div>
             </RoutePreloadContext.Provider></PreloadContext.Provider>
@@ -407,7 +421,9 @@ function IntentNavigationItem({ path, ...props }: Parameters<typeof NavigationLi
     return <NavigationListItem {...props} {...intent} />;
 }
 
-function PrimaryNavigation({ client, current, navigate }: { client: GuiRpcClient; current: Route; navigate(path: string): void }) {
+function PrimaryNavigation({ client, current, navigate, previewOnboarding }: {
+    client: GuiRpcClient; current: Route; navigate(path: string): void; previewOnboarding?(): void;
+}) {
     const { t } = useTranslation();
     const scrollRef = useScrollArea<HTMLElement>();
     const items: readonly NavigationItem[] = [
@@ -441,6 +457,8 @@ function PrimaryNavigation({ client, current, navigate }: { client: GuiRpcClient
                 </NavigationList>
             </nav>
             <div className="navigation-spacer" />
+            {import.meta.env.DEV && <Button type="button" variant="text" disabled={previewOnboarding === undefined}
+                onClick={previewOnboarding}>{t("Preview first-run setup (dev)")}</Button>}
             <NavigationFooter client={client} current={current} navigate={navigate} />
         </aside>
     );

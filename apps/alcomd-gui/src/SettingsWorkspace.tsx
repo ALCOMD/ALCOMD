@@ -330,9 +330,10 @@ function AssociationList({ entries, preferences, disabled, onChange }: {
 type UnityHubIntent = { path: string | null; previousPath: string | null; origin: "select" | "auto" | "edit" };
 type UnityHubAction = { kind: "select" | "auto" | "retry" } | { kind: "edit"; trigger: "enter" | "blur" };
 
-function StorageDirectoryRow({ client, settingsWriter, snapshot, directoryKey, label, onDirtyChange }: {
+export function StorageDirectoryRow({ client, settingsWriter, snapshot, directoryKey, label, onDirtyChange, onBusyChange }: {
     client: GuiRpcClient; settingsWriter: SettingsAutosave; snapshot: SettingsGetResult;
     directoryKey: keyof OfficialSettings["paths"]; label: string; onDirtyChange(dirty: boolean): void;
+    onBusyChange?(busy: boolean): void;
 }) {
     const { t } = useTranslation();
     const resetting = useSettingsResetPending();
@@ -365,6 +366,7 @@ function StorageDirectoryRow({ client, settingsWriter, snapshot, directoryKey, l
         } else if (!edit.current.dirty) reset(accepted, state.failed);
     }, [accepted, state.failed, state.settings]);
     useEffect(() => { onDirtyChange(edit.current.dirty); }, [draft, accepted, state.failed, state.settings, onDirtyChange]);
+    useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
     const save = async (action: "select" | "edit" | "retry", blur = false) => {
         if (guard.current || (state.saving && action !== "edit")) return;
         if (action === "edit" && (!edit.current.dirty || blur && edit.current.value === failedEdit.current)) return;
@@ -431,8 +433,9 @@ function StorageDirectoryRow({ client, settingsWriter, snapshot, directoryKey, l
     </div>;
 }
 
-function UnityHubSettingsSection({ client, settingsWriter, snapshot, onInstallationsChanged }: {
-    client: GuiRpcClient; settingsWriter: SettingsAutosave; snapshot: SettingsGetResult; onInstallationsChanged(): void;
+export function UnityHubSettingsSection({ client, settingsWriter, snapshot, onInstallationsChanged, onBusyChange, onDirtyChange }: {
+    client: GuiRpcClient; settingsWriter: SettingsAutosave; snapshot: SettingsGetResult; onInstallationsChanged?(): void;
+    onBusyChange?(busy: boolean): void; onDirtyChange?(dirty: boolean): void;
 }) {
     const { t } = useTranslation();
     const events = useCoreEvents();
@@ -472,6 +475,8 @@ function UnityHubSettingsSection({ client, settingsWriter, snapshot, onInstallat
     useEffect(() => {
         if (!edit.current.dirty) resetDraft(accepted);
     }, [accepted]);
+    useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
+    useEffect(() => { onDirtyChange?.(edit.current.dirty); }, [draft, accepted, onDirtyChange]);
 
     const run = async (action: UnityHubAction) => {
         if (!active.current || guard.current || state.failed || (state.saving && action.kind !== "edit")) return;
@@ -510,7 +515,7 @@ function UnityHubSettingsSection({ client, settingsWriter, snapshot, onInstallat
             if (manageUnity && (intent.path !== null || intent.previousPath !== null)) {
                 try {
                     await refreshInstallations("unityInstallationsRefresh");
-                    if (request === generation.current) onInstallationsChanged();
+                    if (request === generation.current) onInstallationsChanged?.();
                 } catch {}
             }
         } catch (cause) {
@@ -757,7 +762,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     );
 }
 
-function SettingsEditor({ category, settingsWriter, snapshot, onApplied }: Pick<SettingsWorkspaceProps, "category" | "settingsWriter" | "onApplied"> & { snapshot: SettingsGetResult }) {
+export function SettingsEditor({ category, settingsWriter, snapshot, onApplied, showWindow = true }: Pick<SettingsWorkspaceProps, "category" | "settingsWriter" | "onApplied"> & { snapshot: SettingsGetResult; showWindow?: boolean }) {
     const { t } = useTranslation();
     const saving = useSyncExternalStore(settingsWriter.subscribe, settingsWriter.getSnapshot);
     const baseline = saving.accepted ?? snapshot;
@@ -784,13 +789,13 @@ function SettingsEditor({ category, settingsWriter, snapshot, onApplied }: Pick<
                         options={[{ label: t("System"), value: "system" }, { label: t("Enable animations"), value: "full" }, { label: t("Disable animations"), value: "reduced" }]} />
                 </div>
             </SettingsSection>
-            <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen)} onRestore={() => settingsWriter.restoreDefaults(
+            {showWindow && <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen)} onRestore={() => settingsWriter.restoreDefaults(
                 { window: { rememberState: false, fullscreen: false } }, { window: { ...baseline.settings.window } })} />}>
                 <Checkbox checked={settings.window.fullscreen} label={t("Full screen mode (F11)")}
                     onChange={(fullscreen) => settingsWriter.change({ window: { fullscreen } })} />
                 <Checkbox checked={settings.window.rememberState} label={t("Remember window size and maximized state")}
                     onChange={(rememberState) => settingsWriter.change({ window: { rememberState } })} />
-            </SettingsSection>
+            </SettingsSection>}
             <SettingsSection title={t("Theme")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Theme")} disabled={saving.saving || saving.failed || (settings.appearance.mode === "system" && settings.appearance.sourceColor === null && settings.appearance.scheme === "vibrant")} onRestore={() => settingsWriter.restoreDefaults({ appearance: { mode: "system", sourceColor: null, scheme: "vibrant" } }, { appearance: themePreferences(baseline) })} />}>
                 <ThemeControls value={settings.appearance} onChange={(appearance) => settingsWriter.change({ appearance })} />
             </SettingsSection>

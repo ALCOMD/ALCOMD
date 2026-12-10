@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { displayPath } from "./display-path";
 import { useTranslation } from "./i18n";
@@ -26,7 +26,7 @@ function validPreview(value: unknown, source: Source, category: Category): value
         typeof result.planDigest === "string" && /^[0-9a-f]{64}$/.test(result.planDigest);
 }
 
-export function SelectiveImportSection() {
+export function SelectiveImportSection({ onBusyChange }: { onBusyChange?(busy: boolean): void }) {
     const { t } = useTranslation();
     const titleId = useId();
     const [sourceRoot, setSourceRoot] = useState("");
@@ -35,6 +35,7 @@ export function SelectiveImportSection() {
     const [preview, setPreview] = useState<Preview>();
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState("");
+    useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
     if (!isTauri()) return null;
 
     async function choose() {

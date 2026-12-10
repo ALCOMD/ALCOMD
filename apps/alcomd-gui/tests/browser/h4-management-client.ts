@@ -7,6 +7,8 @@ export const H4_ALPHA = "com.example.alpha";
 export const H4_BETA = "com.example.beta";
 export const H4_GAMMA = "com.example.gamma";
 export const H4_ADDED = "com.example.added";
+export const ONBOARDING_VRCHAT = "com.vrclearn.alcomd-vrchat-resources";
+export const ONBOARDING_OPERATION = "00000000-0000-4000-8000-000000000920";
 
 interface ManagementRequest { method: string; params: Record<string, unknown> }
 interface PendingManagementRequest { method: string; resolve(): void; reject(code: string): void }
@@ -27,6 +29,8 @@ declare global { interface Window { h4Management: ManagementFixture } }
 
 /** Opt-in public DTO fixture. It never reads or writes the native Core environment. */
 export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParams): GuiRpcClient {
+    const onboarding = query.get("onboarding-fixture");
+    const addedId = onboarding === null || onboarding === "wrong-source" ? H4_ADDED : ONBOARDING_VRCHAT;
     const hash = "a".repeat(64);
     const localTarget = "b".repeat(64);
     const runtimePermissions: ManagementGrant["permission"][] = ["mcp.connections.read", "mcp.requests.read"];
@@ -38,6 +42,14 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     ] : [];
     const extensions = new Map<string, ExtensionRecord>();
     for (const id of [H4_ALPHA, H4_BETA, H4_GAMMA]) extensions.set(id, record(id));
+    if (onboarding === "enabled" || onboarding === "disabled") {
+        const entry = record(ONBOARDING_VRCHAT);
+        if (onboarding === "disabled") {
+            entry.desiredState = "installed_disabled";
+            entry.runtimeState = "stopped";
+        }
+        extensions.set(ONBOARDING_VRCHAT, entry);
+    }
     const scopedActivation = query.has("m9-activation");
     if (scopedActivation) {
         const alpha = extensions.get(H4_ALPHA)!;
@@ -211,7 +223,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         async extensionInspectSource(url) {
             log("extensions.inspectSource", { url });
             return response("extensions.inspectSource", {
-                url, extensionId: H4_ADDED, sourceFingerprint: hash,
+                url, extensionId: addedId, sourceFingerprint: hash,
                 versions: [
                     { version: "9.0.0", apiMajor: 2, displayName: "Unsupported example" },
                     { version: "2.0.0-beta.1", apiMajor: 1, displayName: "Preview example" },
@@ -230,8 +242,9 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async extensionPlanInstallFromSource(url, version, expectedSourceFingerprint) {
             log("extensions.planInstallFromSource", { url, version, expectedSourceFingerprint });
-            const reviewed = plan("install", H4_ADDED, "not_applicable");
+            const reviewed = plan("install", addedId, "not_applicable");
             reviewed.sourceKind = "remote_extension_source"; reviewed.version = version; reviewed.installationSource = { url, version };
+            if (onboarding !== null) reviewed.resources = { repositories: ["VRChat Official", "VRChat Curated"], templates: ["Avatar", "World"] };
             return response("extensions.planInstallFromSource", { plan: reviewed });
         },
         async extensionPlanInstall(packagePath, expectedRevision) {
@@ -319,6 +332,12 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             return { extensionId, grantRevision: extension.grantRevision, state: "revoked", replayed: false };
         }
     };
+    if (onboarding === "running") {
+        const reviewed = plan("install", ONBOARDING_VRCHAT, "not_applicable");
+        tasks.set(ONBOARDING_OPERATION, { plan: reviewed, operation: { operationId: ONBOARDING_OPERATION, kind: "extensions.install",
+            state: "running", revision: 1, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000 } });
+        fixture.lastOperationId = ONBOARDING_OPERATION;
+    }
     return new Proxy(base, {
         get(target, property, receiver) {
             if (property in methods) return methods[property as keyof GuiRpcClient];
