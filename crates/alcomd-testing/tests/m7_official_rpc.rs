@@ -766,6 +766,7 @@ include_library = true
 
 [integrations]
 handle_vcc_links = false
+handle_templates = false
 
 [network]
 proxy_mode = "direct"
