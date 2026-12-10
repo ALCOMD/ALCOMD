@@ -579,8 +579,9 @@ mod tests {
     #[test]
     fn installed_runtime_ignores_unrelated_files_but_not_changed_program_bytes()
     -> anyhow::Result<()> {
-        let root =
-            std::env::temp_dir().join(format!("alcomd-installed-payload-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("alcomd-installed-payload-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root)?;
         let result = (|| -> anyhow::Result<()> {
             let product: Product = toml::from_str(PRODUCT)?;
