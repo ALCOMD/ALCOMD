@@ -1109,16 +1109,22 @@ mod tests {
             .expect("Blank");
         assert!(blank.editor_version.is_none());
         assert!(blank.dependencies.is_empty());
-        let expected_digest =
-            include_str!("../../../specs/templates/blank-archive-sha256.txt").trim();
-        assert_eq!(blank.archive_sha256, expected_digest);
-        assert!(
-            fixture
-                .root
-                .join("templates")
-                .join(format!("{expected_digest}.alcomdtemplate"))
-                .is_file()
+        // ZIP's creator-system metadata differs by OS. Inno owns the Windows digest.
+        #[cfg(windows)]
+        assert_eq!(
+            blank.archive_sha256,
+            include_str!("../../../specs/templates/blank-archive-sha256.txt").trim()
         );
+        let archive = fixture
+            .root
+            .join("templates")
+            .join(format!("{}.alcomdtemplate", blank.archive_sha256));
+        let digest = Sha256::digest(fs::read(archive).expect("stored blank template"));
+        let digest = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(blank.archive_sha256, digest);
         for (index, version) in ["2019.4.31f1", "2022.3.22f1", "2022.3.99f1"]
             .into_iter()
             .enumerate()
