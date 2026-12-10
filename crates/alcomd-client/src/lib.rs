@@ -1783,10 +1783,8 @@ mod connection_reuse_tests {
     }
 
     #[test]
-    fn development_data_override_uses_sibling_without_reading_installation_registration() {
-        // A relative temporary location would fail registration validation.
-        // Command construction alone never reads or modifies its contents.
-        let data = PathBuf::from("isolated-cli-fixture");
+    fn development_data_override_uses_sibling_but_installed_client_requires_discovery() {
+        let data = std::env::temp_dir().join("isolated-cli-fixture");
         let development = ClientConfig::default().with_data_directory(data.clone());
         let command = daemon_command(&development).expect("development sibling");
         assert_eq!(
@@ -1805,13 +1803,10 @@ mod connection_reuse_tests {
             .expect("explicit development executable");
         assert_eq!(command.get_program(), explicit_daemon.as_os_str());
 
-        let registration_error =
-            alcomd_platform::core_installation_registration(&DataConfig::isolated(data.clone()))
-                .expect_err("relative data directory must fail installation validation");
         let installed = ClientConfig::for_installed_core().with_data_directory(data);
         assert!(matches!(
             daemon_command(&installed),
-            Err(ClientError::StartDaemon(error)) if error.kind() == registration_error.kind()
+            Err(ClientError::DaemonPathUnavailable)
         ));
     }
 
