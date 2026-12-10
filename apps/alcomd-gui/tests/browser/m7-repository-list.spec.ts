@@ -38,8 +38,19 @@ async function review(page: Page, candidateCount = 3) {
 
 test("repository order uses pointer and keyboard actions within each origin group", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/repositories&intrinsic-repositories&repository-order");
-    const names = page.getByRole("table", { name: "Repositories" }).locator("tbody strong");
+    const table = page.getByRole("table", { name: "Repositories" });
+    const names = table.locator("tbody strong");
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Local packages", "Last repository"]);
+    await expect(page.locator(".utility-workspace-body table")).toHaveCount(1);
+    await expect(table.locator(":scope > thead > tr")).toHaveCount(1);
+    await expect(table.locator(":scope > tbody")).toHaveCount(1);
+    await expect(table.locator("tbody > tr")).toHaveCount(5);
+    const layout = await table.locator("tbody > tr").evaluateAll((rows) => rows.map((row, index) => ({
+        gap: index === 0 ? 0 : row.getBoundingClientRect().top - rows[index - 1]!.getBoundingClientRect().bottom,
+        endRadius: getComputedStyle(row.firstElementChild!).borderEndStartRadius
+    })));
+    expect(layout[2]!.gap).toBe(layout[1]!.gap);
+    expect(layout[1]!.endRadius).toBe(layout[0]!.endRadius);
     const last = page.getByRole("button", { name: "Reorder Last repository" });
     const first = page.getByRole("button", { name: "Reorder Example packages" });
     const from = (await last.boundingBox())!;
@@ -59,7 +70,6 @@ test("repository order uses pointer and keyboard actions within each origin grou
     await page.keyboard.press("Enter");
     await expect(names).toHaveText(["Official", "Curated", "Example packages", "Last repository", "Local packages"]);
     await expect(last).toBeFocused();
-    const table = page.getByRole("table", { name: "Repositories" });
     await expect(table.locator("tbody th[scope=rowgroup]")).toHaveCount(0);
     const curated = page.getByRole("button", { name: "Reorder Curated" });
     const fromIntrinsic = (await curated.boundingBox())!;

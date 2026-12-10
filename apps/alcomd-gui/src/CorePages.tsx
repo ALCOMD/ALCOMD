@@ -2054,12 +2054,12 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
     const [moving, setMoving] = useState(false);
     const [orderError, setOrderError] = useState<RpcError>();
     const [moved, setMoved] = useState<{ id: string; previousFingerprint: string; restoreFocus: boolean }>();
-    const groups = [
-        repositories.filter(isIntrinsicRepository),
-        repositories.filter((repository) => !isIntrinsicRepository(repository))
-    ].map((repositories) => ({ repositories, movableIds: repositories.flatMap((repository) => repository.repositoryId ? [repository.repositoryId] : []) }));
+    const idsByOrigin: Record<RepositorySnapshot["origin"]["kind"], string[]> = { intrinsic: [], userAdded: [] };
+    for (const repository of repositories) {
+        if (repository.repositoryId !== undefined) idsByOrigin[repository.origin.kind].push(repository.repositoryId);
+    }
     const move = async (id: string, before: string | null, restoreFocus = false) => {
-        const movableIds = groups.find((group) => group.movableIds.includes(id))?.movableIds;
+        const movableIds = Object.values(idsByOrigin).find((ids) => ids.includes(id));
         if (movableIds === undefined || (before !== null && !movableIds.includes(before))) return;
         const index = movableIds.indexOf(id);
         if (!canManage || inFlight.current || index < 0
@@ -2103,7 +2103,8 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
             columns={repositoryColumns(t)}
             label={t("Repositories")}
             minWidth={640}
-            rowGroups={groups.filter((group) => group.repositories.length > 0).map(({ repositories, movableIds }) => ({ rows: repositories.map((repository) => {
+            rows={repositories.map((repository) => {
+                const movableIds = idsByOrigin[repository.origin.kind];
                 const source = sourceText(t, locale, repository);
                 const id = repository.repositoryId;
                 const name = repositoryDisplayName(repository, locale, source);
@@ -2130,12 +2131,12 @@ function RepositoryTable({ client, onChanged, repositories, orderFingerprint, se
                                 focusAfterMove={moved?.restoreFocus === true && id === movedRepository?.repositoryId}
                                 up={index > 0 ? () => { void move(id, movableIds[index - 1]!, true); } : undefined}
                                 down={index < movableIds.length - 1 ? () => { void move(id, movableIds[index + 2] ?? null, true); } : undefined}
-                                drag={dragging.bindings(id, !moving)}
+                                drag={dragging.bindings(id, movableIds, !moving)}
                             /> : null}
                         </div>
                     ]
                 };
-            }) }))}
+            })}
         />}
         {selected === undefined || selectedId === undefined ? null : <RepositoryBrowser key={selectedId} client={client} repository={selected} onChanged={onChanged}
             dialog={{ title: repositoryDisplayName(selected, locale, t("Repository packages")), onClose: () => setSelectedId(undefined) }} />}

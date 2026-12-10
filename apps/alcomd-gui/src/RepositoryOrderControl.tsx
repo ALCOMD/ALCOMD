@@ -5,6 +5,7 @@ import { useTranslation } from "./i18n";
 
 interface RepositoryDrag {
     id: string;
+    allowedIds: Set<string>;
     handle: HTMLButtonElement;
     pointer: number;
     startY: number;
@@ -20,26 +21,20 @@ export function useRepositoryDrag(move: (id: string, before: string | null) => v
     useEffect(() => () => cancelAnimationFrame(drag.current?.frame ?? 0), []);
 
     const update = (active: RepositoryDrag) => {
-        const group = active.handle.closest("tbody");
-        const otherGroups = group?.parentElement?.querySelectorAll<HTMLTableSectionElement>("tbody") ?? [];
-        for (const other of otherGroups) {
-            if (other === group) continue;
-            const { top, bottom } = other.getBoundingClientRect();
-            if (active.y >= top && active.y < bottom) {
-                active.position = undefined;
-                setDrop(undefined);
-                return;
-            }
-        }
-        const rows = group?.querySelectorAll<HTMLTableRowElement>("tr.repository-order-movable") ?? [];
+        const rows = active.handle.closest("tbody")?.rows ?? [];
         let position: string | null = null;
         for (const row of rows) {
             const id = row.dataset.rowKey;
-            if (id === undefined || id === active.id) continue;
+            if (id === active.id) continue;
             const rect = row.getBoundingClientRect();
-            if (active.y < rect.top + rect.height / 2) {
+            if (id === undefined || !active.allowedIds.has(id)) {
+                if (active.y >= rect.top && active.y < rect.bottom) {
+                    active.position = undefined;
+                    setDrop(undefined);
+                    return;
+                }
+            } else if (position === null && active.y < rect.top + rect.height / 2) {
                 position = id;
-                break;
             }
         }
         if (active.position !== position) {
@@ -74,14 +69,14 @@ export function useRepositoryDrag(move: (id: string, before: string | null) => v
 
     return {
         drop,
-        bindings(id: string, enabled: boolean) {
+        bindings(id: string, allowedIds: readonly string[], enabled: boolean) {
             return {
                 onPointerDown(event: PointerEvent<HTMLButtonElement>) {
                     if (!enabled || !event.isPrimary || event.button !== 0 || drag.current !== undefined) return;
                     suppressClick.current = false;
                     const handle = event.currentTarget;
                     handle.setPointerCapture(event.pointerId);
-                    drag.current = { id, handle, pointer: event.pointerId, startY: event.clientY, y: event.clientY, frame: 0 };
+                    drag.current = { id, allowedIds: new Set(allowedIds), handle, pointer: event.pointerId, startY: event.clientY, y: event.clientY, frame: 0 };
                 },
                 onPointerMove(event: PointerEvent<HTMLButtonElement>) {
                     const active = drag.current;
