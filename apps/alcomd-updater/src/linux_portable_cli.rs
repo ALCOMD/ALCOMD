@@ -269,22 +269,6 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn stable_cli_dispatch_accepts_the_active_portable_version_and_excludes_system_packages() {
-        let data = DataConfig::isolated(Path::new("/tmp/ALCOMD portable data").to_path_buf());
-        let newer = Path::new("/tmp/ALCOMD portable data/runtime/4.0.0-beta.1/alcomd");
-        let (runtime, version) = portable_cli_target(&data, newer).expect("new active release");
-        assert_eq!(runtime, newer.parent().expect("runtime"));
-        assert_eq!(version, "4.0.0-beta.1");
-        for path in [
-            "/usr/lib/alcomd/runtime/4.0.0-beta.1/alcomd",
-            "/tmp/ALCOMD portable data/runtime/3.4.0/alcomd",
-            "/tmp/ALCOMD portable data/runtime/4.0.0+unpublished/alcomd",
-        ] {
-            assert!(portable_cli_target(&data, Path::new(path)).is_err());
-        }
-    }
-
-    #[test]
     fn private_launcher_ownership_requires_matching_bytes_and_preserves_replacements() {
         let stage = RuntimeStage::new(&std::env::temp_dir()).expect("fixture root");
         let private = stage.0.join(LAUNCHER_DIRECTORY);

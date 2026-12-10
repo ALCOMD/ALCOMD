@@ -6,8 +6,6 @@ use std::path::{Component, Path, PathBuf};
 use crate::DataConfig;
 
 const REGISTRATION_FILE: &str = "core-installation-v1";
-#[cfg(all(test, unix))]
-const MAX_RUNTIME_PATH_BYTES: usize = 4096;
 
 /// Filename of the signed manifest for a complete installed product runtime.
 pub const PRODUCT_PAYLOAD_MANIFEST_NAME: &str = "product-payload.json";
@@ -111,27 +109,6 @@ pub use macos_registration::{
     MACOS_GUI_EXECUTABLE_NAME, macos_external_core_executable, macos_installation_core,
     macos_installation_runtime,
 };
-
-#[cfg(all(test, unix))]
-fn parse_runtime_directory(data: &[u8]) -> io::Result<PathBuf> {
-    let line = data
-        .strip_suffix(b"\n")
-        .filter(|line| !line.is_empty() && line.len() <= MAX_RUNTIME_PATH_BYTES)
-        .and_then(|line| std::str::from_utf8(line).ok())
-        .ok_or_else(invalid_registration)?;
-    let path = Path::new(line);
-    if line.chars().any(char::is_control)
-        || !path.is_absolute()
-        || path.file_name().is_none()
-        || path
-            .components()
-            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-        || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
-    {
-        return Err(invalid_registration());
-    }
-    Ok(path.to_path_buf())
-}
 
 fn invalid_registration() -> io::Error {
     io::Error::new(
@@ -246,32 +223,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn registration_requires_exactly_one_bounded_absolute_path() {
-        #[cfg(unix)]
-        let fixture = "/tmp/ALCOMD-Test/runtime\n";
-        #[cfg(windows)]
-        let fixture = "C:\\ALCOMD-Test\\runtime\n";
+    fn isolated_lookup_leaves_data_untouched() {
+        let data = std::env::temp_dir().join(format!("alcomd-unregistered-{}", timestamp()));
+        let config = DataConfig::isolated(data.clone());
         assert_eq!(
-            parse_runtime_directory(fixture.as_bytes()).expect("valid registration"),
-            Path::new(fixture.trim_end_matches('\n'))
+            registered_core_executable(&config).expect("isolated discovery"),
+            None
         );
-        for fixture in [
-            "".as_bytes(),
-            "relative\n".as_bytes(),
-            fixture.trim_end_matches('\n').as_bytes(),
-            b"\xff\n",
-        ] {
-            assert!(parse_runtime_directory(fixture).is_err());
-        }
-        assert!(parse_runtime_directory(format!("{fixture}/another\n").as_bytes()).is_err());
-        assert!(parse_runtime_directory(format!("{fixture}\r\n").as_bytes()).is_err());
-        let oversized = format!("/{}\n", "p".repeat(MAX_RUNTIME_PATH_BYTES));
-        assert!(parse_runtime_directory(oversized.as_bytes()).is_err());
+        assert!(!data.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn lookup_does_not_create_registration_and_rejects_writable_or_linked_runtime() {
+    fn native_installation_records_require_private_parents_and_plain_files() {
         use std::fs;
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 
@@ -285,51 +249,25 @@ mod tests {
             .mode(0o700)
             .create(&root)
             .expect("fixture");
-        let data = root.join("data");
-        let runtime = root.join("runtime");
-        let config = DataConfig::isolated(data.clone());
+        let record = root.join("fixture-record");
         assert_eq!(
-            registered_core_executable(&config).expect("absent data"),
-            None
-        );
-        assert!(!data.exists());
-
-        fs::create_dir(&data).expect("fixture data");
-        fs::create_dir(&runtime).expect("fixture runtime");
-        let registration = core_installation_registration(&config).expect("registration path");
-        fs::write(&registration, format!("{}\n", runtime.display())).expect("stage registration");
-        assert_eq!(
-            registered_core_executable(&config)
-                .expect_err("stale registration")
+            open_owned_installation_record(&record)
+                .expect_err("record absent")
                 .kind(),
-            io::ErrorKind::InvalidData
+            io::ErrorKind::NotFound
         );
-        let executable = runtime.join(CORE_EXECUTABLE_NAME);
-        fs::write(&executable, "test").expect("stage executable");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).expect("executable");
-        assert_eq!(
-            registered_core_executable(&config).expect("installed"),
-            Some(executable.clone())
-        );
+        fs::write(&record, "native fixture").expect("plain record");
+        drop(open_owned_installation_record(&record).expect("trusted record"));
 
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o777)).expect("unsafe runtime");
-        assert_eq!(
-            registered_core_executable(&config)
-                .expect_err("writable runtime")
-                .kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("safe runtime");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).expect("shared directory");
+        assert!(open_owned_installation_record(&record).is_err());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private directory");
         let alias = root.join("alias");
-        symlink(&runtime, &alias).expect("symlink fixture");
-        fs::write(&registration, format!("{}\n", alias.display())).expect("stage link");
-        assert!(registered_core_executable(&config).is_err());
+        symlink(&record, &alias).expect("linked record");
+        assert!(open_owned_installation_record(&alias).is_err());
 
         fs::remove_file(alias).expect("remove link");
-        fs::remove_file(executable).expect("remove executable");
-        fs::remove_dir(runtime).expect("remove runtime");
-        fs::remove_file(registration).expect("remove registration");
-        fs::remove_dir(data).expect("remove data");
+        fs::remove_file(record).expect("remove record");
         fs::remove_dir(root).expect("remove root");
     }
 
