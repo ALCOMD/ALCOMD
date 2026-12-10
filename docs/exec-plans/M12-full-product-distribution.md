@@ -47,9 +47,7 @@ macOS 本轮实现与证据：DMG 使用 `Contents/Resources/runtime`，Launch S
 
 Windows 签名取证边界：现有 `xtask dist` 要求签名的干净源码候选并验 v4 Ed25519 运行时清单；现有 Inno 组包不会给输出 EXE 做 Authenticode，组包回执区分二者。3.5.0 的 Minisign 外包签名仅属获批交接路径，不能替代上述签名。已找到 `op` 2.42.0、Inno 6.5.4 和 Windows CRT；仓库未记录可用的 1Password 签名包装器/字段引用与对应发布公钥。目前尚无本次签名提交、签名回执或候选 EXE，不以历史包顶替。
 
-Windows 官网 EXE 的交互入口先显示 Inno 语言选择，再用所选语言显示安装范围选择。只有一份已登记安装时沿用其范围。选择为所有用户安装时，同一个 EXE 携带所选语言接续并通过 Inno 请求提权。[Inno 启动顺序](https://raw.githubusercontent.com/jrsoftware/issrc/is-6_5_4/Projects/Src/Setup.MainFunc.pas)
-
-在线更新和需要读取安装退出码或指定日志文件的命令行调用须显式传递已登记的 `/ALLUSERS` 或 `/CURRENTUSER`。交互入口接续全局安装时，两个进程各自记录日志，最终安装结果由接续的进程显示。[Inno 安装范围参数](https://jrsoftware.org/inno-setup/documentation/topic_setup_privilegesrequiredoverridesallowed.htm)
+Windows 实施依据：[Inno 原生恢复原安装范围](https://jrsoftware.org/inno-setup/documentation/topic_setup_usepreviousprivileges.htm)和[安装范围命令行参数](https://jrsoftware.org/inno-setup/documentation/topic_setup_privilegesrequiredoverridesallowed.htm)；手动入口恢复原范围，在线入口显式传递已登记的范围，不使用旧更新器中转。
 
 ### Windows 官网 EXE 退出与卸载复验
 

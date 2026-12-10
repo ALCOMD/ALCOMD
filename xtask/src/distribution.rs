@@ -471,11 +471,7 @@ mod tests {
         fs::copy(runtime.join(&cli), bin.join(&cli))?;
         inno::export(layout.path(), &product, &candidate, &verified)?;
         let script = fs::read_to_string(layout.path().join("alcomd.iss"))?;
-        assert!(script.contains("ShowLanguageDialog=yes"));
-        assert!(script.contains("PrivilegesRequiredOverridesAllowed=commandline"));
-        assert!(script.contains("RegKeyExists(HKCU64, UninstallKey)"));
-        assert!(script.contains("RegKeyExists(HKLM64, UninstallKey)"));
-        assert!(script.contains("'/ALLUSERS /LANG=' + ActiveLanguage"));
+        assert!(script.contains("UsePreviousPrivileges=yes"));
         assert!(script.contains("UsePreviousAppDir=yes"));
         assert!(script.contains("Flags: ignoreversion overwritereadonly"));
         assert!(script.contains("skipifsilent runasoriginaluser"));
