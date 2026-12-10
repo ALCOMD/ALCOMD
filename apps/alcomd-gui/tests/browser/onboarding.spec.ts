@@ -157,20 +157,37 @@ test("reopening follows the accepted VRChat installation without submitting it a
     expect(await requests(page, "extensions.enable")).toHaveLength(0);
 });
 
-test("retry after a lost install response reuses the reviewed consent and idempotency key", async ({ page }) => {
-    await reachVrchat(page);
+test("retry after a lost install response keeps the same request through reconnect failures", async ({ page }) => {
+    await reachVrchat(page, "fresh", "&h4-terms");
     const dialog = await startReview(page);
     await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
+    await dialog.getByRole("button", { name: "Agree and continue" }).click();
     await page.evaluate(() => window.h4Management.failNext("extensions.applyInstall", "write_outcome_unknown"));
     await dialog.getByRole("button", { name: "Agree and install" }).click();
     await expect(dialog.getByText("The result of this request is unknown.")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    const savedAttempt = () => page.evaluate(() =>
+        (JSON.parse(localStorage.getItem("fixture-onboarding")!) as OnboardingProgress).pendingInstall);
+    const original = await savedAttempt();
+    expect(original).toMatchObject({ operationId: null, installationTermsAccepted: true, requiredPermissionsAccepted: true });
+    const operationId = await page.evaluate(() => window.h4Management.lastOperationId);
+    expect(operationId).toEqual(expect.any(String));
+    for (const code of ["daemon_unavailable", "daemon_start_timeout"]) {
+        await expect(page.getByText("A reviewed installation is pending.", { exact: false })).toBeVisible();
+        await page.evaluate((failure) => window.h4Management.failNext("extensions.applyInstall", failure), code);
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
+        await expect(page.getByRole("alert")).toHaveText("The write result is unknown. Retry with the same details to recover the original request.");
+        expect(await savedAttempt()).toEqual(original);
+    }
+    await expect(page.getByText("A reviewed installation is pending.", { exact: false })).toBeVisible();
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect.poll(() => requests(page, "extensions.applyInstall").then((calls) => calls.length)).toBe(2);
+    await expect.poll(savedAttempt).toEqual({ ...original, operationId });
     const calls = await requests(page, "extensions.applyInstall");
-    expect(calls[1]?.params).toEqual(calls[0]?.params);
+    expect(calls).toHaveLength(4);
+    expect(calls.map((call) => call.params)).toEqual(Array(4).fill(calls[0]?.params));
     expect(await requests(page, "extensions.planInstallFromSource")).toHaveLength(1);
     await page.evaluate(() => window.h4Management.complete("succeeded"));
     await expect(page.getByRole("button", { name: "Enable", exact: true })).toBeVisible();
+    await expect.poll(savedAttempt).toBeNull();
 });

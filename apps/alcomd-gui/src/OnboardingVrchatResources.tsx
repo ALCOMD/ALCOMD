@@ -6,7 +6,7 @@ import { useTranslation } from "./i18n";
 import { Button, Progress } from "./Material";
 import type { SaveOnboarding } from "./Onboarding";
 import type { PendingOnboardingInstall } from "./onboarding-progress";
-import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
+import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import type { GuiRpcClient } from "./rpc";
 import { UtilityActionDialog } from "./UtilityActionDialog";
 
@@ -98,7 +98,7 @@ export function OnboardingVrchatResources({ client, onBusyChange, onReadyChange,
             const { planId, planFingerprint, installationTermsAccepted, requiredPermissionsAccepted } = pending;
             const accepted = await client.extensionApplyInstall(planId,
                 { planFingerprint, installationTermsAccepted, requiredPermissionsAccepted }, planId).catch(async (caught: unknown) => {
-                const error = normalizeRequestError(caught);
+                const error = writeRecoveryError(normalizeRequestError(caught), true);
                 if (!operationRequestOutcomeUnknown(error)) await clearAttempt(planId);
                 throw error;
             });

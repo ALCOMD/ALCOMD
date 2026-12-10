@@ -8,7 +8,7 @@
 
 **2026-12-11：首发接口一致性改造已接通。** Core、GUI、CLI、MCP 和 Rust／Node SDK 统一备份默认值、文件和目录参数、仓库预览、软件包修订语义、Unity 迁移确认、分页和丢回包处理。公开目录覆盖 112 个 RPC、95 个 MCP 工具和 106 个原生 SDK 方法。Windows 整仓编译、严格 Clippy、前端检查和生产构建、288 项 Chromium 及 17 项补充回归通过。真实 IPC 覆盖独立安装的本地 Node SDK 与 Rust SDK，验证项目、包计划、任务、事件和 ZIP。Hosted 验收与发行按原候选流程执行。[首发接口合同](exec-plans/M11-first-release-contracts.md#2026-12-11-首发接口一致性)
 
-**2026-12-11：桌面首次打开引导和开发预览已接通。** 引导按账号保存进度，提供通用项目与 VRChat 项目两条流程。VRChat Resources 沿用第一方在线安装、审阅与启用。原生进度测试及首启 Chromium 回归已通过。因内部接口变更，后续测试暂缓，Windows 官网 EXE 的隔离首装与重装仍待验收。[首启合同](exec-plans/M12-full-product-distribution.md#桌面首次打开引导2026-12-11)
+**2026-12-11：桌面首次打开引导和开发预览已接通。** 引导按账号保存进度，提供通用项目与 VRChat 项目两条流程。VRChat Resources 的安装回包丢失后，Core 暂不可用或启动超时仍保留已审阅请求，重连后以原幂等键取回同一任务。原生进度测试和 11 项首启 Chromium 回归通过，Windows 官网 EXE 的隔离首装与重装仍待验收。[首启合同](exec-plans/M12-full-product-distribution.md#桌面首次打开引导2026-12-11)
 
 **2026-12-10：GUI 弹窗改为按需挂载。** 仓库与项目列表各自只创建当前选中操作的弹窗。共享弹窗在关闭动画完成后卸载，备份恢复、包评审和 Unity 迁移在流程内切换步骤。用隔离的 Windows WebView2 资料检查 1 行与 66 行列表、焦点恢复和系统备份选择器。
 
