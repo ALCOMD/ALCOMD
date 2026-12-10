@@ -678,8 +678,6 @@ fn run_confirmation_required_cli(runtime: Option<PathBuf>) -> std::process::Outp
         "package",
         "apply-plan",
         "00000000-0000-4000-8000-000000000001",
-        "--expected-revision",
-        "1",
         "--idempotency-key",
         "confirmation-contract",
     ]);
