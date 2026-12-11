@@ -154,6 +154,33 @@ async fn gui_operation_cancel(
     finish_call(&mut client, result)
 }
 
+#[cfg(target_os = "macos")]
+fn apply_macos_update_source(app: &tauri::AppHandle, source: alcomd_protocol::UpdateSource) {
+    let Ok(origin) = alcomd_updater::product_update::product_update_origin() else {
+        return;
+    };
+    let channel = if env!("CARGO_PKG_VERSION").contains('-') {
+        "beta"
+    } else {
+        "stable"
+    };
+    let path = format!("/api/v1/updates/sparkle/{channel}/");
+    let (Ok(official), Ok(mirror)) = (
+        origin.join(&format!("{path}official.xml")),
+        origin.join(&format!("{path}mirror.xml")),
+    ) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        alcomd_platform::start_macos_updates(
+            official.to_string(),
+            mirror.to_string(),
+            source == alcomd_protocol::UpdateSource::PreferMirror,
+            source != alcomd_protocol::UpdateSource::OfficialOnly,
+        );
+    });
+}
+
 #[tauri::command]
 async fn gui_settings_get(
     app: tauri::AppHandle,
@@ -167,6 +194,9 @@ async fn gui_settings_get(
     };
     let settings = finish_call(&mut client, result)?;
     repository_links::accept_registration_preference(&app, settings.settings.integrations);
+    #[cfg(target_os = "macos")]
+    apply_macos_update_source(&app, settings.settings.update_source);
+
     Ok(settings)
 }
 
@@ -184,6 +214,9 @@ async fn gui_settings_update(
     };
     let settings = finish_call(&mut client, result)?;
     repository_links::accept_registration_preference(&app, settings.settings.integrations);
+    #[cfg(target_os = "macos")]
+    apply_macos_update_source(&app, settings.settings.update_source);
+
     Ok(settings)
 }
 
@@ -1865,8 +1898,6 @@ pub fn run() {
         .manage(window_startup::WindowStartup::default())
         .setup(|app| {
             window_startup::watch(app.handle().clone());
-            #[cfg(target_os = "macos")]
-            alcomd_platform::start_macos_updates();
             #[cfg(windows)]
             {
                 let app = app.handle().clone();

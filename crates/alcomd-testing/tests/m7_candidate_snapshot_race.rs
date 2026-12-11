@@ -532,6 +532,7 @@ async fn config_change_during_candidate_store_read_fails_stale_without_query_wri
                 backups: None,
                 integrations: None,
                 network_proxy: None,
+                update_source: None,
                 window: None,
                 paths: None,
                 unity: None,

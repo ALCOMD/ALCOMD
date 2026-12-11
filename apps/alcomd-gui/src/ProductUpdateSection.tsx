@@ -2,22 +2,24 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { useTranslation } from "./i18n";
+import type { GuiRpcClient } from "./rpc";
+import type { OfficialSettings } from "./core-models";
 import type { Translate } from "./i18n-types";
 import { Button, Dialog, DialogCloseButton } from "./Material";
 
 type Action = "status" | "check" | "download" | "cancel" | "install" | "openStore";
 type UpdateStatus =
     | { state: "unsupported" | "idle" | "checking" | "current" | "downloading" | "failed" | "installFailed" | "installerOpen" | "restarting" | "microsoftStore" }
-    | { state: "available"; version: string; bytes: number }
+    | { state: "available"; version: string; bytes?: number }
     | { state: "ready"; version: string; installer: boolean };
 
-function productUpdate(action: Action): Promise<UpdateStatus> {
+function productUpdate(action: Action, preference?: OfficialSettings["updateSource"]): Promise<UpdateStatus> {
     return isTauri()
-        ? invoke<UpdateStatus>("gui_product_update", { action })
+        ? invoke<UpdateStatus>("gui_product_update", { action, preference })
         : Promise.resolve({ state: "unsupported" });
 }
 
-export function ProductUpdateSection() {
+export function ProductUpdateSection({ client }: { client: GuiRpcClient }) {
     const { locale, t } = useTranslation();
     const titleId = useId();
     const [status, setStatus] = useState<UpdateStatus>({ state: "unsupported" });
@@ -33,7 +35,8 @@ export function ProductUpdateSection() {
             setPending(true);
         }
         try {
-            const result = await productUpdate(action);
+            const preference = action === "download" ? (await client.settingsGet()).settings.updateSource : undefined;
+            const result = await productUpdate(action, preference);
             if (id === sequence.current) setStatus(result);
         } catch {
             if (id === sequence.current) setStatus({ state: "failed" });
@@ -43,7 +46,7 @@ export function ProductUpdateSection() {
                 if (id === sequence.current) setPending(false);
             }
         }
-    }, []);
+    }, [client]);
 
     useEffect(() => {
         void update("status");
@@ -99,7 +102,9 @@ function updateMessage(status: UpdateStatus, t: Translate, locale: string): stri
     switch (status.state) {
         case "checking": return t("Checking for updates…");
         case "current": return t("You are using the latest version.");
-        case "available": return t("Version {version} is available ({size} MiB).", {
+        case "available": return status.bytes === undefined
+            ? t("Version {version} is available.", { version: status.version })
+            : t("Version {version} is available ({size} MiB).", {
             version: status.version,
             size: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(status.bytes / 1048576),
         });

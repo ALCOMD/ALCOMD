@@ -282,6 +282,7 @@ mod tests {
             paths: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             projects: None,
             backups: None,

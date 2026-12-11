@@ -1352,22 +1352,13 @@ description = "Ubuntu 22.04 用签名基线 748933d8 和版本派生 bd30aba3 �
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "crates/alcomd-platform/src/linux_installation_registration.rs", "crates/alcomd-client/src/lib.rs"]
 
 [[test]]
-id = "distribution.product-update-envelope-offline"
+id = "distribution.product-update-package-verification"
 stage = "M12"
 kind = "contract"
-platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+platforms = ["windows-x86_64", "linux-x86_64"]
 status = "implemented"
-description = "用合成发布密钥核验 v4 声明原始字节、URI、UTC 有效期、频道和平台、反重放序号及本地资产摘要。Windows 通过 6 项 Updater 测试和 7 项实际离线命令场景。同源 807b55b6 Updater 与 Inno 实包再通过九项离线复验，涵盖落盘后同请求重试、反重放、版本和频道错误、声明签名和等长资产篡改拒绝。"
+description = "复用定向 Updater 和签名包演练，核对发行清单选择、三档下载顺序、同版本拒绝，以及更改资产名称或字节后的签名失配。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/product_update.rs"]
-
-[[test]]
-id = "distribution.product-update-replay-persistent"
-stage = "M12"
-kind = "system"
-platforms = ["windows-x86_64"]
-status = "implemented"
-description = "在 Windows 11 Sandbox 普通用户上下文使用受保护目录和合成签名资产，验证 Updater 进程重开后读取同一回执、拒绝旧序号和冲突、锁竞争、新回执原子替换以及坏签名和文件保全。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/product_update/replay.rs"]
 
 [[test]]
 id = "distribution.product-update-download"
@@ -1375,7 +1366,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
-description = "Windows 11 Sandbox 用本机 HTTPS、隔离证书和合成发布密钥验证 204、签名下载、同摘要复用、过时序号、篡改、跨主机重定向拒绝、截断下载、无更新时回执保全及四进程并发暂存。"
+description = "针对现行发行清单验证下载中断、跨主机重定向拒绝、受保护目录原子暂存及同名包验签。正式发布前核对 Gitee 匿名下载及信任边界。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/product_update/download.rs"]
 
 [[test]]
@@ -1591,7 +1582,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64", "linux-x86_64"]
 status = "implemented"
-description = "同一签名源码 bffef439 的完整 Inno 和 AppImage 在断网 Win11 Sandbox 与隔离 Ubuntu 22.04 各通过九项生产 Updater 回环 HTTPS 检查。807b55b6 的同源 AppImage 复验了全部九项。覆盖发布、频道隔离、停推保全和隐藏、过时序号拒绝、同摘要恢复及等长篡改拒绝。最终资产按平台格式重复验证。"
+description = "既有演练按现行发行清单校验固定源码与包摘要，用合成发行公钥验证正确包、同版本和文件内容篡改。历史原生 HTTPS 回执仍见 M12。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "scripts/rehearse-product-publication.mjs", "apps/alcomd-updater/examples/product_publication_rehearsal.rs"]
 
 [[test]]

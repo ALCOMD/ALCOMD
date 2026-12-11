@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use alcomd_updater::{
-    Channel, decode_hex,
+    Channel,
     distribution::Target,
     product_update::{
-        AcceptedUpdate, MAX_UPDATE_RESPONSE_BYTES, UpdateFormat, UpdateRequest, UpdateStream,
-        download_update, product_update_origin, verify_and_record_update, verify_update,
+        DownloadPreference, MAX_UPDATE_RESPONSE_BYTES, UpdateFormat, UpdateRequest, UpdateStream,
+        download_update, product_update_origin, select_update,
     },
     read_limited,
 };
@@ -22,10 +22,10 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Verify a signed v4 update response and its local asset without contacting a server.
+    /// Verify a v4 release package against a local catalog without contacting a server.
     VerifyProductUpdate {
         #[arg(long)]
-        envelope: PathBuf,
+        catalog: PathBuf,
         #[arg(long)]
         asset: PathBuf,
         #[arg(long, value_enum)]
@@ -36,14 +36,6 @@ enum Command {
         format: UpdateFormat,
         #[arg(long)]
         installed_version: semver::Version,
-        #[arg(long, required = true)]
-        allow_host: Vec<String>,
-        #[arg(long, requires = "previous_manifest_sha256")]
-        previous_serial: Option<u64>,
-        #[arg(long, requires = "previous_serial")]
-        previous_manifest_sha256: Option<String>,
-        #[arg(long, conflicts_with_all = ["previous_serial", "previous_manifest_sha256"])]
-        replay_directory: Option<PathBuf>,
     },
     /// Download a verified v4 update into a trusted existing directory.
     DownloadProductUpdate {
@@ -57,8 +49,8 @@ enum Command {
         installed_version: semver::Version,
         #[arg(long)]
         download_directory: PathBuf,
-        #[arg(long)]
-        replay_directory: PathBuf,
+        #[arg(long, value_enum, default_value = "official-only")]
+        preference: DownloadPreference,
     },
     #[cfg(windows)]
     #[command(hide = true)]
@@ -127,22 +119,19 @@ enum WindowsInstallRootAction {
 #[derive(Debug, Args)]
 struct UpdateArguments {
     #[arg(long)]
-    envelope: PathBuf,
+    catalog: PathBuf,
     #[arg(long)]
     asset: PathBuf,
-    #[arg(long)]
-    replay_directory: PathBuf,
     #[arg(long, value_enum)]
     channel: Channel,
 }
 
 #[cfg(target_os = "linux")]
 impl UpdateArguments {
-    fn absolute_paths(&self) -> std::io::Result<[PathBuf; 3]> {
+    fn absolute_paths(&self) -> std::io::Result<[PathBuf; 2]> {
         Ok([
-            std::path::absolute(&self.envelope)?,
+            std::path::absolute(&self.catalog)?,
             std::path::absolute(&self.asset)?,
-            std::path::absolute(&self.replay_directory)?,
         ])
     }
 }
@@ -161,64 +150,34 @@ fn main() -> anyhow::Result<()> {
     );
     match command {
         Command::VerifyProductUpdate {
-            envelope,
+            catalog,
             asset,
             channel,
             target,
             format,
             installed_version,
-            allow_host,
-            previous_serial,
-            previous_manifest_sha256,
-            replay_directory,
         } => {
             #[cfg(windows)]
             alcomd_platform::ensure_windows_installation_available()?;
-            let stream = UpdateStream {
-                channel,
-                target,
-                format,
-            };
-            let previous =
-                if let Some((serial, digest)) = previous_serial.zip(previous_manifest_sha256) {
-                    Some(AcceptedUpdate {
-                        stream,
-                        serial,
-                        manifest_sha256: decode_hex(&digest)?,
-                    })
-                } else {
-                    None
-                };
-            let hosts: Vec<&str> = allow_host.iter().map(String::as_str).collect();
-            let envelope = read_limited(
-                &std::path::absolute(envelope)?,
+            let bytes = read_limited(
+                &std::path::absolute(catalog)?,
                 MAX_UPDATE_RESPONSE_BYTES as u64,
             )?;
-            let request = UpdateRequest {
-                stream,
-                installed_version: &installed_version,
-                allowed_asset_hosts: &hosts,
-                now: chrono::Utc::now(),
-                previous,
-            };
-            let asset = std::path::absolute(asset)?;
-            let verified = if let Some(directory) = replay_directory {
-                verify_and_record_update(
-                    &std::path::absolute(directory)?,
-                    &envelope,
-                    &request,
-                    &asset,
-                )?
-            } else {
-                let verified = verify_update(&envelope, &request)?;
-                verified.asset().verify_file(&asset)?;
-                verified
-            };
-            println!(
-                "Verified product update {} (serial {})",
-                verified.version(),
-                verified.acceptance().serial
-            );
+            let offer = select_update(
+                &bytes,
+                &UpdateRequest {
+                    stream: UpdateStream {
+                        channel,
+                        target,
+                        format,
+                    },
+                    installed_version: &installed_version,
+                    preference: DownloadPreference::OfficialOnly,
+                },
+            )?
+            .ok_or_else(|| anyhow::anyhow!("no applicable update in the release catalog"))?;
+            offer.asset().verify_file(&std::path::absolute(asset)?)?;
+            println!("Verified product update {}", offer.version());
             Ok(())
         }
         Command::DownloadProductUpdate {
@@ -227,14 +186,11 @@ fn main() -> anyhow::Result<()> {
             format,
             installed_version,
             download_directory,
-            replay_directory,
+            preference,
         } => {
             #[cfg(windows)]
             alcomd_platform::ensure_windows_installation_available()?;
             let origin = product_update_origin()?;
-            let origin_host = origin.host_str().ok_or_else(|| {
-                anyhow::anyhow!("embedded product update origin does not have a host")
-            })?;
             let request = UpdateRequest {
                 stream: UpdateStream {
                     channel,
@@ -242,17 +198,13 @@ fn main() -> anyhow::Result<()> {
                     format,
                 },
                 installed_version: &installed_version,
-                allowed_asset_hosts: &[origin_host],
-                now: chrono::Utc::now(),
-                previous: None,
+                preference,
             };
             let download_directory = std::path::absolute(download_directory)?;
-            let replay_directory = std::path::absolute(replay_directory)?;
             let network = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let download =
-                download_update(&origin, &request, &download_directory, &replay_directory);
+            let download = download_update(&origin, &request, &download_directory);
             #[cfg(windows)]
             let staged = network.block_on(async {
                 tokio::select! {
@@ -268,13 +220,9 @@ fn main() -> anyhow::Result<()> {
             // Wait for any already-admitted atomic publish to finish before releasing the image.
             drop(network);
             if let Some(staged) = staged {
-                println!(
-                    "Staged product update {} (serial {})",
-                    staged.verified.version(),
-                    staged.verified.acceptance().serial
-                );
+                println!("Staged product update {}", staged.offer.version());
                 println!("Asset {}", staged.path.display());
-                println!("Signed response {}", staged.envelope_path.display());
+                println!("Release catalog {}", staged.catalog_path.display());
             } else {
                 println!("No product update available");
             }
@@ -355,14 +303,8 @@ fn main() -> anyhow::Result<()> {
         }
         #[cfg(target_os = "linux")]
         Command::ApplyPortableUpdate { update, desktop } => {
-            let [envelope, asset, replay_directory] = update.absolute_paths()?;
-            alcomd_updater::apply_portable_update(
-                &envelope,
-                &asset,
-                &replay_directory,
-                update.channel,
-                desktop,
-            )
+            let [catalog, asset] = update.absolute_paths()?;
+            alcomd_updater::apply_portable_update(&catalog, &asset, update.channel, desktop)
         }
     }
 }

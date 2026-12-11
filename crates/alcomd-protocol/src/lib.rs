@@ -2784,9 +2784,26 @@ pub struct Settings {
     pub paths: PathSettings,
     pub window: WindowSettings,
     pub integrations: IntegrationSettings,
+    #[serde(default, skip_serializing_if = "UpdateSource::is_official_only")]
+    pub update_source: UpdateSource,
     pub network: NetworkSettings,
     pub projects: ProjectSettings,
     pub backups: BackupSettings,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateSource {
+    #[default]
+    OfficialOnly,
+    PreferOfficial,
+    PreferMirror,
+}
+
+impl UpdateSource {
+    fn is_official_only(&self) -> bool {
+        *self == Self::OfficialOnly
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3289,6 +3306,12 @@ pub struct SettingsUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub network: Option<NetworkSettings>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub update_source: Option<UpdateSource>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",

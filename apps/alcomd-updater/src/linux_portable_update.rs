@@ -25,23 +25,14 @@ use crate::{
 /// Replaces only the original AppImage. All temporary extracted code is for verification,
 /// never an installed runtime. If a restart is interrupted, opening the image repairs its entry.
 pub fn apply_portable_update(
-    envelope: &Path,
+    catalog: &Path,
     asset: &Path,
-    replay_directory: &Path,
     channel: Channel,
     desktop: bool,
 ) -> anyhow::Result<()> {
     let (_, previous, _) = mounted_release()?;
     let data = DataConfig::default();
-    let result = replace(
-        &data,
-        &previous,
-        envelope,
-        asset,
-        replay_directory,
-        channel,
-        desktop,
-    );
+    let result = replace(&data, &previous, catalog, asset, channel, desktop);
     if desktop {
         let _ = record_desktop_update_failure(result.is_err());
         if let Err(error) = &result {
@@ -58,9 +49,8 @@ pub fn apply_portable_update(
 fn replace(
     data: &DataConfig,
     previous: &PortableImage,
-    envelope: &Path,
+    catalog: &Path,
     asset: &Path,
-    replay_directory: &Path,
     channel: Channel,
     desktop: bool,
 ) -> anyhow::Result<()> {
@@ -68,10 +58,9 @@ fn replace(
         registered_linux_appimage(data)?.as_deref() == Some(previous.path()),
         "open this AppImage again before updating"
     );
-    let body = read_limited(envelope, MAX_UPDATE_RESPONSE_BYTES as u64)?;
+    let body = read_limited(catalog, MAX_UPDATE_RESPONSE_BYTES as u64)?;
     let version = env!("CARGO_PKG_VERSION").parse()?;
-    let (update, _) =
-        accept_portable_product_update(&body, asset, replay_directory, channel, &version)?;
+    let (update, package) = accept_portable_product_update(&body, asset, channel, &version)?;
     let parent = previous
         .path()
         .parent()
@@ -85,10 +74,7 @@ fn replace(
         .mode(0o700)
         .open(&candidate_path)?;
     ensure!(
-        io::copy(
-            &mut source.take(update.asset().bytes() + 1),
-            &mut destination
-        )? == update.asset().bytes(),
+        io::copy(&mut source.take(package.bytes + 1), &mut destination)? == package.bytes,
         "staged AppImage length differs from the signed release"
     );
     destination.set_permissions(fs::Permissions::from_mode(
@@ -117,10 +103,6 @@ fn replace(
         &update.version().to_string(),
     );
     let verified = verify_extracted_release(&runtime, Target::Linux, update.version())?;
-    ensure!(
-        verified.manifest_sha256 == update.payload_manifest_sha256(),
-        "extracted AppImage does not match its signed declaration"
-    );
     let _core = lock_core(desktop)?;
     crate::run_command(
         &runtime.join(CORE_EXECUTABLE_NAME),
@@ -138,7 +120,7 @@ fn replace(
     register_image(
         data,
         &active,
-        &format_digest(&update.asset().sha256()),
+        &format_digest(&package.sha256),
         &format_digest(&verified.manifest_sha256),
     )?;
     Ok(())

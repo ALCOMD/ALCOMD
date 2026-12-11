@@ -113,6 +113,24 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                         </Suspense>
                         <UnityDefaultArgumentsSettings settingsWriter={settingsWriter} snapshot={snapshot} />
                     </div>
+                    <SettingsSection title={t("Product updates")} hidden={category !== "general"}>
+                        <div className="settings-row">
+                            <label htmlFor="settings-update-source">{t("Update download source")}</label>
+                            <Select id="settings-update-source" label={t("Update download source")}
+                                value={settings.updateSource ?? "officialOnly"}
+                                disabled={saving.failed}
+                                onChange={(value) => {
+                                    if (value === "officialOnly" || value === "preferOfficial" || value === "preferMirror") {
+                                        settingsWriter.change({ updateSource: value });
+                                    }
+                                }}
+                                options={[
+                                    { value: "officialOnly", label: t("Official source only") },
+                                    { value: "preferOfficial", label: t("Prefer official source") },
+                                    { value: "preferMirror", label: t("Prefer Gitee mirror") },
+                                ]} />
+                        </div>
+                    </SettingsSection>
                     <NetworkProxySettings hidden={category !== "general"} proxy={accepted.settings.network.proxy}
                         settingsWriter={settingsWriter} disabled={saving.saving || saving.failed} />
                     <SettingsEditor category={category} settingsWriter={settingsWriter} snapshot={snapshot} onApplied={onApplied} />

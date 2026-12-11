@@ -7,14 +7,11 @@ use std::sync::Mutex;
 #[cfg(target_os = "linux")]
 use alcomd_platform::DataConfig;
 use alcomd_updater::product_update::{
-    AvailableUpdate, InstalledProductUpdater, StagedUpdate, UpdateFormat,
+    AvailableUpdate, DownloadPreference, InstalledProductUpdater, StagedUpdate, UpdateFormat,
     prepare_desktop_update_storage,
 };
 #[cfg(target_os = "linux")]
-use alcomd_updater::{
-    Channel,
-    product_update::{desktop_update_failed, desktop_update_storage_location},
-};
+use alcomd_updater::{Channel, product_update::desktop_update_failed};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewWindow, async_runtime};
 
@@ -64,7 +61,6 @@ pub(crate) enum UpdateStatus {
     Current,
     Available {
         version: String,
-        bytes: u64,
     },
     Downloading,
     Ready {
@@ -89,13 +85,12 @@ impl Activity {
             Self::Checking => UpdateStatus::Checking,
             Self::Current => UpdateStatus::Current,
             Self::Available(offer) => UpdateStatus::Available {
-                version: offer.verified().version().to_string(),
-                bytes: offer.verified().asset().bytes(),
+                version: offer.offer().version().to_string(),
             },
             Self::Downloading => UpdateStatus::Downloading,
             Self::Ready(staged) => UpdateStatus::Ready {
-                version: staged.verified.version().to_string(),
-                installer: staged.verified.acceptance().stream.format == UpdateFormat::Inno,
+                version: staged.offer.version().to_string(),
+                installer: staged.offer.format() == UpdateFormat::Inno,
             },
             Self::Failed => UpdateStatus::Failed,
             #[cfg(target_os = "linux")]
@@ -121,6 +116,7 @@ pub(crate) fn gui_product_update(
     window: WebviewWindow,
     updates: State<'_, DesktopUpdates>,
     action: UpdateAction,
+    preference: Option<DownloadPreference>,
 ) -> Result<UpdateStatus, &'static str> {
     if window.label() != "main" {
         return Err(UPDATE_UNAVAILABLE);
@@ -163,9 +159,9 @@ pub(crate) fn gui_product_update(
             }
         }
         UpdateAction::Check => {
-            let (updater, storage) = prepare(&installation)?;
+            let (updater, _) = prepare(&installation)?;
             session.start(&app, Activity::Checking, async move {
-                match updater.check(&storage).await {
+                match updater.check().await {
                     Ok(Some(offer)) => Activity::Available(offer),
                     Ok(None) => Activity::Current,
                     Err(_) => Activity::Failed,
@@ -183,7 +179,10 @@ pub(crate) fn gui_product_update(
                 unreachable!("checked update activity");
             };
             session.start(&app, Activity::Downloading, async move {
-                match updater.download(offer, &storage, &storage).await {
+                match updater
+                    .download(offer, &storage, preference.unwrap_or_default())
+                    .await
+                {
                     Ok(staged) => Activity::Ready(staged),
                     Err(_) => Activity::Failed,
                 }
@@ -213,8 +212,7 @@ pub(crate) fn gui_product_update(
             }
             #[cfg(target_os = "linux")]
             {
-                let storage = desktop_update_storage_location().map_err(|_| UPDATE_UNAVAILABLE)?;
-                let channel = match staged.verified.acceptance().stream.channel {
+                let channel = match staged.offer.channel() {
                     Channel::Stable => "stable",
                     Channel::Beta => "beta",
                 };
@@ -225,12 +223,10 @@ pub(crate) fn gui_product_update(
                         "--desktop".into(),
                         "--channel".into(),
                         channel.into(),
-                        "--envelope".into(),
-                        staged.envelope_path.as_os_str().into(),
+                        "--catalog".into(),
+                        staged.catalog_path.as_os_str().into(),
                         "--asset".into(),
                         staged.path.as_os_str().into(),
-                        "--replay-directory".into(),
-                        storage.into_os_string(),
                     ],
                 )
                 .map_err(|_| UPDATE_UNAVAILABLE)?;

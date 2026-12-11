@@ -311,6 +311,9 @@ function sameValue(first: unknown, second: unknown): boolean { return JSON.strin
 
 function difference(intent: SettingsUpdate, accepted: OfficialSettings): SettingsUpdate {
     const result: SettingsUpdate = {};
+    if (intent.updateSource !== undefined && intent.updateSource !== (accepted.updateSource ?? "officialOnly")) {
+        result.updateSource = intent.updateSource;
+    }
     if (intent.network !== undefined && !sameValue(intent.network, accepted.network)) {
         result.network = intent.network;
     }

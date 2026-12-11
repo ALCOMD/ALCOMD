@@ -8,6 +8,7 @@ use std::process::Command;
 use serde::Deserialize;
 
 mod distribution;
+mod release_catalog;
 
 const LICENSE: &str = "AGPL-3.0-only";
 const FORBIDDEN_PRODUCTION_TOKENS: &[&str] = &["com.cqmhv.", "CQMHV", "alcomd3-mcp", "ALCOMD3.exe"];
@@ -193,6 +194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "tree" => print_tree(&root),
         "component" => encode_component(),
         "dist" => Ok(distribution::run(&root)?),
+        "release-catalog" => Ok(release_catalog::run(&root)?),
         other => Err(format!("unknown xtask command: {other}").into()),
     }
 }

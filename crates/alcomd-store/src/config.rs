@@ -237,6 +237,7 @@ struct RawIntegrations {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawNetwork {
+    update_source: Option<String>,
     proxy_mode: String,
     proxy_url: Option<String>,
 }
@@ -314,6 +315,12 @@ fn parse_settings(text: &str) -> Result<ConfigSnapshot, ConfigStoreError> {
                 handle_alcom_templates: raw.integrations.handle_alcom_templates,
             },
             network_proxy,
+            update_source: match raw.network.update_source.as_deref() {
+                None | Some("officialOnly") => alcomd_application::ConfigUpdateSource::OfficialOnly,
+                Some("preferOfficial") => alcomd_application::ConfigUpdateSource::PreferOfficial,
+                Some("preferMirror") => alcomd_application::ConfigUpdateSource::PreferMirror,
+                _ => return Err(ConfigStoreError::Corrupt),
+            },
             window: ConfigWindowSettings {
                 fullscreen: raw.window.fullscreen,
                 remember_state: raw.window.remember_state,
@@ -508,6 +515,15 @@ fn serialize_settings_base(snapshot: &ConfigSnapshot) -> Vec<u8> {
             contents.push_str("proxy_mode = \"custom\"\nproxy_url = ");
             contents.push_str(&serde_json::to_string(url).expect("string serialization"));
             contents.push('\n');
+        }
+    }
+    match snapshot.settings.update_source {
+        alcomd_application::ConfigUpdateSource::OfficialOnly => {}
+        alcomd_application::ConfigUpdateSource::PreferOfficial => {
+            contents.push_str("update_source = \"preferOfficial\"\n")
+        }
+        alcomd_application::ConfigUpdateSource::PreferMirror => {
+            contents.push_str("update_source = \"preferMirror\"\n")
         }
     }
     contents.into_bytes()
@@ -1164,6 +1180,7 @@ mod tests {
                         backups: None,
                         integrations: None,
                         network_proxy: None,
+                        update_source: None,
                         window: Some(ConfigWindowUpdate {
                             remember_state: Some(remember_state),
                             fullscreen: None,
@@ -1195,6 +1212,7 @@ mod tests {
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: Some(ConfigWindowUpdate {
                         remember_state: Some(true),
                         fullscreen: None
@@ -1263,6 +1281,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: None,
             appearance: None,
@@ -1390,6 +1409,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: Some(ConfigPathUpdate {
                 project_directory: ConfigNullableUpdate::Set("/selected/projects".into()),
@@ -1452,6 +1472,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: Some(ConfigPathUpdate {
                 project_directory: ConfigNullableUpdate::Clear,
@@ -1545,6 +1566,7 @@ mod tests {
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     appearance: None,
@@ -1578,6 +1600,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     appearance: None,
@@ -1653,6 +1676,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -1688,6 +1712,7 @@ part",
                         backups: None,
                         integrations: None,
                         network_proxy: None,
+                        update_source: None,
                         window: None,
                         paths: None,
                         unity: None,
@@ -1782,6 +1807,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -1817,6 +1843,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -1934,6 +1961,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -1966,6 +1994,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -1994,6 +2023,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -2025,6 +2055,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,
@@ -2086,6 +2117,7 @@ part",
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     unity: None,

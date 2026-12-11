@@ -49,7 +49,10 @@ export type NetworkProxy = { mode: "system" } | { mode: "direct" } | { mode: "cu
 
 export interface IntegrationSettings { handleVccLinks: boolean; handleAlcomdLinks?: boolean; handleAlcomLinks?: boolean; handleRepositoryLists?: boolean; handleTemplates?: boolean; handleExtensionPackages?: boolean; handleAlcomRepositoryLists?: boolean; handleAlcomTemplates?: boolean; }
 
+export type UpdateSource = "officialOnly" | "preferOfficial" | "preferMirror";
+
 export interface OfficialSettings {
+    updateSource?: UpdateSource;
     projects: { autoDiscover: boolean };
     backups: { compressionMode: BackupCompressionMode; includeVpmPackages: boolean; includeLibrary: boolean };
     paths: { projectDirectory: string | null; backupDirectory: string | null };
@@ -76,6 +79,7 @@ export interface SettingsGetResult {
 }
 
 export interface SettingsUpdate {
+    updateSource?: UpdateSource;
     projects?: { autoDiscover: boolean };
     backups?: { compressionMode?: BackupCompressionMode; includeVpmPackages?: boolean; includeLibrary?: boolean };
     paths?: { projectDirectory?: string | null; backupDirectory?: string | null };

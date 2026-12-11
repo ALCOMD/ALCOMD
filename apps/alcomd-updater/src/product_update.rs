@@ -1,44 +1,46 @@
-//! Authenticates the v4 product-update response before interpreting its manifest.
+//! Selects an update from the release catalog and authenticates the downloaded package.
 
 use std::path::Path;
 
 use anyhow::{Context, anyhow, ensure};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, TimeDelta, Utc};
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::Signature;
 use semver::Version;
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::distribution::Target;
-use crate::{Channel, PRODUCT, ProductIdentity, decode_hex, release_trust};
+use crate::{Channel, PRODUCT, decode_hex, release_trust};
 
 mod desktop;
 mod download;
-mod replay;
 pub use desktop::{
     desktop_update_failed, desktop_update_storage_location, prepare_desktop_update_storage,
     record_desktop_update_failure,
 };
 pub use download::{AvailableUpdate, StagedUpdate, download_update};
-pub use replay::verify_and_record_update;
 
-pub const UPDATE_SIGNATURE_DOMAIN: &[u8] = b"ALCOMD product update manifest v1\0";
+pub const RELEASE_CATALOG_PATH: &str = "/api/v1/updates/manifest.json";
 pub const MAX_UPDATE_RESPONSE_BYTES: usize = 64 * 1024;
-const MAX_MANIFEST_BYTES: usize = 32 * 1024;
-const MAX_ENCODED_MANIFEST_BYTES: usize = 43_691;
-const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_SERIAL: u64 = 9_007_199_254_740_991;
-const MAX_URL_BYTES: usize = 2048;
+pub const ASSET_SIGNATURE_DOMAIN: &[u8] = b"ALCOMD release asset v1\0";
+pub(crate) const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_URL_BYTES: usize = 2048;
+pub const OFFICIAL_HOSTS: &[&str] = &["github.com", "release-assets.githubusercontent.com"];
+pub const MIRROR_HOSTS: &[&str] = &["gitee.com", "foruda.gitee.com"];
 
-/// Self-update formats. The system package manager owns DEB installations.
-#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, Eq, PartialEq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, Eq, PartialEq, clap::ValueEnum)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadPreference {
+    #[default]
+    OfficialOnly,
+    PreferOfficial,
+    PreferMirror,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateFormat {
     Inno,
     Appimage,
-    Dmg,
 }
 
 impl UpdateFormat {
@@ -46,7 +48,13 @@ impl UpdateFormat {
         match self {
             Self::Inno => Target::Windows,
             Self::Appimage => Target::Linux,
-            Self::Dmg => Target::MacOs,
+        }
+    }
+
+    const fn identity(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Inno => ("windows", "x86_64", "inno"),
+            Self::Appimage => ("linux", "x86_64", "appimage"),
         }
     }
 
@@ -54,21 +62,11 @@ impl UpdateFormat {
         match self {
             Self::Inno => "windows_x86_64_setup.exe",
             Self::Appimage => "linux_x86_64.AppImage",
-            Self::Dmg => "macos_aarch64.dmg",
-        }
-    }
-
-    const fn feed_name(self) -> &'static str {
-        match self {
-            Self::Inno => "inno",
-            Self::Appimage => "appimage",
-            Self::Dmg => "dmg",
         }
     }
 }
 
-/// The replay sequence is independent for each feed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateStream {
     pub channel: Channel,
@@ -76,64 +74,41 @@ pub struct UpdateStream {
     pub format: UpdateFormat,
 }
 
-/// The last accepted sequence number and digest to persist for one feed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AcceptedUpdate {
-    pub stream: UpdateStream,
-    pub serial: u64,
-    pub manifest_sha256: [u8; 32],
-}
-
 pub struct UpdateRequest<'a> {
     pub stream: UpdateStream,
     pub installed_version: &'a Version,
-    pub allowed_asset_hosts: &'a [&'a str],
-    pub now: DateTime<Utc>,
-    pub previous: Option<AcceptedUpdate>,
+    pub preference: DownloadPreference,
 }
 
-/// Authenticated metadata. The asset still requires download and content verification.
-pub struct VerifiedUpdate {
+pub struct UpdateOffer {
     version: Version,
-    accepted: AcceptedUpdate,
-    issued_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    stream: UpdateStream,
     asset: UpdateAsset,
-    payload_manifest_sha256: [u8; 32],
 }
 
-impl VerifiedUpdate {
+impl UpdateOffer {
     pub fn version(&self) -> &Version {
         &self.version
     }
 
-    pub fn acceptance(&self) -> AcceptedUpdate {
-        self.accepted
+    pub fn channel(&self) -> Channel {
+        self.stream.channel
     }
 
-    pub fn issued_at(&self) -> DateTime<Utc> {
-        self.issued_at
-    }
-
-    pub fn expires_at(&self) -> DateTime<Utc> {
-        self.expires_at
+    pub fn format(&self) -> UpdateFormat {
+        self.stream.format
     }
 
     pub fn asset(&self) -> &UpdateAsset {
         &self.asset
     }
-
-    pub fn payload_manifest_sha256(&self) -> [u8; 32] {
-        self.payload_manifest_sha256
-    }
 }
 
 pub struct UpdateAsset {
     name: String,
-    url: Url,
-    bytes: u64,
-    sha256: [u8; 32],
+    official: Url,
+    mirror: Option<Url>,
+    signature: Signature,
 }
 
 impl UpdateAsset {
@@ -141,65 +116,88 @@ impl UpdateAsset {
         &self.name
     }
 
-    pub fn url(&self) -> &Url {
-        &self.url
+    pub(crate) fn urls(&self, preference: DownloadPreference) -> [Option<&Url>; 2] {
+        match preference {
+            DownloadPreference::OfficialOnly => [Some(&self.official), None],
+            DownloadPreference::PreferOfficial => [Some(&self.official), self.mirror.as_ref()],
+            DownloadPreference::PreferMirror if self.mirror.is_some() => {
+                [self.mirror.as_ref(), Some(&self.official)]
+            }
+            DownloadPreference::PreferMirror => [Some(&self.official), None],
+        }
     }
 
-    pub fn bytes(&self) -> u64 {
-        self.bytes
+    pub(crate) fn verify_digest(&self, digest: &[u8; 32]) -> anyhow::Result<()> {
+        release_trust()?
+            .verify_strict(
+                &asset_signature_message(&self.name, digest),
+                &self.signature,
+            )
+            .context("product update package signature is invalid")
     }
 
-    pub fn sha256(&self) -> [u8; 32] {
-        self.sha256
-    }
-
-    /// Validates a local asset before handing it to a platform transaction.
-    pub fn verify_file(&self, path: &std::path::Path) -> anyhow::Result<()> {
+    pub fn verify_file(&self, path: &Path) -> anyhow::Result<VerifiedPackage> {
         let (file, _) = alcomd_platform::open_plain_file(path)?;
+        let bytes = file.metadata()?.len();
         ensure!(
-            crate::hash_exact(file, self.bytes)? == self.sha256,
-            "product update asset digest does not match the signed manifest"
+            (1..=MAX_ASSET_BYTES).contains(&bytes),
+            "invalid update package size"
         );
-        Ok(())
+        let sha256 = crate::hash_exact(file, bytes)?;
+        self.verify_digest(&sha256)?;
+        Ok(VerifiedPackage { bytes, sha256 })
     }
+}
+
+pub struct VerifiedPackage {
+    pub bytes: u64,
+    pub sha256: [u8; 32],
+}
+
+pub fn asset_signature_message(name: &str, digest: &[u8; 32]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(ASSET_SIGNATURE_DOMAIN.len() + name.len() + 33);
+    message.extend_from_slice(ASSET_SIGNATURE_DOMAIN);
+    message.extend_from_slice(name.as_bytes());
+    message.push(0);
+    message.extend_from_slice(digest);
+    message
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
-    manifest: String,
-    signature: String,
+struct Catalog {
+    releases: Channels,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Channels {
+    stable: Option<Release>,
+    beta: Option<Release>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Manifest {
-    schema: u32,
-    product_id: String,
-    channel: Channel,
-    target: Target,
-    format: UpdateFormat,
+struct Release {
     version: String,
-    serial: u64,
-    issued_at: String,
-    expires_at: String,
-    asset: ManifestAsset,
-    payload_manifest_sha256: String,
+    published_at: String,
+    assets: Vec<CatalogAsset>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ManifestAsset {
-    name: String,
-    url: String,
-    bytes: u64,
-    sha256: String,
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CatalogAsset {
+    platform: String,
+    arch: String,
+    format: String,
+    official_url: String,
+    mirror_url: Option<String>,
+    signature: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Product {
     product: ProductName,
-    identity: ProductIdentity,
 }
 
 #[derive(Deserialize)]
@@ -208,13 +206,113 @@ struct ProductName {
     homepage_url: String,
 }
 
-/// Returns the update origin configured for the current product.
-pub fn product_update_origin() -> anyhow::Result<Url> {
-    let product: Product = toml::from_str(PRODUCT).context("invalid embedded product metadata")?;
-    Url::parse(&product.product.homepage_url).context("invalid embedded product update origin")
+fn metadata() -> anyhow::Result<ProductName> {
+    Ok(toml::from_str::<Product>(PRODUCT)
+        .context("invalid embedded product metadata")?
+        .product)
 }
 
-/// Discovers and stages updates for the current desktop build and its channel.
+pub fn product_update_origin() -> anyhow::Result<Url> {
+    Url::parse(&metadata()?.homepage_url).context("invalid embedded product update origin")
+}
+
+pub fn select_update(
+    bytes: &[u8],
+    request: &UpdateRequest<'_>,
+) -> anyhow::Result<Option<UpdateOffer>> {
+    ensure!(
+        bytes.len() <= MAX_UPDATE_RESPONSE_BYTES,
+        "release catalog exceeds size limit"
+    );
+    ensure!(
+        request.stream.target == request.stream.format.target(),
+        "update target and format differ"
+    );
+    let catalog: Catalog = serde_json::from_slice(bytes).context("invalid release catalog")?;
+    let (platform, arch, format) = request.stream.format.identity();
+    let mut selected: Option<UpdateOffer> = None;
+    let channels = [
+        (Channel::Stable, catalog.releases.stable),
+        (Channel::Beta, catalog.releases.beta),
+    ];
+    for (channel, release) in channels {
+        if channel == Channel::Beta && request.stream.channel == Channel::Stable {
+            continue;
+        }
+        let Some(release) = release else { continue };
+        ensure!(
+            release.version.len() <= 80,
+            "invalid release version length"
+        );
+        let version = Version::parse(&release.version).context("invalid release version")?;
+        ensure!(
+            version.to_string() == release.version
+                && version.build.is_empty()
+                && (version.pre.is_empty() == (channel == Channel::Stable)),
+            "release version does not match its channel"
+        );
+        chrono::DateTime::parse_from_rfc3339(&release.published_at)
+            .context("invalid release date")?;
+        if version.cmp_precedence(request.installed_version).is_le()
+            || selected
+                .as_ref()
+                .is_some_and(|offer| version.cmp_precedence(offer.version()).is_le())
+        {
+            continue;
+        }
+        let mut candidates = release.assets.into_iter().filter(|entry| {
+            entry.platform == platform && entry.arch == arch && entry.format == format
+        });
+        let Some(entry) = candidates.next() else {
+            continue;
+        };
+        ensure!(candidates.next().is_none(), "duplicate release package");
+        let name = format!(
+            "{}_{}_{}",
+            metadata()?.family_name,
+            version,
+            request.stream.format.asset_suffix()
+        );
+        let official = validate_package_url(&entry.official_url, OFFICIAL_HOSTS, &name)?;
+        let mirror = entry
+            .mirror_url
+            .as_deref()
+            .map(|url| validate_package_url(url, MIRROR_HOSTS, &name))
+            .transpose()?;
+        let signature = entry
+            .signature
+            .context("update package signature is missing")?;
+        ensure!(
+            signature.len() == 128
+                && signature
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "invalid update package signature encoding"
+        );
+        let signature = Signature::from_bytes(&decode_hex(&signature)?);
+        selected = Some(UpdateOffer {
+            version,
+            stream: request.stream,
+            asset: UpdateAsset {
+                name,
+                official,
+                mirror,
+                signature,
+            },
+        });
+    }
+    Ok(selected)
+}
+
+fn validate_package_url(value: &str, hosts: &[&str], name: &str) -> anyhow::Result<Url> {
+    let url = validate_update_asset_url(value, hosts)?;
+    ensure!(
+        url.query().is_none() && url.path_segments().and_then(Iterator::last) == Some(name),
+        "release download URL does not match the package name"
+    );
+    Ok(url)
+}
+
 pub struct InstalledProductUpdater {
     origin: Url,
     installed_version: Version,
@@ -240,43 +338,39 @@ impl InstalledProductUpdater {
         })
     }
 
-    pub fn channel(&self) -> Channel {
-        self.stream.channel
+    fn request(&self, preference: DownloadPreference) -> UpdateRequest<'_> {
+        UpdateRequest {
+            stream: self.stream,
+            installed_version: &self.installed_version,
+            preference,
+        }
     }
 
-    pub async fn check(&self, replay_directory: &Path) -> anyhow::Result<Option<AvailableUpdate>> {
-        let hosts = [self.host()?];
-        download::check_update(&self.origin, &self.request(&hosts), replay_directory).await
+    pub async fn check(&self) -> anyhow::Result<Option<AvailableUpdate>> {
+        download::check_update(
+            &self.origin,
+            &self.request(DownloadPreference::OfficialOnly),
+        )
+        .await
     }
 
     pub async fn download(
         &self,
         offer: AvailableUpdate,
-        download_directory: &Path,
-        replay_directory: &Path,
+        directory: &Path,
+        preference: DownloadPreference,
     ) -> anyhow::Result<StagedUpdate> {
-        let hosts = [self.host()?];
-        download::download_selected_update(
-            &self.request(&hosts),
-            download_directory,
-            replay_directory,
-            offer,
-        )
-        .await
+        download::download_selected_update(&self.request(preference), directory, offer).await
     }
 
-    /// Hands a freshly reverified complete EXE to Inno as the current, unprivileged user.
-    /// Windows Setup owns consent, old-process shutdown and every installed file write.
     #[cfg(windows)]
     pub fn launch_windows_installer(
         &self,
         staged: &StagedUpdate,
-        replay_directory: &Path,
+        storage: &Path,
         installation_root: &Path,
         all_users: bool,
     ) -> anyhow::Result<std::process::Child> {
-        use std::io::Read as _;
-
         ensure!(
             self.stream.format == UpdateFormat::Inno,
             "not an Inno update"
@@ -285,21 +379,10 @@ impl InstalledProductUpdater {
             !alcomd_platform::windows_process_is_elevated()?,
             "open the desktop application without administrator privileges to launch the update"
         );
-        let (storage, _) = alcomd_platform::resolve_plain_storage_directory(replay_directory)?;
-        let asset = storage.join(staged.verified.asset().name());
-        let verified_asset = alcomd_platform::hold_windows_release_asset(&asset)?;
-        let (envelope, _) = alcomd_platform::open_plain_file(&staged.envelope_path)?;
-        let mut body = Vec::new();
-        envelope
-            .take((MAX_UPDATE_RESPONSE_BYTES + 1) as u64)
-            .read_to_end(&mut body)?;
-        let hosts = [self.host()?];
-        let request = self.request(&hosts);
-        ensure!(
-            verify_update(&body, &request)?.acceptance() == staged.verified.acceptance(),
-            "the staged Inno update no longer matches the approved download"
-        );
-        verify_and_record_update(&storage, &body, &request, &asset)?;
+        let (storage, _) = alcomd_platform::resolve_plain_storage_directory(storage)?;
+        let asset = storage.join(staged.offer.asset().name());
+        let held = alcomd_platform::hold_windows_release_asset(&asset)?;
+        staged.offer.asset().verify_file(&asset)?;
         let directory = alcomd_platform::external_filesystem_path(installation_root);
         let mut directory_arg = std::ffi::OsString::from("/DIR=");
         directory_arg.push(directory.as_os_str());
@@ -313,229 +396,33 @@ impl InstalledProductUpdater {
             .arg(directory_arg)
             .spawn()
             .context("Windows could not start the verified Inno installation package");
-        drop(verified_asset);
+        drop(held);
         result
-    }
-
-    fn host(&self) -> anyhow::Result<&str> {
-        self.origin
-            .host_str()
-            .context("missing product update origin host")
-    }
-
-    fn request<'a>(&'a self, hosts: &'a [&'a str]) -> UpdateRequest<'a> {
-        UpdateRequest {
-            stream: self.stream,
-            installed_version: &self.installed_version,
-            allowed_asset_hosts: hosts,
-            now: Utc::now(),
-            previous: None,
-        }
     }
 }
 
-/// Durably accepts a signed AppImage update before the portable replacement.
 #[cfg(target_os = "linux")]
 pub fn accept_portable_product_update(
     bytes: &[u8],
-    asset: &std::path::Path,
-    replay_directory: &std::path::Path,
+    asset: &Path,
     channel: Channel,
     installed_version: &Version,
-) -> anyhow::Result<(VerifiedUpdate, i64)> {
-    with_update_request(
-        UpdateFormat::Appimage,
-        channel,
-        installed_version,
-        |request| verify_and_record_update(replay_directory, bytes, request, asset),
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn with_update_request(
-    format: UpdateFormat,
-    channel: Channel,
-    installed_version: &Version,
-    verify: impl FnOnce(&UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate>,
-) -> anyhow::Result<(VerifiedUpdate, i64)> {
-    let origin = product_update_origin()?;
-    let host = origin
-        .host_str()
-        .context("missing product update origin host")?;
-    let now = Utc::now();
-    let update = verify(&UpdateRequest {
-        stream: UpdateStream {
-            channel,
-            target: format.target(),
-            format,
+) -> anyhow::Result<(UpdateOffer, VerifiedPackage)> {
+    let offer = select_update(
+        bytes,
+        &UpdateRequest {
+            stream: UpdateStream {
+                channel,
+                target: Target::Linux,
+                format: UpdateFormat::Appimage,
+            },
+            installed_version,
+            preference: DownloadPreference::OfficialOnly,
         },
-        installed_version,
-        allowed_asset_hosts: &[host],
-        now,
-        previous: None,
-    })?;
-    Ok((update, now.timestamp_micros()))
-}
-
-/// A caller handling HTTP 204 keeps its previous replay state without calling this function.
-pub fn verify_update(bytes: &[u8], request: &UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate> {
-    verify_update_with_key(bytes, request, &release_trust()?)
-}
-
-fn verify_update_with_key(
-    bytes: &[u8],
-    request: &UpdateRequest<'_>,
-    key: &VerifyingKey,
-) -> anyhow::Result<VerifiedUpdate> {
-    ensure!(
-        bytes.len() <= MAX_UPDATE_RESPONSE_BYTES,
-        "product update response exceeds the size limit"
-    );
-    let Envelope {
-        manifest,
-        signature,
-    } = serde_json::from_slice(bytes).map_err(|_| anyhow!("invalid product update envelope"))?;
-    ensure!(
-        (2..=MAX_ENCODED_MANIFEST_BYTES).contains(&manifest.len()),
-        "invalid encoded product update manifest length"
-    );
-    let manifest_bytes = URL_SAFE_NO_PAD
-        .decode(manifest)
-        .map_err(|_| anyhow!("invalid product update manifest encoding"))?;
-    ensure!(
-        manifest_bytes.len() <= MAX_MANIFEST_BYTES,
-        "product update manifest exceeds the size limit"
-    );
-    let signature = Signature::from_bytes(&strict_hex(&signature)?);
-    let mut signed = Vec::with_capacity(UPDATE_SIGNATURE_DOMAIN.len() + manifest_bytes.len());
-    signed.extend_from_slice(UPDATE_SIGNATURE_DOMAIN);
-    signed.extend_from_slice(&manifest_bytes);
-    key.verify_strict(&signed, &signature)
-        .context("product update signature is invalid")?;
-
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|_| anyhow!("invalid product update manifest structure"))?;
-    let product: Product = toml::from_str(PRODUCT).context("invalid embedded product metadata")?;
-    let stream = UpdateStream {
-        channel: manifest.channel,
-        target: manifest.target,
-        format: manifest.format,
-    };
-    ensure!(
-        manifest.schema == 1
-            && manifest.product_id == product.identity.bundle_identifier
-            && stream == request.stream
-            && stream.target == stream.format.target(),
-        "product update manifest does not match the requested feed"
-    );
-    let version = validate_version(&manifest.version, stream.channel, request.installed_version)?;
-    let issued_at = parse_utc_seconds(&manifest.issued_at)?;
-    let expires_at = parse_utc_seconds(&manifest.expires_at)?;
-    ensure!(
-        expires_at > issued_at
-            && expires_at - issued_at <= TimeDelta::days(7)
-            && issued_at - request.now <= TimeDelta::minutes(5)
-            && expires_at > request.now,
-        "product update validity window is invalid"
-    );
-
-    let acceptance = AcceptedUpdate {
-        stream,
-        serial: manifest.serial,
-        manifest_sha256: Sha256::digest(&manifest_bytes).into(),
-    };
-    check_replay(acceptance, request.previous)?;
-    let expected_name = format!(
-        "{}_{version}_{}",
-        product.product.family_name,
-        stream.format.asset_suffix()
-    );
-    ensure!(
-        manifest.asset.name == expected_name && (1..=160).contains(&manifest.asset.name.len()),
-        "product update asset name does not match the requested feed"
-    );
-    ensure!(
-        (1..=MAX_ASSET_BYTES).contains(&manifest.asset.bytes),
-        "product update asset size is outside the allowed range"
-    );
-    let asset = UpdateAsset {
-        name: manifest.asset.name,
-        url: validate_update_asset_url(&manifest.asset.url, request.allowed_asset_hosts)?,
-        bytes: manifest.asset.bytes,
-        sha256: strict_hex(&manifest.asset.sha256)?,
-    };
-
-    Ok(VerifiedUpdate {
-        version,
-        accepted: acceptance,
-        issued_at,
-        expires_at,
-        asset,
-        payload_manifest_sha256: strict_hex(&manifest.payload_manifest_sha256)?,
-    })
-}
-
-pub(super) fn validate_version(
-    raw: &str,
-    channel: Channel,
-    installed: &Version,
-) -> anyhow::Result<Version> {
-    ensure!(
-        (5..=80).contains(&raw.len()),
-        "invalid product update version length"
-    );
-    let version = Version::parse(raw).context("invalid product update version")?;
-    ensure!(
-        version.build.is_empty()
-            && version.to_string() == raw
-            && (channel == Channel::Beta || version.pre.is_empty()),
-        "product update version is not valid for the channel"
-    );
-    ensure!(
-        version.cmp_precedence(installed).is_gt(),
-        "product update version must be newer than the installed version"
-    );
-    Ok(version)
-}
-
-fn parse_utc_seconds(raw: &str) -> anyhow::Result<DateTime<Utc>> {
-    ensure!(
-        raw.len() == 20
-            && raw.bytes().enumerate().all(|(index, byte)| match index {
-                4 | 7 => byte == b'-',
-                10 => byte == b'T',
-                13 | 16 => byte == b':',
-                19 => byte == b'Z',
-                _ => byte.is_ascii_digit(),
-            }),
-        "product update time must have UTC second precision"
-    );
-    let parsed = DateTime::parse_from_rfc3339(raw).context("invalid product update time")?;
-    ensure!(
-        parsed.timestamp_subsec_nanos() == 0,
-        "invalid product update second"
-    );
-    Ok(parsed.to_utc())
-}
-
-fn check_replay(current: AcceptedUpdate, previous: Option<AcceptedUpdate>) -> anyhow::Result<()> {
-    ensure!(
-        (1..=MAX_SERIAL).contains(&current.serial),
-        "product update serial is outside the allowed range"
-    );
-    if let Some(previous) = previous {
-        ensure!(
-            previous.stream == current.stream && (1..=MAX_SERIAL).contains(&previous.serial),
-            "product update replay state does not match the requested feed"
-        );
-        ensure!(
-            current.serial > previous.serial
-                || (current.serial == previous.serial
-                    && current.manifest_sha256 == previous.manifest_sha256),
-            "product update replay state rejected the manifest"
-        );
-    }
-    Ok(())
+    )?
+    .context("no applicable AppImage update")?;
+    let verified = offer.asset().verify_file(asset)?;
+    Ok((offer, verified))
 }
 
 /// Checks an absolute asset URL against the approved host list. Apply this to
@@ -575,219 +462,109 @@ pub fn validate_update_asset_url(raw: &str, allowed_hosts: &[&str]) -> anyhow::R
     Ok(url)
 }
 
-fn strict_hex<const N: usize>(value: &str) -> anyhow::Result<[u8; N]> {
-    ensure!(
-        value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
-        "invalid product update digest or signature encoding"
-    );
-    decode_hex(value)
-}
-
 #[cfg(test)]
 mod tests {
-    use ed25519_dalek::{Signer, SigningKey};
-    use serde_json::{Value, json};
-
     use super::*;
-    use crate::distribution::format_digest;
+    use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
 
-    const HOSTS: &[&str] = &["updates.example.test", "mirror.example.test"];
-    const WINDOWS_STABLE: UpdateStream = UpdateStream {
-        channel: Channel::Stable,
-        target: Target::Windows,
-        format: UpdateFormat::Inno,
-    };
-
-    fn request(installed: &Version) -> UpdateRequest<'_> {
-        UpdateRequest {
-            stream: WINDOWS_STABLE,
-            installed_version: installed,
-            allowed_asset_hosts: HOSTS,
-            now: parse_utc_seconds("2026-11-25T12:00:00Z").expect("fixed UTC time"),
-            previous: None,
+    fn catalog(version: &str, mirror: bool, signature: String) -> Vec<u8> {
+        let file = format!("ALCOMD_{version}_windows_x86_64_setup.exe");
+        let mut asset = json!({
+            "platform": "windows", "arch": "x86_64", "format": "inno",
+            "officialUrl": format!("https://github.com/ALCOMD/ALCOMD/releases/download/v{version}/{file}"),
+            "signature": signature,
+        });
+        if mirror {
+            asset["mirrorUrl"] = json!(format!(
+                "https://gitee.com/test/releases/releases/download/v{version}/{file}"
+            ));
         }
-    }
-
-    fn signed_manifest() -> Value {
-        json!({
-            "schema": 1,
-            "productId": "com.vrclearn.alcomd",
-            "channel": "stable",
-            "target": "x86_64-pc-windows-msvc",
-            "format": "inno",
-            "version": "4.1.0",
-            "serial": 17,
-            "issuedAt": "2026-11-25T12:05:00Z",
-            "expiresAt": "2026-12-02T12:05:00Z",
-            "payloadManifestSha256": "2a".repeat(32),
-            "asset": {
-                "name": "ALCOMD_4.1.0_windows_x86_64_setup.exe",
-                "url": "https://updates.example.test/assets/windows?opaque=%2F",
-                "bytes": 536870912_u64,
-                "sha256": "1b".repeat(32)
-            },
-        })
-    }
-
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[73; 32])
-    }
-
-    fn envelope(raw: &[u8], domain: &[u8]) -> Value {
-        let signature = signing_key().sign(&[domain, raw].concat());
-        json!({
-            "manifest": URL_SAFE_NO_PAD.encode(raw),
-            "signature": format_digest(&signature.to_bytes())
-        })
-    }
-
-    fn verify_body(body: &[u8], request: &UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate> {
-        verify_update_with_key(body, request, &signing_key().verifying_key())
-    }
-
-    fn verify_raw(raw: &[u8], request: &UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate> {
-        let body = envelope(raw, UPDATE_SIGNATURE_DOMAIN).to_string();
-        verify_body(body.as_bytes(), request)
-    }
-
-    fn verify_fixture(data: &Value, request: &UpdateRequest<'_>) -> anyhow::Result<VerifiedUpdate> {
-        verify_raw(data.to_string().as_bytes(), request)
+        serde_json::to_vec(&json!({"releases": {"stable": {
+            "version": version, "publishedAt": "2026-12-11T00:00:00Z", "assets": [asset]
+        }}}))
+        .expect("serialize release fixture")
     }
 
     #[test]
-    fn verifies_bytes_and_scoped_replay() {
-        let installed = Version::new(4, 0, 0);
-        let mut request = request(&installed);
-        let mut manifest = signed_manifest();
-        let accepted = verify_fixture(&manifest, &request).expect("signed update");
-        assert_eq!(accepted.version(), &Version::new(4, 1, 0));
-        assert_eq!(accepted.asset().bytes(), MAX_ASSET_BYTES);
-        assert_eq!(accepted.asset().sha256(), [0x1b; 32]);
-        assert_eq!(accepted.payload_manifest_sha256(), [0x2a; 32]);
-        assert_eq!(accepted.acceptance().serial, 17);
-        request.previous = Some(accepted.acceptance());
-        assert!(verify_fixture(&manifest, &request).is_ok());
-        assert!(
-            verify_raw(
-                &serde_json::to_vec_pretty(&manifest).expect("JSON"),
-                &request
-            )
-            .is_err()
-        );
-        manifest["serial"] = json!(16);
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["serial"] = json!(MAX_SERIAL);
-        assert!(verify_fixture(&manifest, &request).is_ok());
-        manifest["serial"] = json!(MAX_SERIAL + 1);
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["serial"] = json!(0);
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["serial"] = json!(18);
-        if let Some(previous) = &mut request.previous {
-            previous.stream.channel = Channel::Beta;
-        }
-        assert!(verify_fixture(&manifest, &request).is_err());
-    }
-
-    #[test]
-    fn authenticates_before_parsing_and_rejects_duplicate_fields() {
-        let installed = Version::new(4, 0, 0);
-        let request = request(&installed);
-        let wrong_domain = envelope(b"not JSON", b"ALCOMD product payload v1\0").to_string();
-        let result = verify_body(wrong_domain.as_bytes(), &request);
-        assert_eq!(
-            result.err().expect("wrong domain").to_string(),
-            "product update signature is invalid"
-        );
-        let raw = signed_manifest().to_string();
-        let duplicate = raw.replacen(r#""serial":17"#, r#""serial":17,"seri\u0061l":17"#, 1);
-        assert_ne!(duplicate, raw);
-        assert!(verify_raw(duplicate.as_bytes(), &request).is_err());
-        let duplicate_asset =
-            raw.replacen(r#""bytes":536870912"#, r#""bytes":536870912,"bytes":1"#, 1);
-        assert_ne!(duplicate_asset, raw);
-        assert!(verify_raw(duplicate_asset.as_bytes(), &request).is_err());
-        let body = envelope(raw.as_bytes(), UPDATE_SIGNATURE_DOMAIN).to_string();
-        let duplicate_envelope = format!("{{\"signature\":\"duplicate\",{}", &body[1..]);
-        assert!(verify_body(duplicate_envelope.as_bytes(), &request).is_err());
-
-        let mut invalid = envelope(raw.as_bytes(), UPDATE_SIGNATURE_DOMAIN);
-        invalid["manifest"] = json!(format!(
-            "{}=",
-            invalid["manifest"].as_str().expect("encoded body")
+    fn selects_one_candidate_and_does_not_change_its_signature_when_switching_sources() {
+        let key = SigningKey::from_bytes(&[37; 32]);
+        let digest = Sha256::digest(b"original fixture").into();
+        let signature = key.sign(&asset_signature_message(
+            "ALCOMD_4.0.1_windows_x86_64_setup.exe",
+            &digest,
         ));
-        assert!(verify_body(invalid.to_string().as_bytes(), &request).is_err());
-        assert!(verify_body(&vec![b' '; MAX_UPDATE_RESPONSE_BYTES + 1], &request).is_err());
-        assert!(verify_raw(&vec![b' '; MAX_MANIFEST_BYTES + 1], &request).is_err());
-    }
-
-    #[test]
-    fn matches_requested_channel_and_platform_asset() {
-        let installed = Version::new(4, 0, 0);
-        let mut request = request(&installed);
-        let mut manifest = signed_manifest();
-        for version in ["4.0.0", "3.9.0", "04.1.0", "4.1.0+meta", "4.1.0-beta.1"] {
-            manifest["version"] = json!(version);
-            manifest["asset"]["name"] = json!(format!("ALCOMD_{version}_windows_x86_64_setup.exe"));
-            assert!(verify_fixture(&manifest, &request).is_err(), "{version}");
-        }
-        manifest["channel"] = json!("beta");
-        manifest["version"] = json!("4.1.0-beta.1");
-        manifest["asset"]["name"] = json!("ALCOMD_4.1.0-beta.1_windows_x86_64_setup.exe");
-        assert!(verify_fixture(&manifest, &request).is_err());
-        request.stream.channel = Channel::Beta;
-        assert!(verify_fixture(&manifest, &request).is_ok());
-        manifest["target"] = json!("x86_64-unknown-linux-gnu");
-        request.stream.target = Target::Linux;
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["format"] = json!("deb");
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["format"] = json!("appimage");
-        request.stream.format = UpdateFormat::Appimage;
-        assert!(verify_fixture(&manifest, &request).is_err());
-        manifest["asset"]["name"] = json!("ALCOMD_4.1.0-beta.1_linux_x86_64.AppImage");
-        assert!(verify_fixture(&manifest, &request).is_ok());
-        manifest["asset"]["bytes"] = json!(MAX_ASSET_BYTES + 1);
-        assert!(verify_fixture(&manifest, &request).is_err());
-    }
-
-    #[test]
-    fn validates_utc_windows_and_exact_approved_https_authorities() {
-        let installed = Version::new(4, 0, 0);
-        let request = request(&installed);
-        for (field, value) in [
-            ("issuedAt", "2026-11-25T12:05:01Z"),
-            ("issuedAt", "2026-11-25T12:04:60Z"),
-            ("issuedAt", "2026-11-25T12:05:00.0Z"),
-            ("issuedAt", "2026-11-25T12:05:00+00:00"),
-            ("expiresAt", "2026-12-02T12:05:01Z"),
-            ("expiresAt", "2026-11-25T12:00:00Z"),
-            ("expiresAt", "2026-11-25T12:05:00Z"),
-        ] {
-            let mut manifest = signed_manifest();
-            manifest[field] = json!(value);
-            assert!(
-                verify_fixture(&manifest, &request).is_err(),
-                "{field} {value}"
-            );
-        }
-        let accepted = validate_update_asset_url("https://MIRROR.example.test:443/a?q=%2f", HOSTS)
-            .expect("approved TLS host");
-        assert_eq!(accepted.host_str(), Some("mirror.example.test"));
-        for url in [
-            "http://updates.example.test/a",
-            "https:///updates.example.test/a",
-            "https://user@updates.example.test/a",
-            "https://@updates.example.test/a",
-            "https://updates.example.test.evil.test/a",
-            "https://updates.example.test:8443/a",
-            "https://updates.example.test/a#fragment",
-            "https://updates.example.test/a%ZZ",
-            "https://updates.example.test\\@evil.test/a",
-        ] {
-            assert!(validate_update_asset_url(url, HOSTS).is_err(), "{url}");
-        }
+        let catalog = catalog(
+            "4.0.1",
+            true,
+            crate::distribution::format_digest(&signature.to_bytes()),
+        );
+        let installed = Version::parse("4.0.0").expect("installed fixture version");
+        let request = UpdateRequest {
+            stream: UpdateStream {
+                channel: Channel::Stable,
+                target: Target::Windows,
+                format: UpdateFormat::Inno,
+            },
+            installed_version: &installed,
+            preference: DownloadPreference::OfficialOnly,
+        };
+        let offer = select_update(&catalog, &request)
+            .expect("valid release fixture")
+            .expect("newer release candidate");
+        let asset = offer.asset();
+        let hosts = |preference| {
+            asset
+                .urls(preference)
+                .map(|url| url.and_then(Url::host_str))
+        };
+        assert_eq!(
+            hosts(DownloadPreference::OfficialOnly),
+            [Some("github.com"), None]
+        );
+        assert_eq!(
+            hosts(DownloadPreference::PreferOfficial),
+            [Some("github.com"), Some("gitee.com")]
+        );
+        assert_eq!(
+            hosts(DownloadPreference::PreferMirror),
+            [Some("gitee.com"), Some("github.com")]
+        );
+        let public: VerifyingKey = key.verifying_key();
+        assert!(
+            public
+                .verify_strict(
+                    &asset_signature_message(asset.name(), &digest),
+                    &asset.signature
+                )
+                .is_ok()
+        );
+        let tampered = Sha256::digest(b"modified fixture").into();
+        assert!(
+            public
+                .verify_strict(
+                    &asset_signature_message(asset.name(), &tampered),
+                    &asset.signature
+                )
+                .is_err()
+        );
+        assert!(
+            public
+                .verify_strict(
+                    &asset_signature_message("another.exe", &digest),
+                    &asset.signature
+                )
+                .is_err()
+        );
+        let same_version = UpdateRequest {
+            installed_version: offer.version(),
+            ..request
+        };
+        assert!(
+            select_update(&catalog, &same_version)
+                .expect("valid same-version fixture")
+                .is_none()
+        );
     }
 }

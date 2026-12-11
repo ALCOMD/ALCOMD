@@ -1,13 +1,17 @@
-//! Offline harness for the signed publication rehearsal. Built with synthetic trust only.
+//! Verifies a publication rehearsal fixture using the production package verifier.
 
 use std::path::PathBuf;
 
 use alcomd_updater::{
     Channel,
     distribution::{Target, format_digest},
-    product_update::{UpdateFormat, UpdateRequest, UpdateStream, download_update},
+    product_update::{
+        DownloadPreference, MAX_UPDATE_RESPONSE_BYTES, UpdateFormat, UpdateRequest, UpdateStream,
+        select_update,
+    },
+    read_limited,
 };
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use clap::Parser;
 
 const REHEARSAL_PUBLIC_KEY: &str =
@@ -24,20 +28,20 @@ struct Arguments {
     #[arg(long)]
     installed_version: semver::Version,
     #[arg(long)]
-    download_directory: PathBuf,
+    catalog: PathBuf,
     #[arg(long)]
-    replay_directory: PathBuf,
+    asset: PathBuf,
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse();
     ensure!(
         option_env!("ALCOMD_RELEASE_PUBLIC_KEY_HEX") == Some(REHEARSAL_PUBLIC_KEY),
         "publication rehearsal requires the synthetic public key"
     );
-    let staged = download_update(
-        &url::Url::parse("https://localhost/")?,
+    let bytes = read_limited(&arguments.catalog, MAX_UPDATE_RESPONSE_BYTES as u64)?;
+    let offer = select_update(
+        &bytes,
         &UpdateRequest {
             stream: UpdateStream {
                 channel: arguments.channel,
@@ -45,22 +49,13 @@ async fn main() -> anyhow::Result<()> {
                 format: arguments.format,
             },
             installed_version: &arguments.installed_version,
-            allowed_asset_hosts: &["localhost"],
-            now: chrono::Utc::now(),
-            previous: None,
+            preference: DownloadPreference::OfficialOnly,
         },
-        &arguments.download_directory,
-        &arguments.replay_directory,
-    )
-    .await?;
-    let report = staged.map(|value| {
-        let accepted = value.verified.acceptance();
-        serde_json::json!({
-            "version": value.verified.version().to_string(),
-            "serial": accepted.serial,
-            "manifestSha256": format_digest(&accepted.manifest_sha256),
-        })
-    });
+    )?
+    .context("no applicable release in the publication fixture")?;
+    let package = offer.asset().verify_file(&arguments.asset)?;
+    let report =
+        serde_json::json!({ "version": offer.version(), "sha256": format_digest(&package.sha256) });
     println!("{}", serde_json::to_string(&report)?);
     Ok(())
 }

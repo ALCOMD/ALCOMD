@@ -273,6 +273,9 @@
                 "integrations": {
                     "$ref": "#/$defs/integrationSettings"
                 },
+                "updateSource": {
+                    "$ref": "#/$defs/updateSource"
+                },
                 "network": {
                     "$ref": "#/$defs/networkSettings"
                 }
@@ -347,6 +350,9 @@
                 },
                 "integrations": {
                     "$ref": "#/$defs/integrationSettingsUpdate"
+                },
+                "updateSource": {
+                    "$ref": "#/$defs/updateSource"
                 },
                 "network": {
                     "$ref": "#/$defs/networkSettings"
@@ -660,6 +666,9 @@
                 }
             }
         },
+        "updateSource": {
+            "enum": ["officialOnly", "preferOfficial", "preferMirror"]
+        },
         "networkToml": {
             "oneOf": [
                 {
@@ -669,6 +678,9 @@
                         "proxy_mode"
                     ],
                     "properties": {
+                        "update_source": {
+                            "$ref": "#/$defs/updateSource"
+                        },
                         "proxy_mode": {
                             "const": "system"
                         }
@@ -681,6 +693,9 @@
                         "proxy_mode"
                     ],
                     "properties": {
+                        "update_source": {
+                            "$ref": "#/$defs/updateSource"
+                        },
                         "proxy_mode": {
                             "const": "direct"
                         }
@@ -694,6 +709,9 @@
                         "proxy_url"
                     ],
                     "properties": {
+                        "update_source": {
+                            "$ref": "#/$defs/updateSource"
+                        },
                         "proxy_mode": {
                             "const": "custom"
                         },

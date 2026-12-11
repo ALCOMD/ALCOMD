@@ -323,7 +323,6 @@ version = "4.0.0-alpha.0"
 dependencies = [
  "alcomd-platform",
  "anyhow",
- "base64 0.22.1",
  "chrono",
  "clap",
  "ed25519-dalek",

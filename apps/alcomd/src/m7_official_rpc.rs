@@ -102,6 +102,11 @@ pub(super) async fn dispatch(
                         handle_alcom_templates: value.handle_alcom_templates,
                     }
                 }),
+                update_source: params.update.update_source.map(|source| match source {
+                    rpc::UpdateSource::OfficialOnly => app::ConfigUpdateSource::OfficialOnly,
+                    rpc::UpdateSource::PreferOfficial => app::ConfigUpdateSource::PreferOfficial,
+                    rpc::UpdateSource::PreferMirror => app::ConfigUpdateSource::PreferMirror,
+                }),
                 network_proxy: params.update.network.map(|network| match network.proxy {
                     rpc::NetworkProxy::System {} => app::ConfigProxy::System,
                     rpc::NetworkProxy::Direct {} => app::ConfigProxy::Direct,
@@ -249,6 +254,11 @@ fn settings_result(
                     .integrations
                     .handle_alcom_repository_lists,
                 handle_alcom_templates: value.settings.integrations.handle_alcom_templates,
+            },
+            update_source: match value.settings.update_source {
+                app::ConfigUpdateSource::OfficialOnly => rpc::UpdateSource::OfficialOnly,
+                app::ConfigUpdateSource::PreferOfficial => rpc::UpdateSource::PreferOfficial,
+                app::ConfigUpdateSource::PreferMirror => rpc::UpdateSource::PreferMirror,
             },
             network: rpc::NetworkSettings {
                 proxy: match value.settings.network_proxy {

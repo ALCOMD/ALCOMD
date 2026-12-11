@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alcomd_platform::{
     open_owned_installation_record, open_plain_file, publish_path_no_replace,
@@ -20,15 +20,12 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt as _;
 use url::Url;
 
-use super::replay::{ReplayJournal, verify_download_replay};
 use super::{
-    AcceptedUpdate, MAX_UPDATE_RESPONSE_BYTES, MAX_URL_BYTES, UpdateAsset, UpdateRequest,
-    UpdateStream, VerifiedUpdate, check_replay, validate_update_asset_url, verify_update,
+    MAX_ASSET_BYTES, MAX_UPDATE_RESPONSE_BYTES, MAX_URL_BYTES, MIRROR_HOSTS, OFFICIAL_HOSTS,
+    RELEASE_CATALOG_PATH, UpdateAsset, UpdateOffer, UpdateRequest, select_update,
+    validate_update_asset_url,
 };
-use crate::{
-    Channel,
-    distribution::{Target, format_digest},
-};
+use crate::distribution::format_digest;
 
 const MAX_REDIRECTS: usize = 5;
 const FEED_DEADLINE: Duration = Duration::from_secs(30);
@@ -38,90 +35,121 @@ static NEXT_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 /// A verified, published asset for the caller's separate platform transaction.
 pub struct StagedUpdate {
     pub path: PathBuf,
-    pub envelope_path: PathBuf,
-    pub verified: VerifiedUpdate,
+    pub catalog_path: PathBuf,
+    pub offer: UpdateOffer,
 }
 
-/// Authenticated feed response retained for the user's exact download choice.
+/// The exact release catalog and package chosen by the update check.
 pub struct AvailableUpdate {
     body: Vec<u8>,
-    verified: VerifiedUpdate,
+    offer: UpdateOffer,
 }
 
 impl AvailableUpdate {
-    pub fn verified(&self) -> &VerifiedUpdate {
-        &self.verified
+    pub fn offer(&self) -> &UpdateOffer {
+        &self.offer
     }
 }
+
+#[derive(Debug)]
+struct SourceUnavailable;
+
+impl std::fmt::Display for SourceUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("product update source is unavailable")
+    }
+}
+
+impl std::error::Error for SourceUnavailable {}
 
 pub(super) async fn check_update(
     origin: &Url,
     request: &UpdateRequest<'_>,
-    replay_directory: &Path,
 ) -> anyhow::Result<Option<AvailableUpdate>> {
-    let started = Instant::now();
-    fetch_verified_offer(
-        &update_client()?,
-        origin,
-        request,
-        replay_directory,
-        started,
-    )
-    .await
+    let host = origin
+        .host_str()
+        .context("missing product release origin host")?;
+    let endpoint = feed_endpoint(origin)?;
+    let client = update_client()?;
+    let body = tokio::time::timeout(FEED_DEADLINE, fetch_feed(&client, endpoint, &[host]))
+        .await
+        .context("product release catalog timed out")??;
+    let Some(body) = body else { return Ok(None) };
+    Ok(select_update(&body, request)?.map(|offer| AvailableUpdate { body, offer }))
 }
 
-/// Downloads a self-update from a trusted HTTPS origin into an existing private directory.
-///
-/// A 204 response leaves staging and the replay receipt untouched. The asset and signed
-/// response are durably staged for offline verification. A retry can reuse exact files.
 pub async fn download_update(
     origin: &Url,
     request: &UpdateRequest<'_>,
-    download_directory: &Path,
-    replay_directory: &Path,
+    directory: &Path,
 ) -> anyhow::Result<Option<StagedUpdate>> {
-    let started = Instant::now();
-    let client = update_client()?;
-    let Some(offer) =
-        fetch_verified_offer(&client, origin, request, replay_directory, started).await?
-    else {
+    let Some(offer) = check_update(origin, request).await? else {
         return Ok(None);
     };
-    stage_offer(
-        &client,
-        request,
-        download_directory,
-        replay_directory,
-        offer,
-        started,
-    )
-    .await
-    .map(Some)
+    download_selected_update(request, directory, offer)
+        .await
+        .map(Some)
 }
 
 pub(super) async fn download_selected_update(
     request: &UpdateRequest<'_>,
-    download_directory: &Path,
-    replay_directory: &Path,
-    offer: AvailableUpdate,
+    directory: &Path,
+    available: AvailableUpdate,
 ) -> anyhow::Result<StagedUpdate> {
-    let started = Instant::now();
-    let acceptance = offer.verified.acceptance();
-    let verified = verify_update(&offer.body, request)?;
-    ensure!(
-        verified.acceptance() == acceptance,
-        "selected product update changed"
-    );
-    check_staged_replay(replay_directory, acceptance).await?;
-    stage_offer(
-        &update_client()?,
-        request,
-        download_directory,
-        replay_directory,
-        offer,
-        started,
+    let AvailableUpdate { body, offer } = available;
+    let stage = Stage::open(directory, offer.asset().name())?;
+    let pending = if stage.has_destination()? {
+        None
+    } else {
+        let client = update_client()?;
+        let mut candidates = offer.asset().urls(request.preference).into_iter().flatten();
+        let primary = candidates.next().context("no release package source")?;
+        let attempt = transfer(&client, primary, offer.asset(), &stage).await;
+        Some(match (attempt, candidates.next()) {
+            (Err(error), Some(backup)) if error.is::<SourceUnavailable>() => {
+                transfer(&client, backup, offer.asset(), &stage).await?
+            }
+            (result, _) => result?,
+        })
+    };
+    tokio::task::spawn_blocking(move || {
+        stage.ensure_directory()?;
+        if let Some(pending) = pending {
+            pending.publish(&stage)?;
+        }
+        drop(open_owned_installation_record(&stage.destination)?);
+        offer.asset().verify_file(&stage.destination)?;
+        let catalog_path = publish_catalog(&stage, &body)?;
+        Ok(StagedUpdate {
+            path: stage.destination,
+            catalog_path,
+            offer,
+        })
+    })
+    .await
+    .context("product update staging task stopped")?
+}
+
+async fn transfer(
+    client: &Client,
+    url: &Url,
+    asset: &UpdateAsset,
+    stage: &Stage,
+) -> anyhow::Result<PendingFile> {
+    let hosts = if url
+        .host_str()
+        .is_some_and(|host| OFFICIAL_HOSTS.contains(&host))
+    {
+        OFFICIAL_HOSTS
+    } else {
+        MIRROR_HOSTS
+    };
+    tokio::time::timeout(
+        ASSET_DEADLINE,
+        stream_asset(client, url, asset, hosts, stage),
     )
     .await
+    .map_err(|_| SourceUnavailable)?
 }
 
 fn update_client() -> anyhow::Result<Client> {
@@ -139,130 +167,8 @@ fn update_client() -> anyhow::Result<Client> {
         .map_err(|_| anyhow!("cannot initialize product update transport"))
 }
 
-async fn fetch_verified_offer(
-    client: &Client,
-    origin: &Url,
-    request: &UpdateRequest<'_>,
-    replay_directory: &Path,
-    started: Instant,
-) -> anyhow::Result<Option<AvailableUpdate>> {
-    ensure!(
-        request.previous.is_none(),
-        "product update requires its persisted replay state"
-    );
-    let host = origin
-        .host_str()
-        .context("missing product update origin host")?;
-    let endpoint = feed_endpoint(origin, request.stream)?;
-    let body = tokio::time::timeout(FEED_DEADLINE, fetch_feed(client, endpoint, &[host]))
-        .await
-        .context("product update feed timed out")??;
-    let Some(body) = body else {
-        return Ok(None);
-    };
-    let verified = verify_update(
-        &body,
-        &UpdateRequest {
-            now: request.now + chrono::TimeDelta::from_std(started.elapsed())?,
-            ..*request
-        },
-    )?;
-    check_staged_replay(replay_directory, verified.acceptance()).await?;
-    Ok(Some(AvailableUpdate { body, verified }))
-}
-
-async fn check_staged_replay(directory: &Path, acceptance: AcceptedUpdate) -> anyhow::Result<()> {
-    let directory = directory.to_path_buf();
-    tokio::task::spawn_blocking(move || verify_download_replay(&directory, acceptance))
-        .await
-        .context("product update replay check stopped")?
-}
-
-async fn stage_offer(
-    client: &Client,
-    request: &UpdateRequest<'_>,
-    download_directory: &Path,
-    replay_directory: &Path,
-    offer: AvailableUpdate,
-    started: Instant,
-) -> anyhow::Result<StagedUpdate> {
-    let AvailableUpdate { body, verified } = offer;
-    let stage = Stage::open(download_directory, verified.asset().name())?;
-    let pending = if stage.has_destination()? {
-        None
-    } else {
-        Some(
-            tokio::time::timeout(
-                ASSET_DEADLINE,
-                stream_asset(
-                    client,
-                    verified.asset(),
-                    request.allowed_asset_hosts,
-                    &stage,
-                ),
-            )
-            .await
-            .context("product update asset transfer timed out")??,
-        )
-    };
-
-    let stream = request.stream;
-    let installed_version = request.installed_version.clone();
-    let hosts: Vec<_> = request
-        .allowed_asset_hosts
-        .iter()
-        .map(|host| (*host).to_owned())
-        .collect();
-    let initial_time = request.now;
-    let replay_directory = replay_directory.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let hosts: Vec<_> = hosts.iter().map(String::as_str).collect();
-        let request = UpdateRequest {
-            stream,
-            installed_version: &installed_version,
-            allowed_asset_hosts: &hosts,
-            now: initial_time + chrono::TimeDelta::from_std(started.elapsed())?,
-            previous: None,
-        };
-        publish_verified_update(stage, pending, &replay_directory, &body, &request)
-    })
-    .await
-    .context("product update staging task stopped")?
-}
-
-fn publish_verified_update(
-    stage: Stage,
-    pending: Option<PendingFile>,
-    replay_directory: &Path,
-    body: &[u8],
-    request: &UpdateRequest<'_>,
-) -> anyhow::Result<StagedUpdate> {
-    let verified = verify_update(body, request)?;
-    let acceptance = verified.acceptance();
-    let journal = ReplayJournal::open(replay_directory, request.stream)?;
-    let previous = journal.previous()?;
-    check_replay(acceptance, previous)?;
-    stage.ensure_directory()?;
-    if let Some(pending) = pending {
-        pending.publish(&stage)?;
-    }
-    drop(open_owned_installation_record(&stage.destination)?);
-    verified.asset().verify_file(&stage.destination)?;
-    let envelope_path = publish_signed_envelope(&stage, body)?;
-    if previous != Some(acceptance) {
-        journal.accept(acceptance)?;
-    }
-    Ok(StagedUpdate {
-        path: stage.destination,
-        envelope_path,
-        verified,
-    })
-}
-
-fn publish_signed_envelope(asset: &Stage, body: &[u8]) -> anyhow::Result<PathBuf> {
-    // The manifest digest controls replay. The envelope digest identifies the
-    // exact HTTPS response, including its outer JSON encoding.
-    let filename = format!("update-{}.json", format_digest(&Sha256::digest(body)));
+fn publish_catalog(asset: &Stage, body: &[u8]) -> anyhow::Result<PathBuf> {
+    let filename = format!("release-{}.json", format_digest(&Sha256::digest(body)));
     let stage = Stage {
         directory: asset.directory.clone(),
         directory_identity: asset.directory_identity.clone(),
@@ -280,34 +186,20 @@ fn publish_signed_envelope(asset: &Stage, body: &[u8]) -> anyhow::Result<PathBuf
     let mut staged = Vec::new();
     file.take((MAX_UPDATE_RESPONSE_BYTES + 1) as u64)
         .read_to_end(&mut staged)?;
-    ensure!(staged == body, "staged signed update response changed");
+    ensure!(staged == body, "staged release catalog changed");
     Ok(stage.destination)
 }
 
-fn feed_endpoint(origin: &Url, stream: UpdateStream) -> anyhow::Result<Url> {
+fn feed_endpoint(origin: &Url) -> anyhow::Result<Url> {
     let host = origin
         .host_str()
-        .context("missing product update origin host")?;
+        .context("missing product release origin host")?;
     validate_update_asset_url(origin.as_str(), &[host])?;
     ensure!(
-        origin.path() == "/" && origin.query().is_none() && stream.target == stream.format.target(),
-        "invalid product update origin or feed"
+        origin.path() == "/" && origin.query().is_none(),
+        "invalid product release origin"
     );
-    let channel = match stream.channel {
-        Channel::Stable => "stable",
-        Channel::Beta => "beta",
-    };
-    let target = match stream.target {
-        Target::Windows => "x86_64-pc-windows-msvc",
-        Target::Linux => "x86_64-unknown-linux-gnu",
-        Target::MacOs => "aarch64-apple-darwin",
-    };
-    let mut url = origin.clone();
-    url.set_path(&format!(
-        "/api/v1/product-updates/{channel}/{target}/{}.json",
-        stream.format.feed_name()
-    ));
-    Ok(url)
+    Ok(origin.join(RELEASE_CATALOG_PATH)?)
 }
 
 async fn fetch_feed(client: &Client, url: Url, hosts: &[&str]) -> anyhow::Result<Option<Vec<u8>>> {
@@ -377,7 +269,12 @@ async fn fetch(
             .header(ACCEPT_ENCODING, "identity")
             .send()
             .await
-            .map_err(|_| anyhow!("cannot reach product update server"))?;
+            .map_err(|error| {
+                if error.is_timeout() || error.is_connect() && is_connection_failure(&error) {
+                    return SourceUnavailable.into();
+                }
+                anyhow!("cannot reach product update server")
+            })?;
         if !matches!(
             response.status(),
             StatusCode::MOVED_PERMANENTLY
@@ -398,6 +295,22 @@ async fn fetch(
         url = redirect_target(&url, location, hosts)?;
     }
     Err(anyhow!("too many product update redirects"))
+}
+
+fn is_connection_failure(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        if let Some(io) = error.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                ErrorKind::InvalidData | ErrorKind::PermissionDenied
+            )
+        {
+            return false;
+        }
+        source = error.source();
+    }
+    true
 }
 
 fn redirect_target(current: &Url, location: &str, hosts: &[&str]) -> anyhow::Result<Url> {
@@ -450,52 +363,55 @@ fn ensure_identity_encoding(response: &Response) -> anyhow::Result<()> {
 
 async fn stream_asset(
     client: &Client,
+    url: &Url,
     asset: &UpdateAsset,
     hosts: &[&str],
     stage: &Stage,
 ) -> anyhow::Result<PendingFile> {
-    let mut response = fetch(
-        client,
-        asset.url().clone(),
-        hosts,
-        "application/octet-stream",
-    )
-    .await?;
+    let mut response = fetch(client, url.clone(), hosts, "application/octet-stream").await?;
+    let status = response.status();
+    if status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::NOT_FOUND
+                | StatusCode::GONE
+                | StatusCode::TOO_MANY_REQUESTS
+                | StatusCode::FORBIDDEN
+                | StatusCode::REQUEST_TIMEOUT
+        )
+    {
+        return Err(SourceUnavailable.into());
+    }
     ensure!(
-        response.status() == StatusCode::OK,
+        status == StatusCode::OK,
         "product update asset request failed"
     );
     ensure_identity_encoding(&response)?;
+    let content_length = response.content_length();
     ensure!(
-        response
-            .content_length()
-            .is_none_or(|size| size == asset.bytes()),
-        "product update asset length does not match the signed manifest"
+        content_length.is_none_or(|size| (1..=MAX_ASSET_BYTES).contains(&size)),
+        "release package exceeds size limit"
     );
     let (pending, file) = PendingFile::create(stage)?;
     let mut file = tokio::fs::File::from_std(file);
     let mut bytes = 0;
     let mut hash = Sha256::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow!("product update stream was interrupted"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|_| SourceUnavailable)? {
         ensure!(
-            chunk.len() as u64 <= asset.bytes() - bytes,
-            "product update asset exceeds its signed length"
+            chunk.len() as u64 <= MAX_ASSET_BYTES - bytes,
+            "release package exceeds size limit"
         );
         file.write_all(&chunk)
             .await
-            .context("cannot write the product update staging file")?;
+            .context("cannot write product update staging file")?;
         hash.update(chunk.as_ref());
         bytes += chunk.len() as u64;
     }
-    let digest: [u8; 32] = hash.finalize().into();
     ensure!(
-        bytes == asset.bytes() && digest == asset.sha256(),
-        "product update asset does not match its signed length and digest"
+        bytes != 0 && content_length.is_none_or(|length| bytes == length),
+        "release package length differs from the download"
     );
+    asset.verify_digest(&hash.finalize().into())?;
     file.flush().await?;
     file.sync_all().await?;
     Ok(pending)
@@ -610,31 +526,26 @@ impl Drop for PendingFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::product_update::UpdateFormat;
     use tokio::io::AsyncReadExt as _;
 
     #[test]
-    fn signed_response_is_atomically_saved_for_offline_verification() -> anyhow::Result<()> {
-        #[cfg(windows)]
-        let parent = alcomd_platform::local_app_data_directory()?;
-        #[cfg(unix)]
+    fn catalog_is_atomically_saved_for_offline_verification() -> anyhow::Result<()> {
         let parent = std::env::temp_dir().canonicalize()?;
-        let path = parent.join(format!("alcomd-update-envelope-{}", uuid::Uuid::new_v4()));
+        let path = parent.join(format!("alcomd-release-catalog-{}", uuid::Uuid::new_v4()));
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt as _;
             fs::DirBuilder::new().mode(0o700).create(&path)?;
         }
         #[cfg(windows)]
-        fs::create_dir(&path).context("create signed-envelope fixture directory")?;
-        let stage = Stage::open(&path, "fixture.exe").context("open signed-envelope fixture")?;
+        fs::create_dir(&path).context("create release-catalog fixture directory")?;
+        let stage = Stage::open(&path, "fixture.exe").context("open release-catalog fixture")?;
         let body = b"{ \"manifest\": \"a\", \"signature\": \"b\" }\n";
-        let envelope =
-            publish_signed_envelope(&stage, body).context("publish signed-envelope fixture")?;
+        let envelope = publish_catalog(&stage, body).context("publish release-catalog fixture")?;
         assert_eq!(fs::read(&envelope)?, body);
-        assert_eq!(publish_signed_envelope(&stage, body)?, envelope);
+        assert_eq!(publish_catalog(&stage, body)?, envelope);
         fs::write(&envelope, b"tampered")?;
-        assert!(publish_signed_envelope(&stage, body).is_err());
+        assert!(publish_catalog(&stage, body).is_err());
         assert_eq!(fs::read(&envelope)?, b"tampered");
         assert_eq!(fs::read_dir(&path)?.count(), 1);
         fs::remove_file(envelope)?;
@@ -645,15 +556,10 @@ mod tests {
     #[test]
     fn derives_the_exact_feed_and_rejects_untrusted_origin_shapes() {
         let origin = Url::parse("https://updates.example.test/").expect("test origin");
-        let mut stream = UpdateStream {
-            channel: Channel::Beta,
-            target: Target::MacOs,
-            format: UpdateFormat::Dmg,
-        };
-        let feed = feed_endpoint(&origin, stream).expect("Darwin beta feed");
+        let feed = feed_endpoint(&origin).expect("release catalog");
         assert_eq!(
             feed.as_str(),
-            "https://updates.example.test/api/v1/product-updates/beta/aarch64-apple-darwin/dmg.json"
+            "https://updates.example.test/api/v1/updates/manifest.json"
         );
         for untrusted in [
             "http://updates.example.test/",
@@ -664,10 +570,8 @@ mod tests {
             "https://updates.example.test/#fragment",
         ] {
             let url = Url::parse(untrusted).expect("syntactically valid URL");
-            assert!(feed_endpoint(&url, stream).is_err(), "{untrusted}");
+            assert!(feed_endpoint(&url).is_err(), "{untrusted}");
         }
-        stream.format = UpdateFormat::Appimage;
-        assert!(feed_endpoint(&origin, stream).is_err());
     }
 
     #[test]

@@ -204,6 +204,7 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
         idempotency_key: "fixture-m7_official_rpc-1".into(),
         expected_revision: 1,
         update: SettingsUpdate {
+            update_source: Some(alcomd_protocol::UpdateSource::PreferMirror),
             projects: Some(alcomd_protocol::ProjectSettingsUpdate {
                 auto_discover: false,
             }),
@@ -269,6 +270,10 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
         updated
     );
     assert_eq!(updated.revision, 2);
+    assert_eq!(
+        updated.settings.update_source,
+        alcomd_protocol::UpdateSource::PreferMirror
+    );
     assert!(updated.settings.window.remember_state);
     assert!(!updated.settings.integrations.handle_vcc_links);
     assert!(!updated.settings.integrations.handle_templates);
@@ -770,6 +775,7 @@ handle_templates = false
 
 [network]
 proxy_mode = "direct"
+update_source = "preferMirror"
 "#
     );
     let settings_path = data.join("config/settings.toml");
@@ -833,6 +839,22 @@ proxy_mode = "direct"
         fs::read_to_string(&settings_path).expect("current settings"),
         reconciled_file
     );
+    let source_only = reopened
+        .settings_update(SettingsUpdateParams {
+            expected_revision: persisted.revision,
+            idempotency_key: "fixture-m7-update-source-only".into(),
+            update: SettingsUpdate {
+                update_source: Some(alcomd_protocol::UpdateSource::OfficialOnly),
+                ..SettingsUpdate::default()
+            },
+        })
+        .await
+        .expect("change only the update source");
+    assert_eq!(
+        source_only.settings.update_source,
+        alcomd_protocol::UpdateSource::OfficialOnly
+    );
+    assert_eq!(source_only.revision, persisted.revision + 1);
     restarted_shutdown.store(true, Ordering::Relaxed);
     restarted
         .await

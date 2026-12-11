@@ -668,6 +668,9 @@
                             "integrations": {
                                 "$ref": "#/$defs/settings-v1.integrationSettingsUpdate"
                             },
+                            "update_source": {
+                                "$ref": "#/$defs/settings-v1.updateSource"
+                            },
                             "network": {
                                 "$ref": "#/$defs/settings-v1.networkSettings"
                             }
@@ -927,6 +930,13 @@
                             }
                         }
                     },
+                    "settings-v1.updateSource": {
+                        "enum": [
+                            "officialOnly",
+                            "preferOfficial",
+                            "preferMirror"
+                        ]
+                    },
                     "settings-v1.networkSettings": {
                         "type": "object",
                         "additionalProperties": false,
@@ -1087,6 +1097,9 @@
                             },
                             "integrations": {
                                 "$ref": "#/$defs/settings-v1.integrationSettings"
+                            },
+                            "update_source": {
+                                "$ref": "#/$defs/settings-v1.updateSource"
                             },
                             "network": {
                                 "$ref": "#/$defs/settings-v1.networkSettings"
@@ -1416,6 +1429,13 @@
                                 "default": true
                             }
                         }
+                    },
+                    "settings-v1.updateSource": {
+                        "enum": [
+                            "officialOnly",
+                            "preferOfficial",
+                            "preferMirror"
+                        ]
                     },
                     "settings-v1.networkSettings": {
                         "type": "object",

@@ -44,11 +44,10 @@ Windows 两范围使用共同的产品安装互斥。准备顺序先锁机器安
 
 ## 3. v4 更新声明与旧版入口
 
-v4 自更新使用 `GET /api/v1/product-updates/{channel}/{target}/{format}.json`。生产站点仍由现有产品身份与发布权限决定。Windows Inno、AppImage、DMG 分别使用 `inno`、`appimage`、`dmg`。DEB 从签名发行清单与包管理器获取版本、摘要和包，v4 Updater 可报告途径。独立带签名的清单用于人工核对下载的完整产品。构建清单、供签名的准确字节和正式外部资产清单分别生成，健康证明及外部资产摘要可关联同一候选且不需要自引用。
+v4 自更新和官网共用 `GET /api/v1/updates/manifest.json`。每个包在对应版本下只出现一次。下载地址按用户的仅官方、官方优先或镜像优先策略选择。 [v4 发行清单 Schema](M12-release-catalog-v1.schema.json)
 
-- `200 application/json` 返回 `manifest` 与 `signature`。`manifest` 是 UTF-8 JSON 准确字节的无填充 base64url，解码后最多 32 KiB。整个 HTTP 实体最多 64 KiB。`signature` 是 128 字符小写十六进制，验证 Ed25519 签名消息 `ALCOMD product update manifest v1`、一个 NUL 字节和 manifest 解码后的原始字节。使用构建时确认的公钥。签名通过后按 Schema 与运行时语义严格校验，重复键拒绝。已有 v3 Minisign、桥接载荷及健康证明继续各用其已批准的签名域。[v4 更新声明 Schema](M12-update-manifest-v1.schema.json)
-- 目标、格式、频道及产品必须匹配当前安装和请求。`stable` 仅提供稳定版本。`beta` 可提供稳定或预发布版本。切换由用户明确选择且保持目标版本严格大于当前版本。解析完整 SemVer，发行版本采用规范形式。资产名按产品、版本与目标派生和核对。下载前核对 HTTPS、获批主机和重定向，下载后核对尺寸和 SHA-256，执行前再验证文件和载荷身份。v4 下载上限提案为每资产 512 MiB。
-- 每个频道、目标与格式使用独立正整数 `serial`。记录最近验收的序号与声明摘要，同序号重复读取应得到相同字节，较旧序号拒绝。`issuedAt` 和 `expiresAt` 使用 UTC 秒精度，有效期最多七天，签发时间最多允许五分钟的时钟偏差。`204` 表示本次无更新，保留已记录的序号与本机版本。暂停推送可使用获批的无更新响应，正常更新拒绝降级，程序恢复按已有事务证据执行。
+- Windows EXE 和 Linux AppImage 使用目录内同一个发行资产签名验证最终包。签名消息依次为 `ALCOMD release asset v1`、一个 NUL、规范发行文件名的 UTF-8 字节、一个 NUL、包 SHA-256 的 32 个原始字节。签名是 128 个小写十六进制字符，使用构建时嵌入的 v4 发行公钥验证。下载后、交给现有安装程序前均核对。候选版本严格高于当前版本，stable 仅接收稳定版。macOS 使用同一批产物派生的 Sparkle appcast。
+- 缺包或传输不可达时只尝试另一地址一次。取消、签名失配或格式错误停止本次更新。已发布的 3.4.0 继续读取原有 `/api/v1/updates/` 数据，3.5.0 使用原有配对签名验证固定 4.0.0。
 - 冻结 v3 stable 与 beta 的请求路径、资产名、大小配额、验签、白名单启动参数继续按原客户端验收。Windows 旧 feed 只提供获批桥接候选，保留原安装范围，超过旧下载上限时另议 WebView2 离线方案。冻结 Mac/AppImage 不从旧自动更新源取得原位替换的 v4 包，独立 bridge 先保留可启动 v3。DEB 由包管理器交接。正式上线前核对旧新域名的同频道交接与按请求平台隔离的 HTTP 缓存。[冻结更新 API](../baselines/update-api.md)
 
 ## 4. 卸载和旧版实例清理

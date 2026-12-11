@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 alcomd-platform.workspace = true
 anyhow.workspace = true
-base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
 chrono.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true

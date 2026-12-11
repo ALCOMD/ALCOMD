@@ -1166,3 +1166,33 @@ Windows 11 Sandbox 用 `e79db74f` 的原签名运行载荷和 Inno 6.5.4 验证�
 安装的 Core 在读写状态前取得共享租约。Inno 在确认卸载后取得同一租约的独占访问，持有至卸载结束。全用户范围通过 6 项检查，涉及直接冷启动及目录联接启动的拒绝、两个普通账号各自持有独立 Rust SDK 连接、任一活跃账号阻止管理员卸载，以及正常卸载后的两份数据库和登记摘要对账。两份残留登记均无法启动已移除的 Core。
 
 当前用户范围通过 6 项检查。标准账号通过首装、重复安装拒绝和 CLI 冷启动。独立 SDK 持有连接时拒绝卸载，运行清单被篡改时保留安装与登记。正常卸载注销本账号，数据库摘要与无关文件保持一致。Windows 10 和整产品更新另按发行矩阵复验。
+
+
+## v4 发行清单与下载源（2026-12-11）
+
+### 实施合同
+
+- 官网与 v4 共用 `/api/v1/updates/manifest.json`。根对象为 `releases`，其中 `stable`、`beta` 分别描述最新正式版和最新 beta。每个版本包含 `version`、`publishedAt` 和 `assets`。资产包含 `platform`、`arch`、`format`、`officialUrl` 和可选 `mirrorUrl`，需要应用内验签的 EXE 与 AppImage 共用一个 `signature`。未发布的通道可省略。官网下载页在构建时读取同一发行数据。已发布的 3.4.0 使用独立 v3 更新站的 `stable.json` 或 `beta.json`。
+- v4 选源默认仅官方 GitHub，同时支持 GitHub 优先后 Gitee、Gitee 优先后 GitHub。选定一个匹配版本、平台和格式的候选后，在缺包或网络及源服务故障时最多尝试一次备用地址。验签、包身份错误和取消结束本次更新。切源不修改已保存的偏好。
+- Windows 在线 EXE、Linux AppImage 用现有 v4 发行 Ed25519 密钥签名。签名覆盖独立的发行资产签名域、规范文件名和最终包 SHA-256。Updater 使用受信公钥验证实际包，在暂存和执行边界复验。发行 JSON 不再使用旧签名外壳、签发期限或序号。安装、恢复及渠道规则仍由现有入口处理。
+- macOS 使用同一发行数据生成 `/api/v1/updates/sparkle/` 下的 Sparkle 更新入口，并对同一构建按所选优先次序选择下载地址。MSI、DEB 保持各自安装机制，MSIX 由 Microsoft Store 分发。3.5.0 从独立 v3 更新站读取 4.0.0 的下载地址和 Base64 Minisign 签名，再从 GitHub 下载固定安装包。交接站由 v3 归档仓库构建。
+- GitHub 发布原始产物。已验证可匿名下载且与原包一致的 Gitee 安装包可公开为镜像地址。Gitee 只滚动保留最新正式版和最新 beta，超限或同步失败时官方源仍提供发行。先更新有效链接，再清理旧镜像。生产签名、远端写入、部署、发布及清理继续各自授权。
+
+### 验证
+
+复用 Updater、GUI、官网及交接现有入口和测试，验证优先与备用源、整包验签和失配拒绝、版本选择、官网与客户端一致、原 3.4.0 至 3.5.0 至 GitHub 4.0.0 路径。生产镜像启用前从大陆网络匿名下载并核对重定向与包字节。macOS 原生验收按既有 M12 范围执行。
+
+
+### 本地验证结果
+
+- 禁网 Windows Sandbox 通过更新器 6 项，覆盖下载源顺序、重定向检查、清单读取和原子暂存。真实 Core 的设置 RPC 回归通过，核对了下载源写入、TOML 持久化和重启读取。设置持久化快照与 MCP 派生 Schema 已同步。格式检查、严格 Clippy 和仓库规则检查通过。
+- EXE 与 AppImage 使用测试签名通过本地清单验签演练，拒绝篡改包和已安装版本。清单生成器拒绝与原包不一致的镜像文件。官网 12 项单元测试、生产构建和无脚本下载页用例通过。Linux x86_64 Updater 与 macOS Apple Silicon 平台适配器交叉编译通过。Linux AppImage 原生安装未在本轮运行。
+- v3 源码固定从 GitHub 读取 4.0.0。历史交接的 3.5.0 和 4.0.0 测试安装包及其签名文件的 SHA-256 与存档相符。本次未运行原生交接，交接夹具的宿主磁盘门槛为 20 GB。
+- 改到 `/api/v1/updates/` 后复跑了格式检查、Updater 与发行工具严格 Clippy、仓库检查以及 GUI 类型和本地化检查。当前 Windows 的 Updater 定向测试通过 5 项，原子暂存用例在创建临时夹具时被 Windows 拒绝，尚待复验。
+- 官网仍未发布有效的 v4 清单，GitHub 尚未公开 3.5.0 或 v4。正式签名实包、大陆网络匿名访问 Gitee 与 macOS 原生更新仍待验收。
+
+### 生成发行清单
+
+`cargo xtask release-catalog --input inventory.json --prepare --output signing-inputs` 生成待签字节。用获批的 v4 发行密钥签署后，将小写十六进制签名填进输入资产记录，再运行 `cargo xtask release-catalog --input inventory.json --public-key <hex> --output updates`。命令验证包签名并生成 `manifest.json` 及 Sparkle appcast。签名材料由发布者单独操作。
+
+输入根包含 `stable` 和 `beta`。每条发行填 `version`、`publishedAt` 和 `assets`。每个资产填 `format`、相对于清单目录的 `file`，EXE 与 AppImage 填 `signature`。DMG 填 `sparkle` 的 `build` 与 `edSignature`。已经上传的镜像填 `mirrorUrl` 和本地匿名下载所得的 `mirrorFile`。生成器比较原包和匿名下载副本的完整摘要。发布目录对应官网 `public/api/v1/updates/`。先验证和投递当前目录，再按发布授权移除已替换的 Gitee 镜像。

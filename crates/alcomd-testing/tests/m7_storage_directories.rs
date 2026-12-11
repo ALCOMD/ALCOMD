@@ -302,6 +302,7 @@ async fn actual_configured_directory_controls_new_zip_without_redirecting_accept
             ConfigUpdate {
                 integrations: None,
                 network_proxy: None,
+                update_source: None,
                 window: None,
                 appearance: None,
                 locale: None,

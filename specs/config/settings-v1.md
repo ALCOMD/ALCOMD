@@ -58,3 +58,5 @@ Config1 TOML 使用 `[packages]` 的 `hidden_repository_packages` 保存仓库�
 ## 默认备份压缩（2026-11-12 所有者调整）
 
 新配置使用 `level5`（Deflate 等级 5）。显式单次选择优先于已保存的压缩选项，已接受任务和幂等重放使用冻结的选项。可用等级是 0、1、3、5、7 和 9。文件格式见 [Unity 项目 ZIP](../backups/project-zip.md)。
+
+产品更新的 `updateSource` 通过现有 `settings.get` 和 `settings.update` 读取或保存。可选值为 `officialOnly`、`preferOfficial`、`preferMirror`。省略表示默认仅使用官方源，更新请求省略时保留现有设置。此字段沿用现有设置权限和 revision 校验。

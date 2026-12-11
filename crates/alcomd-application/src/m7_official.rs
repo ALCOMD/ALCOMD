@@ -61,8 +61,17 @@ pub struct ConfigSettings {
     pub window: ConfigWindowSettings,
     pub integrations: ConfigIntegrationSettings,
     pub network_proxy: ConfigProxy,
+    pub update_source: ConfigUpdateSource,
     pub projects: ConfigProjectSettings,
     pub backups: ConfigBackupSettings,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ConfigUpdateSource {
+    #[default]
+    OfficialOnly,
+    PreferOfficial,
+    PreferMirror,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -476,6 +485,7 @@ pub struct ConfigUpdate {
     pub window: Option<ConfigWindowUpdate>,
     pub integrations: Option<ConfigIntegrationUpdate>,
     pub network_proxy: Option<ConfigProxy>,
+    pub update_source: Option<ConfigUpdateSource>,
     pub projects: Option<ConfigProjectUpdate>,
     pub backups: Option<ConfigBackupUpdate>,
 }
@@ -1055,7 +1065,11 @@ fn changed_settings_groups(before: &ConfigSettings, after: &ConfigSettings) -> V
         ("unity", before.unity != after.unity),
         ("window", before.window != after.window),
         ("integrations", before.integrations != after.integrations),
-        ("network", before.network_proxy != after.network_proxy),
+        (
+            "network",
+            before.network_proxy != after.network_proxy
+                || before.update_source != after.update_source,
+        ),
         ("paths", before.paths != after.paths),
         ("projects", before.projects != after.projects),
         ("backups", before.backups != after.backups),
@@ -1087,6 +1101,7 @@ fn default_snapshot() -> ConfigSnapshot {
             window: ConfigWindowSettings::default(),
             integrations: ConfigIntegrationSettings::default(),
             network_proxy: ConfigProxy::default(),
+            update_source: ConfigUpdateSource::default(),
             paths: ConfigPathSettings::default(),
             projects: ConfigProjectSettings::default(),
             backups: ConfigBackupSettings::default(),
@@ -1172,6 +1187,9 @@ fn apply_update(
         if let Some(value) = integrations.handle_alcom_templates {
             settings.integrations.handle_alcom_templates = value;
         }
+    }
+    if let Some(source) = update.update_source {
+        settings.update_source = source;
     }
     if let Some(proxy) = update.network_proxy {
         settings.network_proxy = match proxy {
@@ -1267,6 +1285,7 @@ fn update_is_empty(update: &ConfigUpdate) -> bool {
     update.locale.is_none()
         && update.integrations.is_none()
         && update.network_proxy.is_none()
+        && update.update_source.is_none()
         && update.window.as_ref().is_none_or(window_update_is_empty)
         && update.projects.is_none()
         && update.backups.as_ref().is_none_or(backup_update_is_empty)
@@ -2070,6 +2089,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: None,
             appearance: None,
@@ -2095,6 +2115,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: Some(ConfigWindowUpdate {
                 remember_state: Some(remember_state),
                 fullscreen: None,
@@ -2157,6 +2178,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: Some(ConfigPathUpdate {
                 project_directory,
@@ -2649,6 +2671,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: None,
             appearance: None,
@@ -3032,6 +3055,7 @@ mod tests {
                     backups: None,
                     integrations: None,
                     network_proxy: None,
+                    update_source: None,
                     window: None,
                     paths: None,
                     appearance: None,
@@ -3098,6 +3122,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: None,
             paths: None,
             appearance: Some(ConfigAppearanceUpdate {
@@ -3235,6 +3260,7 @@ mod tests {
             backups: None,
             integrations: None,
             network_proxy: None,
+            update_source: None,
             window: Some(window),
             paths: None,
             unity: None,

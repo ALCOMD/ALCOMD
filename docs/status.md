@@ -4,6 +4,12 @@
 
 ## 当前阶段
 
+**2026-12-11：旧版 v3 直升与 v4 更新路径已完成本地准备。** 归档构建用同一份清单生成四个静态文件，本机回环 HTTP 均直接返回 200 且字节一致。v4 和官网源代码共用 `/api/v1/updates/manifest.json`，官网 13 项单测及静态生产构建通过。正式安装包和旧版本直升实包验收待定稿。归档仓库的 GitHub `main` 已经通过 Cloudflare Pages 为两个旧域名提供 3.4.0。官网已部署旧接口清理，保留四种语言的 3.4.0 下载链接。[定稿与上线清单](exec-plans/M12-v35-handoff-contract.md#定稿与上线清单)
+
+**2026-12-11：独立 v3 更新站的两跳 Windows 验收通过。** 冻结 3.4.0 经本地 HTTPS 更新到新构建的 3.5.0，再从同一份 JSON 读取 4.0.0 的地址和包签名。3.5.0 拒绝清单中的 4.0.1，成功路径无单独签名请求。4.0.0 读回迁入的项目与收藏并完成 v3 清理。[交接合同与回执](exec-plans/M12-v35-handoff-contract.md#2026-12-11-同一份-json-的-windows-原生复验)
+
+**2026-12-11：v4 发行清单与下载选源通过 Windows 与官网回归。** 此次验收时，应用和官网使用 `/api/v1/releases/manifest.json`。禁网 Windows Sandbox 通过更新器 6 项及真实 Core 设置持久化回归，格式检查、严格 Clippy、派生 MCP Schema 检查与 `cargo xtask check` 通过。EXE 和 AppImage 通过合成签名与篡改拒绝演练，官网单元测试、构建及下载页用例通过。Linux x86_64 Updater 与 macOS Apple Silicon 平台适配器交叉编译通过。真实 Gitee 投递、大陆网络、正式签名实包和本轮 v3 原生交接复验尚待验收。[实施与验收记录](exec-plans/M12-full-product-distribution.md#v4-发行清单与下载源2026-12-11)
+
 **2026-12-11：首发接口一致性的交叉评审修复已接通。** Windows 真实签名扩展验证了通过 Host 读取项目、预演和应用包计划，并用原键恢复丢失的回执。STDIO 和回环 HTTP 丢回包回归通过，仓库包页收到 11 秒的正常响应，长路径包计划、备份恢复及中断恢复通过。82 项 Chromium 回归验证 GUI 重连、仓库导出恢复、Portable UI 重新打开和手动恢复位置。整仓严格 Clippy、SDK 与 MCP 合同检查及 GUI 生产构建通过。[首发接口合同](exec-plans/M11-first-release-contracts.md#2026-12-11-首发接口一致性)
 
 **2026-12-11：平台原生调用边界已收拢，聚合门禁通过。** Windows 安装进程查询和安装界面、macOS Sparkle 初始化均限制在专用平台文件。Windows 安装相关的 5 项定向测试和 macOS arm64 交叉 Clippy 通过。Windows 平台全量测试中，4 项因当前账号无法创建符号链接而失败，3 项按测试标记忽略。实包验收留待后续。[平台边界复验](exec-plans/M12-full-product-distribution.md#平台原生调用边界2026-12-11)
