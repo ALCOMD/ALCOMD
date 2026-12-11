@@ -496,7 +496,7 @@ test("Projects toolbar uses semantic Material icons without replacing clear acti
     const copyDialog = page.getByRole("dialog", { name: "Copy project" });
     const copyDialogHost = page.locator("md-dialog[open]");
     await expect(copyDialog).toBeVisible();
-    await expect(projectMenu).toHaveJSProperty("open", false);
+    await expect(projectMenu).toHaveCount(0);
     expect(await copyDialogHost.evaluate((element) => element.parentElement === document.body)).toBe(true);
     await expect(copyDialogHost).toHaveCSS("white-space", "normal");
     const copyReviewWidth = await copyDialogHost.locator(".project-copy-review").evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));

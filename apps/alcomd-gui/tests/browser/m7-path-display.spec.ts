@@ -80,7 +80,7 @@ test("Unity launch choices display friendly paths and submit only the selected i
     await page.getByRole("button", { name: "Open Unity", exact: true }).click();
     const dialog = page.locator("md-dialog[open]");
     await dialog.getByRole("combobox", { name: "Unity installation for this launch", exact: true }).click();
-    await page.getByRole("option", { name: `Unity 2022.3.22f1 · x86_64 · ${networkEditor}`, exact: true }).click();
+    await page.getByRole("option", { name: `2022.3.22f1 · x86_64 · ${networkEditor}`, exact: true }).click();
     await expect(dialog).not.toContainText("\\\\?\\");
     await dialog.getByRole("button", { name: "Open Unity", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.unityRequests.filter((request) => request.method === "unity.launch"))).toEqual([

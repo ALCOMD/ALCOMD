@@ -801,7 +801,7 @@ class DeterministicGuiClient implements GuiRpcClient {
         }
         if (query.get("theme-save") === "commit-error-once" && !this.themeSaveRejected) {
             this.themeSaveRejected = true;
-            throw { code: "internal_error" };
+            throw { code: "write_outcome_unknown" };
         }
         return this.value(this.settings);
     }

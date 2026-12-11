@@ -111,11 +111,7 @@ test("A template read failure stays distinct from an empty catalog and can be ex
 
 async function openCreation(page: Page) {
     const host = page.locator("md-dialog").filter({ has: page.locator('[slot="headline"]').filter({ hasText: /^Create project$/ }) });
-    const opened = await host.evaluateHandle((element) => ({ opened: new Promise<void>((resolve) => element.addEventListener("opened", () => resolve(), { once: true })) }));
-    try {
-        await page.getByRole("button", { name: "Create project", exact: true }).click();
-        await opened.evaluate((events) => events.opened);
-    } finally { await opened.dispose(); }
+    await page.getByRole("button", { name: "Create project", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Create project", exact: true });
     await expect(dialog).toBeVisible();
     // Material's native dialog is in its shadow root; the form belongs to its public host's light DOM.

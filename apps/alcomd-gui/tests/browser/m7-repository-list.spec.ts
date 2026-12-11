@@ -729,9 +729,12 @@ test("including intrinsic repositories refreshes preview and requires new consen
     await host.getByRole("checkbox", { name: "Include intrinsic repositories" }).check();
     await expect(host.getByText("232 repositories can be exported · 31000 bytes")).toBeVisible();
     await expect(consent).not.toBeChecked();
-    await consent.check();
-    await host.getByRole("button", { name: "Save new list file" }).click();
-    expect(await requests(page, "repositories.exportListFile")).toMatchObject([{ params: { includeIntrinsic: true, expectedFingerprint: "2".repeat(64) } }]);
+    const save = host.getByRole("button", { name: "Save new list file" });
+    await expect(save).toBeDisabled();
+    await consent.press("Space");
+    await expect(consent).toBeChecked();
+    await save.click();
+    await expect.poll(() => requests(page, "repositories.exportListFile")).toMatchObject([{ params: { includeIntrinsic: true, expectedFingerprint: "2".repeat(64) } }]);
 });
 
 test("native configuration import reviews existing settings, local sources and package switches", async ({page}) => {

@@ -155,6 +155,7 @@ test("Material dialog and select use real handles while native text editing stay
     await expect.poll(() => scroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
     await page.mouse.move(1439, 899);
     await expectScrollbarTheme(scroller);
+    await expect(host.locator("style[data-alcomd-scrollbars]")).toHaveCount(1);
     await scroller.hover();
     await page.mouse.wheel(0, 320);
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
@@ -191,7 +192,6 @@ test("Material dialog and select use real handles while native text editing stay
     await page.keyboard.press("Control+End");
     await expect.poll(() => textarea.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     await expect(page.locator("md-outlined-text-field style[data-alcomd-scrollbars]")).toHaveCount(0);
-    await expect(page.locator("md-dialog style[data-alcomd-scrollbars]")).toHaveCount(1);
     await expect(select.locator("md-menu style[data-alcomd-scrollbars]")).toHaveCount(1);
     await page.emulateMedia({ forcedColors: "active" });
     await page.getByRole("combobox", { name: "Project type" }).click();
