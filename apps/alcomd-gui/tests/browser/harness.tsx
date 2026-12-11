@@ -2117,6 +2117,7 @@ const desktopLinks = query.has("desktop-link-fixture") || query.has("repository-
         return () => window.removeEventListener("fixture-desktop-link", receive);
     },
 } : undefined;
+let resetOnboardingFails = query.get("onboarding-fixture") === "reset-fails";
 const onboardingStore: OnboardingStore | undefined = query.has("onboarding-fixture") ? {
     async read() {
         const saved = localStorage.getItem("fixture-onboarding");
@@ -2124,6 +2125,18 @@ const onboardingStore: OnboardingStore | undefined = query.has("onboarding-fixtu
     },
     async save(progress) {
         localStorage.setItem("fixture-onboarding", JSON.stringify(progress));
+    },
+    async reset() {
+        if (resetOnboardingFails) {
+            resetOnboardingFails = false;
+            throw new Error("Reset failed");
+        }
+        const saved = localStorage.getItem("fixture-onboarding");
+        const pendingInstall = saved === null ? null : (JSON.parse(saved) as OnboardingProgress).pendingInstall;
+        const progress: OnboardingProgress = { completed: [], purpose: null, pendingInstall };
+        if (pendingInstall === null) localStorage.removeItem("fixture-onboarding");
+        else localStorage.setItem("fixture-onboarding", JSON.stringify(progress));
+        return progress;
     }
 } : undefined;
 ReactDOM.createRoot(root).render(

@@ -1933,6 +1933,7 @@ pub fn run() {
             window_startup::gui_reveal_main_window,
             onboarding::gui_onboarding_get,
             onboarding::gui_onboarding_save,
+            onboarding::gui_onboarding_reset,
             desktop_links::gui_take_desktop_link,
             desktop_associations::gui_desktop_associations,
             desktop_associations::gui_open_default_apps_settings,

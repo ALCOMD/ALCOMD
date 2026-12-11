@@ -37,9 +37,10 @@ interface SettingsWorkspaceProps {
     read: PageReadScope;
     settingsWriter: SettingsAutosave;
     onApplied(value: SettingsGetResult): void;
+    restartOnboarding?(): Promise<void>;
 }
 
-export function SettingsWorkspace({ client, category, navigate, read, settingsWriter, onApplied }: SettingsWorkspaceProps) {
+export function SettingsWorkspace({ client, category, navigate, read, settingsWriter, onApplied, restartOnboarding }: SettingsWorkspaceProps) {
     const { t } = useTranslation();
     const load = useCallback(() => client.settingsGet(), [client]);
     const canReadUnity = useCapability(capabilities.unityRead);
@@ -99,6 +100,8 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                         <Checkbox checked={settings.backups.includeLibrary} label={t("Keep Library cache by default")}
                             onChange={(includeLibrary) => settingsWriter.change({ backups: { includeLibrary } })} />
                     </SettingsSection>
+                    {category === "general" && restartOnboarding !== undefined && <OnboardingSettings restart={restartOnboarding}
+                        disabled={saving.saving || saving.failed || projectDirty || backupDirty} />}
                     <Suspense fallback={<SettingsSection title={t("Desktop associations")}><Progress label={t("Loading")} /></SettingsSection>}>
                         {associations && <DesktopAssociationSections client={client} initialRead={associations}
                             preferences={settings.integrations}
@@ -145,6 +148,45 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
             }}
         </UtilityWorkspace></SettingsResetBoundary>
     );
+}
+
+function OnboardingSettings({ restart, disabled }: { restart(): Promise<void>; disabled: boolean }) {
+    const { t } = useTranslation();
+    const origin = useRef<HTMLElement>(null);
+    const pending = useRef(false);
+    const [open, setOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [failed, setFailed] = useState(false);
+
+    async function confirm() {
+        if (disabled || pending.current) return;
+        pending.current = true;
+        setBusy(true);
+        setFailed(false);
+        try {
+            await restart();
+        } catch {
+            setFailed(true);
+        } finally {
+            pending.current = false;
+            setBusy(false);
+        }
+    }
+
+    return <SettingsSection title={t("Setup guide")}>
+        <div className="action-row">
+            <Button ref={origin} type="button" variant="tonal" disabled={disabled} aria-haspopup="dialog"
+                onClick={() => { setFailed(false); setOpen(true); }}>{t("Review setup guide")}</Button>
+        </div>
+        <Dialog open={open} title={t("Restart setup?")} returnFocus={origin} dismissible={!busy} onClose={() => setOpen(false)}>
+            <p>{t("Reset your setup progress and return to the welcome page.")}</p>
+            {failed && <p role="alert">{t("Could not reset setup progress. Try again.")}</p>}
+            <div className="dialog-actions">
+                <DialogCloseButton variant="text" autoFocus disabled={busy}>{t("Cancel")}</DialogCloseButton>
+                <Button type="button" disabled={busy || disabled} onClick={() => void confirm()}>{t("Restart setup")}</Button>
+            </div>
+        </Dialog>
+    </SettingsSection>;
 }
 
 interface ClientsPanelProps {
@@ -780,7 +822,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     );
 }
 
-export function SettingsEditor({ category, settingsWriter, snapshot, onApplied, showWindow = true }: Pick<SettingsWorkspaceProps, "category" | "settingsWriter" | "onApplied"> & { snapshot: SettingsGetResult; showWindow?: boolean }) {
+export function SettingsEditor({ category, settingsWriter, snapshot, onApplied, onboarding = false }: Pick<SettingsWorkspaceProps, "category" | "settingsWriter" | "onApplied"> & { snapshot: SettingsGetResult; onboarding?: boolean }) {
     const { t } = useTranslation();
     const saving = useSyncExternalStore(settingsWriter.subscribe, settingsWriter.getSnapshot);
     const baseline = saving.accepted ?? snapshot;
@@ -791,23 +833,25 @@ export function SettingsEditor({ category, settingsWriter, snapshot, onApplied, 
     }, [settingsWriter, snapshot, onApplied]);
 
 
+    const appearanceAtDefaults = settings.locale === "system" && (onboarding || settings.appearance.motion === "system");
     return (
         <div className="settings-editor" hidden={category !== "appearance"}>
-            <SettingsSection title={t("Appearance")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Appearance")} disabled={saving.saving || saving.failed || (settings.locale === "system" && settings.appearance.motion === "system")} onRestore={() => settingsWriter.restoreDefaults(
-                { locale: "system", appearance: { motion: "system" } }, { locale: baseline.settings.locale, appearance: { motion: baseline.settings.appearance.motion } })} />}>
+            <SettingsSection title={t("Appearance")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Appearance")} disabled={saving.saving || saving.failed || appearanceAtDefaults} onRestore={() => settingsWriter.restoreDefaults(
+                onboarding ? { locale: "system" } : { locale: "system", appearance: { motion: "system" } },
+                onboarding ? { locale: baseline.settings.locale } : { locale: baseline.settings.locale, appearance: { motion: baseline.settings.appearance.motion } })} />}>
                 <div className="settings-row">
                     <label htmlFor="settings-locale">{t("Language")}</label>
                     <Select id="settings-locale" label={t("Language")} onChange={(value) => settingsWriter.change({ locale: value as SettingsLocale })}
                         options={[{ label: t("System"), value: "system" }, { label: "English", value: "en-US" }, { label: "简体中文", value: "zh-CN" }, { label: "日本語", value: "ja-JP" }]} value={settings.locale} />
                 </div>
-                <div className="settings-row">
+                {!onboarding && <div className="settings-row">
                     <label htmlFor="settings-motion">{t("GUI animation")}</label>
                     <Select id="settings-motion" label={t("GUI animation")} value={settings.appearance.motion}
                         onChange={(value) => settingsWriter.change({ appearance: { motion: value as OfficialSettings["appearance"]["motion"] } })}
                         options={[{ label: t("System"), value: "system" }, { label: t("Enable animations"), value: "full" }, { label: t("Disable animations"), value: "reduced" }]} />
-                </div>
+                </div>}
             </SettingsSection>
-            {showWindow && <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen)} onRestore={() => settingsWriter.restoreDefaults(
+            {!onboarding && <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen)} onRestore={() => settingsWriter.restoreDefaults(
                 { window: { rememberState: false, fullscreen: false } }, { window: { ...baseline.settings.window } })} />}>
                 <Checkbox checked={settings.window.fullscreen} label={t("Full screen mode (F11)")}
                     onChange={(fullscreen) => settingsWriter.change({ window: { fullscreen } })} />

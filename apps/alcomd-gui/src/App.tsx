@@ -2,7 +2,7 @@ import { isCoreStartupError, normalizeRequestError, operationRequestOutcomeUnkno
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { OnboardingGate } from "./Onboarding";
-import { createOnboardingPreview, nativeOnboardingStore, type OnboardingStore } from "./onboarding-progress";
+import { nativeOnboardingStore, type OnboardingStore } from "./onboarding-progress";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
 import { localizedDisplayText } from "./localized-display";
 import type {
@@ -97,7 +97,6 @@ interface AppProps {
 
 export function App({ client: sourceClient = guiRpcClient, desktopLinks = nativeDesktopLinks, onboardingStore = nativeOnboardingStore }: AppProps) {
     const [connectionGeneration, setConnectionGeneration] = useState(0);
-    const [onboardingPreview, setOnboardingPreview] = useState<OnboardingStore>();
     const events = useMemo(() => new CoreEvents(sourceClient), [sourceClient]);
     const notifications = useMemo(() => new AppNotifications(events), [events]);
     const client = notifications.client;
@@ -346,20 +345,17 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
             <PreloadContext.Provider value={preloads}><RoutePreloadContext.Provider value={describePreload}>
             <div className="app-shell">
                 <WindowTitleBar />
-                <OnboardingGate key={onboardingPreview === undefined ? "profile" : "preview"} store={onboardingPreview ?? onboardingStore}
+                <OnboardingGate store={onboardingStore}
                     client={client} settingsWriter={settingsWriter} onSettingsApplied={applySettings}
-                    onExitPreview={onboardingPreview === undefined ? undefined : () => setOnboardingPreview(undefined)}
                     onComplete={() => {
-                        setOnboardingPreview(undefined);
                         window.history.replaceState(null, "", "/projects");
                         setRoute({ kind: "projects" });
-                    }}>
+                    }}>{(restartOnboarding) => <>
                 <div className="app-body">
                     <PrimaryNavigation
                         client={client}
                         current={route}
                         navigate={navigate}
-                        previewOnboarding={import.meta.env.DEV && !hasUnsavedChanges ? () => setOnboardingPreview(createOnboardingPreview()) : undefined}
                     />
                     <main className="main-content" id="main-content" aria-busy={navigating} tabIndex={-1}>
                         <div className="route-content" inert={navigating && navigation.workspaceRead !== visibleNavigation.workspaceRead}>
@@ -372,6 +368,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
                                         navigate={navigate}
                                         onDirtyChange={handleDirtyChange}
                                         onSettingsApplied={applySettings}
+                                        restartOnboarding={hasUnsavedChanges ? undefined : restartOnboarding}
                                         settingsWriter={settingsWriter}
                                         read={visibleNavigation.read}
                                         route={visibleNavigation.route}
@@ -391,7 +388,7 @@ export function App({ client: sourceClient = guiRpcClient, desktopLinks = native
                 </MaterialDialog>
                 {desktopLinks ? <DesktopLinkDialog client={client} inbox={desktopLinks} blocked={hasUnsavedChanges} /> : null}
                 <TaskProgressDialog events={events} navigate={navigate} />
-                </OnboardingGate>
+                </>}</OnboardingGate>
                 <AppNotificationOutlet notifications={notifications} navigate={navigate} />
             </div>
             </RoutePreloadContext.Provider></PreloadContext.Provider>
@@ -420,8 +417,8 @@ function IntentNavigationItem({ path, ...props }: Parameters<typeof NavigationLi
     return <NavigationListItem {...props} {...intent} />;
 }
 
-function PrimaryNavigation({ client, current, navigate, previewOnboarding }: {
-    client: GuiRpcClient; current: Route; navigate(path: string): void; previewOnboarding?(): void;
+function PrimaryNavigation({ client, current, navigate }: {
+    client: GuiRpcClient; current: Route; navigate(path: string): void;
 }) {
     const { t } = useTranslation();
     const scrollRef = useScrollArea<HTMLElement>();
@@ -456,8 +453,6 @@ function PrimaryNavigation({ client, current, navigate, previewOnboarding }: {
                 </NavigationList>
             </nav>
             <div className="navigation-spacer" />
-            {import.meta.env.DEV && <Button type="button" variant="text" disabled={previewOnboarding === undefined}
-                onClick={previewOnboarding}>{t("Preview first-run setup (dev)")}</Button>}
             <NavigationFooter client={client} current={current} navigate={navigate} />
         </aside>
     );
@@ -546,6 +541,7 @@ function RouteContent({
     navigate,
     onDirtyChange,
     onSettingsApplied,
+    restartOnboarding,
     settingsWriter,
     read,
     route
@@ -555,6 +551,7 @@ function RouteContent({
     navigate(path: string): void;
     onDirtyChange(dirty: boolean): void;
     onSettingsApplied(value: SettingsGetResult): void;
+    restartOnboarding?(): Promise<void>;
     settingsWriter: SettingsAutosave;
     read: PageReadScope;
     route: Route;
@@ -585,7 +582,7 @@ function RouteContent({
         case "extensions": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionsPage {...props} /></CapabilityRoute>;
         case "extension-detail": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionDetailPage {...props} extensionId={route.extensionId} /></CapabilityRoute>;
         case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPortableUi]}><ExtensionUiPage client={client} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
-        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} read={read} settingsWriter={settingsWriter} onApplied={onSettingsApplied} /></CapabilityRoute>;
+        case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} read={read} settingsWriter={settingsWriter} onApplied={onSettingsApplied} restartOnboarding={restartOnboarding} /></CapabilityRoute>;
         case "about": return <AboutPage {...props} />;
         case "not-found": return <RouteState kind="error" title={t("Page not found")} detail={t("Use the primary navigation to continue.")} />;
     }

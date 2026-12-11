@@ -1008,17 +1008,11 @@ export function OperationActions({ client, operation, onChanged }: ActionProps &
     </ActionSection>;
 }
 
-export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "", initialPath = "", pinnedSource }: ActionProps & {
+export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "", initialPath = "" }: ActionProps & {
     sourceKind?: "online" | "local";
     initialUrl?: string;
     initialPath?: string;
     onAccepted?(operationId: string): void;
-    pinnedSource?: {
-        extensionId: string;
-        submitting(planId: string, consent: import("@alcomd/sdk").ExtensionInstallConsent): Promise<void>;
-        accepted(planId: string, operationId: string): Promise<void>;
-        rejected(planId: string): Promise<void>;
-    };
 }) {
     const { t, locale } = useTranslation();
     const completeDialog = useUtilityDialogComplete();
@@ -1030,7 +1024,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const [url, setUrl] = useState(initialUrl);
     const [source, setSource] = useState<import("@alcomd/sdk").ExtensionSourcePreview>();
     const [version, setVersion] = useState("");
-    const visibleVersions = source === undefined ? [] : pinnedSource === undefined ? source.versions : stableInstallVersions(source);
+    const visibleVersions = source?.versions ?? [];
     const selectedSourceVersion = visibleVersions.find((item) => item.version === version);
     const displayName = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "displayName", locale);
     const description = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "description", locale);
@@ -1050,7 +1044,6 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const hasInstallResources = (reviewed: ExtensionPlan) => reviewed.resources.repositories.length + reviewed.resources.templates.length > 0;
     const reviewingResources = !reviewingTerms && !reviewingPermissions && plan !== undefined && hasInstallResources(plan);
     const apply = async (reviewed: ExtensionPlan, acceptedTerms: boolean) => {
-        const recovering = submitted && operationRequestOutcomeUnknown(feedback.error);
         setSubmitted(true);
         setApplying(true);
         const consent = {
@@ -1058,16 +1051,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
             installationTermsAccepted: acceptedTerms,
             requiredPermissionsAccepted: reviewed.requiredPermissions.length > 0
         };
-        if (pinnedSource !== undefined) {
-            await pinnedSource.submitting(reviewed.planId, consent);
-            if (!current()) return;
-        }
-        const result = await client.extensionApplyInstall(reviewed.planId, consent, reviewed.planId).catch(async (caught: unknown) => {
-            const failure = writeRecoveryError(safeError(caught), recovering);
-            if (pinnedSource !== undefined && !operationRequestOutcomeUnknown(failure)) await pinnedSource.rejected(reviewed.planId);
-            throw failure;
-        });
-        if (pinnedSource !== undefined) await pinnedSource.accepted(reviewed.planId, result.operationId);
+        const result = await client.extensionApplyInstall(reviewed.planId, consent, reviewed.planId);
         if (!current()) return;
         setApplying(false);
         setFeedback({ busy: false, operationId: result.operationId });
@@ -1086,7 +1070,6 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
                     ? await client.extensionPlanInstall(path, 0)
                     : await client.extensionPlanInstallFromSource(source!.url, version, source!.sourceFingerprint);
                 if (!current()) return;
-                if (pinnedSource !== undefined && reviewed.extensionId !== pinnedSource.extensionId) throw { code: "extension_source_invalid" };
                 if (!hasPermissionRequests(reviewed)) throw { code: "internal_error" };
                 setTermsAccepted(false);
                 setPlan(reviewed);
@@ -1133,9 +1116,6 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         try {
             const preview = await client.extensionInspectSource(url);
             if (!current()) return;
-            if (pinnedSource !== undefined && (preview.extensionId !== pinnedSource.extensionId || stableInstallVersions(preview).length === 0)) {
-                throw { code: "extension_source_invalid" };
-            }
             setSource(preview);
             // Core returns SemVer-descending versions; prereleases require an explicit selection.
             setVersion(stableInstallVersions(preview)[0]?.version ?? "");
@@ -1150,7 +1130,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
                 <PathField disabled={feedback.busy} id="extension-package" label={t("Extension package")} maxLength={32768} onInput={(value) => { setPath(value); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required value={path} />
                 <Button disabled={feedback.busy} onClick={() => void chooseFile()} type="button" variant="tonal">{t("Select")}</Button>
             </div> : <>
-                <TextField disabled={feedback.busy} readOnly={pinnedSource !== undefined} id="extension-source-url" label={t("Extension source URL")} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void (source === undefined ? inspectSource() : run()); } }} maxLength={8192} value={url} onInput={(value) => { setUrl(value); setSource(undefined); setVersion(""); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required type="url" />
+                <TextField disabled={feedback.busy} id="extension-source-url" label={t("Extension source URL")} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void (source === undefined ? inspectSource() : run()); } }} maxLength={8192} value={url} onInput={(value) => { setUrl(value); setSource(undefined); setVersion(""); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required type="url" />
                 {source === undefined ? null : <section className="extension-source-preview" aria-label={t("Extension source preview")}>
                     {displayName === undefined ? null : <h3 lang="">{displayName}</h3>}
                     <p>{source.extensionId}</p>
@@ -1180,7 +1160,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     </section>;
 }
 
-function stableInstallVersions(source: import("@alcomd/sdk").ExtensionSourcePreview) {
+export function stableInstallVersions(source: import("@alcomd/sdk").ExtensionSourcePreview) {
     return source.versions.filter((item) => item.apiMajor === 1 && !item.version.split("+")[0]!.includes("-"));
 }
 
@@ -1193,7 +1173,7 @@ export function ExtensionActivationSummary({ consent }: { consent: ExtensionActi
     </div>;
 }
 
-export function ExtensionActions({ client, extension, activationConsent, onChanged, onAccepted, operationActive = false, enableOnly = false, onBusyChange }: ActionProps & { extension: ExtensionRecord; activationConsent?: ExtensionActivationConsent; onAccepted?(operationId: string): void; operationActive?: boolean; enableOnly?: boolean; onBusyChange?(busy: boolean): void }) {
+export function ExtensionActions({ client, extension, activationConsent, onChanged, onAccepted, operationActive = false }: ActionProps & { extension: ExtensionRecord; activationConsent?: ExtensionActivationConsent; onAccepted?(operationId: string): void; operationActive?: boolean }) {
     const { t, locale } = useTranslation();
     const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
     const canManageLifecycle = useCapability(capabilities.extensionsLifecycle);
@@ -1208,7 +1188,6 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
     const current = useActionScope(client);
     const pending = useRef(false);
     const close = () => { if (!pending.current && !permissionsBusy) { setMode("none"); setPlan(undefined); setFeedback(INITIAL_FEEDBACK); } };
-    useEffect(() => { onBusyChange?.(feedback.busy); return () => onBusyChange?.(false); }, [feedback.busy, onBusyChange]);
     const open = (next: "permissions" | "uninstall") => { if (!pending.current && !permissionsBusy && !operationActive) { setMode(next); setPlan(undefined); setSubmitted(false); setDeleteData(false); setFeedback(INITIAL_FEEDBACK); } };
     const run = async (kind: "enable" | "disable" | "plan" | "apply") => {
         if (pending.current || operationActive || !canManageLifecycle) return;
@@ -1250,11 +1229,9 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
         {activationConsent !== undefined && (extension.desiredState === "installed_disabled" || quarantined) ? <ExtensionActivationSummary consent={activationConsent} /> : null}
         <div className="action-row">
             <Button disabled={!canManageLifecycle || (activationConsent !== undefined && !canGrant) || feedback.busy || blocked || (extension.desiredState === "enabled" && !quarantined)} onClick={() => void run("enable")} type="button" variant="tonal">{quarantined ? t("Recover extension") : t("Enable")}</Button>
-            {!enableOnly && <>
-                <Button disabled={!canManageLifecycle || feedback.busy || blocked || extension.desiredState !== "enabled"} onClick={() => void run("disable")} type="button" variant="tonal">{t("Disable")}</Button>
-                <Button disabled={feedback.busy || blocked} onClick={() => open("permissions")} type="button" variant="text">{t("Manage permissions")}</Button>
-                <Button className="material-button--danger" disabled={!canManageLifecycle || feedback.busy || blocked} onClick={() => open("uninstall")} type="button" variant="text">{t("Uninstall extension")}</Button>
-            </>}
+            <Button disabled={!canManageLifecycle || feedback.busy || blocked || extension.desiredState !== "enabled"} onClick={() => void run("disable")} type="button" variant="tonal">{t("Disable")}</Button>
+            <Button disabled={feedback.busy || blocked} onClick={() => open("permissions")} type="button" variant="text">{t("Manage permissions")}</Button>
+            <Button className="material-button--danger" disabled={!canManageLifecycle || feedback.busy || blocked} onClick={() => open("uninstall")} type="button" variant="text">{t("Uninstall extension")}</Button>
         </div>
         <MaterialDialog dismissible={!feedback.busy && !permissionsBusy} open={mode !== "none"} onClose={close} title={mode === "permissions" ? t("Extension permissions") : plan === undefined ? t("Uninstall extension") : t("Review extension uninstall")}>
             <p className="extension-package-id">

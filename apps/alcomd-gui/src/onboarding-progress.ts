@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ExtensionInstallConsent } from "@alcomd/sdk";
 
 export type OnboardingPurpose = "general" | "vrchat";
-export type OnboardingStep = "appearance" | "purpose" | "vrchatResources" | "import" | "unityHub" | "directories";
+export type OnboardingStep = "appearance" | "purpose" | "import" | "unityHub" | "directories" | "finish";
 
 export interface PendingOnboardingInstall extends ExtensionInstallConsent {
     planId: string;
@@ -10,7 +10,7 @@ export interface PendingOnboardingInstall extends ExtensionInstallConsent {
 }
 
 export interface OnboardingProgress {
-    completed: Exclude<OnboardingStep, "purpose">[];
+    completed: (Exclude<OnboardingStep, "purpose"> | "vrchatResources")[];
     purpose: OnboardingPurpose | null;
     pendingInstall: PendingOnboardingInstall | null;
 }
@@ -18,31 +18,20 @@ export interface OnboardingProgress {
 export interface OnboardingStore {
     read(): Promise<OnboardingProgress>;
     save(progress: OnboardingProgress): Promise<void>;
+    reset(): Promise<OnboardingProgress>;
 }
 
 export const nativeOnboardingStore: OnboardingStore | undefined = isTauri() ? {
     read: () => invoke("gui_onboarding_get"),
-    save: (progress) => invoke("gui_onboarding_save", { progress })
+    save: (progress) => invoke("gui_onboarding_save", { progress }),
+    reset: () => invoke("gui_onboarding_reset")
 } : undefined;
 
-export function createOnboardingPreview(): OnboardingStore {
-    let progress: OnboardingProgress = { completed: [], purpose: null, pendingInstall: null };
-    return {
-        read: async () => progress,
-        save: async (next) => { progress = next; }
-    };
-}
-
-export function onboardingSteps(purpose: OnboardingPurpose | null): OnboardingStep[] {
-    const steps: OnboardingStep[] = ["appearance", "purpose"];
-    if (purpose === null) return steps;
-    if (purpose === "vrchat") steps.push("vrchatResources");
-    steps.push("import", "unityHub", "directories");
-    return steps;
-}
+export const onboardingSteps = ["appearance", "purpose", "import", "unityHub", "directories"] as const;
 
 export function unfinishedOnboardingStep(progress: OnboardingProgress): OnboardingStep | undefined {
-    return onboardingSteps(progress.purpose).find((step) => step === "purpose"
-        ? progress.purpose === null
-        : !progress.completed.includes(step));
+    if (progress.completed.includes("finish")) return undefined;
+    return onboardingSteps.find((step) => step === "purpose"
+        ? progress.purpose === null || (progress.purpose === "vrchat" && !progress.completed.includes("vrchatResources"))
+        : !progress.completed.includes(step)) ?? "finish";
 }

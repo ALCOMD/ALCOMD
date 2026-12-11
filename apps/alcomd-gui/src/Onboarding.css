@@ -1,45 +1,259 @@
-.onboarding {
+.onboarding-host {
+    display: flex;
+    flex-direction: column;
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    padding: clamp(16px, 4vw, 48px);
+    padding: clamp(12px, 2vmin, 24px);
     background: var(--md-sys-color-surface-container-low);
 }
 
-.onboarding-page {
-    box-sizing: border-box;
-    width: min(100%, 780px);
-    margin-inline: auto;
+.onboarding-host > .onboarding-workspace {
+    flex: none;
+    inline-size: min(100%, 63rem);
+    block-size: min(100%, 40rem);
+    margin: auto;
+}
+
+.onboarding-workspace .onboarding-loading {
+    overflow: auto;
+}
+
+.onboarding-workspace > .onboarding-page {
     display: grid;
-    gap: 20px;
-    padding: clamp(16px, 4vw, 32px);
-    border-radius: 24px;
-    background: var(--md-sys-color-surface-container-lowest);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 8px;
 }
 
-.onboarding-page h1 {
-    margin: 4px 0 0;
-    font-size: clamp(1.5rem, 4vw, 2.25rem);
-    line-height: 1.2;
+@media (min-width: 1101px) {
+    .onboarding-workspace > .onboarding-page { padding-block: 12px; }
 }
 
-.onboarding-progress {
-    margin: 0;
-    color: var(--md-sys-color-on-surface-variant);
+.onboarding-body {
+    container: onboarding-body / inline-size;
+    min-width: 0;
+    overflow: auto;
+    padding: 4px 12px 8px;
+}
+
+.onboarding-footer {
+    padding: 12px 8px 0;
+}
+
+.onboarding-footer > p {
+    margin: 0 0 8px;
+}
+
+.onboarding-workspace .onboarding-sidebar {
+    /* The shared Material navigation list adds 8px inside the sidebar at each edge. */
+    --onboarding-navigation-inset: 8px;
+    overflow: clip;
+    gap: 4px;
+}
+
+.onboarding-step-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.onboarding-sidebar .onboarding-sidebar-footer {
+    display: flex;
+    flex: none;
+    container-type: inline-size;
+    padding-block-end: var(--onboarding-navigation-inset);
+}
+
+.onboarding-sidebar .onboarding-steps {
+    display: grid;
+    gap: 4px;
+    margin-block: 0;
+    padding: var(--onboarding-navigation-inset) 0;
+    list-style: none;
+}
+
+.onboarding-steps li {
+    container-type: inline-size;
+    min-width: 0;
+}
+
+.onboarding-sidebar .onboarding-step-button {
+    width: 100%;
+    height: var(--alcomd-control-height);
+    --md-text-button-container-height: var(--alcomd-control-height);
+    --md-text-button-label-text-color: var(--md-sys-color-on-surface-variant);
+}
+
+.onboarding-step-content {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    inline-size: calc(100cqi - var(--md-text-button-leading-space) - var(--md-text-button-trailing-space));
+    text-align: start;
+}
+
+.onboarding-step-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.onboarding-steps .onboarding-step-icon-button { display: none; }
+
+.onboarding-sidebar [aria-current="step"] > :is(.onboarding-step-button, .onboarding-step-icon-button) {
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--md-sys-color-surface-container-highest);
+    --md-text-button-label-text-color: var(--md-sys-color-on-surface);
+}
+
+.onboarding-step-marker {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--md-sys-color-surface-container-highest);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.onboarding-sidebar-finish-marker > .alcomd-icon { transform: rotate(180deg); }
+
+.onboarding-sidebar [aria-current="step"] .onboarding-step-marker {
+    background: var(--md-sys-color-secondary);
+    color: var(--md-sys-color-on-secondary);
+}
+
+.onboarding-steps [data-completed="true"] .onboarding-step-marker {
+    background: transparent;
+    color: var(--md-sys-color-primary);
+}
+
+@media (max-width: 1100px) {
+    .onboarding-steps li { container-type: normal; display: grid; justify-items: center; }
+    .onboarding-steps .onboarding-step-button { display: none; }
+    .onboarding-steps .onboarding-step-icon-button { display: inline-flex; }
+    .onboarding-sidebar .onboarding-sidebar-finish-button {
+        display: inline-flex;
+        height: 40px;
+        min-inline-size: 48px;
+        --md-text-button-container-height: 40px;
+    }
+    .onboarding-sidebar-finish-button .onboarding-step-content { inline-size: auto; text-align: center; }
+    .onboarding-sidebar-finish-button .onboarding-sidebar-finish-marker { display: none; }
+}
+
+@media (620px < width <= 1100px) {
+    .onboarding-steps .onboarding-step-icon-button {
+        inline-size: 100%;
+        block-size: var(--alcomd-control-height);
+        --md-icon-button-state-layer-width: 100%;
+        --md-icon-button-state-layer-height: var(--alcomd-control-height);
+    }
+    .onboarding-sidebar .onboarding-sidebar-footer { margin-inline: 4px; }
+    .onboarding-sidebar .onboarding-sidebar-finish-button {
+        height: var(--alcomd-control-height);
+        --md-text-button-container-height: var(--alcomd-control-height);
+    }
+    .onboarding-sidebar-finish-button .onboarding-step-label {
+        font-size: 0.75rem;
+        text-wrap: balance;
+    }
+}
+
+@media (max-width: 620px) {
+    .app-body.onboarding-workspace {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .onboarding-workspace > .main-content { margin-inline: 8px; }
+    .onboarding-workspace .onboarding-sidebar {
+        --onboarding-navigation-inset: 0px;
+        padding-block: 4px 0;
+    }
+    .onboarding-step-scroll { flex: none; }
+    .onboarding-sidebar .onboarding-steps { display: flex; flex-wrap: wrap; }
+    .onboarding-sidebar .onboarding-sidebar-footer { justify-content: end; }
+    .onboarding-sidebar .onboarding-sidebar-finish-button { width: auto; }
+    .onboarding-body { padding-inline: 8px; }
+}
+
+@media (max-width: 360px) {
+    .onboarding-sidebar .onboarding-steps { gap: 0; }
 }
 
 .onboarding-content,
-.onboarding-resources,
 .onboarding-purpose fieldset {
     display: grid;
     gap: 16px;
     min-width: 0;
 }
 
-.onboarding-content > p,
-.onboarding-resources > p {
+.onboarding-content > p {
     margin: 0;
 }
+
+.onboarding-content { max-inline-size: 920px; }
+
+.onboarding-finish {
+    min-block-size: 100%;
+    align-content: safe center;
+    justify-items: center;
+    gap: 4px;
+    color: var(--md-sys-color-on-surface-variant);
+    text-align: center;
+}
+
+.onboarding-finish-art {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    inline-size: min(19rem, 100%, max(9rem, 42vh));
+    aspect-ratio: 3 / 2;
+    background:
+        radial-gradient(circle at 18% 36%, var(--md-sys-color-tertiary) 0 2px, transparent 3px),
+        radial-gradient(circle at 83% 67%, var(--md-sys-color-primary) 0 3px, transparent 4px),
+        radial-gradient(circle at 32% 82%, var(--md-sys-color-tertiary) 0 2px, transparent 3px);
+}
+
+.onboarding-finish-art::before,
+.onboarding-finish-art::after {
+    position: absolute;
+    z-index: -1;
+    content: "";
+}
+
+.onboarding-finish-art::before {
+    inset-block: 24%;
+    inset-inline: 9%;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: 50%;
+    transform: rotate(-22deg);
+}
+
+.onboarding-finish-art::after {
+    inset-block-start: 20%;
+    inset-inline-end: 17%;
+    inline-size: 8%;
+    aspect-ratio: 1;
+    border-radius: 35%;
+    background: var(--md-sys-color-tertiary-container);
+    transform: rotate(26deg);
+}
+
+.onboarding-finish-emblem {
+    display: grid;
+    place-items: center;
+    inline-size: 36%;
+    aspect-ratio: 1;
+    border-radius: 35% 30% 38% 31%;
+    color: var(--md-sys-color-on-primary-container);
+    background: var(--md-sys-color-primary-container);
+    transform: rotate(-10deg);
+}
+
+.onboarding-finish-emblem > .alcomd-icon { transform: rotate(10deg) scale(1.85); }
 
 .onboarding-purpose {
     border: 0;
@@ -50,6 +264,10 @@
 .onboarding-purpose .alcomd-radio-options {
     display: grid;
     gap: 12px;
+}
+
+@container onboarding-body (max-width: 520px) {
+    .onboarding-purpose .alcomd-radio-options { grid-template-columns: minmax(0, 1fr); }
 }
 
 .onboarding-purpose .material-toggle {
@@ -88,6 +306,8 @@
     margin-inline-start: auto;
     justify-content: end;
 }
+
+.onboarding-forward > * { min-inline-size: 92px; }
 
 .onboarding-resources > button,
 .onboarding-resources > md-filled-tonal-button {

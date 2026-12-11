@@ -4,18 +4,30 @@ export const onboardingMessages: TranslationTable = {
     "Welcome to {product}": { "zh-CN": "欢迎使用 {product}", "ja-JP": "{product} へようこそ" },
     "What will you use {product} for?": { "zh-CN": "你打算用 {product} 做什么？", "ja-JP": "{product} を何に使いますか？" },
     "Project purpose": { "zh-CN": "项目用途", "ja-JP": "プロジェクトの用途" },
-    "VRChat Resources": { "zh-CN": "VRChat Resources", "ja-JP": "VRChat Resources" },
+    "Choose a project purpose before continuing.": { "zh-CN": "请先选择项目用途，再继续引导。", "ja-JP": "続行する前にプロジェクトの用途を選択してください。" },
     "Project and backup folders": { "zh-CN": "项目和备份目录", "ja-JP": "プロジェクトとバックアップのフォルダー" },
     "Could not read setup progress.": { "zh-CN": "无法读取引导进度。", "ja-JP": "初期設定の進捗を読み込めませんでした。" },
     "Open projects for this session": { "zh-CN": "本次直接打开项目页", "ja-JP": "今回はプロジェクトを開く" },
-    "Preview first-run setup (dev)": { "zh-CN": "打开首次引导（开发）", "ja-JP": "初期設定をプレビュー（開発）" },
-    "Exit setup preview": { "zh-CN": "退出引导预览", "ja-JP": "初期設定プレビューを閉じる" },
+    "Setup guide": { "zh-CN": "引导", "ja-JP": "初期設定ガイド" },
+    "Review setup guide": { "zh-CN": "重新查看引导", "ja-JP": "初期設定ガイドをもう一度見る" },
+    "Restart setup?": { "zh-CN": "重新开始引导？", "ja-JP": "初期設定をやり直しますか？" },
+    "Restart setup": { "zh-CN": "重新开始引导", "ja-JP": "初期設定をやり直す" },
+    "Reset your setup progress and return to the welcome page.": {
+        "zh-CN": "清除引导进度并返回欢迎页。",
+        "ja-JP": "初期設定の進捗をリセットし、最初の画面に戻ります。"
+    },
+    "Could not reset setup progress. Try again.": {
+        "zh-CN": "无法重置引导进度。请重试。",
+        "ja-JP": "初期設定の進捗をリセットできませんでした。もう一度お試しください。"
+    },
+    "Setup progress": { "zh-CN": "引导进度", "ja-JP": "初期設定の進捗" },
+    "Previous": { "zh-CN": "上一步", "ja-JP": "前へ" },
+    "Next": { "zh-CN": "下一步", "ja-JP": "次へ" },
+    "Finish": { "zh-CN": "完成", "ja-JP": "完了" },
+    "Get started with {product}": { "zh-CN": "开始使用 {product}", "ja-JP": "{product} を使い始める" },
+    "Select Finish to open Projects.": { "zh-CN": "点击「完成」进入项目页。", "ja-JP": "「完了」を選ぶとプロジェクト画面が開きます。" },
     "Step {current}": { "zh-CN": "第 {current} 步", "ja-JP": "ステップ {current}" },
     "Step {current} of {total}": { "zh-CN": "第 {current} 步，共 {total} 步", "ja-JP": "ステップ {current}／{total}" },
-    "Manage your projects, packages and templates in one place. Extensions add tools and resources for the projects you work on.": {
-        "zh-CN": "在一处管理项目、软件包和模板。你可以通过扩展添加适合项目的工具和资源。",
-        "ja-JP": "プロジェクト、パッケージ、テンプレートをまとめて管理できます。拡張機能で、作業に合ったツールやリソースを追加できます。"
-    },
     "Settings are not available yet. You can continue with the defaults.": {
         "zh-CN": "设置暂不可用。你可以使用默认设置继续。",
         "ja-JP": "設定はまだ利用できません。既定値のまま続行できます。"
@@ -26,9 +38,9 @@ export const onboardingMessages: TranslationTable = {
         "ja-JP": "プロジェクトを管理し、必要に応じて拡張機能を追加します。"
     },
     "VRChat projects": { "zh-CN": "VRChat 项目", "ja-JP": "VRChat プロジェクト" },
-    "Set up VRChat repositories and templates with VRChat Resources.": {
-        "zh-CN": "通过 VRChat Resources 添加 VRChat 仓库和模板。",
-        "ja-JP": "VRChat Resources で VRChat のリポジトリとテンプレートを追加します。"
+    "Install and enable VRChat Resources for VRChat repositories and project templates.": {
+        "zh-CN": "安装并启用 VRChat Resources，添加 VRChat 仓库和项目模板。",
+        "ja-JP": "VRChat Resources をインストールして有効にし、VRChat のリポジトリとプロジェクトテンプレートを追加します。"
     },
     "Keep the default folders or choose where new projects and backups are saved.": {
         "zh-CN": "使用默认目录，或选择新项目和备份的保存位置。",
@@ -39,25 +51,22 @@ export const onboardingMessages: TranslationTable = {
         "ja-JP": "Enter キーでフォルダーやパスを保存し、Esc キーで編集を取り消します。"
     },
     "Could not save setup progress. Try again.": { "zh-CN": "无法保存引导进度。请重试。", "ja-JP": "初期設定の進捗を保存できませんでした。もう一度お試しください。" },
-    "Enter projects": { "zh-CN": "进入项目", "ja-JP": "プロジェクトを開く" },
-    "Install later": { "zh-CN": "稍后安装", "ja-JP": "後でインストール" },
-    "Install VRChat Resources": { "zh-CN": "安装 VRChat Resources", "ja-JP": "VRChat Resources をインストール" },
-    "VRChat Resources provides official and curated VRChat repositories, plus avatar and world project templates.": {
-        "zh-CN": "VRChat Resources 提供 VRChat 官方和精选仓库，以及虚拟形象和世界项目模板。",
-        "ja-JP": "VRChat Resources は VRChat の公式・厳選リポジトリと、アバター・ワールドのプロジェクトテンプレートを提供します。"
+    "Skip setup": { "zh-CN": "跳过引导", "ja-JP": "スキップ" },
+    "Setting up VRChat Resources…": {
+        "zh-CN": "正在配置 VRChat Resources…",
+        "ja-JP": "VRChat Resources を設定しています…"
     },
-    "VRChat Resources is ready.": { "zh-CN": "VRChat Resources 已就绪。", "ja-JP": "VRChat Resources を使用できます。" },
-    "Could not check whether VRChat Resources is installed.": {
-        "zh-CN": "无法检查 VRChat Resources 的安装状态。",
-        "ja-JP": "VRChat Resources のインストール状況を確認できませんでした。"
+    "Continue without VRChat Resources": {
+        "zh-CN": "暂不安装，继续引导",
+        "ja-JP": "VRChat Resources なしで続行"
     },
-    "Extension management is unavailable on this connection.": {
-        "zh-CN": "当前连接无法管理扩展。",
-        "ja-JP": "現在の接続では拡張機能を管理できません。"
+    "VRChat Resources needs to be reviewed in Extensions.": {
+        "zh-CN": "请在「扩展」中审阅 VRChat Resources 的安装或启用要求。",
+        "ja-JP": "「拡張機能」で VRChat Resources のインストールまたは有効化の要件を確認してください。"
     },
-    "A reviewed installation is pending. Retry to check its result and continue the same request.": {
-        "zh-CN": "有一项已确认的安装尚未结束。重试会检查结果并继续同一请求。",
-        "ja-JP": "確認済みのインストールが保留中です。再試行すると結果を確認し、同じ要求を続行します。"
+    "The installation is still running. Try again to check its progress.": {
+        "zh-CN": "安装仍在进行，重试可查看进度。",
+        "ja-JP": "インストールは進行中です。進捗を確認するにはもう一度お試しください。"
     },
     "The extension installation was interrupted.": { "zh-CN": "扩展安装已中断。", "ja-JP": "拡張機能のインストールが中断されました。" }
 };

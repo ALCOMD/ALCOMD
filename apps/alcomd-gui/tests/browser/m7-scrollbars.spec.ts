@@ -52,6 +52,106 @@ test("all shared lists and page scrollers use the application scrollbar theme", 
     await expectScrollbarTheme(page.locator(".desktop-list-viewport").first());
 });
 
+test("first-run setup centers a bounded workspace and keeps the sidebar, title and footer in place across steps", async ({ page }) => {
+    const layoutBounds = () => page.locator(".app-body").evaluate((element) => {
+        const frame = element.getBoundingClientRect();
+        const navigation = element.querySelector(".primary-navigation")!;
+        const sidebar = navigation.getBoundingClientRect();
+        const firstItem = navigation.querySelector("nav .navigation-item, .onboarding-steps > li")!.getBoundingClientRect();
+        const main = element.querySelector(".main-content")!.getBoundingClientRect();
+        return {
+            railWidth: sidebar.width,
+            firstItemInset: firstItem.y - sidebar.y,
+            firstItemHeight: firstItem.height,
+            mainStart: main.x - frame.x,
+            mainInset: frame.right - main.right,
+        };
+    });
+    await page.setViewportSize({ width: 1400, height: 760 });
+    await page.goto("/browser-harness.html?route=%2Fprojects&state=ready");
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    const wideBounds = await layoutBounds();
+    await page.setViewportSize({ width: 900, height: 760 });
+    const railBounds = await layoutBounds();
+    await page.goto("/browser-harness.html?onboarding-fixture=disabled");
+    const viewport = page.getByRole("main");
+    await expect(viewport.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    const body = viewport.locator(".onboarding-body");
+    const workspace = page.locator(".onboarding-workspace");
+    for (const [width, expected] of [[900, railBounds], [1400, wideBounds]] as const) {
+        await page.setViewportSize({ width, height: 760 });
+        expect(await layoutBounds()).toEqual(expected);
+        const appearance = (await viewport.getByRole("region", { name: "Appearance", exact: true }).boundingBox())!;
+        const theme = (await viewport.getByRole("region", { name: "Theme", exact: true }).boundingBox())!;
+        expect(theme.x).toBe(appearance.x);
+        expect(theme.width).toBe(appearance.width);
+        expect(theme.y).toBeGreaterThanOrEqual(appearance.y + appearance.height);
+        const { x, y, width: frameWidth, height: frameHeight } = (await workspace.boundingBox())!;
+        expect(x).toBeGreaterThan(0);
+        expect(y).toBeGreaterThan(0);
+        expect(frameWidth).toBeLessThanOrEqual(1008);
+        expect(frameHeight).toBeLessThanOrEqual(640);
+        expect(Math.abs(width - frameWidth - 2 * x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(760 - frameHeight - 2 * y)).toBeLessThanOrEqual(1);
+    }
+    await expectScrollbarTheme(body);
+    await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+
+    const chromeBounds = () => page.locator(".app-body").evaluate((element) => [".onboarding-sidebar", "header", "footer"].map((selector) => {
+        const { x, y, width, height } = element.querySelector(selector)!.getBoundingClientRect();
+        return { x, y, width, height };
+    }));
+    const welcome = await chromeBounds();
+    const next = viewport.getByRole("button", { name: "Next", exact: true });
+    await next.click();
+    await expect(viewport.getByRole("heading", { name: "What will you use ALCOMD for?" })).toBeFocused();
+    await expectScrollbarTheme(body);
+    await expect(body.locator(":scope > .os-scrollbar-visible")).toHaveCount(0);
+    expect(await chromeBounds()).toEqual(welcome);
+    await viewport.getByRole("radio", { name: "VRChat projects" }).click();
+    expect(await chromeBounds()).toEqual(welcome);
+    await next.click();
+    await expect(viewport.getByRole("heading", { name: "Import existing data", exact: true })).toBeFocused();
+    expect(await chromeBounds()).toEqual(welcome);
+});
+
+test("first-run setup uses the shared scrollbar and responds to wheel and keyboard input after resizing", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 760 });
+    await page.goto("/browser-harness.html?onboarding-fixture=fresh");
+    const viewport = page.getByRole("main");
+    const welcome = viewport.getByRole("heading", { name: "Welcome to ALCOMD" });
+    await expect(welcome).toBeFocused();
+    await page.setViewportSize({ width: 560, height: 480 });
+    const progress = page.getByRole("list", { name: "Setup progress" });
+    const layout = (await progress.boundingBox())!;
+    const card = (await viewport.boundingBox())!;
+    expect(layout.y + layout.height).toBeLessThanOrEqual(card.y);
+    const body = viewport.locator(".onboarding-body");
+    const footer = (await viewport.locator("footer").boundingBox())!;
+    await expectScrollbarTheme(body);
+    await expect(body.locator(":scope > .os-scrollbar-vertical")).toHaveClass(/os-scrollbar-visible/);
+
+    await page.keyboard.press("Tab");
+    await expect(body).toBeFocused();
+    await body.hover({ position: { x: 8, y: 80 } });
+    await page.mouse.wheel(0, 220);
+    await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("End");
+    await expect(viewport.getByRole("combobox", { name: "Color scheme", exact: true })).toBeInViewport({ ratio: 0.95 });
+    expect(await viewport.locator("footer").boundingBox()).toEqual(footer);
+    await page.keyboard.press("Home");
+    await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBe(0);
+    await viewport.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(viewport.getByRole("heading", { name: "What will you use ALCOMD for?" })).toBeFocused();
+    await expect(body.locator(":scope > .os-scrollbar")).toHaveCount(2);
+    await page.setViewportSize({ width: 320, height: 440 });
+    const choices = viewport.locator(".onboarding-purpose .material-toggle");
+    const general = (await choices.nth(0).boundingBox())!;
+    const vrchat = (await choices.nth(1).boundingBox())!;
+    expect(vrchat.y).toBeGreaterThanOrEqual(general.y + general.height);
+    await expect.poll(() => body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+});
+
 test("painted scrollbars retain wheel, horizontal scrolling and thumb dragging", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fprojects&state=ready");
     const viewport = page.locator(".desktop-list-viewport");

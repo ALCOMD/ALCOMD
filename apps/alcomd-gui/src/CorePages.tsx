@@ -2551,7 +2551,10 @@ export function AboutPage({ client }: PageProps) {
     </section>;
 }
 
-export function SettingsPage(props: PageProps & { category: SettingsCategory; read: PageReadScope; settingsWriter: import("./settings-autosave").SettingsAutosave; onApplied(value: SettingsGetResult): void; }) {
+export function SettingsPage(props: PageProps & {
+    category: SettingsCategory; read: PageReadScope; settingsWriter: import("./settings-autosave").SettingsAutosave;
+    onApplied(value: SettingsGetResult): void; restartOnboarding?(): Promise<void>;
+}) {
     return <SettingsWorkspace {...props} />;
 }
 

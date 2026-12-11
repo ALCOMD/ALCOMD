@@ -18,6 +18,7 @@ enum Step {
     Import,
     UnityHub,
     Directories,
+    Finish,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -47,8 +48,11 @@ pub(crate) struct Progress {
 
 impl Progress {
     fn validate(&self) -> io::Result<()> {
-        let invalid_progress =
-            self.purpose.is_none() && self.completed.iter().any(|step| *step != Step::Appearance);
+        let invalid_progress = self.purpose.is_none()
+            && self
+                .completed
+                .iter()
+                .any(|step| !matches!(step, Step::Appearance | Step::Finish));
         let invalid_install = self.pending_install.as_ref().is_some_and(|install| {
             install.plan_fingerprint.len() != 64
                 || !install
@@ -80,7 +84,8 @@ fn read_progress(path: &Path) -> io::Result<Progress> {
             "onboarding progress is too large",
         ));
     }
-    let progress: Progress = serde_json::from_slice(&bytes)?;
+    let progress: Progress = serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     progress.validate()?;
     Ok(progress)
 }
@@ -97,6 +102,31 @@ fn write_progress(path: &Path, progress: &Progress) -> io::Result<()> {
     staged.as_file().sync_all()?;
     staged.persist(path)?;
     Ok(())
+}
+
+fn reset_progress(path: &Path) -> io::Result<Progress> {
+    match read_progress(path) {
+        Ok(Progress {
+            pending_install: Some(pending_install),
+            ..
+        }) => {
+            let progress = Progress {
+                pending_install: Some(pending_install),
+                ..Progress::default()
+            };
+            // A reviewed installation may already have reached Core.
+            write_progress(path, &progress)?;
+            return Ok(progress);
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+        Err(error) => return Err(error),
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(Progress::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Progress::default()),
+        Err(error) => Err(error),
+    }
 }
 
 fn progress_path(window: &WebviewWindow) -> Result<PathBuf, &'static str> {
@@ -131,6 +161,16 @@ pub(crate) async fn gui_onboarding_save(
         .ok()
         .and_then(Result::ok)
         .ok_or("onboarding_save_failed")
+}
+
+#[tauri::command]
+pub(crate) async fn gui_onboarding_reset(window: WebviewWindow) -> Result<Progress, &'static str> {
+    let path = progress_path(&window)?;
+    tauri::async_runtime::spawn_blocking(move || reset_progress(&path))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or("onboarding_reset_failed")
 }
 
 #[cfg(test)]
@@ -168,6 +208,63 @@ mod tests {
         assert!(!path.exists());
         fs::write(&path, b"{}")?;
         assert!(read_progress(&path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_setup_finishes_without_a_project_purpose() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join(FILE_NAME);
+        let progress = Progress {
+            completed: BTreeSet::from([Step::Finish]),
+            ..Progress::default()
+        };
+        write_progress(&path, &progress)?;
+        assert_eq!(read_progress(&path)?, progress);
+        Ok(())
+    }
+
+    #[test]
+    fn reset_deletes_progress_and_is_idempotent() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join(FILE_NAME);
+        write_progress(
+            &path,
+            &Progress {
+                completed: BTreeSet::from([Step::Appearance]),
+                purpose: Some(Purpose::General),
+                pending_install: None,
+            },
+        )?;
+        assert_eq!(reset_progress(&path)?, Progress::default());
+        assert!(!path.exists());
+        assert_eq!(reset_progress(&path)?, Progress::default());
+        fs::write(&path, b"{")?;
+        assert_eq!(reset_progress(&path)?, Progress::default());
+        assert!(!path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reset_preserves_the_reviewed_installation_for_recovery() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join(FILE_NAME);
+        let mut progress = Progress {
+            completed: BTreeSet::from([Step::Appearance]),
+            purpose: Some(Purpose::Vrchat),
+            pending_install: Some(PendingInstall {
+                plan_id: Uuid::new_v4(),
+                plan_fingerprint: "a".repeat(64),
+                installation_terms_accepted: true,
+                required_permissions_accepted: true,
+                operation_id: None,
+            }),
+        };
+        write_progress(&path, &progress)?;
+        progress.completed.clear();
+        progress.purpose = None;
+        assert_eq!(reset_progress(&path)?, progress);
+        assert_eq!(read_progress(&path)?, progress);
         Ok(())
     }
 }

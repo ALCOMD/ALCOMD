@@ -30,6 +30,7 @@ declare global { interface Window { h4Management: ManagementFixture } }
 /** Opt-in public DTO fixture. It never reads or writes the native Core environment. */
 export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParams): GuiRpcClient {
     const onboarding = query.get("onboarding-fixture");
+    const onboardingSource = `https://alcomd.github.io/alcomd-vrchat-resources/${ONBOARDING_VRCHAT}/index.json`;
     const addedId = onboarding === null || onboarding === "wrong-source" ? H4_ADDED : ONBOARDING_VRCHAT;
     const hash = "a".repeat(64);
     const localTarget = "b".repeat(64);
@@ -147,7 +148,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             state: "unapplied", sourceKind: action === "install" ? "local_owner_selected" : "not_applicable", extensionId,
             version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: hash,
             dataDisposition, planFingerprint: hash, uiProtocol: "portable-v1",
-            requiredPermissions: query.has("h4-no-required") ? [] : query.has("m8-tool-provider") ? ["repositories.read"] : ["projects.read"], optionalPermissions: query.has("m8-tool-provider") ? providerPermissions.filter((p) => p !== "repositories.read") : ["background.run"],
+            requiredPermissions: query.has("h4-no-required") || (extensionId === ONBOARDING_VRCHAT && !query.has("onboarding-required")) ? [] : query.has("m8-tool-provider") ? ["repositories.read"] : ["projects.read"], optionalPermissions: query.has("m8-tool-provider") ? providerPermissions.filter((p) => p !== "repositories.read") : ["background.run"],
             ...(query.has("h4-terms") ? { installationTerms: { title: "Fixture usage terms", text: "Use this extension only with disposable test data.\n".repeat(query.has("h4-long-terms") ? 400 : 1) } } : {}) };
         plans.set(result.planId, result);
         return structuredClone(result);
@@ -201,10 +202,12 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async extensionGet(extensionId) {
             log("extensions.get", { extensionId });
-            const consent = scopedActivation && extensionId === H4_ALPHA
+            const consent = (scopedActivation && extensionId === H4_ALPHA) || (query.has("onboarding-activation") && extensionId === ONBOARDING_VRCHAT)
                 ? { activationConsent: { packageDigest: hash, targets: ["Discord desktop (discord · discord.exe · Discord Inc.)"] } }
                 : {};
-            return response("extensions.get", { extension: structuredClone(installed(extensionId)), mcpTools: structuredClone(toolPreviews), cliCommands: [], ...consent });
+            const extension = installed(extensionId);
+            const installationSource = extensionId === ONBOARDING_VRCHAT ? { url: onboardingSource, version: extension.version } : undefined;
+            return response("extensions.get", { extension: structuredClone(extension), installationSource, mcpTools: structuredClone(toolPreviews), cliCommands: [], ...consent });
         },
         async extensionPermissionsList(extensionId, cursor) {
             log("extensions.permissions.list", { extensionId, ...(cursor === undefined ? {} : { cursor }) });
