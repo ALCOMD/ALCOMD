@@ -701,7 +701,7 @@ where
                             if !requested {
                                 #[cfg(windows)]
                                 { pending_report=(Vec::new(),None); }
-                                applications.extension_runtime.resume();
+                                applications.extension_runtime.resume().await;
                                 applications.m6.resume_runtime(current_time_ms().map_err(bind_as_io)?).await.map_err(|_|io::Error::other("Backend resume failed"))?;
                             }
                             uninstalling = requested;

@@ -490,17 +490,7 @@ impl PlatformExtensionRuntime {
         for p in self.all() {
             p.request_stop(Reason::Maintenance);
             if p.exited() {
-                self.finish_process(&p).await;
-                if let Some(apps) = self.live.apps.get().and_then(Weak::upgrade) {
-                    use alcomd_application::M6Store;
-                    let _ = apps
-                        .store
-                        .mark_instance_stopped(
-                            p.instance.extension_id.clone(),
-                            super::current_time_ms().unwrap_or_default(),
-                        )
-                        .await;
-                }
+                self.retire_maintenance_exit(&p).await;
             } else {
                 pending.push(locked(&p.child).id());
             }
@@ -508,15 +498,35 @@ impl PlatformExtensionRuntime {
         pending.sort_unstable();
         pending
     }
-    pub(super) fn resume(&self) {
-        self.live.maintenance.store(false, Ordering::Release);
+    async fn retire_maintenance_exit(&self, p: &Arc<Process>) {
+        self.finish_process(p).await;
+        if let Some(apps) = self.live.apps.get().and_then(Weak::upgrade) {
+            use alcomd_application::M6Store;
+            let _ = apps
+                .store
+                .mark_instance_stopped(
+                    p.instance.extension_id.clone(),
+                    super::current_time_ms().unwrap_or_default(),
+                )
+                .await;
+        }
+    }
+    pub(super) async fn resume(&self) {
+        // Keep starts blocked until exits since the last maintenance poll have
+        // been reconciled. A dead instance must not suppress a follower restart.
         for p in self.all() {
-            let mut state = locked(&p.activity);
-            if state.reason == Some(Reason::Maintenance) && !p.exited() {
+            if locked(&p.activity).reason != Some(Reason::Maintenance) {
+                continue;
+            }
+            if p.exited() {
+                self.retire_maintenance_exit(&p).await;
+            } else {
+                let mut state = locked(&p.activity);
                 state.reason = None;
                 state.shutdown_sent = false;
             }
         }
+        self.live.maintenance.store(false, Ordering::Release);
     }
 }
 
@@ -1026,6 +1036,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resume_retires_a_follower_that_exited_between_maintenance_polls() {
+        let (runtime, process, _rx) = rig();
+        locked(&process.activity).mode = app::ExtensionRunMode::FollowCore;
+        let pid = locked(&process.child).id();
+        assert_eq!(runtime.maintenance().await, vec![pid]);
+        locked(&process.child).stdin.take();
+        locked(&process.child).wait().expect("shutdown after EOF");
+        runtime.resume().await;
+        assert!(
+            runtime
+                .running(&process.instance.extension_id)
+                .await
+                .is_none()
+        );
+        assert!(!runtime.live.maintenance.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
     async fn saturation_cancellation_and_maintenance_never_kill_the_pending_child() {
         let (runtime, p, rx) = rig();
         p.ready.send_replace(Some(true));
@@ -1074,7 +1102,7 @@ mod tests {
         );
         assert_eq!(runtime.maintenance().await, vec![pid]);
         assert!(rx.try_recv().is_err(), "shutdown not repeated");
-        runtime.resume();
+        runtime.resume().await;
         assert!(locked(&p.activity).reason.is_none());
         assert!(!p.exited());
         let mut activity = locked(&p.activity);
