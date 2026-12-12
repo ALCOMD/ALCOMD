@@ -226,6 +226,8 @@ fn source_unavailable(error: &AnyObject) -> bool {
     if !matches!(code, 1002 | 2001) {
         return false;
     }
+    // SAFETY: NSError.userInfo is an NSDictionary. NSUnderlyingError, when present,
+    // holds an NSError. Retained keeps both objects alive while we read code and domain.
     unsafe {
         let info: Retained<AnyObject> = msg_send![error, userInfo];
         let key = NSString::from_str("NSUnderlyingError");
