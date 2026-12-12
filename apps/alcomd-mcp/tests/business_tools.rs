@@ -1352,12 +1352,10 @@ async fn transport_risks(http: bool) {
             )
             .await
             .expect("cancelled handler releases its interrupted connection")
-            .expect("bounded tool failure");
-            if http.is_some() {
-                assert_eq!(data(followup)["project_id"], id);
-            } else {
-                error(followup, "core_unavailable");
-            }
+            .expect("follow-up read on a fresh Core connection");
+            // STDIO replaces its interrupted stream within the same SDK session.
+            // HTTP already opens a separate stream for each request.
+            assert_eq!(data(followup)["project_id"], id);
             gate.release();
         } else if index == 1 {
             // Send a genuine length-prefixed Core response, truncate its body
