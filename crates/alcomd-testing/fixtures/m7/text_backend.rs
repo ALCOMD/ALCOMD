@@ -134,6 +134,31 @@ fn receive(input: &mut impl Read) -> io::Result<Value> {
     input.read_exact(&mut data)?;
     Ok(serde_json::from_slice(&data)?)
 }
+fn check_report_replay(input: &mut impl Read, out: &mut impl Write) -> io::Result<()> {
+    let mut report = |params: &Value| -> io::Result<Value> {
+        send(
+            out,
+            &json!({"id":"report","method":"activity.report","params":params}),
+        )?;
+        receive(input)
+    };
+    let mut event = json!({"eventId":"begin","action":"test","step":"check","outcome":"started"});
+    let start = report(&event)?;
+    assert_eq!(start["result"]["accepted"], true);
+    event["executionId"] = start["result"]["executionId"].clone();
+    event["eventId"] = json!("finish");
+    event["outcome"] = json!("succeeded");
+    assert_eq!(report(&event)?["result"]["accepted"], true);
+    let replay = report(&event)?;
+    assert_eq!(replay["result"]["accepted"], false);
+    assert_eq!(replay["result"]["executionId"], event["executionId"]);
+    event["outcome"] = json!("failed");
+    assert_eq!(report(&event)?["error"]["code"], "idempotency_conflict");
+    event["eventId"] = json!("extra");
+    assert_eq!(report(&event)?["error"]["code"], "extension_instance_stale");
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let mut sessions = HashMap::<String, Session>::new();
     let mut input = io::stdin().lock();
@@ -149,6 +174,9 @@ fn main() -> io::Result<()> {
                 if method == "pages.dispatch"
                     && matches!(p["action"].as_str(), Some("task" | "crash" | "invalid"))
                 {
+                    if p["action"] == "task" {
+                        check_report_replay(&mut input, &mut out)?;
+                    }
                     let task_id = p["action"].as_str().expect("task action");
                     for (name, params) in [
                         ("task.start", json!({"callId":p["callId"],"taskId":task_id})),

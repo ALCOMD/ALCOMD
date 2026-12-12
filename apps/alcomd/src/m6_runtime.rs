@@ -758,10 +758,16 @@ async fn callback(
                 serde_json::from_value(input).map_err(|_| invalid())?;
             if !managed {
                 if let Some(id) = &report.execution_id {
-                    if !locked(&p.activity).reports.contains(id) {
-                        return Err(stale());
-                    }
                     context.execution_id = id.clone();
+                    if !locked(&p.activity).reports.contains(id) {
+                        let execution = apps
+                            .store
+                            .autonomous_activity_receipt(context, report)
+                            .await
+                            .map_err(callback_failure)?
+                            .ok_or_else(stale)?;
+                        return Ok(json!({"accepted":false,"executionId":execution}));
+                    }
                 } else {
                     context.execution_id = uid();
                 }

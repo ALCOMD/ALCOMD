@@ -456,9 +456,31 @@ async fn autonomous_start_replay_returns_the_saved_execution_and_can_finish_it()
     };
     assert_eq!(
         store
-            .record_extension_activity(background.clone(), finish)
+            .record_extension_activity(background.clone(), finish.clone())
             .await,
         Ok((true, original.clone()))
+    );
+    assert_eq!(
+        store
+            .autonomous_activity_receipt(background.clone(), finish.clone())
+            .await,
+        Ok(Some(original.clone()))
+    );
+    let mut changed = finish.clone();
+    changed.outcome = LogOutcome::Failed;
+    assert_eq!(
+        store
+            .autonomous_activity_receipt(background.clone(), changed)
+            .await,
+        Err(ToolError::IdempotencyConflict)
+    );
+    let mut fresh = finish;
+    fresh.event_id = "new_event".into();
+    assert_eq!(
+        store
+            .autonomous_activity_receipt(background.clone(), fresh)
+            .await,
+        Ok(None)
     );
     let page = logs(&store, &background.owner, LogFilter::default()).await;
     assert_eq!(page.entries.len(), 2);

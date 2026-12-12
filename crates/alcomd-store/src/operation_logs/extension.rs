@@ -321,24 +321,19 @@ fn entry(
     })
 }
 
-pub(super) fn report_on(
-    db: &mut Connection,
+fn report_receipt(
+    db: &Connection,
     context: &ExtensionLogContext,
     report: &ExtensionActivityReport,
-    occurred_at_ms: u64,
-) -> Result<(bool, String), ToolError> {
-    if !report.valid(context) {
-        return Err(ToolError::InvalidInput);
-    }
-    let tx = db.transaction().map_err(|_| ToolError::Unavailable)?;
-    let linked = active(&tx, context)?;
+    linked: &Association,
+) -> Result<(String, Option<String>), ToolError> {
     let fingerprint = tool_request_fingerprint(
         "activity.report",
         &serde_json::json!({
             "owner": context.owner.as_str(), "callId": linked.call_id, "report": report
         }),
     )?;
-    let saved: Option<(String, String)> = tx
+    let saved: Option<(String, String)> = db
         .query_row(
             "SELECT report_fingerprint, execution_id FROM operation_log_entries WHERE extension_id=?1
          AND json_extract(extension_json,'$.packageDigest')=?2 AND report_event_id=?3",
@@ -353,10 +348,28 @@ pub(super) fn report_on(
         .map_err(|_| ToolError::Unavailable)?;
     if let Some((saved, execution_id)) = saved {
         return if saved == fingerprint {
-            Ok((false, execution_id))
+            Ok((fingerprint, Some(execution_id)))
         } else {
             Err(ToolError::IdempotencyConflict)
         };
+    }
+    Ok((fingerprint, None))
+}
+
+pub(super) fn report_on(
+    db: &mut Connection,
+    context: &ExtensionLogContext,
+    report: &ExtensionActivityReport,
+    occurred_at_ms: u64,
+) -> Result<(bool, String), ToolError> {
+    if !report.valid(context) {
+        return Err(ToolError::InvalidInput);
+    }
+    let tx = db.transaction().map_err(|_| ToolError::Unavailable)?;
+    let linked = active(&tx, context)?;
+    let (fingerprint, saved) = report_receipt(&tx, context, report, &linked)?;
+    if let Some(execution_id) = saved {
+        return Ok((false, execution_id));
     }
     let fact = entry(
         context,
@@ -395,6 +408,30 @@ pub(super) fn report_on(
 }
 
 impl StateStoreHandle {
+    /// A terminal autonomous report can lose its acknowledgement. Only look
+    /// up the original event here, never append to an inactive execution.
+    pub async fn autonomous_activity_receipt(
+        &self,
+        context: ExtensionLogContext,
+        report: ExtensionActivityReport,
+    ) -> Result<Option<String>, ToolError> {
+        if !report.valid(&context) || report.execution_id.is_none() {
+            return Err(ToolError::InvalidInput);
+        }
+        self.request_worker(
+            move |db| {
+                let linked = active(db, &context)?;
+                if linked.call_id.is_some() {
+                    return Err(ToolError::PermissionDenied);
+                }
+                let (_, saved) = report_receipt(db, &context, &report, &linked)?;
+                Ok(saved)
+            },
+            || ToolError::Unavailable,
+        )
+        .await
+    }
+
     /// Returns whether a new row was written and its durable execution ID.
     /// Autonomous retries may arrive with a different provisional ID.
     pub async fn record_extension_activity(
