@@ -408,14 +408,14 @@ pub(super) fn report_on(
 }
 
 impl StateStoreHandle {
-    /// A terminal autonomous report can lose its acknowledgement. Only look
-    /// up the original event here, never append to an inactive execution.
+    /// Look up a lost acknowledgement without adding an event to an inactive
+    /// execution or admitting another start while the backend is at capacity.
     pub async fn autonomous_activity_receipt(
         &self,
         context: ExtensionLogContext,
         report: ExtensionActivityReport,
     ) -> Result<Option<String>, ToolError> {
-        if !report.valid(&context) || report.execution_id.is_none() {
+        if !report.valid(&context) {
             return Err(ToolError::InvalidInput);
         }
         self.request_worker(

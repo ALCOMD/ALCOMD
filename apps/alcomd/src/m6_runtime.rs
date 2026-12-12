@@ -44,6 +44,7 @@ pub(super) struct PlatformExtensionRuntime {
 struct Process {
     instance: Instance,
     mode_change: tokio::sync::Mutex<()>,
+    reports: tokio::sync::Mutex<HashSet<String>>,
     child: Mutex<Child>,
     #[cfg(windows)]
     job: OnceLock<std::os::windows::io::OwnedHandle>,
@@ -63,7 +64,6 @@ struct Activity {
     sessions: HashSet<String>,
     tasks: HashSet<String>,
     cancelling: HashSet<String>,
-    reports: HashSet<String>,
     reason: Option<Reason>,
     outstanding: usize,
     shutdown_sent: bool,
@@ -241,6 +241,7 @@ impl Process {
         let process = Arc::new(Self {
             instance: context.instance,
             mode_change: tokio::sync::Mutex::new(()),
+            reports: tokio::sync::Mutex::default(),
             child: Mutex::new(child),
             #[cfg(windows)]
             job: OnceLock::new(),
@@ -254,7 +255,6 @@ impl Process {
                 sessions: HashSet::new(),
                 tasks: HashSet::new(),
                 cancelling: HashSet::new(),
-                reports: HashSet::new(),
                 reason: None,
                 outstanding: 0,
                 shutdown_sent: false,
@@ -756,36 +756,50 @@ async fn callback(
         "activity.report" => {
             let report: app::ExtensionActivityReport =
                 serde_json::from_value(input).map_err(|_| invalid())?;
-            if !managed {
-                if let Some(id) = &report.execution_id {
-                    context.execution_id = id.clone();
-                    if !locked(&p.activity).reports.contains(id) {
-                        let execution = apps
-                            .store
-                            .autonomous_activity_receipt(context, report)
-                            .await
-                            .map_err(callback_failure)?
-                            .ok_or_else(stale)?;
-                        return Ok(json!({"accepted":false,"executionId":execution}));
-                    }
-                } else {
-                    context.execution_id = uid();
+            let ongoing = matches!(
+                report.outcome,
+                app::LogOutcome::Started | app::LogOutcome::Waiting
+            );
+            // Serialize autonomous admission and persistence per process. Concurrent
+            // starts must not both acknowledge the last available slot.
+            let mut reports = if managed {
+                None
+            } else {
+                Some(p.reports.lock().await)
+            };
+            if let Some(active) = &reports {
+                context.execution_id = report.execution_id.clone().unwrap_or_else(uid);
+                let inactive = report
+                    .execution_id
+                    .as_ref()
+                    .is_some_and(|id| !active.contains(id));
+                let full = ongoing && report.execution_id.is_none() && active.len() >= 128;
+                if inactive || full {
+                    let execution = apps
+                        .store
+                        .autonomous_activity_receipt(context, report)
+                        .await
+                        .map_err(callback_failure)?
+                        .ok_or_else(|| {
+                            if full {
+                                callback_error("resource_limit")
+                            } else {
+                                stale()
+                            }
+                        })?;
+                    return Ok(json!({"accepted":false,"executionId":execution}));
                 }
             }
-            let outcome = report.outcome;
             let (accepted, execution) = apps
                 .store
                 .record_extension_activity(context, report)
                 .await
                 .map_err(callback_failure)?;
-            if !managed && accepted {
-                let mut activity = locked(&p.activity);
-                if matches!(outcome, app::LogOutcome::Started | app::LogOutcome::Waiting) {
-                    if activity.reports.len() < 128 {
-                        activity.reports.insert(execution.clone());
-                    }
+            if accepted && let Some(active) = &mut reports {
+                if ongoing {
+                    active.insert(execution.clone());
                 } else {
-                    activity.reports.remove(&execution);
+                    active.remove(&execution);
                 }
             }
             Ok(json!({"accepted":accepted,"executionId":execution}))

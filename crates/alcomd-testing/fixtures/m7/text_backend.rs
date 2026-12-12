@@ -156,6 +156,27 @@ fn check_report_replay(input: &mut impl Read, out: &mut impl Write) -> io::Resul
     assert_eq!(report(&event)?["error"]["code"], "idempotency_conflict");
     event["eventId"] = json!("extra");
     assert_eq!(report(&event)?["error"]["code"], "extension_instance_stale");
+
+    // Stay below the independent 60-event-per-second log limit.
+    let mut start = json!({"eventId":"slot","action":"test","step":"capacity","outcome":"started"});
+    let mut last = Value::Null;
+    for i in 0..128 {
+        if i == 45 || i == 90 {
+            std::thread::sleep(std::time::Duration::from_millis(1050));
+        }
+        start["eventId"] = json!(format!("slot_{i}"));
+        last = report(&start)?["result"].clone();
+        assert_eq!(last["accepted"], true);
+    }
+    let duplicate = report(&start)?;
+    assert_eq!(duplicate["result"]["accepted"], false);
+    assert_eq!(duplicate["result"]["executionId"], last["executionId"]);
+    start["eventId"] = json!("overflow");
+    assert_eq!(report(&start)?["error"]["code"], "resource_limit");
+    event["executionId"] = last["executionId"].clone();
+    event["eventId"] = json!("free_slot");
+    assert_eq!(report(&event)?["result"]["accepted"], true);
+    assert_eq!(report(&start)?["result"]["accepted"], true);
     Ok(())
 }
 
