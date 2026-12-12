@@ -108,6 +108,22 @@ for (const code of ["revision_conflict", "extension_page_session_stale", "extens
     });
 }
 
+test("a busy receipt lookup retains the original action until it settles", async ({ page }) => {
+    await open(page);
+    await input(page).fill("72");
+    await page.evaluate(() => window.extensionPages.fail("write_outcome_unknown"));
+    await save(page).click();
+    await expect(pageButton(page, "Retry")).toBeVisible();
+    const [original] = await calls(page, "dispatch");
+    await page.evaluate(() => window.extensionPages.fail("extension_busy"));
+    await pageButton(page, "Retry").click();
+    await expect(page.getByRole("alert").filter({ hasText: "extension_busy" })).toBeVisible();
+    await expect(save(page)).toBeDisabled();
+    await pageButton(page, "Retry").click();
+    await expect(pageButton(page, "Retry")).toHaveCount(0);
+    expect(await calls(page, "dispatch")).toEqual([original, original, original]);
+});
+
 test("a disabled page can recover only the original dispatch", async ({ page }) => {
     await open(page);
     await input(page).fill("72");

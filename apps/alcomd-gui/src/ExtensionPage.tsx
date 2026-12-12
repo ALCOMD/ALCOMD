@@ -166,7 +166,9 @@ export function ExtensionPage({ client, extensionId, pageId, locale, navigate, o
             response = params ? await client.extensionPagesDispatch(params) : await client.extensionPagesRefresh(identity);
         } catch (caught) {
             const failure = writeRecoveryError(normalizeRequestError(caught), !!retry);
-            if (identity === session.current?.identity) setRetry(operationRequestOutcomeUnknown(failure) ? params : undefined);
+            // A busy receipt lookup can still acquire an operation ID after this response.
+            const pendingReceipt = !!retry && failure.code === "extension_busy";
+            if (identity === session.current?.identity) setRetry(pendingReceipt || operationRequestOutcomeUnknown(failure) ? params : undefined);
             throw failure;
         }
         if (identity !== session.current?.identity || (!session.current.active && !params)) return;
