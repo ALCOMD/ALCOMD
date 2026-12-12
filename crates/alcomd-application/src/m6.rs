@@ -1573,13 +1573,6 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             return self.store.finish_uninstall(op, m6_time_ms()?).await;
         }
         let live = self.packages.install(op, plan.clone()).await?;
-        let resources = if plan.enable {
-            self.packages
-                .verify_activation(plan.evidence.clone(), live.clone())
-                .await?
-        } else {
-            ExtensionResources::default()
-        };
         if plan.action == "update" {
             self.retries.lock().await.remove(&id);
             self.runtime
@@ -1587,6 +1580,15 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
                 .await?;
             self.store.mark_instance_stopped(id, m6_time_ms()?).await?;
         }
+        // Activation can retain the template archive guard through finish_install.
+        // Drain existing handlers first so their template lookups can still finish.
+        let resources = if plan.enable {
+            self.packages
+                .verify_activation(plan.evidence.clone(), live.clone())
+                .await?
+        } else {
+            ExtensionResources::default()
+        };
         self.store
             .finish_install(op, live, resources, m6_time_ms()?)
             .await
