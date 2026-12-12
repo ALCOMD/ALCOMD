@@ -18,7 +18,7 @@ const uuid = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9
 const aggregateKinds = new Set(["operation", "project", "repository", "unity-installation", "project-unity-launch-config", "project-template", "user-package"]);
 const READS = new Set(["operationsList", "logsRead", "operationGet", "projectsList", "projectGet", "repositoriesList",
     "repositoryGet", "repositoryPackages", "userPackagesList", "userPackageGet", "unityInstallationsList", "unityInstallationGet", "unityProjectLaunchConfigGet",
-    "unityWriterState", "unityLaunchOptions", "projectTemplatesList", "extensionsList", "extensionGet", "extensionPermissionsList", "packageQueryProjectCandidates", "systemStatus", "settingsGet"]);
+    "unityWriterState", "unityLaunchOptions", "projectTemplatesList", "extensionsList", "extensionGet", "extensionCheckUpdate", "packageQueryProjectCandidates", "systemStatus", "settingsGet"]);
 
 export const TASK_TITLES = {
     stateCheck: "Check state",
@@ -29,7 +29,10 @@ export const TASK_TITLES = {
     projectApplyUnityMigration: "Unity migration",
     backupCreate: "Create backup",
     backupRestore: "Restore project",
+    extensionInstall: "Install extension",
+    extensionUpdate: "Update extension",
     extensionApplyInstall: "Install extension",
+    extensionApplyUpdate: "Update extension",
     extensionApplyUninstall: "Uninstall extension"
 } satisfies Partial<Record<keyof GuiRpcClient, string>>;
 export interface AcceptedGuiTask { operationId: string; title: string; resultPath?: string; resultLabel?: string; replayed?: boolean; progressShownInForm?: boolean }

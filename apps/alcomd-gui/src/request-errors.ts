@@ -101,34 +101,33 @@ export function requestErrorMessage(code: string): string {
             return "This extension is not installed. Refresh the extension list.";
         case "extension_not_enabled":
             return "This extension is not enabled. Check its state in extension management.";
-        case "extension_permission_denied":
-        case "extension_scope_denied":
-            return "This action is outside the extension's allowed permissions or scope. Review its access to the selected resource.";
         case "extension_api_unsupported":
-            return "This extension requires an API or permission that this app does not support. Use a compatible extension and app.";
-        case "extension_ui_protocol_unsupported":
             return "This extension uses an unsupported API or interface version. Use a compatible extension and app.";
         case "extension_instance_stale":
-        case "extension_ui_session_not_found":
-        case "extension_ui_session_stale":
+        case "extension_page_session_stale":
             return "The extension session has ended or changed. Refresh its state and reopen its page.";
-        case "extension_ui_snapshot_stale":
-            return "The extension page has changed. Refresh it before making another change.";
-        case "extension_ui_not_available":
+        case "extension_page_unsupported":
+            return "This page needs components unavailable in this GUI.";
+        case "extension_page_unavailable":
             return "This extension does not provide a supported function page. Use its management page instead.";
-        case "extension_ui_document_invalid":
+        case "extension_page_invalid":
             return "The extension returned an invalid page. Check its status before reopening it.";
-        case "extension_ui_action_invalid":
+        case "extension_action_invalid":
             return "This extension action is invalid. Check the inputs or refresh its page before continuing.";
-        case "extension_ui_limit_exceeded":
+        case "extension_data_choice_required":
+            return "Choose whether to reuse existing data or start fresh and keep a copy.";
+        case "extension_timed_out":
+            return "The extension did not respond in time.";
+        case "extension_cancelled":
+            return "The extension action was cancelled.";
         case "extension_resource_limit":
             return "The extension exceeded supported limits. Reduce the input or check its runtime status.";
         case "extension_crashed":
             return "The extension stopped unexpectedly. Check its current state before continuing.";
         case "extension_quarantined":
             return "The extension is quarantined. Review its status before choosing Recover extension.";
-        case "extension_data_quota_exceeded":
-            return "The extension's data limit was reached. Check its status or contact its publisher.";
+        case "extension_busy":
+            return "This extension is busy. Wait for the current task to finish.";
 
         case "repository_not_found":
         case "repository_not_registered":

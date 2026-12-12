@@ -6,4 +6,7 @@
 .operation-log-page .operation-log-lines { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .operation-log-page .operation-log-lines > * { max-width: 100%; }
 .operation-log-page small { color: var(--on-surface-variant); }
+.operation-log-execution { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: all; }
+.operation-log-page .operation-log-match td { background: var(--secondary-container); }
+.operation-log-page .operation-log-hit { color: var(--on-secondary-container); }
 .operation-log-page pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

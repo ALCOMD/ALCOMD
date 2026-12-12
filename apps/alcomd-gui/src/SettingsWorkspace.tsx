@@ -851,8 +851,10 @@ export function SettingsEditor({ category, settingsWriter, snapshot, onApplied, 
                         options={[{ label: t("System"), value: "system" }, { label: t("Enable animations"), value: "full" }, { label: t("Disable animations"), value: "reduced" }]} />
                 </div>}
             </SettingsSection>
-            {!onboarding && <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen)} onRestore={() => settingsWriter.restoreDefaults(
-                { window: { rememberState: false, fullscreen: false } }, { window: { ...baseline.settings.window } })} />}>
+            {!onboarding && <SettingsSection title={t("Window")} hidden={category !== "appearance"} actions={<SettingsResetButton title={t("Window")} disabled={saving.saving || saving.failed || (!settings.window.rememberState && !settings.window.fullscreen && !settings.window.runInBackground)} onRestore={() => settingsWriter.restoreDefaults(
+                { window: { rememberState: false, fullscreen: false, runInBackground: false } }, { window: { ...baseline.settings.window } })} />}>
+                <Checkbox checked={settings.window.runInBackground} label={t("Keep Core running after all clients close")}
+                    onChange={(runInBackground) => settingsWriter.change({ window: { runInBackground } })} />
                 <Checkbox checked={settings.window.fullscreen} label={t("Full screen mode (F11)")}
                     onChange={(fullscreen) => settingsWriter.change({ window: { fullscreen } })} />
                 <Checkbox checked={settings.window.rememberState} label={t("Remember window size and maximized state")}

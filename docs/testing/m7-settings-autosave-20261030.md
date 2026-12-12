@@ -1,5 +1,7 @@
 # M7 H2-A：普通设置即时保存
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 普通设置按所有者要求采用 v3 用户语义：修改即保存，移除整组 Save settings／Discard changes／
 All changes saved 及其旧样式、无用文案和普通草稿逻辑。主题等已有独立 Save／Cancel 的编辑器
 保留明确确认；不把主题调色变成自动保存。只读审计 v3 settings/index.tsx 及普通控件的 mutation

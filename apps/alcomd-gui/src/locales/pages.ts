@@ -161,10 +161,6 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "全部软件包",
         "ja-JP": "すべてのパッケージ"
     },
-    "Approved for this extension": {
-        "zh-CN": "已批准此扩展",
-        "ja-JP": "この拡張機能を承認済み"
-    },
     "Architecture": {
         "zh-CN": "架构",
         "ja-JP": "アーキテクチャ"
@@ -341,6 +337,10 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "文档",
         "ja-JP": "ドキュメント"
     },
+    "Disabled": {
+        "zh-CN": "已停用",
+        "ja-JP": "無効"
+    },
     "Enabled": {
         "zh-CN": "已启用",
         "ja-JP": "有効"
@@ -377,10 +377,6 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "精确匹配的安装",
         "ja-JP": "完全一致するインストール"
     },
-    "Extension action failed: ": {
-        "zh-CN": "扩展操作失败：",
-        "ja-JP": "拡張機能の操作に失敗しました："
-    },
     "Extension detail": {
         "zh-CN": "扩展详情",
         "ja-JP": "拡張機能の詳細"
@@ -396,10 +392,6 @@ export const pageMessages: TranslationTable = {
     "Get started": {
         "zh-CN": "开始使用",
         "ja-JP": "はじめに"
-    },
-    "Grant revision": {
-        "zh-CN": "授权版本",
-        "ja-JP": "権限のリビジョン"
     },
     "Grid view": {
         "zh-CN": "网格视图",
@@ -425,6 +417,10 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "安装／更新所选项至稳定版",
         "ja-JP": "選択した項目の安定版をインストール／更新"
     },
+    "Install an extension from an online source or a local file.": {
+        "zh-CN": "可从在线来源或本地文件安装扩展。",
+        "ja-JP": "オンラインソースまたはローカルファイルから拡張機能をインストールできます。"
+    },
     "Install extension": {
         "zh-CN": "安装扩展",
         "ja-JP": "拡張機能をインストール"
@@ -440,6 +436,10 @@ export const pageMessages: TranslationTable = {
     "Installed and disabled": {
         "zh-CN": "已安装，未启用",
         "ja-JP": "インストール済み・無効"
+    },
+    "Installed extensions": {
+        "zh-CN": "已安装扩展",
+        "ja-JP": "インストール済みの拡張機能"
     },
     "Integrity": {
         "zh-CN": "完整性",
@@ -645,10 +645,6 @@ export const pageMessages: TranslationTable = {
     "Open an extension or change whether it is enabled.": {
         "zh-CN": "打开扩展或更改其启用状态。",
         "ja-JP": "拡張機能を開くか、有効状態を変更します。"
-    },
-    "Open Portable UI": {
-        "zh-CN": "打开扩展界面",
-        "ja-JP": "拡張機能の画面を開く"
     },
     "Open Project Directory": {
         "zh-CN": "打开项目路径",
@@ -1101,10 +1097,6 @@ export const pageMessages: TranslationTable = {
     "The source folder will stay on disk.": {
         "zh-CN": "源文件夹仍将保留在磁盘上。",
         "ja-JP": "元のフォルダーはディスクに残ります。"
-    },
-    "This extension has no Portable UI": {
-        "zh-CN": "此扩展没有可用界面",
-        "ja-JP": "この拡張機能には表示できる画面がありません"
     },
     "This permanently deletes local files and does not use the Recycle Bin or Trash.": {
         "zh-CN": "这将永久删除本地文件，不会移入回收站或废纸篓。",

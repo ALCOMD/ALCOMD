@@ -1,5 +1,7 @@
 # ALCOMD3 v3 GUI 宏观布局基线
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：M7 visual realignment 的只读设计输入；不是源码上游，也不是 M11 的完整 differential parity 证据。本文记录 v3
 具体事实以识别产品连续性，不把其导航树、像素尺寸或每个历史页面冻结为 v4 目标。
 

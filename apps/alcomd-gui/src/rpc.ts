@@ -5,7 +5,7 @@ import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExport
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
 import type { NativeRpcMethods } from "@alcomd/sdk";
 import type { ProjectInventoryParams, ProjectInventoryResult, ProjectRefreshAllParams, ProjectRefreshAllResult, ProjectTemplateEditParams, ProjectTemplateGetParams, ProjectTemplateGetResult } from "@alcomd/sdk";
-import type { ProjectCandidateRequest, ProjectCandidatePage, ExtensionResult, ExtensionPermissionsListResult, ExtensionUiCloseParams, ExtensionUiCloseResult, ExtensionUiDispatchParams, ExtensionUiDispatchResult, ExtensionUiOpenParams, ExtensionUiOpenResult, ExtensionUiRefreshParams, ExtensionUiSnapshotResult, RpcError } from "@alcomd/sdk";
+import type { ProjectCandidateRequest, ProjectCandidatePage, ExtensionResult, RpcError } from "@alcomd/sdk";
 import type { UnityHubOpenResult } from "@alcomd/sdk";
 import type { RepositoryCredentials, RepositoryListCancelParams, RepositoryListCancelResult, RepositoryListExportResult, RepositoryListImportParams, RepositoryListImportPreview, RepositoryListImportPreviewParams, RepositoryListImportResult, RepositoryListInspection, RepositoryListPreview, RepositoryRefreshAllParams, RepositoryRefreshAllResult, RepositoryMoveParams, RepositoryMoveResult, RepositorySetDisplayNameParams } from "@alcomd/sdk";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -15,10 +15,10 @@ import type { GuiUnityWindows, UnityWindowSnapshot } from "./unity-window-observ
 import type { ProjectListView } from "./core-models";
 import { operationRequestOutcomeUnknown, writeRecoveryError } from "./request-errors";
 
-import type { ExtensionGrantResult, ExtensionOperationResult, ExtensionPlanResult, ExtensionsListResult, Operation, OperationAccepted, OperationWriteResult, OperationsListResult, PackageApplyPlanParams, PackageCursor, PackagePlan, PackagePlanBulkParams, PackagePlanDowngradeParams, PackagePlanInstallParams, PackagePlanRemoveParams, PackagePlanResolveParams, PackagePlanReinstallParams, ProjectUnityLaunchConfigMutationResult, ProjectUnityLaunchConfigResult, ProjectResult, ProjectsApplyCopyResult, ProjectsApplyDeleteDirectoryResult, ProjectsPlanCopyResult, ProjectsPlanDeleteDirectoryResult, ProjectsApplyUnityMigrationResult, ProjectsPlanUnityMigrationResult, ProjectUnregisterResult, ProjectWriteResult, ProjectsListResult, RegistryCursor, RepositoriesListResult, RepositoryCursor, RepositoryPackagesResult, RepositoryResult, RepositorySource, RepositoryUnregisterResult, RepositoryWriteResult, SettingsGetResult, SettingsUpdate, SystemStatus, UnityInstallationResult, UnityInstallationRemoveResult, UnityInstallationsListResult, UnityLaunchResult, UnityLaunchOptionsResult, UnityWriterState, UserPackageCursor, UserPackageUnregisterResult, UserPackageResult, UserPackagesListResult, UserPackageWriteResult } from "./core-models";
+import type { ExtensionOperationResult, ExtensionPlanResult, ExtensionsListResult, Operation, OperationAccepted, OperationWriteResult, OperationsListResult, PackageApplyPlanParams, PackageCursor, PackagePlan, PackagePlanBulkParams, PackagePlanDowngradeParams, PackagePlanInstallParams, PackagePlanRemoveParams, PackagePlanResolveParams, PackagePlanReinstallParams, ProjectUnityLaunchConfigMutationResult, ProjectUnityLaunchConfigResult, ProjectResult, ProjectsApplyCopyResult, ProjectsApplyDeleteDirectoryResult, ProjectsPlanCopyResult, ProjectsPlanDeleteDirectoryResult, ProjectsApplyUnityMigrationResult, ProjectsPlanUnityMigrationResult, ProjectUnregisterResult, ProjectWriteResult, ProjectsListResult, RegistryCursor, RepositoriesListResult, RepositoryCursor, RepositoryPackagesResult, RepositoryResult, RepositorySource, RepositoryUnregisterResult, RepositoryWriteResult, SettingsGetResult, SettingsUpdate, SystemStatus, UnityInstallationResult, UnityInstallationRemoveResult, UnityInstallationsListResult, UnityLaunchResult, UnityLaunchOptionsResult, UnityWriterState, UserPackageCursor, UserPackageUnregisterResult, UserPackageResult, UserPackagesListResult, UserPackageWriteResult } from "./core-models";
 
 export type FileDrag = { type: "leave" } | { type: "hover"; x: number; y: number } | { type: "drop"; x: number; y: number; paths: string[] };
-export type NativeFileKind = "backupZip" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment";
+export type NativeFileKind = "backupZip" | "repositoryManifest" | "unityEditor" | "extensionPackage" | "templateAttachment" | "extensionFile";
 type UnityMigrationMode = NativeRpcMethods["projects.applyUnityMigration"]["params"]["target"];
 
 export interface GuiRpcClient {
@@ -40,7 +40,7 @@ export interface GuiRpcClient {
     projectInventory(params: ProjectInventoryParams): Promise<ProjectInventoryResult>;
     openProjectDirectory(projectId: string): Promise<void>;
     selectDirectory(currentPath?: string): Promise<string | undefined>;
-    selectFile(kind: NativeFileKind, currentPath?: string): Promise<string | undefined>;
+    selectFile(kind: NativeFileKind, currentPath?: string, extensions?: string[]): Promise<string | undefined>;
     subscribeFileDrag?(receive: (event: FileDrag) => void): Promise<() => void>;
     selectProjectTemplateFile(mode: "open" | "save", fileName?: string, currentPath?: string): Promise<string | undefined>;
     selectUnityHub(currentPath: string | null): Promise<string | undefined>;
@@ -114,21 +114,23 @@ export interface GuiRpcClient {
     backupRestoreDefaults(params: BackupRestoreDefaultsParams): Promise<BackupRestoreDefaultsResult>;
     extensionsList(cursor?: string): Promise<ExtensionsListResult>;
     extensionGet(extensionId: string): Promise<ExtensionResult>;
-    extensionPermissionsList(extensionId: string, cursor?: string): Promise<ExtensionPermissionsListResult>;
     extensionInspectSource(url: string): Promise<import("@alcomd/sdk").ExtensionSourcePreview>;
-    extensionPlanInstallFromSource(url: string, version: string, expectedSourceFingerprint: string): Promise<ExtensionPlanResult>;
-    extensionPlanInstall(packagePath: string, expectedRevision: number): Promise<ExtensionPlanResult>;
-    extensionApplyInstall(planId: string, consent: import("@alcomd/sdk").ExtensionInstallConsent, idempotencyKey: string): Promise<ExtensionOperationResult>;
-    extensionEnable(extensionId: string, expectedRevision: number, activationPackageDigest: string | undefined, idempotencyKey: string): Promise<ExtensionResult>;
+    extensionPlanInstallFromSource(url: string, version: string, expectedSourceFingerprint: string, options?: import("@alcomd/sdk").ExtensionSourceOptions): Promise<ExtensionPlanResult>;
+    extensionPlanInstall(packagePath: string, expectedRevision: number, options?: import("@alcomd/sdk").ExtensionInstallOptions): Promise<ExtensionPlanResult>;
+    extensionApplyInstall(planId: string, idempotencyKey: string): Promise<ExtensionOperationResult>;
+    extensionEnable(extensionId: string, expectedRevision: number, options: import("@alcomd/sdk").ExtensionEnableOptions, idempotencyKey: string): Promise<ExtensionResult>;
     extensionDisable(extensionId: string, expectedRevision: number, idempotencyKey: string): Promise<ExtensionResult>;
     extensionPlanUninstall(extensionId: string, expectedRevision: number, dataDisposition: "retain_data" | "delete_data"): Promise<ExtensionPlanResult>;
     extensionApplyUninstall(planId: string, idempotencyKey: string): Promise<ExtensionOperationResult>;
-    extensionSetGrant(extensionId: string, permission: string, resourceKind: string, resourceId: string, expectedGrantRevision: number, idempotencyKey: string): Promise<ExtensionGrantResult>;
-    extensionRevokeGrant(extensionId: string, permission: string, resourceKind: string, resourceId: string, expectedGrantRevision: number, idempotencyKey: string): Promise<ExtensionGrantResult>;
-    extensionUiOpen(params: ExtensionUiOpenParams): Promise<ExtensionUiOpenResult>;
-    extensionUiRefresh(params: ExtensionUiRefreshParams): Promise<ExtensionUiSnapshotResult>;
-    extensionUiDispatch(params: ExtensionUiDispatchParams): Promise<ExtensionUiDispatchResult>;
-    extensionUiClose(params: ExtensionUiCloseParams): Promise<ExtensionUiCloseResult>;
+    extensionInstall(params: NativeRpcMethods["extensions.install"]["params"]): Promise<NativeRpcMethods["extensions.install"]["result"]>;
+    extensionUpdate(params: NativeRpcMethods["extensions.update"]["params"]): Promise<NativeRpcMethods["extensions.update"]["result"]>;
+    extensionApplyUpdate(params: NativeRpcMethods["extensions.applyUpdate"]["params"]): Promise<NativeRpcMethods["extensions.applyUpdate"]["result"]>;
+    extensionCheckUpdate(params: NativeRpcMethods["extensions.checkUpdate"]["params"]): Promise<NativeRpcMethods["extensions.checkUpdate"]["result"]>;
+    extensionPagesClose(params: NativeRpcMethods["extensions.pages.close"]["params"]): Promise<NativeRpcMethods["extensions.pages.close"]["result"]>;
+    extensionPagesDispatch(params: NativeRpcMethods["extensions.pages.dispatch"]["params"]): Promise<NativeRpcMethods["extensions.pages.dispatch"]["result"]>;
+    extensionPagesOpen(params: NativeRpcMethods["extensions.pages.open"]["params"]): Promise<NativeRpcMethods["extensions.pages.open"]["result"]>;
+    extensionPagesRefresh(params: NativeRpcMethods["extensions.pages.refresh"]["params"]): Promise<NativeRpcMethods["extensions.pages.refresh"]["result"]>;
+    extensionPlanUpdate(params: NativeRpcMethods["extensions.planUpdate"]["params"]): Promise<NativeRpcMethods["extensions.planUpdate"]["result"]>;
 }
 
 class TauriGuiRpcClient implements GuiRpcClient {
@@ -155,8 +157,8 @@ class TauriGuiRpcClient implements GuiRpcClient {
     clientCatalogList(params: NativeRpcMethods["clients.catalog.list"]["params"]): Promise<NativeRpcMethods["clients.catalog.list"]["result"]> {
         return invokeTyped("gui_client_catalog_list", { params });
     }
-    selectFile(kind: NativeFileKind, currentPath?: string): Promise<string | undefined> {
-        return invokeTyped<string | null>("gui_select_file", { kind, currentPath: currentPath ?? null }).then((path) => path ?? undefined);
+    selectFile(kind: NativeFileKind, currentPath?: string, extensions?: string[]): Promise<string | undefined> {
+        return invokeTyped<string | null>("gui_select_file", { kind, extensions: extensions ?? null, currentPath: currentPath ?? null }).then((path) => path ?? undefined);
     }
 
     subscribeFileDrag(receive: (event: FileDrag) => void): Promise<() => void> {
@@ -531,28 +533,24 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_extension_get", { extensionId });
     }
 
-    extensionPermissionsList(extensionId: string, cursor?: string): Promise<ExtensionPermissionsListResult> {
-        return invokeTyped("gui_extension_permissions_list", { params: { extensionId, limit: 100, ...(cursor === undefined ? {} : { cursor }) } });
-    }
-
     extensionInspectSource(url: string): Promise<import("@alcomd/sdk").ExtensionSourcePreview> {
         return invokeTyped("gui_extension_inspect_source", { params: { url } });
     }
 
-    extensionPlanInstallFromSource(url: string, version: string, expectedSourceFingerprint: string): Promise<ExtensionPlanResult> {
-        return invokeTyped("gui_extension_plan_install_from_source", { params: { url, version, expectedSourceFingerprint } });
+    extensionPlanInstallFromSource(url: string, version: string, expectedSourceFingerprint: string, options?: import("@alcomd/sdk").ExtensionSourceOptions): Promise<ExtensionPlanResult> {
+        return invokeTyped("gui_extension_plan_install_from_source", { params: { url, version, expectedSourceFingerprint, ...options } });
     }
 
-    extensionPlanInstall(packagePath: string, expectedRevision: number): Promise<ExtensionPlanResult> {
-        return invokeTyped("gui_extension_plan_install", { params: { sourceKind: "local_owner_selected", packagePath, expectedRevision } });
+    extensionPlanInstall(packagePath: string, expectedRevision: number, options?: import("@alcomd/sdk").ExtensionInstallOptions): Promise<ExtensionPlanResult> {
+        return invokeTyped("gui_extension_plan_install", { params: { sourceKind: "local_owner_selected", packagePath, expectedRevision, ...options } });
     }
 
-    extensionApplyInstall(planId: string, consent: import("@alcomd/sdk").ExtensionInstallConsent, idempotencyKey: string): Promise<ExtensionOperationResult> {
-        return invokeTyped("gui_extension_apply_install", { params: { planId, consent, idempotencyKey } });
+    extensionApplyInstall(planId: string, idempotencyKey: string): Promise<ExtensionOperationResult> {
+        return invokeTyped("gui_extension_apply_install", { params: { planId, idempotencyKey } });
     }
 
-    extensionEnable(extensionId: string, expectedRevision: number, activationPackageDigest: string | undefined, idempotencyKey: string): Promise<ExtensionResult> {
-        return invokeTyped("gui_extension_enable", { params: { extensionId, expectedRevision, activationPackageDigest, idempotencyKey } });
+    extensionEnable(extensionId: string, expectedRevision: number, options: import("@alcomd/sdk").ExtensionEnableOptions, idempotencyKey: string): Promise<ExtensionResult> {
+        return invokeTyped("gui_extension_enable", { params: { extensionId, expectedRevision, ...options, idempotencyKey } });
     }
 
     extensionDisable(extensionId: string, expectedRevision: number, idempotencyKey: string): Promise<ExtensionResult> {
@@ -567,28 +565,38 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_extension_apply_uninstall", { params: { planId, idempotencyKey } });
     }
 
-    extensionSetGrant(extensionId: string, permission: string, resourceKind: string, resourceId: string, expectedGrantRevision: number, idempotencyKey: string): Promise<ExtensionGrantResult> {
-        return invokeTyped("gui_extension_set_grant", { params: { extensionId, permission, resourceKind, resourceId, expectedGrantRevision, idempotencyKey } });
+    extensionInstall(params: NativeRpcMethods["extensions.install"]["params"]): Promise<NativeRpcMethods["extensions.install"]["result"]> {
+        return invokeTyped("gui_extension_install", { params });
+    }
+    extensionUpdate(params: NativeRpcMethods["extensions.update"]["params"]): Promise<NativeRpcMethods["extensions.update"]["result"]> {
+        return invokeTyped("gui_extension_update", { params });
+    }
+    extensionApplyUpdate(params: NativeRpcMethods["extensions.applyUpdate"]["params"]): Promise<NativeRpcMethods["extensions.applyUpdate"]["result"]> {
+        return invokeTyped("gui_extension_apply_update", { params });
     }
 
-    extensionRevokeGrant(extensionId: string, permission: string, resourceKind: string, resourceId: string, expectedGrantRevision: number, idempotencyKey: string): Promise<ExtensionGrantResult> {
-        return invokeTyped("gui_extension_revoke_grant", { params: { extensionId, permission, resourceKind, resourceId, expectedGrantRevision, idempotencyKey } });
+    extensionCheckUpdate(params: NativeRpcMethods["extensions.checkUpdate"]["params"]): Promise<NativeRpcMethods["extensions.checkUpdate"]["result"]> {
+        return invokeTyped("gui_extension_check_update", { params });
     }
 
-    extensionUiOpen(params: ExtensionUiOpenParams): Promise<ExtensionUiOpenResult> {
-        return invokeTyped("gui_extension_ui_open", { params });
+    extensionPagesClose(params: NativeRpcMethods["extensions.pages.close"]["params"]): Promise<NativeRpcMethods["extensions.pages.close"]["result"]> {
+        return invokeTyped("gui_extension_pages_close", { params });
     }
 
-    extensionUiRefresh(params: ExtensionUiRefreshParams): Promise<ExtensionUiSnapshotResult> {
-        return invokeTyped("gui_extension_ui_refresh", { params });
+    extensionPagesDispatch(params: NativeRpcMethods["extensions.pages.dispatch"]["params"]): Promise<NativeRpcMethods["extensions.pages.dispatch"]["result"]> {
+        return invokeTyped("gui_extension_pages_dispatch", { params });
     }
 
-    extensionUiDispatch(params: ExtensionUiDispatchParams): Promise<ExtensionUiDispatchResult> {
-        return invokeTyped("gui_extension_ui_dispatch", { params });
+    extensionPagesOpen(params: NativeRpcMethods["extensions.pages.open"]["params"]): Promise<NativeRpcMethods["extensions.pages.open"]["result"]> {
+        return invokeTyped("gui_extension_pages_open", { params });
     }
 
-    extensionUiClose(params: ExtensionUiCloseParams): Promise<ExtensionUiCloseResult> {
-        return invokeTyped("gui_extension_ui_close", { params });
+    extensionPagesRefresh(params: NativeRpcMethods["extensions.pages.refresh"]["params"]): Promise<NativeRpcMethods["extensions.pages.refresh"]["result"]> {
+        return invokeTyped("gui_extension_pages_refresh", { params });
+    }
+
+    extensionPlanUpdate(params: NativeRpcMethods["extensions.planUpdate"]["params"]): Promise<NativeRpcMethods["extensions.planUpdate"]["result"]> {
+        return invokeTyped("gui_extension_plan_update", { params });
     }
 }
 

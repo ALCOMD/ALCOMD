@@ -1,4 +1,4 @@
-import type { ExtensionPermissionGrant, ExtensionRecord } from "@alcomd/sdk";
+import type { ExtensionRecord } from "@alcomd/sdk";
 import type { ExtensionPlan, Operation } from "../../src/core-models";
 import type { GuiRpcClient } from "../../src/rpc";
 import { browserCoreEvents } from "./core-events-client";
@@ -12,7 +12,6 @@ export const ONBOARDING_OPERATION = "00000000-0000-4000-8000-000000000920";
 
 interface ManagementRequest { method: string; params: Record<string, unknown> }
 interface PendingManagementRequest { method: string; resolve(): void; reject(code: string): void }
-type ManagementGrant = ExtensionPermissionGrant;
 interface ManagementFixture {
     requests: ManagementRequest[];
     pending: PendingManagementRequest[];
@@ -21,7 +20,6 @@ interface ManagementFixture {
     hold(method: string, held: boolean): void;
     release(method: string, code?: string): boolean;
     complete(state: "succeeded" | "failed" | "cancelled", errorCode?: string): void;
-    setGrants(extensionId: string, values: ManagementGrant[]): void;
     setDesired(extensionId: string, desiredState: "enabled" | "installed_disabled"): void;
 }
 
@@ -33,16 +31,19 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
     const onboardingSource = `https://alcomd.github.io/alcomd-vrchat-resources/${ONBOARDING_VRCHAT}/index.json`;
     const addedId = onboarding === null || onboarding === "wrong-source" ? H4_ADDED : ONBOARDING_VRCHAT;
     const hash = "a".repeat(64);
-    const localTarget = "b".repeat(64);
-    const runtimePermissions: ManagementGrant["permission"][] = ["mcp.connections.read", "mcp.requests.read"];
-    const providerPermissions: ManagementGrant["permission"][] = ["repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "projects.read"];
-    const resourcePermissions = ["projects.manage", "repositories.manage"] as const;
-    const toolPreviews: import("@alcomd/sdk").McpToolPreview[] = query.has("m8-tool-provider") ? [
-        { name: "alcomd_ext_aaaaaaaaaaaaaaaaaaaa_echo", title: "Echo text", description: "Compute a result without Core business access.", requiredPermissions: [], effect: "pure" },
-        { name: "alcomd_ext_aaaaaaaaaaaaaaaaaaaa_apply", title: "Review".repeat(48), description: "LongDescription".repeat(48), requiredPermissions: ["packages.manage"], effect: "apply" }
+    const toolPreviews: import("@alcomd/sdk").ExtensionEntry[] = query.has("m8-tool-provider") ? [
+        { name: "echo", title: "Echo text", description: "Compute a result without Core business access.", inputSchema: { type: "object" }, outputSchema: { type: "string" } },
+        { name: "apply", title: "Review".repeat(48), description: "LongDescription".repeat(48), inputSchema: { type: "object" }, outputSchema: { type: "object" } }
     ] : [];
     const extensions = new Map<string, ExtensionRecord>();
     for (const id of [H4_ALPHA, H4_BETA, H4_GAMMA]) extensions.set(id, record(id));
+    if (query.has("h4-resource-update")) {
+        extensions.set(H4_ALPHA, {
+            ...record(H4_ALPHA), runMode: "resource", runtimeState: "stopped",
+            pages: [], cliCommands: [], mcpTools: [],
+            resources: { repositories: ["https://old.invalid/source.json"], templates: ["avatar"] }
+        });
+    }
     if (onboarding === "enabled" || onboarding === "disabled") {
         const entry = record(ONBOARDING_VRCHAT);
         if (onboarding === "disabled") {
@@ -51,8 +52,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         }
         extensions.set(ONBOARDING_VRCHAT, entry);
     }
-    const scopedActivation = query.has("m9-activation");
-    if (scopedActivation) {
+    if (query.has("h4-disabled")) {
         const alpha = extensions.get(H4_ALPHA)!;
         alpha.desiredState = "installed_disabled";
         alpha.runtimeState = "stopped";
@@ -63,12 +63,6 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         alpha.runtimeState = "stopped";
     }
     const plans = new Map<string, ExtensionPlan>();
-    const grants = new Map<string, ManagementGrant[]>();
-    for (const id of extensions.keys()) grants.set(id, query.has("m8-mcp-permissions") || query.has("m8-tool-provider") ? [] : [
-        { permission: "background.run", resourceKind: "Extension", resourceId: id },
-        { permission: "projects.read", resourceKind: "Global", resourceId: "*" }
-    ]);
-    if (scopedActivation) grants.set(H4_ALPHA, []);
     const tasks = new Map<string, { operation: Operation; plan: ExtensionPlan }>();
     const held = new Set<string>();
     let failure: { method: string; code: string } | undefined;
@@ -85,12 +79,6 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             if (code === undefined) request.resolve(); else request.reject(code);
             return true;
         },
-        setGrants(extensionId, values) {
-            const extension = installed(extensionId);
-            grants.set(extensionId, structuredClone(values));
-            extension.grantRevision += 1;
-            browserCoreEvents.invalidateExtensions();
-        },
         setDesired(extensionId, desiredState) {
             const extension = installed(extensionId);
             extension.desiredState = desiredState;
@@ -104,7 +92,10 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             task.operation = { ...task.operation, state, revision: task.operation.revision + 1, updatedAtMs: 1_700_000_002_000, completedAtMs: 1_700_000_002_000,
                 ...(errorCode === undefined ? {} : { errorCode }) };
             if (state === "succeeded") {
-                if (task.plan.action === "install") extensions.set(task.plan.extensionId, { ...record(task.plan.extensionId), desiredState: "installed_disabled", runtimeState: "stopped" });
+                if (task.plan.action !== "uninstall") extensions.set(task.plan.extensionId, {
+                    ...record(task.plan.extensionId), version: task.plan.version, packageDigest: task.plan.packageDigest,
+                    desiredState: task.plan.enable ? "enabled" : "installed_disabled", runtimeState: "stopped"
+                });
                 else extensions.delete(task.plan.extensionId);
             }
             browserCoreEvents.invalidateExtensions();
@@ -127,7 +118,10 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             : { displayName: extensionId };
         return { extensionId, ...display, version: "1.0.0", apiMajor: 1, packageDigest: hash,
             desiredState: "enabled", quarantineState: "clear", runtimeState: "running",
-            grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } };
+            lifecycleGeneration: 2, revision: 4, archiveDigest: hash,
+            runMode: extensionId === ONBOARDING_VRCHAT && !query.has("onboarding-native") ? "resource" : "on_demand",
+            pages: extensionId === ONBOARDING_VRCHAT ? [] : [{ id: "main", title: "Workspace", components: ["section", "input", "button"] }, { id: "tools", title: "Utilities", components: ["table"] }],
+            cliCommands: structuredClone(toolPreviews), mcpTools: structuredClone(toolPreviews), resources: { repositories: [], templates: [] } };
     }
     function log(method: string, params: Record<string, unknown>) { fixture.requests.push({ method, params: structuredClone(params) }); }
     function response<T>(method: string, value: T): Promise<T> {
@@ -143,18 +137,21 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         if (extension === undefined) throw { code: "extension_not_installed", message: "Extension is not installed." };
         return extension;
     }
-    function plan(action: "install" | "uninstall", extensionId: string, dataDisposition: string): ExtensionPlan {
-        const result: ExtensionPlan = { resources: { repositories: [], templates: [] }, cliCommands: [], mcpTools: action === "install" ? structuredClone(toolPreviews) : [], planId: `00000000-0000-4000-8000-${String(800 + ++nextPlan).padStart(12, "0")}`, action,
+    function plan(action: "install" | "update" | "uninstall", extensionId: string, dataDisposition: ExtensionPlan["dataDisposition"]): ExtensionPlan {
+        const result: ExtensionPlan = { resources: { repositories: [], templates: [] }, mcpTools: action === "install" ? structuredClone(toolPreviews) : [], planId: `00000000-0000-4000-8000-${String(800 + ++nextPlan).padStart(12, "0")}`, action,
             state: "unapplied", sourceKind: action === "install" ? "local_owner_selected" : "not_applicable", extensionId,
             version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: hash,
-            dataDisposition, planFingerprint: hash, uiProtocol: "portable-v1",
-            requiredPermissions: query.has("h4-no-required") || (extensionId === ONBOARDING_VRCHAT && !query.has("onboarding-required")) ? [] : query.has("m8-tool-provider") ? ["repositories.read"] : ["projects.read"], optionalPermissions: query.has("m8-tool-provider") ? providerPermissions.filter((p) => p !== "repositories.read") : ["background.run"],
+            dataDisposition, planFingerprint: hash, displayName: extensionId, enable: false,
+            runMode: record(extensionId).runMode, archiveDigest: hash, pages: record(extensionId).pages,
+            cliCommands: structuredClone(toolPreviews),
+            ...(extensionId === ONBOARDING_VRCHAT ? {} : { target: "windows-x86_64" }),
             ...(query.has("h4-terms") ? { installationTerms: { title: "Fixture usage terms", text: "Use this extension only with disposable test data.\n".repeat(query.has("h4-long-terms") ? 400 : 1) } } : {}) };
         plans.set(result.planId, result);
-        return structuredClone(result);
+        return result;
     }
+    if (query.has("external")) plan("install", H4_ADDED, "not_applicable");
     const receipts = new Map<string, { planId: string; action: string; operationId: string }>();
-    function accept(planId: string, action: "install" | "uninstall", key: string) {
+    function accept(planId: string, action: "install" | "update" | "uninstall", key: string) {
         const receipt = receipts.get(key);
         if (receipt !== undefined) {
             if (receipt.planId !== planId || receipt.action !== action) throw { code: "idempotency_conflict" };
@@ -165,14 +162,13 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         reviewed.state = "applied";
         const operationId = `00000000-0000-4000-8000-${String(900 + ++nextOperation).padStart(12, "0")}`;
         tasks.set(operationId, { plan: reviewed, operation: { operationId, kind: `extensions.${action}`, state: "running", revision: 1,
-            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: action === "install" ? "source_verified" : "grants_revoked" } } });
+            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: action === "install" ? "source_verified" : "stopping" } } });
         receipts.set(key, { planId, action, operationId });
         fixture.lastOperationId = operationId;
         browserCoreEvents.emit("operation", operationId, "operation.created", 1);
         if (action === "uninstall") {
             const current = installed(reviewed.extensionId);
-            grants.set(reviewed.extensionId, []);
-            extensions.set(reviewed.extensionId, { ...current, desiredState: "uninstalling", runtimeState: "stopped", grantRevision: current.grantRevision + 1 });
+            extensions.set(reviewed.extensionId, { ...current, desiredState: "uninstalling", runtimeState: "stopped" });
         }
         return { operationId, replayed: false };
     }
@@ -186,7 +182,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async systemStatus() {
             const status = await base.systemStatus();
-            return { ...status, capabilities: [...new Set([...status.capabilities, "extensions.permissions.read.v1", "extensions.remote-install.v1"])] };
+            return { ...status, capabilities: [...new Set([...status.capabilities, "extensions.remote-install.v1"])] };
         },
         async projectsList(cursor) {
             log("projects.list", cursor === undefined ? {} : { cursor });
@@ -202,26 +198,10 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         },
         async extensionGet(extensionId) {
             log("extensions.get", { extensionId });
-            const consent = (scopedActivation && extensionId === H4_ALPHA) || (query.has("onboarding-activation") && extensionId === ONBOARDING_VRCHAT)
-                ? { activationConsent: { packageDigest: hash, targets: ["Discord desktop (discord · discord.exe · Discord Inc.)"] } }
-                : {};
             const extension = installed(extensionId);
-            const installationSource = extensionId === ONBOARDING_VRCHAT ? { url: onboardingSource, version: extension.version } : undefined;
-            return response("extensions.get", { extension: structuredClone(extension), installationSource, mcpTools: structuredClone(toolPreviews), cliCommands: [], ...consent });
-        },
-        async extensionPermissionsList(extensionId, cursor) {
-            log("extensions.permissions.list", { extensionId, ...(cursor === undefined ? {} : { cursor }) });
-            const extension = installed(extensionId);
-            const parts = cursor?.split(":");
-            if (parts !== undefined && (parts[0] !== extensionId || Number(parts[1]) !== extension.grantRevision)) throw { code: "revision_conflict" };
-            const offset = parts === undefined ? 0 : Number(parts[2]);
-            const all = grants.get(extensionId) ?? [];
-            const page = all.slice(offset, offset + 1);
-            const availablePermissions: ManagementGrant["permission"][] = ["background.run", "projects.read", ...resourcePermissions, "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"];
-            if (scopedActivation) availablePermissions.push("unity.sessions.read", "local-ipc.connect");
-            return response("extensions.permissions.list", { availablePermissions, extensionId, grantRevision: extension.grantRevision,
-                requiredPermissions: query.has("m8-tool-provider") || query.has("m8-mcp-permissions") ? [] : ["projects.read"], optionalPermissions: scopedActivation && extensionId === H4_ALPHA ? ["background.run", "unity.sessions.read", "local-ipc.connect"] : query.has("m8-runtime-permissions") ? runtimePermissions : query.has("m8-tool-provider") ? providerPermissions : query.has("m8-mcp-permissions") ? ["mcp.connections.read", "mcp.requests.read", "projects.read"] : ["background.run"], grants: structuredClone(page),
-                ...(offset + page.length < all.length ? { nextCursor: `${extensionId}:${extension.grantRevision}:${offset + page.length}` } : {}) });
+            const installationSource = extensionId === ONBOARDING_VRCHAT ? { url: onboardingSource, version: extension.version }
+                : query.has("update-source") ? { url: "https://fixture.invalid/source.json", version: extension.version } : undefined;
+            return response("extensions.get", { extension: structuredClone(extension), installationSource });
         },
         async extensionInspectSource(url) {
             log("extensions.inspectSource", { url });
@@ -243,42 +223,100 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
                 ],
             });
         },
-        async extensionPlanInstallFromSource(url, version, expectedSourceFingerprint) {
-            log("extensions.planInstallFromSource", { url, version, expectedSourceFingerprint });
+        async extensionPlanInstallFromSource(url, version, expectedSourceFingerprint, options) {
+            log("extensions.planInstallFromSource", { url, version, expectedSourceFingerprint, ...options });
             const reviewed = plan("install", addedId, "not_applicable");
+            reviewed.enable = options?.enable ?? false;
+            reviewed.dataChoice = options?.dataChoice;
+            if (version === "1.2.0") { reviewed.displayName = "Earlier example"; reviewed.description = "Original description"; }
             reviewed.sourceKind = "remote_extension_source"; reviewed.version = version; reviewed.installationSource = { url, version };
             if (onboarding !== null) reviewed.resources = { repositories: ["VRChat Official", "VRChat Curated"], templates: ["Avatar", "World"] };
             return response("extensions.planInstallFromSource", { plan: reviewed });
         },
-        async extensionPlanInstall(packagePath, expectedRevision) {
-            log("extensions.planInstall", { packagePath, expectedRevision });
+        async extensionPlanInstall(packagePath, expectedRevision, options) {
+            log("extensions.planInstall", { packagePath, expectedRevision, ...options });
             if (expectedRevision !== 0) throw { code: "revision_conflict" };
             if (extensions.has(H4_ADDED)) throw { code: "extension_already_installed" };
-            return response("extensions.planInstall", { plan: plan("install", H4_ADDED, "not_applicable") });
+            const reviewed = plan("install", H4_ADDED, "not_applicable");
+            reviewed.enable = options?.enable ?? false;
+            reviewed.dataChoice = options?.dataChoice;
+            return response("extensions.planInstall", { plan: reviewed });
         },
-        async extensionApplyInstall(planId, consent, idempotencyKey) {
-            log("extensions.applyInstall", { planId, consent, idempotencyKey });
-            const reviewed = plans.get(planId)!;
-            if (consent.planFingerprint !== reviewed.planFingerprint) throw { code: "extension_plan_stale" };
-            if ((reviewed.installationTerms !== undefined && !consent.installationTermsAccepted) || (reviewed.requiredPermissions.length > 0 && !consent.requiredPermissionsAccepted)) throw { code: "permission_denied" };
+        async extensionInstall(params) {
+            log("extensions.install", { ...params });
+            const key = params.idempotencyKey;
+            const existing = receipts.get(key);
+            if (existing) return response("extensions.install", accept(existing.planId, "install", key));
+            const item = plan("install", H4_ADDED, "not_applicable");
+            item.enable = params.enable ?? false;
+            item.dataChoice = params.dataChoice;
+            if (params.version) item.version = params.version;
+            return response("extensions.install", accept(item.planId, "install", key));
+        },
+        async extensionUpdate(params) {
+            log("extensions.update", { ...params });
+            const key = params.idempotencyKey;
+            const existing = receipts.get(key);
+            if (existing) return response("extensions.update", accept(existing.planId, "update", key));
+            const current = installed(params.extensionId);
+            if (params.expectedRevision !== undefined && params.expectedRevision !== current.revision) throw { code: "revision_conflict" };
+            const item = plan("update", params.extensionId, "retain_data");
+            item.enable = current.desiredState === "enabled";
+            item.version = params.version ?? "1.1.0";
+            return response("extensions.update", accept(item.planId, "update", key));
+        },
+        async extensionApplyInstall(planId, idempotencyKey) {
+            log("extensions.applyInstall", { planId, idempotencyKey });
             return response("extensions.applyInstall", accept(planId, "install", idempotencyKey));
         },
-        async extensionEnable(extensionId, expectedRevision, activationPackageDigest) {
-            log("extensions.enable", { extensionId, expectedRevision, ...(activationPackageDigest === undefined ? {} : { activationPackageDigest }) });
+        async extensionCheckUpdate({ extensionId }) {
+            log("extensions.checkUpdate", { extensionId });
+            installed(extensionId);
+            return response("extensions.checkUpdate", {
+                extensionId, url: "https://fixture.invalid/source.json", sourceFingerprint: hash,
+                versions: [{ version: "1.1.0", apiMajor: 1, displayName: "Updated example" }]
+            });
+        },
+        async extensionPlanUpdate(params) {
+            log("extensions.planUpdate", { ...params });
+            const current = installed(params.extensionId);
+            if (params.expectedRevision !== current.revision) throw { code: "revision_conflict" };
+            const reviewed = plan("update", params.extensionId, "retain_data");
+            reviewed.version = params.version ?? "1.1.0";
+            reviewed.dataChoice = params.dataChoice;
+            reviewed.enable = current.desiredState === "enabled";
+            reviewed.previousPackageDigest = current.packageDigest;
+            reviewed.packageDigest = "b".repeat(64);
+            reviewed.sourceKind = params.url ? "remote_extension_source" : "local_owner_selected";
+            if (params.url) reviewed.installationSource = { url: params.url, version: reviewed.version };
+            const nativeUpdate = query.has("h4-resource-update");
+            reviewed.mcpTools = structuredClone(toolPreviews);
+            if (nativeUpdate) {
+                reviewed.runMode = "follow_core";
+                reviewed.resources = { repositories: ["https://new.invalid/source.json"], templates: ["avatar"] };
+            }
+            reviewed.updateReview = {
+                previousVersion: current.version, previousRunMode: current.runMode,
+                ...(query.has("update-source") ? { previousSource: "https://fixture.invalid/source.json" } : {}),
+                previousAuthor: "Fixture Studio", author: nativeUpdate ? "Fixture Labs" : "Fixture Studio",
+                changedPages: nativeUpdate ? ["main", "tools"] : [],
+                changedCliCommands: nativeUpdate ? ["echo", "apply"] : [],
+                changedMcpTools: nativeUpdate ? ["echo", "apply"] : [],
+                changedRepositories: nativeUpdate ? ["https://old.invalid/source.json", "https://new.invalid/source.json"] : [],
+                changedTemplates: nativeUpdate ? ["avatar"] : []
+            };
+            return response("extensions.planUpdate", { plan: reviewed });
+        },
+        async extensionApplyUpdate(params) {
+            log("extensions.applyUpdate", { ...params });
+            return response("extensions.applyUpdate", accept(params.planId, "update", params.idempotencyKey));
+        },
+        async extensionEnable(extensionId, expectedRevision, options) {
+            log("extensions.enable", { extensionId, expectedRevision, ...options });
             await response("extensions.enable", undefined);
             const extension = installed(extensionId);
-            if (extension.revision !== expectedRevision) throw { code: "revision_conflict" };
-            if (scopedActivation && extensionId === H4_ALPHA && activationPackageDigest !== hash) throw { code: "permission_denied" };
+            if (extension.revision !== expectedRevision || (extension.quarantineState === "quarantined" && !options.recover)) throw { code: "revision_conflict" };
             const updated: ExtensionRecord = { ...extension, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", revision: extension.revision + 1 };
-            if (scopedActivation && extensionId === H4_ALPHA) {
-                updated.grantRevision += 1;
-                grants.set(extensionId, [
-                    { permission: "background.run", resourceKind: "Extension", resourceId: extensionId },
-                    { permission: "projects.read", resourceKind: "Global", resourceId: "*" },
-                    { permission: "unity.sessions.read", resourceKind: "Global", resourceId: "*" },
-                    { permission: "local-ipc.connect", resourceKind: "LocalIpcTarget", resourceId: localTarget }
-                ]);
-            }
             extensions.set(extensionId, updated);
             return { extension: structuredClone(updated) };
         },
@@ -305,35 +343,6 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
             const task = tasks.get(operationId);
             return task === undefined ? base.operationGet(operationId) : response("operations.get", structuredClone(task.operation));
         },
-        async extensionSetGrant(extensionId, permission, resourceKind, resourceId, expectedGrantRevision) {
-            log("extensions.setGrant", { extensionId, permission, resourceKind, resourceId, expectedGrantRevision });
-            await response("extensions.setGrant", undefined);
-            const extension = installed(extensionId);
-            if (extension.grantRevision !== expectedGrantRevision) throw { code: "revision_conflict" };
-            const isGlobal = (value: string): value is ManagementGrant["permission"] => ["projects.read", ...runtimePermissions, ...providerPermissions, ...resourcePermissions].some((item) => item === value);
-            const global = isGlobal(permission);
-            if ((!global && permission !== "background.run") || (resourceKind !== "Global" && resourceKind !== "Extension")) throw { code: "invalid_request" };
-            if (global ? resourceKind !== "Global" || resourceId !== "*" : resourceKind !== "Extension" || resourceId !== extensionId) throw { code: "extension_scope_denied" };
-            const current = grants.get(extensionId) ?? [];
-            if (!current.some((grant) => grant.permission === permission && grant.resourceKind === resourceKind && grant.resourceId === resourceId)) current.push({ permission, resourceKind, resourceId });
-            grants.set(extensionId, current);
-            extension.grantRevision += 1;
-            return { extensionId, grantRevision: extension.grantRevision, state: "granted", replayed: false };
-        },
-        async extensionRevokeGrant(extensionId, permission, resourceKind, resourceId, expectedGrantRevision) {
-            log("extensions.revokeGrant", { extensionId, permission, resourceKind, resourceId, expectedGrantRevision });
-            await response("extensions.revokeGrant", undefined);
-            const extension = installed(extensionId);
-            if (extension.grantRevision !== expectedGrantRevision) throw { code: "revision_conflict" };
-            grants.set(extensionId, (grants.get(extensionId) ?? []).filter((grant) => grant.permission !== permission || grant.resourceKind !== resourceKind || grant.resourceId !== resourceId));
-            extension.grantRevision += 1;
-            if (scopedActivation && resourceId === localTarget) {
-                extension.desiredState = "installed_disabled";
-                extension.runtimeState = "stopped";
-                extension.revision += 1;
-            }
-            return { extensionId, grantRevision: extension.grantRevision, state: "revoked", replayed: false };
-        }
     };
     if (onboarding === "running") {
         const reviewed = plan("install", ONBOARDING_VRCHAT, "not_applicable");

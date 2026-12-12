@@ -77,9 +77,9 @@ for (const width of [320, 640, 800, 1024, 1280]) {
             if (width === 1280) await browserScreenshot(page, "browser-settings-1280.png");
         });
 
-        await test.step("Extensions cards reflow rather than requiring a wide canvas", async () => {
+        await test.step("Extensions rows reflow rather than requiring a wide canvas", async () => {
             await openHarness(page, "/extensions");
-            const cards = page.locator(".extension-card");
+            const cards = page.locator(".extension-list-item");
             await expect(cards).toHaveCount(2);
             const body = page.locator(".utility-workspace-body");
             await expectCanvasFits(page);
@@ -221,22 +221,22 @@ test.describe("H6 200 percent equivalent CSS layout", () => {
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 640, height: 400 }]) {
-    test(`H6 Portable UI really wheels to its last action at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    test(`H6 extension page really wheels to its last action at ${viewport.width}x${viewport.height}`, async ({ page }) => {
         await page.setViewportSize(viewport);
-        await openHarness(page, "/extensions/com.vrclearn.discord/ui");
-        await expect(page.locator(".portable-document")).toBeVisible();
-        const body = page.locator(".extension-surface .alcomd-scroll-area").filter({ has: page.locator(".portable-document") });
+        await openHarness(page, "/extensions/com.vrclearn.discord/ui/main");
+        await expect(page.locator(".extension-page")).toBeVisible();
+        const body = page.locator(".extension-surface .alcomd-scroll-area").filter({ has: page.locator(".extension-page") });
         await expect(body).toHaveCount(1);
         await expectCanvasFits(page);
         expect(await body.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(40);
-        const save = page.locator(".portable-document").getByRole("button", { name: "Save", exact: true });
+        const save = page.locator(".extension-page").getByRole("button", { name: "Save", exact: true });
         const before = (await save.boundingBox())!, bodyBox = (await body.boundingBox())!;
         expect(before.y + before.height).toBeGreaterThan(bodyBox.y + bodyBox.height);
         await wheelIntoView(page, save, body);
         expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
         expect(await page.evaluate(() => document.scrollingElement?.scrollTop)).toBe(0);
         await expectNoHorizontalOverflow(body);
-        await browserScreenshot(page, `browser-portable-wheel-${viewport.width}x${viewport.height}.png`);
+        await browserScreenshot(page, `browser-extension-page-wheel-${viewport.width}x${viewport.height}.png`);
     });
 }
 

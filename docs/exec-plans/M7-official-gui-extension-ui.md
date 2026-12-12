@@ -1,5 +1,7 @@
 # M7：官方 GUI 与 Portable Extension UI
 
+> **2026-12-12 合同替代说明。** 扩展管理页和扩展页面以[各 GUI 自行渲染](../adr/0024-extension-pages.md)为准，删除扩展授权界面。日志按[三端操作矩阵](M11-client-operation-matrix.md)和现行 `logs.read` 合同验收。原候选的实施和验收记录只对应当时版本。现行定义见[原生扩展合同](native-extension-contract-review.md)，进度见[项目状态](../status.md)。
+
 **M7已正式验收完成，2026-11-13。** 最终功能候选`c46f7544`已通过全部适用本地、三平台Hosted CI和四语言CodeQL，并完成原实例保全更新。所有者整体认可、独立验收、实际门禁、复用范围与未覆盖边界见[M7完成记录](../testing/m7-completion-20261113.md)。Progress log与原停止点保存当时状态；M8后续授权与当前阶段以[项目状态](../status.md)为准。
 
 当前阶段、部署记录和下一停止点见 [项目状态](../status.md)。按改动查对应合同：
@@ -8,7 +10,7 @@
 | --- | --- |
 | 仓库、项目、包管理、模板、页面提示、操作日志 | [当前有效合同](#当前有效合同) |
 | 任务同步、订阅、Unity 启动 | [任务与页面变化通知整改](#任务与页面变化通知整改2026-11-04已实现本地候选人工确认待定)、[Unity 启动](#unity-启动只判断目标项目2026-11-05) |
-| Portable Extension UI | [Stop A frozen contract](#stop-a-frozen-contract) |
+| 窗口内扩展页面 | [页面合同](../adr/0024-extension-pages.md) · [当前验收](native-extension-system.md) |
 | 导航、Material 组件、typed GUI 适配、无障碍 | [Restored Official GUI Completion](#restored-official-gui-completion) |
 | 阶段门禁 | [验证与 release blockers](#验证与-release-blockers) |
 
@@ -606,19 +608,19 @@ RPC compatible addition只有 capability 与 open/refresh/dispatch/close。DTO c
 
 ### Portable UI 存储与 renderer
 
-扩展安装记录及安装计划记录可选的 ui_protocol。活动 UI 会话、渲染状态和重放缓存由宿主及 GUI 在当前会话维护。页面、动作、容量和会话归属检查见 [Portable UI](../../specs/extensions/portable-ui-v1.md)。
+扩展安装记录及安装计划记录可选的 ui_protocol。活动 UI 会话、渲染状态和重放缓存由宿主及 GUI 在当前会话维护。页面、动作、容量和会话归属检查见 Portable UI（历史文件 `specs/extensions/portable-ui-v1.md`）。
 
 ## Contract artifacts
 
-- ADR refinement：`docs/adr/0024-portable-extension-ui.md`；
+- ADR refinement：`docs/adr/0024-extension-pages.md`；
 - Portable UI contract/schema/limits：`specs/extensions/portable-ui-v1.*`、`portable-ui-limits-v1.*`；
 - active Manifest/package/ABI/permission/Host protocol：`specs/extensions/`、
   `specs/extensions/host-protocol-invocation-context-v1.md`；
 - active WIT：`specs/extensions/wit/extension-v1/`；
 - RPC contract：`specs/rpc/m7-portable-ui.schema.json`、`specs/rpc/alcomd-rpc-v1.md`；
 - State1 和初始化 DDL 见 `specs/storage/state-v1.md` 与 `crates/alcomd-store/src/schema.sql`。
-- threat model/consumer contract：`specs/security/extension-portable-ui-threat-model.md`、
-  `specs/gui/portable-ui-renderer-v1.md`；
+- 现行[扩展与页面威胁模型](../../specs/security/extension-threat-model.md)和
+  [页面渲染合同](../../specs/gui/extension-page-renderer-v1.md)。
 - MCP/Discord/adversarial/headless fixtures：`crates/alcomd-testing/fixtures/m7/`；
 - contract tests：`crates/alcomd-testing/tests/m7_contract.rs`。
 
@@ -1784,3 +1786,11 @@ H2-A、H2-B、H3 签收保持；H2-B 新增代码、H3 与 H4 仍无对应远端
 所有者要求默认项目和备份不再放在 Documents 下，直接位于用户主目录。将平台默认根改为 Windows FOLDERID_Profile、macOS/Linux HOME 下的产品目录 Projects/Backups；移除不再使用的 Documents/XDG user-dirs 解析。产品目录仍从产品清单派生，目录发现不写文件，目录准备继续由原 Core 操作执行。用户已保存的显式路径、旧项目与备份、已接受任务的冻结目的地保持，不自动移动资源或改写设置。当前运行设置两项路径均为 null，更新后其派生默认值改变，原设置值和 revision 保持。无公共 RPC、Schema、权限、生产依赖变化。
 
 验证平台默认根与目录操作、应用设置解析以及存储集成；构建后备份更新当前 Core/GUI，核对持久设置和全部资源保持，派生默认路径按新要求变化。范围及结果见[验证记录](../testing/home-storage-defaults-20261110.md)。
+
+## 扩展管理页重做
+
+已安装扩展使用纵向列表，集中展示本地化名称、版本、运行状态、打开入口和启停开关。详情把扩展身份、可执行的管理动作、安装来源和运行诊断分区。窄窗口按可用内容宽度重排，扩展列表与详情使用独立的 GUI 模块，共用状态呈现和打开条件。安装、更新、确认和卸载由 Core 受理。
+
+生产前端构建和 69 项 Chromium 定向复验通过，覆盖空列表、安装、启停、权限、卸载、Portable UI 和 320 至 1280 像素布局。更广的回归中，设置页标题断言因清单漏列已有的「产品更新」而失败，已在隔离的 HEAD 快照复现。原生桌面未验收。
+
+2026-12-12 后续决定取消扩展权限管理。用户在安装或更新前确认整份计划，程序按当前系统账号运行。每个 GUI 在主窗口自行呈现多页内容。文件选择交给 GUI 对应控件，扩展后端可直接解析所选的 `.unitypackage`。参见[原生进程](../adr/0023-native-extension-lifecycle.md)、[扩展页面](../adr/0024-extension-pages.md)以及[运行时限额](../../specs/extensions/runtime-limits-v1.json)。

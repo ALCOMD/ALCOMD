@@ -29,7 +29,7 @@ async function readCounts(page: Page) {
             activity: requests.filter((item) => item.method === "activity.list").length,
             // This outer client records delegated methods as well as H5 reads;
             // the H5-only request array cannot prove other pages stayed idle.
-            others: window.coreEvents.rpcRequests.filter((item) => /^(projectsList|projectGet|repositoriesList|repositoryGet|repositoryPackages|userPackagesList|userPackageGet|projectTemplatesList|extensionsList|extensionGet|extensionPermissionsList|unityInstallationsList|unityInstallationGet|unityProjectLaunchConfigGet|unityWriterState|unityLaunchOptions)$/.test(item.method)).length
+            others: window.coreEvents.rpcRequests.filter((item) => /^(projectsList|projectGet|repositoriesList|repositoryGet|repositoryPackages|userPackagesList|userPackageGet|projectTemplatesList|extensionsList|extensionGet|unityInstallationsList|unityInstallationGet|unityProjectLaunchConfigGet|unityWriterState|unityLaunchOptions)$/.test(item.method)).length
         };
     }, taskId);
 }
@@ -199,27 +199,20 @@ test("cross-client extension desired changes use scope invalidation without a fa
     expect(cursor).toMatchObject({ sequence: 0, resourcesRevision: 1 });
 });
 
-test("cross-client grant changes update an already open permission list through extension scope invalidation", async ({ page }) => {
+test("cross-client disable invalidates the open extension page without dispatching its draft", async ({ page }) => {
     await page.clock.install();
-    await page.goto(`/browser-harness.html?route=${encodeURIComponent(`/extensions/${extensionId}`)}&state=ready&h4-management=1&motion=reduced`);
-    await expect(page.getByRole("heading", { name: "Extension detail", level: 1, exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Extension permissions", exact: true })).toBeVisible();
-    // MD's native dialog lives in Shadow DOM; the permission content is slotted
-    // light DOM, so scope content through the open MD host as the H4 suite does.
-    const dialog = page.locator("md-dialog[open]");
-    const allowed = dialog.getByRole("group", { name: "Run in background", exact: true });
-    await expect(allowed.getByRole("switch", { name: "Run in background", exact: true })).toBeChecked();
+    await page.goto(`/browser-harness.html?route=${encodeURIComponent(`/extensions/${extensionId}/ui/main`)}&state=ready&h4-management=1&motion=reduced`);
+    await expect(page.getByRole("heading", { name: "Workspace", level: 1, exact: true })).toBeVisible();
+    await page.getByLabel("Enable presence").uncheck();
     await pauseClock(page);
     await page.clock.runFor(1_000);
-    const reads = await page.evaluate(() => window.h4Management.requests.filter((item) => item.method === "extensions.permissions.list").length);
-    await page.evaluate((id) => window.h4Management.setGrants(id, []), extensionId);
+    const reads = await page.evaluate(() => window.h4Management.requests.filter((item) => item.method === "extensions.get").length);
+    await page.evaluate((id) => window.h4Management.setDesired(id, "installed_disabled"), extensionId);
     await page.clock.runFor(500);
-    await expect(allowed.getByRole("switch", { name: "Run in background", exact: true })).not.toBeChecked();
-    await expect(dialog.locator(".extension-grants li")).toHaveCount(0);
-    expect(await page.evaluate(() => window.h4Management.requests.filter((item) => item.method === "extensions.permissions.list").length)).toBeGreaterThan(reads);
-    expect(await page.evaluate(() => window.h4Management.requests.filter((item) => ["extensions.setGrant", "extensions.revokeGrant"].includes(item.method)).length)).toBe(0);
-    await expect(page.getByRole("dialog", { name: "Extension permissions", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Enable presence")).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    expect(await page.evaluate(() => window.h4Management.requests.filter((item) => item.method === "extensions.get").length)).toBeGreaterThan(reads);
+    expect(await page.evaluate(() => window.extensionPages.requests.filter((item) => item.method === "dispatch").length)).toBe(0);
 });
 
 test("cross-client project launch arguments update the current Unity page through its committed aggregate event", async ({ page }) => {

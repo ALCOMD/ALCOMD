@@ -11,6 +11,16 @@ async function openSettings(page: Page) {
 }
 const changes = (page: Page) => page.evaluate(() => window.h5Settings.requests.filter((request) => request.method === "settings.update"));
 
+test("background operation is opt-in and submitted independently", async ({ page }) => {
+    await openSettings(page);
+    const background = page.getByRole("checkbox", { name: "Keep Core running after all clients close" });
+    await expect(background).not.toBeChecked();
+    await background.check();
+    await expect.poll(async () => (await changes(page)).at(-1)?.params.update).toEqual({ window: { runInBackground: true } });
+    await background.uncheck();
+    await expect.poll(async () => (await changes(page)).at(-1)?.params.update).toEqual({ window: { runInBackground: false } });
+});
+
 for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     test(`window preference defaults off and saves narrow toggles across groups in ${locale}`, async ({ page }) => {
         await openSettings(page);

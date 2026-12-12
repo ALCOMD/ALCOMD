@@ -1,5 +1,7 @@
 # M7 historical information architecture exploration
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：`historical exploration`，已由 `docs/gui/m7-user-model-continuity.md` 取代。Candidate A/B/C 均不是下一轮 production
 候选，不得从中选择后直接开始 H0/H1。本文保留用于记录“为 v4 domain 找位置”的探索如何暴露了错误设计前提；它不改变
 route、RPC、Schema、Permission、State 或 Portable UI contract。

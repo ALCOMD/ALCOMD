@@ -1,5 +1,7 @@
 # M7 实现依据与跨模块复核
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：修复前只读实现复核与隔离探针已完成；A01–A10已由所有者批准实施。以下保留修复前事实，当前实施结果见ExecPlan。当前阶段仍以 `docs/status.md` 为准，
 统一整改方案位于 [M7 ExecPlan](../exec-plans/M7-official-gui-extension-ui.md#实现依据与跨模块整改计划2026-11-05已批准实施)。
 不替代 H2–H6 签收或 H7 最终人工确认。

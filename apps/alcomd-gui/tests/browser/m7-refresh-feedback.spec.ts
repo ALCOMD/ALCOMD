@@ -124,7 +124,7 @@ test("a real Unity discovery refresh uses the circular feedback", async ({ page 
 });
 
 test("extension-owned refresh actions receive feedback without interpreting their action IDs", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/extensions/org.example.mcp-inspector/ui");
+    await page.goto("/browser-harness.html?route=/extensions/org.example.mcp-inspector/ui/main");
     const button = page.getByRole("region", { name: "Client Inspector" }).locator("md-filled-tonal-button").filter({ hasText: "Refresh" });
     await expect(button).toBeVisible();
     const evidence = await button.evaluate(async (element) => {
@@ -133,23 +133,6 @@ test("extension-owned refresh actions receive feedback without interpreting thei
     });
     expect(evidence).toBe(true);
     await expect(button.locator("button")).toBeEnabled();
-});
-
-test("permission refresh keeps circular feedback when the inline error action is replaced", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/extensions/com.vrclearn.discord&permission-refresh-error=1");
-    await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
-    const host = page.locator("md-dialog[open]").filter({ has: page.getByRole("heading", { name: "Extension permissions", exact: true }) });
-    const retry = host.locator('[role="alert"] md-text-button').filter({ hasText: "Refresh" });
-    await expect(retry.locator("button")).toBeEnabled();
-    await page.evaluate(() => window.dispatchEvent(new Event("test-permission-read-ready")));
-    const circle = await retry.evaluate(async (element) => {
-        const dialog = element.closest("md-dialog")!;
-        (element as HTMLElement).click();
-        return new Promise<boolean>((resolve) => requestAnimationFrame(() => resolve(dialog.querySelector(".dialog-actions md-circular-progress") !== null)));
-    });
-    expect(circle).toBe(true);
-    await expect(host.locator('[role="alert"]')).toHaveCount(0);
-    await expect(host.locator(".dialog-actions md-text-button").filter({ hasText: "Refresh" }).locator("button")).toBeEnabled();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

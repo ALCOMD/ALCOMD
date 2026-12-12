@@ -10,7 +10,7 @@ const initial: SettingsGetResult = {
         backups: { compressionMode: "fast", includeVpmPackages: true, includeLibrary: false },
         paths: { projectDirectory: null, backupDirectory: null },
         unity: { hubPath: null, defaultLaunchArguments: null },
-        window: { rememberState: false, fullscreen: false },
+        window: { rememberState: false, fullscreen: false, runInBackground: false },
         integrations: { handleVccLinks: true },
         network: { proxy: { mode: "system" } },
         locale: "en-US",
@@ -461,7 +461,7 @@ function customizedModel() {
         backups: { compressionMode: "maximum", includeVpmPackages: false, includeLibrary: true },
         paths: { projectDirectory: "D:\\Projects", backupDirectory: "E:\\Backups" },
         unity: { hubPath: "C:\\Tools\\Unity Hub.exe", defaultLaunchArguments: ["-logFile", " C:\\Logs\\Editor.log ", ""] },
-        window: { rememberState: true, fullscreen: true },
+        window: { rememberState: true, fullscreen: true, runInBackground: true },
         integrations: { handleVccLinks: true },
         network: { proxy: { mode: "system" } },
         locale: "zh-CN",
@@ -502,9 +502,9 @@ function customizedModel() {
         },
         {
             name: "Window",
-            update: { window: { rememberState: false, fullscreen: false } },
+            update: { window: { rememberState: false, fullscreen: false, runInBackground: false } },
             previous: { window: settings.window },
-            expected: { ...settings, window: { rememberState: false, fullscreen: false } }
+            expected: { ...settings, window: { rememberState: false, fullscreen: false, runInBackground: false } }
         },
         {
             name: "Theme",
@@ -633,7 +633,7 @@ for (const target of ["backup-compression", "unity-arguments"] as const) {
         { expectedRevision: 7, update: { window: { fullscreen: true } } },
         { expectedRevision: 8, update: { window: { fullscreen: false, rememberState: true } } }
     ], "fullscreen toggle-back and remembering share the serialized window intent");
-    equal(fixture.current().settings.window, { rememberState: true, fullscreen: false }, "latest fullscreen and sibling preference both survive");
+    equal(fixture.current().settings.window, { rememberState: true, fullscreen: false, runInBackground: false }, "latest fullscreen and sibling preference both survive");
 }
 
 {
@@ -650,7 +650,7 @@ for (const target of ["backup-compression", "unity-arguments"] as const) {
     equal(fixture.writer.getSnapshot().settings!.window.fullscreen, true, "fullscreen intent remains available for Retry");
     await fixture.writer.retry();
     equal(fixture.requests.length, 1, "fullscreen Retry checks Core before avoiding a duplicate committed write");
-    equal(fixture.writer.getSnapshot().accepted!.settings.window, { rememberState: false, fullscreen: true }, "reconciled fullscreen keeps remembering unchanged");
+    equal(fixture.writer.getSnapshot().accepted!.settings.window, { rememberState: false, fullscreen: true, runInBackground: false }, "reconciled fullscreen keeps remembering unchanged");
 }
 
 {
@@ -661,7 +661,7 @@ for (const target of ["backup-compression", "unity-arguments"] as const) {
     assert(fixture.writer.getSnapshot().failed, "a competing window preference must surface its CAS conflict");
     await fixture.writer.retry();
     equal(fixture.requests.at(-1), { expectedRevision: 8, update: { window: { fullscreen: true } } }, "fullscreen Retry patches only the requested field at the current revision");
-    equal(fixture.current().settings.window, { rememberState: true, fullscreen: true }, "fullscreen cannot overwrite an externally enabled size memory preference");
+    equal(fixture.current().settings.window, { rememberState: true, fullscreen: true, runInBackground: false }, "fullscreen cannot overwrite an externally enabled size memory preference");
 }
 
 console.log("Settings autosave coordination passed (43 scenarios).");

@@ -136,7 +136,7 @@ export function withBrowserCoreEvents(client: GuiRpcClient): GuiRpcClient {
         unityInstallationRegister: ["unity-installation", "unity_installation.registered"], unityInstallationRemove: ["unity-installation", "unity_installation.removed"], unityInstallationsRefresh: ["unity-installation", "unity_installations.refreshed"],
         unityProjectLaunchConfigSet: ["project-unity-launch-config", "unity.project-launch-config.set"], unityProjectLaunchConfigClear: ["project-unity-launch-config", "unity.project-launch-config.cleared"]
     };
-    const extensionChanges = new Set(["extensionEnable", "extensionDisable", "extensionSetGrant", "extensionRevokeGrant"]);
+    const extensionChanges = new Set(["extensionEnable", "extensionDisable"]);
     return new Proxy(client, { get(target, key, receiver) {
         if (key === "subscribeEvents") return browserCoreEvents.subscribe;
         if (key === "subscribeFileDrag") return target.subscribeFileDrag?.bind(target);

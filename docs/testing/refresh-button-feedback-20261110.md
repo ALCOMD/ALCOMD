@@ -1,5 +1,7 @@
 # 刷新按钮圆圈反馈验证
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 2026-11-10，依据[实施计划](../exec-plans/M7-refresh-button-feedback.md)。基线 `978b1de7f7d8ea5bf80885f89a08afd8c059cc6f`，本项为其上的未提交 GUI 修改。
 
 ## 行为与范围

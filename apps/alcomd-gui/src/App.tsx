@@ -1,16 +1,9 @@
-import { isCoreStartupError, normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
+import { isCoreStartupError, normalizeRequestError } from "./request-errors";
 import { OperationLogsRoute } from "./OperationLogsRoute";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { OnboardingGate } from "./Onboarding";
 import { nativeOnboardingStore, type OnboardingStore } from "./onboarding-progress";
 import { createTranslator, LocaleProvider, preferredLocale, useTranslation } from "./i18n";
-import { localizedDisplayText } from "./localized-display";
-import type {
-    ExtensionRecord,
-    RpcError,
-    UiAction,
-    UiSnapshot
-} from "@alcomd/sdk";
 import {
     applyAppearance,
     applyMotion,
@@ -40,8 +33,9 @@ import { AppNotifications } from "./app-notifications";
 import { AppNotificationOutlet } from "./AppNotifications";
 import { CoreEventsProvider, useCoreEvents, useCoreInvalidation } from "./core-events-ui";
 
-import { AboutPage, ExtensionDetailPage, ExtensionsPage, OperationDetailPage, OperationsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage, type PackageWorkspaceValue } from "./CorePages";
-import { PortableUiRenderer } from "./PortableUiRenderer";
+import { AboutPage, OperationDetailPage, OperationsPage, ProjectDetailPage, ProjectPackagesPage, primePackageWorkspaceRead, routePreloadRead, ProjectsPage, ProjectUnityPage, RepositoriesPage, RepositoryDetailPage, RouteState, SettingsPage, TemplatesPage, UserPackagesPage, type PackageWorkspaceValue } from "./CorePages";
+import { ExtensionDetailPage, ExtensionsPage } from "./ExtensionWorkspace";
+import { ExtensionPage } from "./ExtensionPage";
 import { PageHeader } from "./PageHeader";
 import { PageLoadingState } from "./LoadingState";
 import { createPageRead, PageReadContext, primePageRead, type PageReadScope } from "./PageRead";
@@ -49,10 +43,6 @@ import { PreloadContext, RoutePreloadContext, useRoutePreload } from "./Preload"
 import { PreloadCache, isPreloadClaimed, preloadWork } from "./preload-cache";
 import { ScrollArea, useScrollArea } from "./ScrollArea";
 import { navigationLabels } from "./navigation-labels";
-import {
-    PortableUiConsumerError,
-    acceptSnapshot
-} from "./portable-ui";
 import { DialogCloseButton, Button, Dialog as MaterialDialog, Icon, NavigationList, NavigationListItem } from "./Material";
 import { guiRpcClient, type GuiRpcClient } from "./rpc";
 import type { SettingsGetResult } from "./core-models";
@@ -65,8 +55,7 @@ import {
     CapabilityProvider,
     type CapabilitySnapshot,
     useCapabilityCheck,
-    useCapabilityState,
-    useReconnect
+    useCapabilityState
 } from "./capabilities";
 
 const DISCARD_MESSAGE = "Discard the unsaved changes?";
@@ -84,7 +73,7 @@ type Route =
     | { kind: "operation-detail"; operationId: string }
     | { kind: "extensions" }
     | { kind: "extension-detail"; extensionId: string }
-    | { kind: "extension-ui"; extensionId: string }
+    | { kind: "extension-ui"; extensionId: string; pageId: string }
     | { kind: "settings"; category: SettingsCategory }
     | { kind: "about" }
     | { kind: "not-found"; path: string };
@@ -581,7 +570,7 @@ function RouteContent({
         case "operation-detail": return <CapabilityRoute required={[capabilities.operations]}><OperationDetailPage {...props} operationId={route.operationId} /></CapabilityRoute>;
         case "extensions": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionsPage {...props} /></CapabilityRoute>;
         case "extension-detail": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionDetailPage {...props} extensionId={route.extensionId} /></CapabilityRoute>;
-        case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPortableUi]}><ExtensionUiPage client={client} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
+        case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPages]}><ExtensionPage {...props} pageId={route.pageId} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
         case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} read={read} settingsWriter={settingsWriter} onApplied={onSettingsApplied} restartOnboarding={restartOnboarding} /></CapabilityRoute>;
         case "about": return <AboutPage {...props} />;
         case "not-found": return <RouteState kind="error" title={t("Page not found")} detail={t("Use the primary navigation to continue.")} />;
@@ -609,336 +598,6 @@ function CapabilityRoute({ required, children }: { required: readonly string[]; 
         return <RouteState kind="error" title={t("Feature unavailable")} detail={detail} />;
     }
     return children;
-}
-
-interface ExtensionUiPageProps {
-    client: GuiRpcClient;
-    extensionId: string;
-    locale: string;
-    onDirtyChange(dirty: boolean): void;
-}
-
-interface ExtensionUiSessionScope {
-    readonly client: GuiRpcClient;
-    active: boolean;
-    busy: boolean;
-    sessionId?: string;
-    sequence: number;
-}
-
-function ExtensionUiPage({ client, extensionId, locale, onDirtyChange }: ExtensionUiPageProps) {
-    const { t } = useTranslation();
-    const reconnectConnection = useReconnect();
-    const events = useCoreEvents();
-    const [extension, setExtension] = useState<ExtensionRecord>();
-    const [snapshot, setSnapshot] = useState<UiSnapshot>();
-    const [error, setError] = useState<RpcError>();
-    const [pendingReconnect, setPendingReconnect] = useState(false);
-    const [busy, setBusy] = useState(false);
-    const [dirty, setDirty] = useState(false);
-    const [generation, setGeneration] = useState(0);
-    const scopeRef = useRef<ExtensionUiSessionScope | undefined>(undefined);
-    const headingRef = useRef<HTMLHeadingElement>(null);
-    const isCurrent = useCallback((scope: ExtensionUiSessionScope) => scope.active && scopeRef.current === scope, []);
-
-    const updateDirty = useCallback((next: boolean) => {
-        setDirty(next);
-        onDirtyChange(next);
-    }, [onDirtyChange]);
-
-    useEffect(() => {
-        // Every effect owns one connection/session generation. Late results cannot
-        // update a replacement session or its page-level dirty state.
-        const scope: ExtensionUiSessionScope = { client, active: true, busy: true, sequence: 1 };
-        scopeRef.current = scope;
-        setExtension(undefined);
-        setSnapshot(undefined);
-        setError(undefined);
-        setPendingReconnect(false);
-        setBusy(true);
-        updateDirty(false);
-
-        const open = async () => {
-            try {
-                const extensionResult = await client.extensionGet(extensionId);
-                if (!isCurrent(scope)) return;
-                if (extensionResult.extension.ui?.protocol !== "portable-v1") {
-                    throw rpcError("extension_ui_not_available", "This extension does not expose Portable UI v1.");
-                }
-                const opened = await client.extensionUiOpen({ extensionId, locale });
-                scope.sessionId = opened.session.sessionId;
-                if (!isCurrent(scope)) {
-                    await closeUiScope(scope);
-                    return;
-                }
-                if (opened.session.extensionId !== extensionId
-                    || opened.session.locale !== locale
-                    || opened.snapshot.sessionId !== opened.session.sessionId) {
-                    throw rpcError("extension_ui_document_invalid", "The extension UI session was invalid.");
-                }
-                const accepted = acceptSnapshot(undefined, opened.snapshot, false);
-                let currentExtension = extensionResult.extension;
-                try {
-                    currentExtension = (await client.extensionGet(extensionId)).extension;
-                } catch {
-                    // Identity remains the verified record read immediately before opening.
-                }
-                if (!isCurrent(scope)) return;
-                if (currentExtension.extensionId !== extensionId) {
-                    throw rpcError("extension_ui_document_invalid", "The extension UI session was invalid.");
-                }
-                if (currentExtension.desiredState !== "enabled") {
-                    throw rpcError("extension_not_enabled", "The extension is disabled.");
-                }
-                if (currentExtension.quarantineState !== "clear") {
-                    throw rpcError("extension_quarantined", "The extension is quarantined.");
-                }
-                if (currentExtension.ui?.protocol !== "portable-v1") {
-                    throw rpcError("extension_ui_not_available", "This extension does not expose Portable UI v1.");
-                }
-                setExtension(currentExtension);
-                setSnapshot(accepted);
-                window.requestAnimationFrame(() => {
-                    if (isCurrent(scope)) headingRef.current?.focus();
-                });
-            } catch (caught: unknown) {
-                void closeUiScope(scope);
-                if (isCurrent(scope)) setError(safeError(caught));
-            } finally {
-                if (isCurrent(scope)) {
-                    scope.busy = false;
-                    setBusy(false);
-                }
-            }
-        };
-        void open();
-
-        return () => {
-            scope.active = false;
-            updateDirty(false);
-            if (scopeRef.current === scope) scopeRef.current = undefined;
-            void closeUiScope(scope);
-        };
-    }, [client, extensionId, generation, isCurrent, locale, updateDirty]);
-
-    const handleSessionError = (scope: ExtensionUiSessionScope, caught: unknown) => {
-        if (!isCurrent(scope)) return;
-        const nextError = safeError(caught);
-        setError(nextError);
-        const outcomeUnknown = operationRequestOutcomeUnknown(nextError);
-        if (outcomeUnknown || mustCloseUiSession(nextError.code)) {
-            if (outcomeUnknown) scope.sessionId = undefined;
-            else void closeUiScope(scope);
-            setExtension(undefined);
-            setSnapshot(undefined);
-            updateDirty(false);
-        }
-    };
-
-    const refresh = async () => {
-        const scope = scopeRef.current;
-        if (scope === undefined || !isCurrent(scope) || scope.busy || dirty
-            || snapshot === undefined || scope.sessionId !== snapshot.sessionId) return;
-        scope.busy = true;
-        setBusy(true);
-        setError(undefined);
-        try {
-            const result = await scope.client.extensionUiRefresh({
-                sessionId: snapshot.sessionId, expectedSnapshotRevision: snapshot.snapshotRevision,
-            });
-            if (isCurrent(scope)) setSnapshot(result.snapshot);
-        } catch (caught: unknown) {
-            handleSessionError(scope, caught);
-        } finally {
-            scope.busy = false;
-            if (isCurrent(scope)) setBusy(false);
-        }
-    };
-
-    const dispatch = async (action: UiAction) => {
-        const scope = scopeRef.current;
-        if (scope === undefined || !isCurrent(scope) || scope.busy
-            || snapshot === undefined || scope.sessionId !== snapshot.sessionId) {
-            return;
-        }
-        const sequence = scope.sequence;
-        scope.busy = true;
-        setBusy(true);
-        setError(undefined);
-        try {
-            const result = await scope.client.extensionUiDispatch({
-                sessionId: snapshot.sessionId,
-                expectedSnapshotRevision: snapshot.snapshotRevision,
-                sequence,
-                requestId: crypto.randomUUID(),
-                action,
-            });
-            if (!isCurrent(scope)) return;
-            setSnapshot(acceptSnapshot(snapshot, result.snapshot, result.replayed));
-            scope.sequence = sequence + 1;
-            updateDirty(false);
-        } catch (caught: unknown) {
-            handleSessionError(scope, caught);
-        } finally {
-            if (isCurrent(scope)) {
-                scope.busy = false;
-                setBusy(false);
-            }
-        }
-    };
-
-    const actionOutcomeUnknown = operationRequestOutcomeUnknown(error);
-    const coreDisconnected = error !== undefined && (error.code === "daemon_unavailable" || events?.hasStartupFailure(error.code) === true);
-    const performReconnect = () => {
-        updateDirty(false);
-        if (coreDisconnected && reconnectConnection !== undefined) {
-            reconnectConnection();
-        } else {
-            setGeneration((current) => current + 1);
-        }
-    };
-
-    const reconnect = () => {
-        if (dirty) {
-            setPendingReconnect(true);
-            return;
-        }
-        performReconnect();
-    };
-
-    const discardAndContinue = () => {
-        setPendingReconnect(false);
-        updateDirty(false);
-        performReconnect();
-    };
-
-    return (
-        <section className="extension-surface" aria-labelledby="extension-ui-title">
-            {busy && snapshot === undefined ? <PageLoadingState title={t("Opening extension UI")} /> : null}
-            <PageHeader className="extension-chrome" title={t("Extension UI")} titleId="extension-ui-title" titleRef={headingRef} />
-            <ScrollArea className="extension-body">
-                <div className="extension-context">
-                    <p className="eyebrow">{t("Extension-provided content")}</p>
-                    <p className="extension-id"><code>{extensionId}</code></p>
-                    {snapshot === undefined ? null : <Button disabled={busy || dirty}
-                        onClick={() => { void refresh(); }} type="button" variant="text">{t("Refresh")}</Button>}
-                </div>
-                {extension === undefined ? null : <ExtensionIdentity extension={extension} />}
-                {error === undefined || snapshot !== undefined ? null : (
-                    <div role="alert">
-                        <strong>{t(coreDisconnected ? "Not connected to Core" : errorTitle(error.code))}</strong>
-                        <p>{t(actionOutcomeUnknown ? "The extension action may have completed. Reopen the extension UI to check its current state." : requestErrorMessage(error.code))}</p><code>{error.code}</code>
-                        {error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}
-                        <Button disabled={busy} onClick={reconnect} type="button" variant="text">{t(actionOutcomeUnknown ? "Reopen extension UI" : "Reconnect")}</Button>
-                    </div>
-                )}
-                <MaterialDialog onClose={() => setPendingReconnect(false)} open={pendingReconnect} title={t("Discard unsaved changes?")}>
-                    <p>{t(DISCARD_MESSAGE)}</p>
-                    <div className="dialog-actions">
-                        <DialogCloseButton variant="text">{t("Keep editing")}</DialogCloseButton>
-                        <DialogCloseButton afterClose={discardAndContinue}>{t("Discard changes")}</DialogCloseButton>
-                    </div>
-                </MaterialDialog>
-                {snapshot === undefined ? null : (
-                    <PortableUiRenderer
-                        busy={busy}
-                        onAction={dispatch}
-                        onDirtyChange={updateDirty}
-                        snapshot={snapshot}
-                    />
-                )}
-            </ScrollArea>
-        </section>
-    );
-}
-
-function ExtensionIdentity({ extension }: { extension: ExtensionRecord }) {
-    const { t, locale } = useTranslation();
-    const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
-    return (
-        <dl className="extension-identity" aria-label={t("Host-verified extension identity")}>
-            {displayName === extension.extensionId ? null : <div><dt>{t("Name")}</dt><dd lang="">{displayName}</dd></div>}
-            <div><dt>{t("Version")}</dt><dd>{extension.version}</dd></div>
-            <div><dt>{t("Desired state")}</dt><dd>{t(humanize(extension.desiredState))}</dd></div>
-            <div><dt>{t("Runtime")}</dt><dd>{t(humanize(extension.runtimeState))}</dd></div>
-            <div><dt>{t("Quarantine")}</dt><dd>{t(humanize(extension.quarantineState))}</dd></div>
-        </dl>
-    );
-}
-
-function mustCloseUiSession(code: string): boolean {
-    return code === "daemon_unavailable"
-        || code === "extension_not_enabled"
-        || code === "extension_ui_not_available"
-        || code === "extension_ui_protocol_unsupported"
-        || code === "extension_ui_session_not_found"
-        || code === "extension_ui_session_stale"
-        || code === "extension_ui_snapshot_stale"
-        || code === "extension_ui_document_invalid"
-        // A quota error can also mean the guest document ended the session.
-        // Retire this local session instead of reusing an uncertain document.
-        || code === "extension_ui_limit_exceeded"
-        || code === "permission_denied"
-        || code === "extension_permission_denied"
-        || code === "extension_scope_denied"
-        || code === "extension_instance_stale"
-        || code === "extension_quarantined"
-        || code === "extension_crashed"
-        || code === "extension_resource_limit";
-}
-
-function closeUiScope(scope: ExtensionUiSessionScope): Promise<void> {
-    const sessionId = scope.sessionId;
-    scope.sessionId = undefined;
-    return sessionId === undefined ? Promise.resolve() : closeBestEffort(scope.client, sessionId);
-}
-
-async function closeBestEffort(client: GuiRpcClient, sessionId: string): Promise<void> {
-    try {
-        await client.extensionUiClose({ sessionId });
-    } catch {
-        // Closing is best effort. Raw transport or UI payload details are intentionally discarded.
-    }
-}
-
-function safeError(caught: unknown): RpcError {
-    if (caught instanceof PortableUiConsumerError) {
-        return rpcError(caught.code, "The extension UI response could not be displayed safely.");
-    }
-    if (typeof caught === "object" && caught !== null && "code" in caught && typeof caught.code === "string") {
-        return {
-            code: caught.code,
-            message: "The request could not be completed.",
-            ...("diagnosticId" in caught && typeof caught.diagnosticId === "string"
-                ? { diagnosticId: caught.diagnosticId }
-                : {})
-        };
-    }
-    return rpcError("internal_error", "The request could not be completed.");
-}
-
-function rpcError(code: string, message: string): RpcError {
-    return { code, message };
-}
-
-function errorTitle(code: string): string {
-    switch (code) {
-        case "extension_not_enabled": return "Extension is disabled";
-        case "extension_quarantined": return "Extension is quarantined";
-        case "extension_ui_not_available": return "Portable UI is unavailable";
-        case "permission_denied":
-        case "extension_permission_denied":
-        case "extension_scope_denied": return "Extension UI access denied";
-        case "extension_instance_stale":
-        case "extension_ui_session_stale":
-        case "extension_ui_session_not_found":
-        case "extension_ui_snapshot_stale": return "Extension UI session ended";
-        default: return "Extension UI request failed";
-    }
-}
-
-function humanize(value: string): string {
-    return value.replaceAll("_", " ");
 }
 
 function replaceWorkspaceRootInHistory(): void {
@@ -983,7 +642,7 @@ function readRoute(pathname: string, search = ""): Route {
     if (segments[0] === "operations" && segments.length === 2 && segments[1] !== undefined) return { kind: "operation-detail", operationId: segments[1] };
     if (segments[0] === "extensions" && segments[1] !== undefined) {
         if (segments.length === 2) return { kind: "extension-detail", extensionId: segments[1] };
-        if (segments.length === 3 && segments[2] === "ui") return { kind: "extension-ui", extensionId: segments[1] };
+        if (segments.length === 4 && segments[2] === "ui") return { kind: "extension-ui", extensionId: segments[1], pageId: segments[3]! };
     }
     return notFound;
 }
@@ -1001,7 +660,7 @@ function routePath(route: Route): string {
         case "operation-detail": return `/operations/${encodeURIComponent(route.operationId)}`;
         case "extensions": return "/extensions";
         case "extension-detail": return `/extensions/${encodeURIComponent(route.extensionId)}`;
-        case "extension-ui": return `/extensions/${encodeURIComponent(route.extensionId)}/ui`;
+        case "extension-ui": return `/extensions/${encodeURIComponent(route.extensionId)}/ui/${encodeURIComponent(route.pageId)}`;
         case "settings": return settingsPaths[route.category];
         case "about": return "/about";
         case "not-found": return route.path;

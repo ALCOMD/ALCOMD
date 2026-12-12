@@ -28,7 +28,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
         const path = page.locator("#settings-projectDirectory");
         const original = await path.elementHandle();
         const regions = [
-            [t("Projects"), t("Backups"), t("Network")],
+            [t("Projects"), t("Backups"), t("Product updates"), t("Network")],
             [t("Desktop associations"), t("Unity Hub Path"), t("Unity installations"), t("Default Unity launch arguments")],
             [t("Appearance"), t("Window"), t("Theme")],
             [t("Native clients"), t("AI clients")],

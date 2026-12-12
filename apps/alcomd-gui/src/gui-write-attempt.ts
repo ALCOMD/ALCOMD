@@ -10,7 +10,7 @@ type KeyedMethod =
     | "userPackageRegister" | "userPackageRefresh" | "userPackageUnregister"
     | "unityInstallationRegister" | "unityInstallationRemove" | "unityInstallationsRefresh"
     | "unityProjectLaunchConfigSet" | "unityProjectLaunchConfigClear" | "unityLaunch"
-    | "extensionEnable" | "extensionDisable" | "extensionSetGrant" | "extensionRevokeGrant";
+    | "extensionEnable" | "extensionDisable";
 
 // The view supplies the business arguments. The attempt supplies the transport key.
 type BusinessArgs<Method extends KeyedMethod> = Parameters<GuiRpcClient[Method]> extends [...infer Args, string] ? Args : never;

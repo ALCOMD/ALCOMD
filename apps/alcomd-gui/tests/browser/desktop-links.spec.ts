@@ -44,12 +44,11 @@ test("an extension link waits for an open form and follows online install consen
     await dialog.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(dialog.getByRole("heading", { name: "Online example", exact: true })).toBeVisible();
     expect(await requests()).toEqual([{ method: "extensions.inspectSource", params: { url } }]);
-    await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
-    await expect(dialog.getByRole("heading", { name: "Extension terms", exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "Agree and continue", exact: true }).click();
-    await expect(dialog.getByRole("heading", { name: "Required permissions", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Preview extension", exact: true }).click();
+    await expect(dialog.getByRole("region", { name: "Extension terms", exact: true })).toBeVisible();
+    await expect(dialog.getByText("Archive SHA-256", { exact: true })).toBeVisible();
     expect((await requests()).map(({ method }) => method)).toEqual(["extensions.inspectSource", "extensions.planInstallFromSource"]);
-    await dialog.getByRole("button", { name: "Agree and install", exact: true }).click();
+    await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
 
     const minimize = dialog.getByRole("button", { name: "Minimize", exact: true });
     await expect(minimize).toBeVisible();
@@ -63,7 +62,7 @@ test("an extension link waits for an open form and follows online install consen
 });
 
 test("a link waits until an unsaved extension view is saved", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/extensions/com.vrclearn.discord/ui&h4-portable=1&desktop-link-fixture=empty");
+    await page.goto("/browser-harness.html?route=/extensions/com.vrclearn.discord/ui/main&desktop-link-fixture=empty");
     const presence = page.getByLabel("Enable presence", { exact: true });
     await presence.uncheck();
     await activate(page, { kind: "repository", url: "https://repository.test/deferred.json" });
@@ -84,9 +83,9 @@ test("an associated extension file opens the local install review before any req
     const requests = () => page.evaluate(() => window.h4Management.requests.filter(({ method }) =>
         ["extensions.planInstall", "extensions.applyInstall"].includes(method)));
     expect(await requests()).toEqual([]);
-    await dialog.getByRole("button", { name: "Install extension", exact: true }).click();
-    await expect(dialog.getByRole("heading", { name: "Required permissions", exact: true })).toBeVisible();
-    expect(await requests()).toEqual([{ method: "extensions.planInstall", params: { packagePath: path, expectedRevision: 0 } }]);
+    await dialog.getByRole("button", { name: "Preview extension", exact: true }).click();
+    await expect(dialog.getByText("Archive SHA-256", { exact: true })).toBeVisible();
+    expect(await requests()).toEqual([{ method: "extensions.planInstall", params: { packagePath: path, expectedRevision: 0, enable: false } }]);
 });
 
 test("ALCOM links and files open their native confirmation flows in order", async ({ page }) => {

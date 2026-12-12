@@ -1,5 +1,7 @@
 # M7 utility pages: owner-rejected design recheck
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 ## Status and scope
 
 The owner rejected the previous utility-page design. Its historical 78/79 initial

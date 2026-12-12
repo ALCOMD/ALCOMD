@@ -2,10 +2,50 @@ import type { OperationLogEntry } from "@alcomd/sdk";
 import { expect, test } from "@playwright/test";
 
 const fixtureRecord = (sequence: number, actor: string): OperationLogEntry => ({
+    principalId: "builtin:local-owner", source: "core_execution",
     sequence, actor, entryId: `11111111-1111-4111-8111-${String(sequence).padStart(12, "0")}`,
     executionId: "22222222-2222-4222-8222-222222222222", occurredAtMs: 1793937600000 + sequence,
     action: "projects.register", step: "inspect_project", outcome: "succeeded",
     target: { kind: "project", name: `Fixture project ${sequence}`, path: `C:\\Isolated\\项目 ${sequence}` }
+});
+
+test("extension history opens related records from Core and returns to the filtered row", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/logs&state=ready");
+    await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
+    const extension = {
+        extensionId: "dev.example.import", version: "1.0.0", packageDigest: "a".repeat(64),
+        displayName: "Asset import", localizedNames: { "zh-CN": "素材导入" }
+    };
+    const root = "33333333-3333-4333-8333-333333333333";
+    const child = "44444444-4444-4444-8444-444444444444";
+    const history = Array.from({ length: 620 }, (_, i) => fixtureRecord(i + 1, "GUI"));
+    history[0] = { ...fixtureRecord(1, "CLI"), source: "core_observation", extension,
+        executionId: root, action: "extensions.invoke", step: "dispatched", outcome: "started" };
+    history[1] = { ...fixtureRecord(2, "CLI"), extension, executionId: child, parentExecutionId: root, details: "Child match" };
+    history[2] = { ...fixtureRecord(3, "CLI"), source: "core_observation", extension,
+        executionId: root, action: "extensions.invoke", step: "interrupted", outcome: "unknown" };
+    await page.evaluate((entries) => window.fixtureLogs.replace(entries), history);
+    const table = page.getByRole("table", { name: "Logs", exact: true });
+    await expect(table.locator("tbody tr")).toHaveCount(100);
+    await page.getByRole("combobox", { name: "Extension", exact: true }).click();
+    await page.getByRole("option", { name: extension.extensionId }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(3);
+    await page.getByRole("combobox", { name: "Record source" }).click();
+    await page.getByRole("option", { name: "Core execution", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search logs" });
+    await search.fill("Child match");
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await expect(table).toContainText("Asset import 1.0.0");
+    await table.getByRole("button", { name: "View related operations" }).click();
+    await expect(table.getByText("Selected record")).toBeVisible();
+    await expect(table.locator("tr.operation-log-match")).toContainText(child);
+    await expect(table).toContainText("Dispatched");
+    await expect(table).toContainText("Outcome unknown");
+    expect(await page.evaluate(() => window.fixtureLogs.reads.at(-1)?.filter)).toEqual({ relatedExecutionId: child });
+    await page.getByRole("button", { name: "Back to logs" }).click();
+    await expect(search).toHaveValue("Child match");
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await expect(table).toContainText(child);
 });
 
 test("Core change adds records with their initiator; idle time does not read again", async ({ page }) => {

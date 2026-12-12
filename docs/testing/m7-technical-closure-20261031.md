@@ -1,5 +1,7 @@
 # M7 技术收尾证据（2026-10-31）
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 本记录保存跨平台测试修复与依赖安全维护证据；当前阶段唯一入口仍是 `../status.md`。
 H2-A / Visual Gate 2 已签收；技术 SHA `97c761f76613ea68ebc7a93e4695940dabb969dd` 已完成
 三平台 required jobs、CodeQL 与本轮安全适用性处置，满足 H2-B 自动开始的前提。

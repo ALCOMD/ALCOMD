@@ -1,9 +1,9 @@
 import { CoreDiagnostics } from "./CoreDiagnostics";
 import { useGuiWrite } from "./gui-write-attempt";
-import { ExtensionToolPreview } from "./ExtensionPermissions";
 import { Translated, useTranslation } from "./i18n";
 import { productFamily } from "@alcomd/ui";
 import { guiVersion } from "./build-info";
+import { extensionTaskResult } from "@alcomd/sdk";
 import { OperationItems } from "./OperationItems";
 import { PackageRequestDialog } from "./PackageRequestDialog";
 import { ProjectInventoryDialog } from "./ProjectInventoryDialog";
@@ -13,7 +13,7 @@ import { PortableCliSection } from "./PortableCliSection";
 import { useCoreEvents, useCoreInvalidation, useViewState, useViewReadingPosition, useWorkspaceInvalidation } from "./core-events-ui";
 import type { ChangeScope, CoreEvents } from "./core-events";
 import type { SupportedLocale, Translate } from "./i18n-types";
-import type { CandidateBulkActions, CandidateBulkIntent, CandidateCursor, CandidateFilter, ExtensionActivationConsent, PackageCandidateEvidence, PackageCandidateSummary, ProjectCandidateRequest, RpcError } from "@alcomd/sdk";
+import type { CandidateBulkActions, CandidateBulkIntent, CandidateCursor, CandidateFilter, PackageCandidateEvidence, PackageCandidateSummary, ProjectCandidateRequest, RpcError } from "@alcomd/sdk";
 import { actionableVersion, bulkPlanIntent, candidateSource, candidateSourceKey, finishCandidateSummary, queryCandidates, readCandidateSummaryPage, reasonText, updateReason, validateVersionPage, type CandidateSummaryPage, type CandidateSummarySet } from "./package-candidates";
 import { orderPackageWorkspaceRows } from "./package-workspace-order";
 import {
@@ -54,9 +54,6 @@ import type {
 } from "./core-models";
 import {
     BackupCreateDialog,
-    ExtensionActions,
-    ExtensionActivationSummary,
-    ExtensionInstallPanel,
     OperationActions,
     OperationFollow,
     OperationProgress,
@@ -86,11 +83,9 @@ import { LocalPageReadContext, PageReadContext, primePageRead, useInitialPageRea
 import { navigationLabels } from "./navigation-labels";
 import { UtilityActionDialog } from "./UtilityActionDialog";
 import { UtilityWorkspace } from "./UtilityWorkspace";
-import "./ExtensionWorkspace.css";
 import { SettingsWorkspace } from "./SettingsWorkspace";
-import { PagedItems } from "./PagedItems";
 import type { GuiRpcClient } from "./rpc";
-import { adjacentActionTriggers, DialogCloseButton, Button, Checkbox, Dialog, FilterPopover, Icon, IconButton, Menu, MenuItem, RefreshButton, restoreDialogFocus, SearchField, SegmentedButtons, Select, Switch, TextField, type DialogOrigin } from "./Material";
+import { adjacentActionTriggers, DialogCloseButton, Button, Checkbox, Dialog, FilterPopover, Icon, IconButton, Menu, MenuItem, RefreshButton, restoreDialogFocus, SearchField, SegmentedButtons, Select, TextField, type DialogOrigin } from "./Material";
 import { SplitButton } from "./SplitButton";
 import { RepositoryOrderControl, useRepositoryDrag } from "./RepositoryOrderControl";
 import { RepositoryToolbar } from "./RepositoryListDialog";
@@ -2384,7 +2379,21 @@ export function OperationsPage({ client, navigate }: PageProps) {
     const load = useCallback(() => client.operationsList(), [client]);
     return <UtilityWorkspace table loading={<TableLoading label={t("Tasks")} headers={[t("Task"), t("Status"), t("Updated"), t("Actions")]} />}
         title={t(navigationLabels.taskCenter)} load={load} tools={() => <CoreDiagnostics client={client} navigate={navigate} />}>{(value) => <OperationItems client={client} initial={value}>
-        {(operations) => operations.length === 0 ? <RouteState kind="empty" title={t("No operations yet")} /> : <UtilityTable label={t("Tasks")} headers={[t("Task"), t("Status"), t("Updated"), t("Actions")]} rows={operations.map((operation) => ({ key: operation.operationId, cells: [humanize(t, operation.kind), <span className={"state-chip state-chip--" + operation.state}>{humanize(t, operation.state)}</span>, formatTime(t, locale, operation.updatedAtMs), <NavigationButton to={"/operations/" + operation.operationId} onClick={() => navigate("/operations/" + operation.operationId)} type="button" variant="text">{t("View operation")}</NavigationButton>] }))} />}
+        {(operations) => operations.length === 0 ? <RouteState kind="empty" title={t("No operations yet")} /> : <UtilityTable
+            label={t("Tasks")} headers={[t("Task"), t("Status"), t("Updated"), t("Actions")]}
+            rows={operations.map((operation) => {
+                const result = extensionTaskResult(operation);
+                const source = result && t(result.source === "extension_report" ? "Extension report" : "Core observation");
+                const status = result?.outcome === "unknown" ? t("Outcome unknown") : humanize(t, operation.state);
+                const progress = result?.source === "extension_report" ? result.progress : undefined;
+                const path = "/operations/" + operation.operationId;
+                return { key: operation.operationId, cells: [
+                    <>{humanize(t, operation.kind)}{source && <small>{source}</small>}</>,
+                    <span className={"state-chip state-chip--" + operation.state}>{status}{progress === undefined ? "" : ` · ${progress}%`}</span>,
+                    formatTime(t, locale, operation.updatedAtMs),
+                    <NavigationButton to={path} onClick={() => navigate(path)} type="button" variant="text">{t("View operation")}</NavigationButton>
+                ] };
+            })} />}
     </OperationItems>}</UtilityWorkspace>;
 }
 
@@ -2409,126 +2418,6 @@ function OperationResultLinks({ navigate, operation }: { navigate(path: string):
     return <div className="action-row">
         {!id(result.projectId) ? null : <NavigationButton to={`/projects/${result.projectId}`} onClick={() => navigate(`/projects/${result.projectId}`)} type="button" variant="tonal">{t("Open project")}</NavigationButton>}
     </div>;
-}
-
-function ExtensionInstallToolbar({ client, disabled, onAccepted }: { client: GuiRpcClient; disabled: boolean; onAccepted(operationId: string): void }) {
-    const { t } = useTranslation();
-    const canManage = useCapability(capabilities.extensionsLifecycle);
-    const canReadSource = useCapability(capabilities.extensionsRemoteInstall);
-    const [source, setSource] = useState<"online" | "local">();
-    const primary = useRef<HTMLElement | null>(null);
-    const menu = useRef<HTMLElement | null>(null);
-    const previous = useRef<typeof source>(undefined);
-    useEffect(() => {
-        if (previous.current !== undefined && source === undefined) (previous.current === "online" ? primary : menu).current?.focus();
-        previous.current = source;
-    }, [source]);
-    return <>
-        <SplitButton label={t("Install extension")} menuLabel={t("More extension installation options")} primaryRef={primary} menuButtonRef={menu} disabled={disabled || !canManage || !canReadSource} onClick={() => setSource("online")} title={capabilityUnavailableTitle(canReadSource, capabilities.extensionsRemoteInstall, t)}>
-            <MenuItem disabled={disabled || !canManage} label={t("Local file")} onClick={() => setSource("local")} />
-        </SplitButton>
-        {source === undefined ? null : <UtilityActionDialog title={t("Install extension")} onClose={() => setSource(undefined)}><ExtensionInstallPanel client={client} sourceKind={source} onAccepted={onAccepted} /></UtilityActionDialog>}
-    </>;
-}
-
-export function ExtensionsPage({ client, navigate }: PageProps) {
-    const { t, locale } = useTranslation();
-    const writeRequest = useGuiWrite(client);
-    const load = useCallback(() => client.extensionsList(), [client]);
-    const canManage = useCapability(capabilities.extensionsLifecycle);
-    const canGrant = useCapability(capabilities.extensionsPermissions);
-    const canOpen = useCapability(capabilities.extensionsPortableUi);
-    const current = useActionScope(client);
-    const pending = useRef(false);
-    const [busy, setBusy] = useState(false);
-    const [operationId, setOperationId] = useState<string>();
-    const [operationTerminal, setOperationTerminal] = useState(false);
-    const [activation, setActivation] = useState<{ id: string; revision: number; consent: ExtensionActivationConsent; refresh(): void }>();
-    const toggle = async (id: string, revision: number, enabled: boolean, refresh: () => void, consent?: ExtensionActivationConsent) => {
-        if (!canManage || pending.current) return;
-        pending.current = true;
-        setBusy(true);
-        try {
-            if (enabled && consent === undefined) {
-                const details = await client.extensionGet(id);
-                if (!current()) return;
-                if (details.activationConsent !== undefined) {
-                    setActivation({ id, revision: details.extension.revision, consent: details.activationConsent, refresh });
-                    return;
-                }
-            }
-            await (enabled ? writeRequest("extensionEnable", id, revision, consent?.packageDigest) : writeRequest("extensionDisable", id, revision));
-            if (!current()) return;
-            setActivation(undefined);
-            refresh();
-        } catch {} finally {
-            pending.current = false;
-            if (current()) setBusy(false);
-        }
-    };
-    return <><UtilityWorkspace loading={<LoadingState title={t("Loading")} variant="bar" />} changes={["extensions"]} title={t(navigationLabels.extensions)} load={load} tools={() => <ExtensionInstallToolbar client={client} disabled={operationId !== undefined && !operationTerminal} onAccepted={(id) => { setOperationId(id); setOperationTerminal(false); }} />}>{(value, refresh) => <>
-        {operationId === undefined ? null : <OperationFollow client={client} key={operationId} onTerminal={() => { setOperationTerminal(true); refresh(); }} operationId={operationId} background />}
-        <PagedItems initialItems={value.extensions} initialCursor={value.nextCursor} loadMore={async (cursor) => { const page = await client.extensionsList(cursor); return { items: page.extensions, nextCursor: page.nextCursor }; }}>{(extensions) => (
-        <section className="extension-management" aria-labelledby="extension-management-title">
-            <header className="extension-management-heading"><h2 id="extension-management-title">{t("Manage extensions")}</h2></header>
-            <div className="extension-section-heading"><h3>{t("Installed")}</h3><span>{extensions.length}</span></div>
-            {extensions.length === 0 ? <RouteState kind="empty" title={t("No extensions installed")} /> : <div className="extension-cards">{extensions.map((extension) => {
-                const enabled = extension.desiredState === "enabled";
-                const uninstalling = extension.desiredState === "uninstalling";
-                const quarantined = extension.quarantineState === "quarantined";
-                const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
-                const description = localizedDisplayText(extension, "description", locale);
-                return <article className="extension-card" key={extension.extensionId} aria-label={extension.extensionId}>
-                    <div className="extension-card-heading">
-                        <div>
-                            <h4 lang="">{displayName}</h4>
-                            {displayName === extension.extensionId ? null : <p className="extension-package-id"><code>{extension.extensionId}</code></p>}
-                            <p>{t("Version ")}{extension.version}</p>
-                        </div>
-                        {extension.ui?.protocol !== "portable-v1" ? null : <NavigationButton to={`/extensions/${encodeURIComponent(extension.extensionId)}/ui`} disabled={!canOpen || !enabled || uninstalling || quarantined || busy} onClick={() => navigate(`/extensions/${encodeURIComponent(extension.extensionId)}/ui`)} title={capabilityUnavailableTitle(canOpen, capabilities.extensionsPortableUi, t)} type="button" variant="tonal">{t("Open")}</NavigationButton>}
-                    </div>
-                    {description === undefined ? null : <p className="extension-description" lang="">{description}</p>}
-                    <p className="extension-card-status">{humanize(t, extension.runtimeState)}{extension.quarantineState === "clear" ? "" : ` · ${humanize(t, extension.quarantineState)}`}</p>
-                    <div className="extension-card-actions"><NavigationButton to={`/extensions/${encodeURIComponent(extension.extensionId)}`} onClick={() => navigate(`/extensions/${encodeURIComponent(extension.extensionId)}`)} type="button" variant="text">{t("Manage extension")}</NavigationButton><Switch disabled={!canManage || busy || uninstalling || quarantined} label={t("Enabled")} selected={enabled} onChange={(next) => void toggle(extension.extensionId, extension.revision, next, refresh)} /></div>
-                </article>;
-            })}</div>}
-        </section>
-        )}</PagedItems>
-    </>}</UtilityWorkspace>
-    {activation === undefined ? null : <Dialog open dismissible={!busy} title={t("Enable extension")} onClose={() => setActivation(undefined)}>
-        <ExtensionActivationSummary consent={activation.consent} />
-        {!canGrant ? <p role="alert">{t("You cannot approve extension permissions with this connection.")}</p> : null}
-        <div className="dialog-actions"><DialogCloseButton disabled={busy} variant="text">{t("Cancel")}</DialogCloseButton><Button disabled={busy || !canGrant} type="button" onClick={() => void toggle(activation.id, activation.revision, true, activation.refresh, activation.consent)}>{t("Enable")}</Button></div>
-    </Dialog>}
-    </>;
-}
-
-export function ExtensionDetailPage({ client, navigate, extensionId }: PageProps & { extensionId: string }) {
-    const { t, locale } = useTranslation();
-    const canUsePortableUi = useCapability(capabilities.extensionsPortableUi);
-    const [operationId, setOperationId] = useState<string>();
-    const [operationTerminal, setOperationTerminal] = useState(false);
-    const [completedOperation, setCompletedOperation] = useState<Operation>();
-    const load = useCallback(() => client.extensionGet(extensionId), [client, extensionId]);
-    return <>
-        {operationId === undefined ? null : <OperationFollow client={client} key={operationId} onTerminal={(operation) => { setOperationTerminal(true); setCompletedOperation(operation); }} operationId={operationId} background />}
-        {completedOperation?.state === "succeeded" ? <section className="utility-workspace page-surface--utility"><PageHeader title={t("Extension detail")} leading={<BackTo label={t("Extensions")} navigate={navigate} path="/extensions" />} /><p role="status">{t("Extension uninstalled.")}</p></section>
-        : <UtilityWorkspace changes={["extensions"]} title={t("Extension detail")} back={<BackTo label={t("Extensions")} navigate={navigate} path="/extensions" />} load={load}>{({ extension, mcpTools, cliCommands, installationSource, activationConsent }, refresh) => {
-            const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
-            const description = localizedDisplayText(extension, "description", locale);
-            return <>
-                <h2 className="extension-detail-identity" lang="">{displayName}</h2>
-                {displayName === extension.extensionId ? null : <p className="extension-package-id"><code>{extension.extensionId}</code></p>}
-                {description === undefined ? null : <p className="extension-description" lang="">{description}</p>}
-                <dl className="detail-grid"><Detail label={t("Version")} value={extension.version} /><Detail label={t("Desired state")} value={humanize(t, extension.desiredState)} /><Detail label={t("Runtime")} value={humanize(t, extension.runtimeState)} /><Detail label={t("Quarantine")} value={humanize(t, extension.quarantineState)} /></dl>
-                {installationSource === undefined ? null : <dl className="detail-grid extension-source-preview"><Detail label={t("Installation source")} value={installationSource.url} /><Detail label={t("Source version")} value={installationSource.version} /></dl>}
-                {extension.ui?.protocol === "portable-v1" ? <NavigationButton to={`/extensions/${encodeURIComponent(extensionId)}/ui`} disabled={!canUsePortableUi || extension.desiredState !== "enabled" || extension.quarantineState === "quarantined" || (operationId !== undefined && !operationTerminal)} onClick={() => navigate(`/extensions/${encodeURIComponent(extensionId)}/ui`)} title={capabilityUnavailableTitle(canUsePortableUi, capabilities.extensionsPortableUi, t)} type="button">{t("Open Portable UI")}</NavigationButton> : null}
-                <ExtensionActions client={client} extension={extension} activationConsent={activationConsent} onChanged={refresh} onAccepted={(id) => { setOperationId(id); setOperationTerminal(false); }} operationActive={operationId !== undefined && !operationTerminal} />
-                <ExtensionToolPreview tools={mcpTools} />
-                <ExtensionToolPreview kind="cli" tools={cliCommands} />
-            </>;
-        }}</UtilityWorkspace>}
-    </>;
 }
 
 export function AboutPage({ client }: PageProps) {
@@ -2575,7 +2464,6 @@ function humanize(t: Translate, value: string): string {
     const labels: Readonly<Record<string, string>> = {
         "projects.create": "Create project",
         "projects.delete-directory": "Delete project directory",
-        "extensions.permission.change": "Change extension permissions",
         "extensions.disable": "Disable extension",
         "extensions.enable": "Enable extension",
         "user-package.remove": "Remove user package registration",
@@ -2644,7 +2532,9 @@ function humanize(t: Translate, value: string): string {
         "backups.create": "Create backup",
         "backups.restore": "Restore backup",
         "state.check": "Check state",
+        "extensions.invoke": "Extension task",
         "extensions.install": "Install extension",
+        "extensions.update": "Update extension",
         "extensions.uninstall": "Uninstall extension"
     };
     const label = labels[value];

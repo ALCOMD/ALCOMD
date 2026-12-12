@@ -35,8 +35,6 @@ const ACTIONS = {
     projectTemplatesRemove: { action: "Remove template", success: true },
     extensionEnable: { action: "Enable", success: true },
     extensionDisable: { action: "Disable", success: true },
-    extensionSetGrant: { action: "Grant", success: true },
-    extensionRevokeGrant: { action: "Revoke", success: true },
     openProjectDirectory: { action: "Open Project Directory" },
     openPackageLink: { action: "Open link" },
     unityLaunch: { action: "Open Unity" },

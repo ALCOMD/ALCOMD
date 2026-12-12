@@ -1,6 +1,8 @@
 import { selectSettingsSection } from "./settings-sections";
 import { selectRestoreBackup } from "./restore-project-actions";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Operation } from "@alcomd/sdk";
+import { createTranslator } from "../../src/i18n";
 import { expectRequestError } from "./request-error-assertions";
 
 const projectId = "00000000-0000-4000-8000-000000000101";
@@ -55,6 +57,49 @@ test("Tasks preserve their Core pagination cursor", async ({ page }) => {
     ]);
     await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
 });
+
+for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
+    test(`extension tasks distinguish reported progress from unknown effects in ${locale}`, async ({ page }) => {
+        const t = createTranslator(locale);
+        await open(page, "/operations", "locale=" + locale);
+        const tasks = page.getByRole("table", { name: t("Tasks"), exact: true });
+        await expect(tasks).toBeVisible();
+        await page.evaluate(() => {
+            const { progress, ...task } = window.h3Operation;
+            window.h3Operation = {
+                ...task, kind: "extensions.invoke", revision: task.revision + 1,
+                result: { source: "extension_report", outcome: "started", progress: 37 }
+            } satisfies Operation<"extensions.invoke">;
+        });
+        await expect(tasks).toContainText(t("Extension task"));
+        await expect(tasks).toContainText(t("Extension report"));
+        await expect(tasks).toContainText("37%");
+        await tasks.getByRole("button", { name: t("View operation"), exact: true }).click();
+        const follow = page.locator(".operation-follow");
+        await expect(follow).toContainText(t("Extension report"));
+        await expect(follow.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "37");
+        await expect(follow.getByRole("progressbar")).toHaveAttribute("aria-valuemax", "100");
+        await page.evaluate(() => {
+            const task = window.h3Operation;
+            window.h3Operation = {
+                ...task, kind: "extensions.invoke", revision: task.revision + 1, state: "failed",
+                errorCode: "write_outcome_unknown", result: { source: "core_observation", outcome: "unknown" }
+            } satisfies Operation<"extensions.invoke">;
+        });
+        await expect(follow).toContainText(t("Core observation"));
+        await expect(follow).toContainText(t("Outcome unknown"));
+        await expect(follow.getByRole("progressbar")).toHaveCount(0);
+        const alert = page.getByRole("alert");
+        await expect(alert).toContainText("write_outcome_unknown");
+        await expect(alert).toContainText(t("Core could not confirm whether the extension finished. Check for changes before running this task again."));
+        await expect(alert).not.toContainText(t("The write result is unknown. Retry with the same details to recover the original request."));
+        await expect(page.getByRole("button", { name: t("Cancel operation"), exact: true })).toBeDisabled();
+        await page.goBack();
+        await expect(tasks).toContainText(t("Outcome unknown"));
+        await expect(tasks).toContainText(t("Core observation"));
+        await expect(tasks).not.toContainText("37%");
+    });
+}
 
 test("operation detail retries a failed progress read on the same ID and keeps terminal failures visible", async ({ page }) => {
     await open(page, `/operations/${operationId}`);
