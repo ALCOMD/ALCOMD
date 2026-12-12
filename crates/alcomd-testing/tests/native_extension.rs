@@ -394,13 +394,14 @@ async fn pages_commands_and_tools_share_one_native_instance() {
         .expect("isolated Core request")
         .extension;
     assert_eq!(live.runtime_state, ExtensionRuntimeState::Running);
-    gui.extension_disable(ExtensionLifecycleParams {
+    let disable = ExtensionLifecycleParams {
         extension_id: ID.into(),
         expected_revision: live.revision,
         idempotency_key: "disable".into(),
-    })
-    .await
-    .expect("isolated Core request");
+    };
+    gui.extension_disable(disable.clone())
+        .await
+        .expect("isolated Core request");
     assert!(
         cli.extension_cli_commands_list(Default::default())
             .await
@@ -452,6 +453,40 @@ async fn pages_commands_and_tools_share_one_native_instance() {
             .runtime_state,
         ExtensionRuntimeState::Stopped
     );
+    let disabled = gui
+        .extension_get(ID.into())
+        .await
+        .expect("disabled")
+        .extension;
+    gui.extension_enable(ExtensionEnableParams {
+        recover: false,
+        onboarding: false,
+        extension_id: ID.into(),
+        expected_revision: disabled.revision,
+        idempotency_key: "enable_again".into(),
+    })
+    .await
+    .expect("enable new generation");
+    let reopened = gui
+        .extension_pages_open(ExtensionPagesOpenParams {
+            extension_id: ID.into(),
+            page_id: "about".into(),
+            locale: "en".into(),
+        })
+        .await
+        .expect("new backend session");
+    gui.extension_disable(disable)
+        .await
+        .expect("old disable receipt");
+    let refreshed = gui
+        .extension_pages_refresh(ExtensionPagesRefreshParams {
+            extension_id: ID.into(),
+            page_id: reopened.page_id.clone(),
+            session_id: reopened.session_id.clone(),
+        })
+        .await
+        .expect("old disable must not stop the new backend");
+    assert_eq!(refreshed.session_id, reopened.session_id);
     drop((gui, cli, mcp));
     let _ = stop.send(());
     daemon

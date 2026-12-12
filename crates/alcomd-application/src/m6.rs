@@ -1259,6 +1259,15 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
                 evidence,
             )
             .await?;
+        // set_desired can return a receipt from before a subsequent enable or
+        // replacement. Only apply side effects to the installation it describes.
+        let current = self.get(access, id.clone()).await?;
+        if current.lifecycle_generation != record.lifecycle_generation
+            || current.desired_state != record.desired_state
+            || current.package_digest != record.package_digest
+        {
+            return Ok(current);
+        }
         if !change.enabled {
             self.retries.lock().await.remove(&id);
             self.runtime
