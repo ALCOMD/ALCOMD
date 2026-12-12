@@ -8,6 +8,15 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The process fixtures also participate in workspace checks as test targets.
+[[test]]
+name = "text_backend"
+path = "fixtures/m7/text_backend.rs"
+
+[[test]]
+name = "mcp_backend"
+path = "fixtures/m8/mcp_backend.rs"
+
 [dev-dependencies]
 rusqlite.workspace = true
 alcomd-daemon = { package = "alcomd", path = "../../apps/alcomd", features = ["test-kill-gates"] }

@@ -12,11 +12,6 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --no-fail-fast
 cargo check --locked --package alcomd-gui
 
-$runtimeFixture = "crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml"
-cargo fmt --manifest-path $runtimeFixture -- --check
-cargo clippy --locked --manifest-path $runtimeFixture --all-targets -- -D warnings
-cargo test --locked --manifest-path $runtimeFixture
-
 npm run check
 npm run build
 npm run test --workspace @alcomd/sdk

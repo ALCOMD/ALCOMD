@@ -14,18 +14,18 @@ fn read() -> Option<Value> {
 }
 
 fn send(value: Value) {
-    let body = serde_json::to_vec(&value).unwrap();
+    let body = serde_json::to_vec(&value).expect("serialize response");
     let mut output = io::stdout().lock();
     output
         .write_all(&(body.len() as u32).to_le_bytes())
-        .unwrap();
-    output.write_all(&body).unwrap();
-    output.flush().unwrap();
+        .expect("write frame length");
+    output.write_all(&body).expect("write frame body");
+    output.flush().expect("flush response");
 }
 
 fn callback(method: &str, params: Value) -> Result<Value, Value> {
     send(json!({"id":"fixture-request","method":method,"params":params}));
-    let reply = read().unwrap();
+    let reply = read().expect("receive callback reply");
     if reply["method"] == "shutdown" {
         std::process::exit(0)
     }
@@ -39,7 +39,7 @@ fn callback(method: &str, params: Value) -> Result<Value, Value> {
 
 fn invoke(p: &Value) -> Result<Value, Value> {
     let a = &p["arguments"];
-    let name = p["handler"].as_str().unwrap();
+    let name = p["handler"].as_str().expect("handler name");
     let access = |method: &str, params: Value, step: Option<&str>| {
         let mut input = json!({"method":method,"params":params,"callId":p["callId"]});
         if let Some(step) = step {
@@ -83,7 +83,7 @@ fn invoke(p: &Value) -> Result<Value, Value> {
             let mut result = access("projects.get", json!({"projectId":a["project_id"]}), None)?;
             result["project"]
                 .as_object_mut()
-                .unwrap()
+                .expect("project object")
                 .remove("rootPath");
             Ok(result)
         }
@@ -114,7 +114,7 @@ fn invoke(p: &Value) -> Result<Value, Value> {
                     let second = run(&a["second_plan_id"], "second")?;
                     assert_ne!(second["operationId"], first["operationId"]);
                     assert_eq!(
-                        run(&a["second_plan_id"], "first").unwrap_err()["code"],
+                        run(&a["second_plan_id"], "first").expect_err("conflicting step")["code"],
                         "idempotency_conflict"
                     );
                 }
@@ -138,10 +138,12 @@ fn main() {
                     && request["params"]["arguments"]["text"] == "deferred-task" =>
             {
                 let id = request["params"]["callId"].clone();
-                let task = callback("task.start", json!({"callId":id,"taskId":id})).unwrap();
+                let task =
+                    callback("task.start", json!({"callId":id,"taskId":id})).expect("start task");
                 send(json!({"id":request["id"],"result":task}));
                 std::thread::sleep(std::time::Duration::from_secs(4));
-                callback("task.complete", json!({"taskId":id,"outcome":"succeeded"})).unwrap();
+                callback("task.complete", json!({"taskId":id,"outcome":"succeeded"}))
+                    .expect("complete task");
                 continue;
             }
             Some("entry.invoke") => invoke(&request["params"]),
@@ -152,4 +154,12 @@ fn main() {
             Err(error) => send(json!({"id":request["id"],"error":error})),
         }
     }
+}
+
+#[test]
+fn rejects_unknown_handler_without_calling_core() {
+    assert_eq!(
+        invoke(&json!({"handler":"unknown"})),
+        Err(json!({"code":"invalid_input"}))
+    );
 }

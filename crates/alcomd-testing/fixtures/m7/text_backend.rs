@@ -165,3 +165,10 @@ fn main() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn rejects_relative_paths_before_reading() {
+    let page =
+        Session::default().render(&json!({"action":"read","values":{"path":"relative.txt"}}));
+    assert_eq!(page["nodes"][1]["id"], "read_error");
+}
