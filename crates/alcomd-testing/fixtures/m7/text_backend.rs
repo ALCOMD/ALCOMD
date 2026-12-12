@@ -78,7 +78,7 @@ impl Session {
                 ),
             };
         if p["pageId"] == "about" {
-            return json!({"nodes":[{"id":"summary","type":"text","text":description},{"type":"button","id":"task","label":"Test task","action":"task"},{"type":"button","id":"crash","label":"Interrupt test task","action":"crash"}]});
+            return json!({"nodes":[{"id":"summary","type":"text","text":description},{"type":"button","id":"task","label":"Test task","action":"task"},{"type":"button","id":"crash","label":"Interrupt test task","action":"crash"},{"type":"button","id":"invalid","label":"Invalid result","action":"invalid"}]});
         }
         match p["action"].as_str() {
             Some("read") => {
@@ -147,16 +147,14 @@ fn main() -> io::Result<()> {
             "hello" => Some(p.clone()),
             "pages.open" | "pages.refresh" | "pages.dispatch" => {
                 if method == "pages.dispatch"
-                    && matches!(p["action"].as_str(), Some("task" | "crash"))
+                    && matches!(p["action"].as_str(), Some("task" | "crash" | "invalid"))
                 {
+                    let task_id = p["action"].as_str().expect("task action");
                     for (name, params) in [
-                        (
-                            "task.start",
-                            json!({"callId":p["callId"],"taskId":"page_task"}),
-                        ),
+                        ("task.start", json!({"callId":p["callId"],"taskId":task_id})),
                         (
                             "task.complete",
-                            json!({"taskId":"page_task","outcome":"succeeded"}),
+                            json!({"taskId":task_id,"outcome":"succeeded"}),
                         ),
                     ] {
                         send(&mut out, &json!({"id":name,"method":name,"params":params}))?;
@@ -176,7 +174,11 @@ fn main() -> io::Result<()> {
                     )?;
                     assert_eq!(receive(&mut input)?["result"]["mode"], "follow_gui");
                 }
-                Some(sessions.entry(session.to_owned()).or_default().render(p))
+                let mut view = sessions.entry(session.to_owned()).or_default().render(p);
+                if p["action"] == "invalid" {
+                    view["nodes"][1]["id"] = json!("summary");
+                }
+                Some(view)
             }
             "pages.close" => {
                 sessions.remove(session);

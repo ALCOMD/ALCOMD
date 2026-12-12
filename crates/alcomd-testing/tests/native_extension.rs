@@ -546,6 +546,31 @@ async fn pages_commands_and_tools_share_one_native_instance() {
         .await
         .expect("old disable must not stop the new backend");
     assert_eq!(refreshed.session_id, reopened.session_id);
+    let mut malformed = action(&refreshed, &path, "duplicate_ids", "invalid");
+    malformed.values.clear();
+    let rejected = gui
+        .extension_pages_dispatch(malformed.clone())
+        .await
+        .expect("accepted work survives invalid output");
+    assert!(rejected.operation_id.is_some());
+    assert!(
+        matches!(rejected.nodes.as_slice(), [PageNode::Error { text, .. }] if text == error_code::EXTENSION_PAGE_INVALID)
+    );
+    assert_eq!(
+        cli.extension_pages_dispatch(malformed)
+            .await
+            .expect("invalid output receipt"),
+        rejected
+    );
+    let refreshed = gui
+        .extension_pages_refresh(ExtensionPagesRefreshParams {
+            extension_id: ID.into(),
+            page_id: reopened.page_id.clone(),
+            session_id: reopened.session_id.clone(),
+        })
+        .await
+        .expect("restore controls after invalid output");
+    assert!(refreshed.revision > rejected.revision);
     let mut crash = action(&refreshed, &path, "interrupt", "crash");
     crash.values.clear();
     let interrupted = gui

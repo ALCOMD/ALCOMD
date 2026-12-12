@@ -201,10 +201,15 @@ fn receipt_snapshot(
                 .map_err(|_| malformed())?
                 .nodes
         }
-        Some(app::ToolError::WriteOutcomeUnknown) if operation_id.is_some() => {
+        Some(error) if operation_id.is_some() => {
+            // Never expose malformed backend nodes or hide already accepted work.
+            let text = match error {
+                app::ToolError::WriteOutcomeUnknown => "write_outcome_unknown".into(),
+                other => action_error(other).code,
+            };
             vec![PageNode::Error {
                 id: "outcome".into(),
-                text: "write_outcome_unknown".into(),
+                text,
             }]
         }
         Some(error) => return Err(action_error(error)),
@@ -472,8 +477,12 @@ impl Pages {
         .await;
         let result = result.map_err(action_error)?;
         if result.error.is_some() || result.replayed {
-            // A lost backend response does not invalidate work already accepted by Core.
-            return receipt_snapshot(p, result);
+            let snapshot = receipt_snapshot(p, result)?;
+            // The previous controls no longer describe the backend after a failed
+            // action. A successful refresh will publish new controls.
+            state.controls = Controls::default();
+            state.revision = snapshot.revision;
+            return Ok(snapshot);
         }
         session.render(
             &mut state,
