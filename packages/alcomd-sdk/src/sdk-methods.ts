@@ -21,23 +21,25 @@ export const SDK_METHODS = {
     "events.subscribe": "stream",
     "extensions.applyInstall": "write",
     "extensions.applyUninstall": "write",
+    "extensions.applyUpdate": "write",
+    "extensions.checkUpdate": "read",
     "extensions.cliCommands.invoke": "write",
     "extensions.cliCommands.list": "read",
     "extensions.disable": "write",
     "extensions.enable": "write",
     "extensions.get": "read",
     "extensions.inspectSource": "read",
+    "extensions.install": "write",
     "extensions.list": "read",
-    "extensions.permissions.list": "read",
+    "extensions.pages.close": "write",
+    "extensions.pages.dispatch": "write",
+    "extensions.pages.open": "write",
+    "extensions.pages.refresh": "write",
     "extensions.planInstall": "write",
     "extensions.planInstallFromSource": "write",
     "extensions.planUninstall": "write",
-    "extensions.revokeGrant": "write",
-    "extensions.setGrant": "write",
-    "extensions.ui.close": "write",
-    "extensions.ui.dispatch": "write",
-    "extensions.ui.open": "write",
-    "extensions.ui.refresh": "write",
+    "extensions.planUpdate": "write",
+    "extensions.update": "write",
     "logs.read": "read",
     "mcp.runtime.snapshot": "read",
     "mcp.transport.snapshot": "read",
@@ -113,6 +115,7 @@ export const SDK_METHODS = {
     "unity.projectLaunchConfig.clear": "write",
     "unity.projectLaunchConfig.get": "read",
     "unity.projectLaunchConfig.set": "write",
+    "unity.sessions.current": "read",
 } as const;
 
 export type BackupCreateParams = {
@@ -142,25 +145,23 @@ export type EmptyParams = Record<string, never>;
 export type EventsListParams = { afterSequence: number; limit?: number };
 export type EventsListResult = { events: Types.CoreEvent[]; nextSequence: number };
 export type ExtensionApplyParams = { planId: string; idempotencyKey: string };
-export type ExtensionEnableParams = { extensionId: string; expectedRevision: number; idempotencyKey: string; activationPackageDigest?: string };
-export type ExtensionGrantParams = {
-    extensionId: string;
-    permission: Types.ExtensionPermissionGrant["permission"];
-    resourceKind: Types.ExtensionPermissionGrant["resourceKind"];
-    resourceId: string;
-    expectedGrantRevision: number;
-    idempotencyKey: string;
-};
+export type ExtensionEnableParams = ExtensionLifecycleParams & Types.ExtensionEnableOptions;
 export type ExtensionCliCommandsListParams = { extensionId?: string; cursor?: string; limit?: number };
-export type ExtensionCliCommandsInvokeParams = { extensionId: string; name: string; arguments: Record<string, unknown> };
-export type ExtensionCliCommandsListResult = { commands: { name: string; title: string; description: string; inputSchema: unknown; outputSchema: unknown; effect: string; requiredPermissions: string[]; origin: { extensionId: string; packageDigest: string; version: string } }[]; nextCursor: string | null; catalogFingerprint: string };
-export type ExtensionMcpToolsCallResult = { data: unknown; coreEffect: unknown; replayed: boolean; error: string | null };
+export type ExtensionCliCommandsInvokeParams = { extensionId: string; name: string; arguments: Record<string, unknown>; catalogFingerprint?: string };
+export type ExtensionCliCommandsListResult = { commands: (Types.ExtensionEntry & { effect: "pure" | "read" | "plan" | "apply" | "cancel"; origin: { extensionId: string; packageDigest: string; version: string } })[]; nextCursor: string | null; catalogFingerprint: string };
+export type ExtensionMcpToolsCallResult = { data: unknown; executionId: string; operationIds: string[]; replayed: boolean; error: string | null };
 export type ExtensionIdParams = { extensionId: string };
 export type ExtensionInspectSourceParams = { url: string };
-export type ExtensionInstallApplyParams = { planId: string; idempotencyKey: string; consent: Types.ExtensionInstallConsent };
+type ExtensionPackageInput = { idempotencyKey: string; dataChoice?: "reuse" | "fresh" } & (
+    { packagePath: string; url?: never; version?: never; expectedSourceFingerprint?: never }
+    | { packagePath?: never; url: string; version: string; expectedSourceFingerprint?: string }
+);
+export type ExtensionInstallParams = ExtensionPackageInput & { enable?: boolean };
+export type ExtensionUpdateParams = ExtensionPackageInput & { extensionId: string; expectedRevision?: number };
+export type ExtensionInstallApplyParams = { planId: string; idempotencyKey: string };
 export type ExtensionLifecycleParams = { extensionId: string; expectedRevision: number; idempotencyKey: string };
-export type ExtensionPlanInstallFromSourceParams = { url: string; version: string; expectedSourceFingerprint: string };
-export type ExtensionPlanInstallParams = { sourceKind: "local_owner_selected"; packagePath: string; expectedRevision: number };
+export type ExtensionPlanInstallFromSourceParams = Types.ExtensionSourceOptions & { url: string; version: string; expectedSourceFingerprint: string };
+export type ExtensionPlanInstallParams = Types.ExtensionInstallOptions & { sourceKind: "local_owner_selected"; packagePath: string; expectedRevision: number };
 export type ExtensionPlanUninstallParams = { extensionId: string; expectedRevision: number; dataDisposition: "retain_data" | "delete_data" };
 export type ExtensionsListParams = { cursor?: string; limit?: number };
 export type OperationsCancelParams = { operationId: string; expectedRevision: number; idempotencyKey: string };
@@ -247,23 +248,25 @@ export interface NativeRpcMethods {
     "events.subscribe": { params: Types.EventsSubscribeParams; result: Types.EventsSubscribeResult };
     "extensions.applyInstall": { params: ExtensionInstallApplyParams; result: Types.ExtensionOperationResult };
     "extensions.applyUninstall": { params: ExtensionApplyParams; result: Types.ExtensionOperationResult };
+    "extensions.applyUpdate": { params: ExtensionInstallApplyParams; result: Types.ExtensionOperationResult };
+    "extensions.checkUpdate": { params: ExtensionIdParams; result: Types.ExtensionSourcePreview };
     "extensions.cliCommands.invoke": { params: ExtensionCliCommandsInvokeParams; result: ExtensionMcpToolsCallResult };
     "extensions.cliCommands.list": { params: ExtensionCliCommandsListParams; result: ExtensionCliCommandsListResult };
     "extensions.disable": { params: ExtensionLifecycleParams; result: Types.ExtensionResult };
     "extensions.enable": { params: ExtensionEnableParams; result: Types.ExtensionResult };
     "extensions.get": { params: ExtensionIdParams; result: Types.ExtensionResult };
     "extensions.inspectSource": { params: ExtensionInspectSourceParams; result: Types.ExtensionSourcePreview };
+    "extensions.install": { params: ExtensionInstallParams; result: Types.ExtensionOperationResult };
     "extensions.list": { params: ExtensionsListParams; result: Types.ExtensionsListResult };
-    "extensions.permissions.list": { params: Types.ExtensionPermissionsListParams; result: Types.ExtensionPermissionsListResult };
+    "extensions.pages.close": { params: Types.ExtensionPagesCloseParams; result: Types.ExtensionPagesCloseResult };
+    "extensions.pages.dispatch": { params: Types.ExtensionPagesDispatchParams; result: Types.ExtensionPageResult };
+    "extensions.pages.open": { params: Types.ExtensionPagesOpenParams; result: Types.ExtensionPageResult };
+    "extensions.pages.refresh": { params: Types.ExtensionPagesRefreshParams; result: Types.ExtensionPageResult };
     "extensions.planInstall": { params: ExtensionPlanInstallParams; result: Types.ExtensionPlanResult };
     "extensions.planInstallFromSource": { params: ExtensionPlanInstallFromSourceParams; result: Types.ExtensionPlanResult };
     "extensions.planUninstall": { params: ExtensionPlanUninstallParams; result: Types.ExtensionPlanResult };
-    "extensions.revokeGrant": { params: ExtensionGrantParams; result: Types.ExtensionGrantResult };
-    "extensions.setGrant": { params: ExtensionGrantParams; result: Types.ExtensionGrantResult };
-    "extensions.ui.close": { params: Types.ExtensionUiCloseParams; result: Types.ExtensionUiCloseResult };
-    "extensions.ui.dispatch": { params: Types.ExtensionUiDispatchParams; result: Types.ExtensionUiDispatchResult };
-    "extensions.ui.open": { params: Types.ExtensionUiOpenParams; result: Types.ExtensionUiOpenResult };
-    "extensions.ui.refresh": { params: Types.ExtensionUiRefreshParams; result: Types.ExtensionUiSnapshotResult };
+    "extensions.planUpdate": { params: Types.ExtensionPlanUpdateParams; result: Types.ExtensionPlanResult };
+    "extensions.update": { params: ExtensionUpdateParams; result: Types.ExtensionOperationResult };
     "logs.read": { params: Types.LogsReadParams; result: Types.LogsReadResult };
     "mcp.runtime.snapshot": { params: Observers.RuntimeParams; result: Observers.RuntimeSnapshot };
     "mcp.transport.snapshot": { params: Observers.TransportQuery; result: Observers.TransportSnapshot };
@@ -339,4 +342,5 @@ export interface NativeRpcMethods {
     "unity.projectLaunchConfig.clear": { params: ProjectUnityLaunchConfigClearParams; result: Types.ProjectUnityLaunchConfigMutationResult };
     "unity.projectLaunchConfig.get": { params: UnityProjectIdParams; result: Types.ProjectUnityLaunchConfigResult };
     "unity.projectLaunchConfig.set": { params: ProjectUnityLaunchConfigSetParams; result: Types.ProjectUnityLaunchConfigMutationResult };
+    "unity.sessions.current": { params: Types.UnitySessionsCurrentParams; result: Types.UnitySessionsCurrentResult };
 }

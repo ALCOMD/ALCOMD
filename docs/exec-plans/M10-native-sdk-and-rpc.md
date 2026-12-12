@@ -4,7 +4,7 @@
 
 ## 合同
 
-- 原生桌面客户端通过系统账号限定的 RPC v1 端点使用该账号的本机所有者权限。Core 以同一套用例处理官方和第三方请求。商品名、路径、声明的实例 ID 或 capability 不提供额外授权。同账号的应用之间没有独立撤销或隔离。MCP 凭据与扩展权限仍按各自合同执行。[信任模型](../../specs/security/local-client-threat-model.md)
+- 原生桌面客户端通过系统账号限定的 RPC v1 端点使用该账号的本机所有者权限。Core 以同一套用例处理官方和第三方请求。商品名、路径、声明的实例 ID 或 capability 不提供额外授权。同账号的应用之间没有独立撤销或隔离。MCP 回环请求按监听期凭据校验。扩展进程按同账号信任边界运行。[信任模型](../../specs/security/local-client-threat-model.md)
 - SDK 以当前官方 GUI 使用的 Core 方法为最低覆盖范围。目录记录 93 个官方 GUI 方法及事件回放的读、写或流、能力、Rust 函数和 Schema。窗口、选取文件及拖放由各应用处理。SDK helper 的 stdio 通道仅用于父进程及其子进程。[方法目录](../../specs/rpc/native-sdk-v1.methods.json)
 - RPC v1 的帧、方法、业务校验、revision、Plan/Apply 和幂等语义继续有效。握手可选的存储与配置格式版本接受正 u32。保持旧响应兼容并拒绝不完整或含歧义的响应。该调整兼容有效的既有 RPC v1 消费者。
 - 官方和独立 SDK 共享平台端点验证与按安装登记冷启动的实现。M10 通过隔离安装暂存验收。安装态首次连接触发初始化和登记的规则见 M12。[安装登记合同](M12-stage-0-release-contract.md#登记提交与恢复)

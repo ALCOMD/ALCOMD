@@ -30,12 +30,11 @@ export const RPC_CAPABILITIES = {
     packagesCandidates: "packages.candidates.v1",
     extensionsRemoteInstall: "extensions.remote-install.v1",
     extensionsLifecycle: "extensions.lifecycle.v1",
-    extensionsPermissions: "extensions.permissions.v1",
-    extensionsPermissionsRead: "extensions.permissions.read.v1",
+    extensionsPages: "extensions.pages.v1",
     mcpRuntimeRead: "mcp.runtime.read.v1"
 } as const;
 
-export * from "./portable-ui.js";
+export * from "./extensions.js";
 export * from "./mcp-runtime.js";
 export * from "./events.js";
 export * from "./operation-logs.js";
@@ -51,33 +50,11 @@ export interface ClientInfo {
     instanceId: string;
 }
 
-export interface ExtensionPermissionGrant {
-    permission: "background.run" | "projects.read" | "projects.manage" | "repositories.manage" | "mcp.connections.read" | "mcp.requests.read" | "mcp.subscription-streams.read" | "repositories.read" | "packages.read" | "packages.manage" | "operations.read" | "operations.cancel" | "unity.sessions.read" | "local-ipc.connect";
-    resourceKind: "Extension" | "Global" | "LocalIpcTarget";
-    resourceId: string;
-}
-
-export interface ExtensionPermissionsListParams {
-    extensionId: string;
-    cursor?: string;
-    limit?: number;
-}
-
-export interface ExtensionInstallationTerms { title: string; text: string }
-export interface ExtensionInstallConsent {
-    planFingerprint: string;
-    installationTermsAccepted: boolean;
-    requiredPermissionsAccepted: boolean;
-}
-
-export interface ExtensionPermissionsListResult {
-    availablePermissions: ExtensionPermissionGrant["permission"][];
-    extensionId: string;
-    grantRevision: number;
-    requiredPermissions: string[];
-    optionalPermissions: string[];
-    grants: ExtensionPermissionGrant[];
-    nextCursor?: string;
+export interface RpcError {
+    code: string;
+    message: string;
+    diagnosticId?: string;
+    data?: unknown;
 }
 
 export interface HelloRequest {
@@ -94,13 +71,14 @@ export interface HelloResponse {
     configSchema: 1;
     extensionApi: {
         major: 1;
-        world: "alcomd:extension/extension-v1@1.0.0";
+        protocol: 1;
     };
 }
 
 export * from "./extension-sources.js";
 
 export type * from "./core-models.js";
+export { extensionTaskResult } from "./core-models.js";
 export { SDK_METHODS, type NativeRpcMethods, type BackupCreateParams, type BackupCreateDefaultsParams, type BackupCreateDefaultsResult, type BackupRestoreParams, type BackupRestoreDefaultsParams, type BackupRestoreDefaultsResult } from "./sdk-methods.js";
 export type { EventsListParams, EventsListResult, ProjectsApplyUnityMigrationParams, ProjectsListParams, UnityMigrationTarget } from "./sdk-methods.js";
 export type {

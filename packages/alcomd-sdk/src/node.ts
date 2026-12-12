@@ -135,7 +135,7 @@ function helloResult(value: unknown): HelloResponse {
         || value.configSchema !== 1
         || !isRecord(value.extensionApi)
         || value.extensionApi.major !== 1
-        || value.extensionApi.world !== "alcomd:extension/extension-v1@1.0.0") {
+        || value.extensionApi.protocol !== 1) {
         throw new AlcomdSdkError("protocol", "The SDK bridge sent an invalid hello result.");
     }
     return value as unknown as HelloResponse;

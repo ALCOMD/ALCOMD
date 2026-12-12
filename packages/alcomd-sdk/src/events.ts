@@ -1,5 +1,5 @@
 import type { Operation } from "./core-models.js";
-import type { RpcError } from "./portable-ui.js";
+import type { RpcError } from "./index.js";
 
 export type CoreEventAggregateKind = "operation" | "project" | "repository" | "unity-installation"
     | "project-unity-launch-config" | "project-template" | "user-package";

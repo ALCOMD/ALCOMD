@@ -1,4 +1,4 @@
-import type { ExtensionRecord, PackageRemovalConflict, PackageSettings } from "./index.js";
+import type { ExtensionContributions, ExtensionRecord, PackageRemovalConflict, PackageSettings } from "./index.js";
 
 export interface SystemStatus {
     product: string;
@@ -12,19 +12,44 @@ export interface OperationProgress {
     phase: string;
 }
 
-export interface Operation {
+/** A backend can report progress (integer 0 through 100) and its own terminal outcome.
+ * Core can only report an unknown outcome if the backend disappears before completion. */
+export type ExtensionTaskResult =
+    | { source: "extension_report"; outcome: "started" | "succeeded" | "failed" | "cancelled"; progress?: number }
+    | { source: "core_observation"; outcome: "unknown" };
+
+export interface Operation<Kind extends string = string> {
     operationId: string;
-    kind: string;
+    kind: Kind;
     state: string;
     revision: number;
     createdAtMs: number;
     updatedAtMs: number;
     startedAtMs?: number;
     completedAtMs?: number;
-    result?: unknown;
+    result?: Kind extends "extensions.invoke" ? ExtensionTaskResult : unknown;
     errorCode?: string;
     diagnosticId?: string;
     progress?: OperationProgress;
+}
+
+/** Narrow an operations.get/list snapshot before displaying extension-reported data. */
+export function extensionTaskResult(operation: Operation): ExtensionTaskResult | undefined {
+    const result = operation.result;
+    if (operation.kind !== "extensions.invoke" || !result || typeof result !== "object"
+        || !("source" in result) || !("outcome" in result)) return;
+    const { source, outcome } = result;
+    if (source === "core_observation" && outcome === "unknown"
+        && operation.state === "failed" && operation.errorCode === "write_outcome_unknown") {
+        return { source, outcome };
+    }
+    if (source !== "extension_report"
+        || (outcome !== "started" && outcome !== "succeeded" && outcome !== "failed" && outcome !== "cancelled")) return;
+    if (!("progress" in result)) return { source, outcome };
+    const { progress } = result;
+    if (typeof progress === "number" && Number.isInteger(progress) && progress >= 0 && progress <= 100) {
+        return { source, outcome, progress };
+    }
 }
 
 export interface OperationAccepted { operationId: string; replayed: boolean }
@@ -57,7 +82,7 @@ export interface OfficialSettings {
     backups: { compressionMode: BackupCompressionMode; includeVpmPackages: boolean; includeLibrary: boolean };
     paths: { projectDirectory: string | null; backupDirectory: string | null };
     unity: { hubPath: string | null; defaultLaunchArguments: string[] | null };
-    window: { rememberState: boolean; fullscreen: boolean };
+    window: { rememberState: boolean; fullscreen: boolean; runInBackground: boolean };
     integrations: IntegrationSettings;
     network: { proxy: NetworkProxy };
     appearance: {
@@ -84,7 +109,7 @@ export interface SettingsUpdate {
     backups?: { compressionMode?: BackupCompressionMode; includeVpmPackages?: boolean; includeLibrary?: boolean };
     paths?: { projectDirectory?: string | null; backupDirectory?: string | null };
     unity?: { hubPath?: string | null; defaultLaunchArguments?: string[] | null };
-    window?: { rememberState?: boolean; fullscreen?: boolean };
+    window?: { rememberState?: boolean; fullscreen?: boolean; runInBackground?: boolean };
     integrations?: Partial<IntegrationSettings>;
     network?: OfficialSettings["network"];
     appearance?: {
@@ -471,28 +496,28 @@ export interface ProjectsApplyUnityMigrationResult { operationId: string; replay
 
 export interface ExtensionsListResult { extensions: ExtensionRecord[]; nextCursor?: string }
 
-export interface ExtensionPlan {
-    resources: { repositories: string[]; templates: string[] };
+export interface ExtensionPlan extends ExtensionContributions {
+    displayName: string;
+    description?: string;
+    target?: string;
+    dataChoice?: "reuse" | "fresh";
     installationSource?: import("./index.js").ExtensionInstallationSource;
     installationTerms?: import("./index.js").ExtensionInstallationTerms;
-    mcpTools: import("./index.js").McpToolPreview[];
-    cliCommands: import("./index.js").McpToolPreview[];
-    requiredPermissions: string[];
-    optionalPermissions: string[];
     planId: string;
-    action: string;
-    state: string;
-    sourceKind: string;
+    action: "install" | "update" | "uninstall";
+    state: "unapplied" | "applied";
+    sourceKind: "not_applicable" | "local_owner_selected" | "remote_extension_source";
     extensionId: string;
     version: string;
     apiMajor: number;
     profileVersion: number;
     packageDigest: string;
-    dataDisposition: string;
+    dataDisposition: "not_applicable" | "retain_data" | "delete_data";
     planFingerprint: string;
-    uiProtocol?: string;
+    enable: boolean;
+    previousPackageDigest?: string;
+    updateReview?: import("./extensions.js").ExtensionUpdateReview;
 }
 
 export interface ExtensionPlanResult { plan: ExtensionPlan }
 export interface ExtensionOperationResult { operationId: string; replayed: boolean }
-export interface ExtensionGrantResult { extensionId: string; grantRevision: number; state: string; replayed: boolean }

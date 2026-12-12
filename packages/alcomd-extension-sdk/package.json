@@ -9,9 +9,11 @@
         ".": "./src/index.ts"
     },
     "scripts": {
-        "check": "tsc --noEmit"
+        "check": "tsc --noEmit",
+        "test": "node --test tests/*.test.mjs"
     },
     "devDependencies": {
+        "@alcomd/sdk": "0.1.0",
         "typescript": "^6.0.0"
     }
 }
