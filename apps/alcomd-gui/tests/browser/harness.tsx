@@ -1823,7 +1823,10 @@ class DeterministicGuiClient implements GuiRpcClient {
     extensionInstall() { return this.value({ operationId: this.beginOperation("extensions.install"), replayed: false }); }
     extensionUpdate() { return this.value({ operationId: this.beginOperation("extensions.update"), replayed: false }); }
     extensionApplyUpdate() { return this.value({ operationId: this.beginOperation("extensions.update"), replayed: false }); }
-    extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
+    extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> {
+        const record = extension(extensionId);
+        return this.value({ extension: this.pages.disabled ? { ...record, desiredState: "installed_disabled" } : record });
+    }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {
         return this.value({ url, extensionId: "com.example.source", sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1, displayName: "Source extension" }] });
     }

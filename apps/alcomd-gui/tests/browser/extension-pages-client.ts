@@ -5,6 +5,7 @@ type Request = { method: Method; params: ExtensionPageSession | ExtensionPagesOp
 
 export class ExtensionPagesClient {
     readonly requests: Request[] = [];
+    disabled = false;
     private readonly sessions = new Map<string, ExtensionPageResult>();
     private readonly waiters = new Map<Method, (() => void)[]>();
     private held?: Method;

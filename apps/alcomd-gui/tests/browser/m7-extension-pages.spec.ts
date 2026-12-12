@@ -91,6 +91,26 @@ for (const code of ["revision_conflict", "extension_page_session_stale", "extens
     });
 }
 
+test("a disabled page can recover only the original dispatch", async ({ page }) => {
+    await open(page);
+    await input(page).fill("72");
+    await page.evaluate(() => window.extensionPages.fail("write_outcome_unknown"));
+    await save(page).click();
+    await expect(pageButton(page, "Retry")).toBeVisible();
+    const [original] = await calls(page, "dispatch");
+    await page.evaluate(() => {
+        window.extensionPages.disabled = true;
+        window.coreEvents.invalidateExtensions();
+    });
+    await expect(page.getByRole("alert").filter({ hasText: "extension_not_enabled" })).toBeVisible();
+    await pageButton(page, "Retry").click();
+    await expect.poll(() => calls(page, "dispatch")).toEqual([original, original]);
+    await expect(pageButton(page, "Retry")).toHaveCount(0);
+    await expect(save(page)).toBeDisabled();
+    await expect(pageButton(page, "Refresh")).toBeDisabled();
+    expect(await calls(page, "open")).toHaveLength(1);
+});
+
 test("late route completion cannot replace a new page or clear its draft", async ({ page }) => {
     await open(page);
     await expect(save(page)).toBeVisible();

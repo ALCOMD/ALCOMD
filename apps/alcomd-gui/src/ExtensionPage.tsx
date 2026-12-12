@@ -132,15 +132,19 @@ export function ExtensionPage({ client, extensionId, pageId, locale, navigate, o
     });
     const field = (id: string) => draft.get(id) ?? view?.fields.get(id);
     const required = (id: string) => view?.required.has(id) && !field(id);
-    const request = async (fn: (identity: ExtensionPageSession) => Promise<void>) => {
+    const request = async (fn: (identity: ExtensionPageSession) => Promise<void>, receipt?: ExtensionPagesDispatchParams) => {
         const scope = session.current;
-        if (!scope?.active || !scope.identity || scope.pending) return;
+        if (!scope?.identity || scope.pending) return;
+        // Invalidation blocks new actions. Only the original dispatch may recover a receipt.
+        if (receipt ? receipt.sessionId !== scope.identity.sessionId : !scope.active) return;
+        const identity = scope.identity;
+        const current = () => scope === session.current && scope.identity === identity;
         scope.pending = true;
         setBusy(true);
         setError(undefined);
-        try { await fn(scope.identity); }
-        catch (caught) { if (scope.active) setError(normalizeRequestError(caught)); }
-        finally { scope.pending = false; if (scope.active) setBusy(false); }
+        try { await fn(identity); }
+        catch (caught) { if (current()) setError(normalizeRequestError(caught)); }
+        finally { scope.pending = false; if (current()) setBusy(false); }
     };
     const choose = (node: Extract<PageNode, { type: "file" }>) => request(async (identity) => {
         const path = await client.selectFile("extensionFile", String(field(node.id)), node.extensions);
@@ -162,15 +166,16 @@ export function ExtensionPage({ client, extensionId, pageId, locale, navigate, o
             response = params ? await client.extensionPagesDispatch(params) : await client.extensionPagesRefresh(identity);
         } catch (caught) {
             const failure = writeRecoveryError(normalizeRequestError(caught), !!retry);
-            if (session.current?.active && identity === session.current.identity) setRetry(operationRequestOutcomeUnknown(failure) ? params : undefined);
+            if (identity === session.current?.identity) setRetry(operationRequestOutcomeUnknown(failure) ? params : undefined);
             throw failure;
         }
-        if (!session.current?.active || identity !== session.current.identity) return;
+        if (identity !== session.current?.identity || (!session.current.active && !params)) return;
         setView(acceptPage(response, identity, view.result.revision));
+        if (!session.current.active) setError(normalizeRequestError({ code: "extension_page_session_stale" }));
         setDraft(new Map());
         setRetry(undefined);
         setShowRequired(false);
-    });
+    }, action ? retry : undefined);
     const reset = (target: "reopen" | "reconnect") => {
         setDiscard(undefined);
         setDraft(new Map());
