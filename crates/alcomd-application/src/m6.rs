@@ -1423,6 +1423,7 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
         Ok(())
     }
     pub async fn maintain_runtime(&self, now: u64) -> Result<(), M6Error> {
+        let mut retired = std::collections::HashSet::new();
         for (instance, reason) in self.runtime.poll().await {
             let id = instance.extension_id.clone();
             let _guard = self
@@ -1439,7 +1440,22 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
                     return Err(e);
                 }
             } else {
-                self.store.mark_instance_stopped(id, now).await?
+                self.store.mark_instance_stopped(id.clone(), now).await?;
+                if matches!(
+                    reason,
+                    ExtensionStopReason::Maintenance | ExtensionStopReason::Idle
+                ) {
+                    retired.insert(id);
+                }
+            }
+        }
+        // Demand can return while a previously dispatched shutdown drains.
+        // Reconcile only those exits, preserving backoff for other extensions.
+        if !retired.is_empty() {
+            for target in self.store.follower_targets().await? {
+                if retired.contains(&target.extension_id) {
+                    self.start_follower(target.owner, target.extension_id).await;
+                }
             }
         }
         let due = {

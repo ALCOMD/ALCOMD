@@ -522,8 +522,11 @@ impl PlatformExtensionRuntime {
                 self.retire_maintenance_exit(&p).await;
             } else {
                 let mut state = locked(&p.activity);
-                state.reason = None;
-                state.shutdown_sent = false;
+                // A delivered shutdown cannot be withdrawn. Keep the reason until
+                // poll retires the child, so the exit never counts as a crash.
+                if !state.shutdown_sent {
+                    state.reason = None;
+                }
             }
         }
         self.live.maintenance.store(false, Ordering::Release);
@@ -1084,6 +1087,9 @@ mod tests {
         let pid = locked(&p.child).id();
         assert_eq!(runtime.maintenance().await, vec![pid]);
         assert!(rx.try_recv().is_err(), "still draining");
+        runtime.resume().await;
+        assert!(locked(&p.activity).reason.is_none(), "unsent stop revoked");
+        assert_eq!(runtime.maintenance().await, vec![pid]);
         workers.shutdown().await;
         let cancelled: HashSet<_> = rx
             .try_iter()
@@ -1103,8 +1109,19 @@ mod tests {
         assert_eq!(runtime.maintenance().await, vec![pid]);
         assert!(rx.try_recv().is_err(), "shutdown not repeated");
         runtime.resume().await;
-        assert!(locked(&p.activity).reason.is_none());
+        assert_eq!(locked(&p.activity).reason, Some(Reason::Maintenance));
         assert!(!p.exited());
+        locked(&p.child).stdin.take();
+        locked(&p.child).wait().expect("cooperative exit");
+        let ended = runtime.poll().await;
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].1, Reason::Maintenance);
+        assert!(runtime.running(&p.instance.extension_id).await.is_none());
+    }
+
+    #[test]
+    fn active_tasks_prevent_idle_stop() {
+        let (_runtime, p, _rx) = rig();
         let mut activity = locked(&p.activity);
         activity.last = Instant::now() - IDLE;
         activity.tasks.insert("job".into());
