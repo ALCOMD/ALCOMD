@@ -376,6 +376,7 @@ pub(super) struct Invocation<'a> {
     pub kind: ExtensionEntryKind,
     pub name: &'a str,
     pub key: app::IdempotencyKey,
+    pub fingerprint: String,
     pub params: Value,
     pub schema: Option<&'a Value>,
     pub session: Option<&'a app::ExtensionInstance>,
@@ -396,13 +397,7 @@ pub(super) async fn invoke(
                 kind: request.kind,
                 name: request.name.into(),
                 key: request.key,
-                fingerprint: app::tool_request_fingerprint(
-                    request.name,
-                    match request.kind {
-                        ExtensionEntryKind::Page => &request.params,
-                        _ => &request.params["arguments"],
-                    },
-                )?,
+                fingerprint: request.fingerprint,
                 package_digest: record.package_digest,
                 generation: record.lifecycle_generation.get(),
             },
@@ -507,6 +502,16 @@ pub(super) async fn invoke(
         {
             return Err(E::OutputInvalid);
         }
+        if request.kind == ExtensionEntryKind::Page {
+            // Replays must be safe even after the original provider has been removed.
+            let page = record
+                .evidence
+                .pages
+                .iter()
+                .find(|page| page.id == request.name)
+                .ok_or(E::OutputInvalid)?;
+            super::m7_rpc::validate_snapshot(&value, &page.components)?;
+        }
         Ok(value)
     }
     .await;
@@ -549,6 +554,7 @@ async fn call(
         _ => return Err(E::InvalidInput),
     };
     let key = app::IdempotencyKey::parse(key).map_err(|_| E::InvalidInput)?;
+    let request_fingerprint = app::tool_request_fingerprint(&request.name, &arguments)?;
     if explicit
         && let Some(result) = apps
             .store
@@ -558,7 +564,7 @@ async fn call(
                 extension.map(str::to_owned),
                 request.name.clone(),
                 key.clone(),
-                app::tool_request_fingerprint(&request.name, &arguments)?,
+                request_fingerprint.clone(),
             )
             .await?
     {
@@ -582,7 +588,7 @@ async fn call(
         return Err(E::InvalidInput);
     }
     invoke(apps,access,Invocation{
-        provider:&provider,kind,name:&request.name,key,
+        provider:&provider,kind,name:&request.name,key,fingerprint:request_fingerprint,
         params:json!({"name":declaration.name,"kind":kind,"handler":declaration.handler.as_ref().unwrap_or(&declaration.name),"arguments":arguments}),
         schema:Some(&declaration.output_schema),session:None,
     }).await

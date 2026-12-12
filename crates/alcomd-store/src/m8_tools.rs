@@ -142,7 +142,7 @@ fn begin(db: &mut Connection, request: &EntryRequest, now: u64) -> Result<EntryS
 
 impl StateStoreHandle {
     /// A receipt survives catalog withdrawal. MCP uses the fully qualified public
-    /// name (including the provider digest). CLI uses the explicit provider ID.
+    /// name (including the provider digest). CLI and page actions use the explicit provider ID.
     pub async fn entry_receipt(
         &self,
         principal: PrincipalId,
@@ -154,7 +154,8 @@ impl StateStoreHandle {
     ) -> Result<Option<ToolCallResult>, E> {
         if !matches!(
             (kind, extension.as_ref()),
-            (ExtensionEntryKind::Cli, Some(_)) | (ExtensionEntryKind::Mcp, None)
+            (ExtensionEntryKind::Cli | ExtensionEntryKind::Page, Some(_))
+                | (ExtensionEntryKind::Mcp, None)
         ) {
             return Err(E::InvalidInput);
         }

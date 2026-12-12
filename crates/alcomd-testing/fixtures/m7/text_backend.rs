@@ -78,7 +78,7 @@ impl Session {
                 ),
             };
         if p["pageId"] == "about" {
-            return json!({"nodes":[{"id":"summary","type":"text","text":description}]});
+            return json!({"nodes":[{"id":"summary","type":"text","text":description},{"type":"button","id":"task","label":"Test task","action":"task"}]});
         }
         match p["action"].as_str() {
             Some("read") => {
@@ -117,25 +117,51 @@ impl Session {
         json!({"nodes":nodes})
     }
 }
+fn send(out: &mut impl Write, response: &Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(response)?;
+    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    out.write_all(&bytes)?;
+    out.flush()
+}
+fn receive(input: &mut impl Read) -> io::Result<Value> {
+    let mut size = [0; 4];
+    input.read_exact(&mut size)?;
+    let n = u32::from_le_bytes(size) as usize;
+    if !(1..=MAX_FRAME).contains(&n) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut data = vec![0; n];
+    input.read_exact(&mut data)?;
+    Ok(serde_json::from_slice(&data)?)
+}
 fn main() -> io::Result<()> {
     let mut sessions = HashMap::<String, Session>::new();
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
-    let mut size = [0; 4];
-    while input.read_exact(&mut size).is_ok() {
-        let n = u32::from_le_bytes(size) as usize;
-        if !(1..=MAX_FRAME).contains(&n) {
-            break;
-        }
-        let mut data = vec![0; n];
-        input.read_exact(&mut data)?;
-        let req: Value = serde_json::from_slice(&data)?;
+    while let Ok(req) = receive(&mut input) {
         let p = &req["params"];
         let session = p["sessionId"].as_str().unwrap_or_default();
         let method = req["method"].as_str().unwrap_or_default();
         let result = match method {
             "hello" => Some(p.clone()),
             "pages.open" | "pages.refresh" | "pages.dispatch" => {
+                if method == "pages.dispatch" && p["action"] == "task" {
+                    for (name, params) in [
+                        (
+                            "task.start",
+                            json!({"callId":p["callId"],"taskId":"page_task"}),
+                        ),
+                        (
+                            "task.complete",
+                            json!({"taskId":"page_task","outcome":"succeeded"}),
+                        ),
+                    ] {
+                        send(&mut out, &json!({"id":name,"method":name,"params":params}))?;
+                        let reply = receive(&mut input)?;
+                        assert_eq!(reply["id"], name);
+                        assert!(reply.get("result").is_some());
+                    }
+                }
                 Some(sessions.entry(session.to_owned()).or_default().render(p))
             }
             "pages.close" => {
@@ -155,10 +181,7 @@ fn main() -> io::Result<()> {
                 json!({"id":req["id"],"error":{"code":"invalid_input","message":"Invalid text or request"}})
             }
         };
-        let bytes = serde_json::to_vec(&response)?;
-        out.write_all(&(bytes.len() as u32).to_le_bytes())?;
-        out.write_all(&bytes)?;
-        out.flush()?;
+        send(&mut out, &response)?;
         if method == "shutdown" {
             break;
         }

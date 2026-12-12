@@ -178,7 +178,7 @@ fn text_fixture(root: &Path) -> PathBuf {
     });
     let pages = json!({"version":1,"pages":[
         {"id":"read","title":"Read","components":["form","file","button","detail","table","error"]},
-        {"id":"about","title":"About","components":["text"]}
+        {"id":"about","title":"About","components":["text","button"]}
     ]});
     let tools = json!({"version":1,"tools":[{
         "name":"read","title":"Read lines","description":"Read a page of test lines.",
@@ -370,6 +370,13 @@ async fn pages_commands_and_tools_share_one_native_instance() {
         .expect("isolated Core request");
     assert_ne!(about.session_id, page.session_id);
     assert!(matches!(about.nodes.first(), Some(PageNode::Text { .. })));
+    let mut task = action(&about, &path, "page_task", "task");
+    task.values.clear();
+    let original = gui
+        .extension_pages_dispatch(task.clone())
+        .await
+        .expect("accepted page task");
+    assert!(original.operation_id.is_some());
     for session in [page, about] {
         let closed = gui
             .extension_pages_close(ExtensionPagesCloseParams {
@@ -401,6 +408,20 @@ async fn pages_commands_and_tools_share_one_native_instance() {
             .commands
             .is_empty()
     );
+    // Recover on a different connection after the page and provider are gone.
+    assert_eq!(
+        cli.extension_pages_dispatch(task.clone())
+            .await
+            .expect("durable page receipt"),
+        original
+    );
+    let mut changed = task.clone();
+    changed.expected_revision += 1;
+    assert!(matches!(cli.extension_pages_dispatch(changed).await,
+        Err(alcomd_client::ClientError::Remote(error)) if error.code == error_code::IDEMPOTENCY_CONFLICT));
+    task.idempotency_key = "fresh_task".into();
+    assert!(matches!(cli.extension_pages_dispatch(task).await,
+        Err(alcomd_client::ClientError::Remote(error)) if error.code == error_code::EXTENSION_PAGE_SESSION_STALE));
     let saved = cli
         .extension_cli_commands_invoke(command(&path, 0, "one"))
         .await

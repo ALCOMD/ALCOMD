@@ -8,7 +8,7 @@
 
 1. 从 `extensions.get` 读取当前安装的包摘要、运行信息和页面列表。一个扩展可以有多个页面，每个页面拥有独立 ID。入口使用 `/extensions/:extensionId/ui/:pageId`。单页缺失组件或拒绝呈现时，提供返回详情的路径，其他页面和业务入口保持可用。
 2. 通过 `extensions.pages.open` 传入 `extensionId`、`pageId` 和 `locale`。检查回复中的扩展、页面和会话身份。打开期间若版本或生命周期代次变化，废弃旧状态。关闭路由时使用 `extensions.pages.close` 释放当前会话。
-3. `extensions.pages.refresh` 按会话读取快照。业务动作使用 `extensions.pages.dispatch`，携带 `action`、`expectedRevision`、`values` 和一次生成的 `idempotencyKey`。输入值按节点 ID 对应字符串或布尔值。遇到冲突、失效或断线时不自动重放写入。仅同一次请求可以使用原键恢复回执。
+3. `extensions.pages.refresh` 按会话读取快照。业务动作使用 `extensions.pages.dispatch`，携带 `action`、`expectedRevision`、`values` 和一次生成的 `idempotencyKey`。输入值按节点 ID 对应字符串或布尔值。遇到冲突、失效或断线时不自动重放写入。仅同一次请求可以使用原键恢复回执。Core 先按调用主体、扩展、页面、幂等键和请求指纹查找回执。连接断开或页面关闭后可取回原快照和任务编号，不恢复旧会话，也不重新执行动作。
 4. 草稿保存在 GUI 内存中，限定于当前页面、会话和修订。刷新、切换和重连时防止静默丢弃或把草稿合并进另一份快照。关闭页面不代表取消 Core 已受理的任务。
 
 ## 组件与交互

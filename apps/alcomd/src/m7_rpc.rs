@@ -168,10 +168,30 @@ impl Controls {
 struct View {
     nodes: Vec<PageNode>,
 }
+pub(super) fn validate_snapshot(
+    value: &Value,
+    components: &[String],
+) -> Result<(), app::ToolError> {
+    let view = View::deserialize(value).map_err(|_| app::ToolError::OutputInvalid)?;
+    Controls::default()
+        .validate(&view.nodes, components, 0)
+        .map_err(|_| app::ToolError::OutputInvalid)
+}
+
+fn action_error(error: app::ToolError) -> Failure {
+    match error {
+        app::ToolError::RevisionConflict => Failure::revision_conflict(),
+        app::ToolError::IdempotencyConflict => Failure::idempotency_conflict(),
+        app::ToolError::InProgress => busy(),
+        app::ToolError::InvalidInput => invalid(),
+        app::ToolError::OutputInvalid => malformed(),
+        _ => unavailable(),
+    }
+}
+
 struct State {
     controls: Controls,
     revision: u64,
-    last: Option<(String, String, rpc::ExtensionPageResult)>,
 }
 struct Session {
     instance: app::ExtensionInstance,
@@ -266,7 +286,6 @@ impl Pages {
             state: Mutex::new(State {
                 controls: Controls::default(),
                 revision: 0,
-                last: None,
             }),
         });
         {
@@ -364,24 +383,58 @@ impl Pages {
         connection: &str,
         p: rpc::ExtensionPagesDispatchParams,
     ) -> Result<rpc::ExtensionPageResult, Failure> {
+        let key = app::IdempotencyKey::parse(p.idempotency_key.clone()).map_err(|_| invalid())?;
+        // Fingerprint only the original dispatch input. Locale is session metadata
+        // and cannot be reconstructed by a reconnecting client.
+        let mut params = json!({
+            "extensionId":p.extension_id, "pageId":p.page_id, "sessionId":p.session_id,
+            "action":p.action, "values":p.values, "expectedRevision":p.expected_revision
+        });
+        let fingerprint =
+            app::tool_request_fingerprint(&p.page_id, &params).map_err(action_error)?;
+        if let Some(receipt) = apps
+            .store
+            .entry_receipt(
+                access.principal().clone(),
+                app::ExtensionEntryKind::Page,
+                Some(p.extension_id.clone()),
+                p.page_id.clone(),
+                key.clone(),
+                fingerprint.clone(),
+            )
+            .await
+            .map_err(action_error)?
+        {
+            // Return the original snapshot without restoring the session or invoking the backend.
+            let operation_id = receipt.operation_ids.into_iter().next();
+            let nodes = match receipt.error {
+                None => {
+                    serde_json::from_value::<View>(receipt.data)
+                        .map_err(|_| malformed())?
+                        .nodes
+                }
+                Some(app::ToolError::WriteOutcomeUnknown) if operation_id.is_some() => {
+                    vec![PageNode::Error {
+                        id: "outcome".into(),
+                        text: "write_outcome_unknown".into(),
+                    }]
+                }
+                Some(error) => return Err(action_error(error)),
+            };
+            return Ok(rpc::ExtensionPageResult {
+                extension_id: p.extension_id,
+                page_id: p.page_id,
+                session_id: p.session_id,
+                revision: p.expected_revision.checked_add(1).ok_or_else(stale)?,
+                nodes,
+                operation_id,
+            });
+        }
         let session = self
             .get(connection, &p.extension_id, &p.page_id, &p.session_id)
             .await?;
         let mut state = session.state.try_lock().map_err(|_| busy())?;
-        let mut params = session.params();
-        params["action"] = json!(p.action);
-        params["values"] = json!(p.values);
-        params["expectedRevision"] = json!(p.expected_revision);
-        let fingerprint =
-            app::tool_request_fingerprint(&p.page_id, &params).map_err(|_| invalid())?;
-        if let Some((key, previous, receipt)) = &state.last
-            && key == &p.idempotency_key
-        {
-            if previous != &fingerprint {
-                return Err(Failure::idempotency_conflict());
-            }
-            return Ok(receipt.clone());
-        }
+        params["locale"] = json!(session.locale);
         if state.revision != p.expected_revision {
             return Err(Failure::revision_conflict());
         }
@@ -390,7 +443,6 @@ impl Pages {
                 rpc::error_code::EXTENSION_ACTION_INVALID,
             ));
         }
-        let key = app::IdempotencyKey::parse(p.idempotency_key.clone()).map_err(|_| invalid())?;
         let record = apps
             .m6
             .get(access, p.extension_id)
@@ -404,36 +456,22 @@ impl Pages {
                 kind: app::ExtensionEntryKind::Page,
                 name: &p.page_id,
                 key,
+                fingerprint,
                 params,
                 schema: None,
                 session: Some(&session.instance),
             },
         )
         .await;
-        let result = match result {
-            Ok(result) if result.error.is_none() => result,
-            other => {
-                let error = match other {
-                    Ok(r) => r.error.unwrap_or(app::ToolError::Unavailable),
-                    Err(e) => e,
-                };
-                return Err(match error {
-                    app::ToolError::RevisionConflict => Failure::revision_conflict(),
-                    app::ToolError::IdempotencyConflict => Failure::idempotency_conflict(),
-                    app::ToolError::InProgress => busy(),
-                    app::ToolError::InvalidInput => invalid(),
-                    app::ToolError::OutputInvalid => malformed(),
-                    _ => unavailable(),
-                });
-            }
-        };
-        let doc = session.render(
+        let result = result.map_err(action_error)?;
+        if let Some(error) = result.error {
+            return Err(action_error(error));
+        }
+        session.render(
             &mut state,
             result.data,
-            result.operation_ids.first().cloned(),
-        )?;
-        state.last = Some((p.idempotency_key, fingerprint, doc.clone()));
-        Ok(doc)
+            result.operation_ids.into_iter().next(),
+        )
     }
 }
 

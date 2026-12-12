@@ -26,7 +26,7 @@
 ## 可直接复核的业务链
 
 1. 在仓库根目录运行 `cargo test -p alcomd-testing --test native_extension pages_commands_and_tools_share_one_native_instance`。[测试](../../crates/alcomd-testing/tests/native_extension.rs)在临时目录中生成原生扩展包和输入文件。查询命令与工具目录不启动扩展进程。
-2. 通过扩展页面、CLI 和 MCP 读取 `拡張機能 Test.txt`，比较行号、文本和字节数。28 行分两页显示，分别为 25 行和 3 行。三个入口读取含无效 UTF-8 的 `broken.txt` 时均应报告输入错误。[桌面测试](native-extension-gui.md)另验证原路径、草稿和页面切换。
+2. 通过扩展页面、CLI 和 MCP 读取 `拡張機能 Test.txt`，比较行号、文本和字节数。28 行分两页显示，分别为 25 行和 3 行。三个入口读取含无效 UTF-8 的 `broken.txt` 时均应报告输入错误。测试还从说明页发起受管任务，关闭页面并停用扩展后，通过另一连接取回原快照和任务编号。相同键更换输入必须冲突，新键不能使用已关闭的会话。[桌面测试](native-extension-gui.md)另验证原路径、草稿和页面切换。
 3. [写入样板](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)在临时项目内通过 Core 预演并提交包变更。调用期间切断回包、返回错误格式、取消等待或使进程退出。客户端重连后按原业务主体和键取回同一个执行编号及各子任务，已受理的 Core 任务继续。停用或隔离后原回执可取，新调用失败。
 4. [存储层故障注入](../../crates/alcomd-store/src/operation_logs/tests/extension_tests.rs)分别在两步中的第一步受理后、两步全部受理后模拟未回包重启。核对原顺序、任务数和两次读取结果。普通业务步骤和独立扩展任务共用 256 个回执位置，重试不重复计数。核心观察、核心执行和扩展上报分别验证。
 5. 在日志页以扩展或来源筛选，定位跨页关联记录。独立扩展任务上报 75% 并完成的实际调用可通过 operations.get 检查。收到取消请求后仍以实际报告为准。无终态报告就中断时，任务结束并标记外部结果未知，不自动重做。
