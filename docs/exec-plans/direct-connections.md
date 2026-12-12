@@ -28,3 +28,9 @@
 - Linux x86_64 和 macOS arm64 的 `alcomd-platform`、`alcomd-client` 交叉检查通过。现有 WSL 缺少原生构建工具链。
 - Windows Codex 0.153.4 在独立配置下通过 STDIO 和回环 HTTP 连接实际 Core，列出公开工具并读取项目。独立消费者在 STDIO、回环 HTTP 和回环 HTTPS 验证标准 MCP `2025-06-18` 工具调用与跨传输同键写回执。
 - 第二个 Windows 账号的原生隔离和回环访问、Linux 和 macOS 原生接入、同 SHA 三平台 Hosted CI 与 CodeQL 尚待验收。
+
+## 2026-12-12 Core 意外退出恢复
+
+按[原生连接规则](../../specs/rpc/alcomd-rpc-v1.md)复用启动锁、时间预算和握手。GUI 订阅与业务连接共享启动策略，MCP 保留 STDIO 会话并替换失效连接。观察上报本身不主动启动 Core。调试构建的 GUI、CLI、MCP 可通过 `ALCOMD_DEV_DATA_DIR` 指定自动启动使用的隔离目录。该选项不改变同账号单实例约束，测试前须确认没有其他 Core 占用端点。
+
+Windows 本地验证通过。单独启动 CLI 查询返回 ready。在临时目录终止已核实路径和数据目录的 Core 后，原 MCP STDIO 会话重新列出首批 16 个工具，当前官方 GUI 在原窗口内自动拉起新进程并恢复 IPC 连接。另通过真实 IPC 替换测试、禁用自动启动断线断言和写结果未知测试。未实测其他平台或回环 HTTP／HTTPS 的崩溃场景。

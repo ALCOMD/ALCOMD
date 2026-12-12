@@ -1000,7 +1000,7 @@ async fn main() -> ExitCode {
         } => name,
         _ => env!("CARGO_PKG_NAME"),
     };
-    let mut config = alcomd_client::ClientConfig::default().with_client_name(client_name);
+    let mut config = alcomd_client::ClientConfig::for_application().with_client_name(client_name);
     if arguments.no_start_daemon {
         config = config.without_daemon_start();
     }

@@ -53,9 +53,9 @@ fn main() -> anyhow::Result<()> {
 async fn run() -> anyhow::Result<bool> {
     let arguments = Arguments::parse();
     let config = if arguments.no_start_daemon {
-        alcomd_client::ClientConfig::default().without_daemon_start()
+        alcomd_client::ClientConfig::for_application().without_daemon_start()
     } else {
-        alcomd_client::ClientConfig::default()
+        alcomd_client::ClientConfig::for_application()
     };
 
     match arguments.command.unwrap_or(Command::Stdio) {

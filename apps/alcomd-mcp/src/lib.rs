@@ -151,8 +151,26 @@ struct ProtocolService {
 }
 
 impl ProtocolService {
+    async fn core_client(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<alcomd_client::AlcomdClient>>, ErrorData> {
+        let mut guard = self.core.lock().await;
+        if let Some(config) = &self.configuration
+            && guard.as_ref().is_none_or(|client| !client.is_usable())
+        {
+            *guard = Some(
+                alcomd_client::AlcomdClient::connect(config.clone())
+                    .await
+                    .map_err(|_| {
+                        ErrorData::internal_error("Core connection is unavailable", None)
+                    })?,
+            );
+        }
+        Ok(guard)
+    }
+
     async fn ensure_current(&self) -> Result<(), ErrorData> {
-        if let Some(core) = self.core.lock().await.as_mut() {
+        if let Some(core) = self.core_client().await?.as_mut() {
             core.system_status()
                 .await
                 .map_err(|_| ErrorData::internal_error("Core connection is unavailable", None))?;
@@ -196,9 +214,7 @@ impl ProtocolService {
             // The declaration has no business call and never prevents MCP initialization.
             let _ = tokio::time::timeout(
                 Duration::from_millis(750),
-                alcomd_client::AlcomdClient::connect(
-                    config.clone().without_daemon_start().with_client_name(name),
-                ),
+                alcomd_client::AlcomdClient::connect(config.clone().with_client_name(name)),
             )
             .await;
         }
@@ -331,7 +347,7 @@ impl Service<RoleServer> for ProtocolService {
             // typed client quarantines an interrupted IPC stream, while Core
             // retains and executes any Operation it has already accepted.
             let invoke = async {
-                let mut guard = self.core.lock().await;
+                let mut guard = self.core_client().await?;
                 let Some(core) = guard.as_mut() else {
                     return Ok(ServerResult::CallToolResult(tools::interrupted(false)));
                 };
@@ -341,7 +357,7 @@ impl Service<RoleServer> for ProtocolService {
                 let mut named_core = None;
                 if let (Some(config), Some(name)) = (&self.configuration, stdio_name.as_deref()) {
                     named_core = alcomd_client::AlcomdClient::connect(
-                        config.clone().without_daemon_start().with_client_name(name),
+                        config.clone().with_client_name(name),
                     )
                     .await
                     .ok();
@@ -381,7 +397,7 @@ impl Service<RoleServer> for ProtocolService {
             )),
             ClientRequest::ListToolsRequest(request) if self.bound => {
                 let cursor = request.params.and_then(|p| p.cursor);
-                let mut guard = self.core.lock().await;
+                let mut guard = self.core_client().await?;
                 let core = guard.as_mut().ok_or_else(unsupported_method)?;
                 Ok(ServerResult::ListToolsResult(
                     tools::list(core, cursor).await?,

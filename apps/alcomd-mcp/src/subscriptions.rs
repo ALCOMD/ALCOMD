@@ -62,7 +62,7 @@ impl Prepared {
         permit: OwnedSemaphorePermit,
     ) -> Result<Self, ErrorData> {
         tokio::time::timeout(ESTABLISH_TIME, async move {
-            let mut core = AlcomdClient::connect(config.without_daemon_start())
+            let mut core = AlcomdClient::connect(config)
                 .await
                 .map_err(|_| unavailable())?;
             if !core.supports_capability(CAPABILITY_MCP_TOOLS_NOTIFICATIONS_V1) {

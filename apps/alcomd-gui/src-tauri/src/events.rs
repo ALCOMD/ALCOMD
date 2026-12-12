@@ -3,7 +3,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use alcomd_client::{ClientConfig, EventSubscription};
+use alcomd_client::EventSubscription;
 use alcomd_protocol::{
     EventNotification, EventsBatch, EventsClosed, EventsCursor, EventsSubscribeParams,
     EventsSubscribeResult, RpcError,
@@ -223,9 +223,7 @@ async fn run(
         identity: identity.clone(),
     };
     let mut subscription = match EventSubscription::connect(
-        ClientConfig::default()
-            .with_client_name(env!("CARGO_PKG_NAME"))
-            .without_daemon_start(),
+        super::gui_client_config(),
         EventsSubscribeParams {
             cursor,
             limit: None,
@@ -315,6 +313,7 @@ async fn run(
                 return;
             }
             Err(error) => {
+                super::rpc_clients::invalidate_connections();
                 let retryable = error.is_retryable();
                 send(
                     &shared,

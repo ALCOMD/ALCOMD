@@ -1796,10 +1796,17 @@ async fn gui_extension_ui_close(
     finish_call(&mut client, result)
 }
 
+fn gui_client_config() -> ClientConfig {
+    let config = ClientConfig::for_application().with_client_name(env!("CARGO_PKG_NAME"));
+    #[cfg(test)]
+    let config = config.without_daemon_start();
+    config
+}
+
 async fn connect_if_needed(client: &mut Option<AlcomdClient>) -> Result<(), RpcError> {
     if client.is_none() {
         *client = Some(
-            AlcomdClient::connect(ClientConfig::default().with_client_name(env!("CARGO_PKG_NAME")))
+            AlcomdClient::connect(gui_client_config())
                 .await
                 .map_err(|error| {
                     rpc_clients::invalidate_connections();
