@@ -39,13 +39,7 @@ pub(crate) fn build_backend(source: &Path) -> PathBuf {
                 std::process::id(),
                 std::env::consts::EXE_SUFFIX
             ));
-            let mut compiler = std::process::Command::new("rustc");
-            if source.ends_with("unitypackage-inspector/main.rs") {
-                compiler
-                    .arg("--extern")
-                    .arg(format!("flate2={}", library("flate2").display()));
-            }
-            let output = compiler
+            let output = std::process::Command::new("rustc")
                 .arg("--edition=2024")
                 .arg(source)
                 .arg("-L")

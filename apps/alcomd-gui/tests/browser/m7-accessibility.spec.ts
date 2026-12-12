@@ -521,7 +521,7 @@ test("Embedded pages render every component with GUI-owned actions and labels", 
     await expect(page.getByRole("group").filter({ has: page.getByLabel("Enable presence") })).toBeVisible();
     await expect(page.getByLabel("Enable presence")).toBeChecked();
     await expect(page.getByLabel("Refresh interval seconds")).toHaveValue("15");
-    await expect(page.getByLabel("Unity package", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Text file", { exact: true })).toBeVisible();
     await expect(page.getByRole("alert")).toContainText("Choose a project");
     await expect(page.getByRole("columnheader", { name: "Activity" })).toBeVisible();
     await expect(page.getByRole("definition")).toContainText("Editing project");

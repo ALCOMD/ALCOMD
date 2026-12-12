@@ -1,6 +1,6 @@
 //! Real installed native process exercised through all public entry kinds.
 #[path = "../fixtures/m8/mcp_package.rs"]
-mod task_package;
+mod fixture_package;
 
 use alcomd_client::{AlcomdClient, ClientConfig};
 use alcomd_platform::{DataConfig, IpcConfig};
@@ -10,7 +10,6 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 use tokio::sync::oneshot;
@@ -66,7 +65,7 @@ impl Drop for Fixture {
     }
 }
 
-const ID: &str = "dev.alcomd.unitypackage-inspector";
+const ID: &str = "dev.alcomd.text-fixture";
 async fn install(
     client: &mut AlcomdClient,
     path: &Path,
@@ -123,14 +122,14 @@ async fn install(
 fn command(path: &Path, offset: usize, key: &str) -> ExtensionCliCommandsInvokeParams {
     ExtensionCliCommandsInvokeParams {
         extension_id: ID.into(),
-        name: "inspect".into(),
+        name: "read".into(),
         catalog_fingerprint: None,
         arguments: json!({"path":path,"offset":offset,"idempotency_key":key}),
     }
 }
 fn tool(path: &Path, offset: usize, key: &str) -> ExtensionMcpToolsCallParams {
     ExtensionMcpToolsCallParams {
-        name: alcomd_application::tool_public_name(ID, "inspect"),
+        name: alcomd_application::tool_public_name(ID, "read"),
         catalog_fingerprint: None,
         arguments: command(path, offset, key).arguments,
     }
@@ -156,46 +155,66 @@ fn assert_page_matches(result: &ExtensionPageResult, expected: &Value) {
         panic!("missing table")
     };
     assert_eq!(
-        expected["assets"].as_array().expect("array").len(),
+        expected["lines"].as_array().expect("array").len(),
         rows.len()
     );
     for (row, entry) in rows
         .iter()
-        .zip(expected["assets"].as_array().expect("array"))
+        .zip(expected["lines"].as_array().expect("array"))
     {
-        assert_eq!(row[0], entry["path"]);
-        assert_eq!(row[1], entry["guid"]);
+        assert_eq!(row[0], entry["number"].to_string());
+        assert_eq!(row[1], entry["text"]);
         assert_eq!(row[2], entry["bytes"].to_string());
     }
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn inspector_shares_one_native_instance_for_pages_commands_and_tools() {
-    let fixture = Fixture::new();
-    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../extensions/examples/unitypackage-inspector");
-    let binary = task_package::native::build_backend(&example.join("main.rs"));
-    let archive = fixture.path.join("inspect.alcomdextension");
-    let path = fixture.path.join("assets.unitypackage");
-    let bad = fixture.path.join("broken.unitypackage");
-    let built = Command::new(if cfg!(windows) {
-        "python.exe"
-    } else {
-        "python3"
-    })
-    .arg("-B")
-    .arg(example.join("package.py"))
-    .arg("--binary")
-    .arg(binary)
-    .arg("--output")
-    .arg(&archive)
-    .arg("--samples")
-    .output()
-    .expect("valid fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
+fn text_fixture(root: &Path) -> PathBuf {
+    let archive = root.join("text.alcomdextension");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/m7/text_backend.rs");
+    let manifest = json!({
+        "schema":1,"api":1,"version":"1.0.0","id":ID,"displayName":"Text fixture",
+        "description":"Temporary input for page and command tests.",
+        "author":{"name":"Test publisher","email":"test@example.test"},"license":"MIT",
+        "mcp":{"tools":"mcp/tools.json"},"cli":{"commands":"cli/commands.json"}
+    });
+    let pages = json!({"version":1,"pages":[
+        {"id":"read","title":"Read","components":["form","file","button","detail","table","error"]},
+        {"id":"about","title":"About","components":["text"]}
+    ]});
+    let tools = json!({"version":1,"tools":[{
+        "name":"read","title":"Read lines","description":"Read a page of test lines.",
+        "inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1},
+            "offset":{"type":"integer","minimum":0,"maximum":8192}},"required":["path"],"additionalProperties":false},
+        "outputSchema":{"type":"object","properties":{
+            "lines":{"type":"array","maxItems":25,"items":{"type":"object","properties":{
+                "number":{"type":"integer"},"text":{"type":"string"},"bytes":{"type":"integer"}},
+                "required":["number","text","bytes"],"additionalProperties":false}},
+            "total":{"type":"integer"},"offset":{"type":"integer"},"hasMore":{"type":"boolean"}},
+            "required":["lines","total","offset","hasMore"],"additionalProperties":false}
+    }]});
+    fixture_package::write_package(&archive, &source, manifest, tools, Some(pages));
+    let lines: String = (1..=28).map(|n| format!("示例 {n:02}\n")).collect();
+    fs::write(root.join("拡張機能 Test.txt"), lines).expect("text fixture");
+    fs::write(root.join("broken.txt"), [0xff, 0xfe]).expect("invalid UTF-8 fixture");
+    archive
+}
+
+#[test]
+#[ignore = "invoked by the isolated desktop test launcher"]
+fn prepare_desktop_text_fixture() {
+    let root = PathBuf::from(
+        std::env::var_os("ALCOMD_TEST_EXTENSION_WINDOW").expect("desktop test directory"),
     );
+    let inputs = root.join("inputs");
+    fs::create_dir(&inputs).expect("new input directory");
+    text_fixture(&inputs);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pages_commands_and_tools_share_one_native_instance() {
+    let fixture = Fixture::new();
+    let archive = text_fixture(&fixture.path);
+    let path = fixture.path.join("拡張機能 Test.txt");
+    let bad = fixture.path.join("broken.txt");
     let (ipc, config) = isolated_ipc(&fixture.path);
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("valid fixture");
@@ -253,7 +272,7 @@ async fn inspector_shares_one_native_instance_for_pages_commands_and_tools() {
     let (opened, command_result, tool_result) = tokio::join!(
         gui.extension_pages_open(ExtensionPagesOpenParams {
             extension_id: ID.into(),
-            page_id: "inspect".into(),
+            page_id: "read".into(),
             locale: "zh-CN".into()
         }),
         cli.extension_cli_commands_invoke(cmd),
@@ -266,8 +285,12 @@ async fn inspector_shares_one_native_instance_for_pages_commands_and_tools() {
     assert_eq!(first.data, other.data);
     assert_ne!(first.execution_id, other.execution_id);
     assert_eq!(first.data["total"], 28);
+    assert_eq!(
+        first.data["lines"][0],
+        json!({"number":1,"text":"示例 01","bytes":9})
+    );
     assert!(first.data["hasMore"].as_bool().expect("valid fixture"));
-    let submit = action(&page, &path, "choose", "inspect");
+    let submit = action(&page, &path, "choose", "read");
     assert!(cli.extension_pages_dispatch(submit.clone()).await.is_err());
     let page = gui
         .extension_pages_dispatch(submit.clone())
@@ -304,9 +327,9 @@ async fn inspector_shares_one_native_instance_for_pages_commands_and_tools() {
             .data
     );
     assert_page_matches(&next, &second.data);
-    assert_eq!(second.data["assets"].as_array().expect("array").len(), 3);
+    assert_eq!(second.data["lines"].as_array().expect("array").len(), 3);
     let invalid = gui
-        .extension_pages_dispatch(action(&next, &bad, "bad", "inspect"))
+        .extension_pages_dispatch(action(&next, &bad, "bad", "read"))
         .await
         .expect("isolated Core request");
     assert!(matches!(invalid.nodes.last(), Some(PageNode::Error { .. })));
@@ -628,7 +651,7 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
 async fn extension_operation_survives_disconnect_until_terminal_state() {
     let fixture = Fixture::new();
     let archive = fixture.path.join("task.alcomdextension");
-    task_package::package(&archive, false);
+    fixture_package::package(&archive, false);
     let (ipc, config) = isolated_ipc(&fixture.path);
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("create data directory");
@@ -645,14 +668,14 @@ async fn extension_operation_survives_disconnect_until_terminal_state() {
     install(
         &mut cli,
         &archive,
-        task_package::ID,
+        fixture_package::ID,
         0,
         ExtensionRunMode::OnDemand,
     )
     .await;
     let call = cli
         .extension_cli_commands_invoke(ExtensionCliCommandsInvokeParams {
-            extension_id: task_package::ID.into(),
+            extension_id: fixture_package::ID.into(),
             name: "echo".into(),
             catalog_fingerprint: None,
             arguments: json!({"text":"deferred-task"}),

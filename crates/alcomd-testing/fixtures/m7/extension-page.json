@@ -60,7 +60,7 @@
         "label": "Package",
         "value": "",
         "extensions": [
-            "unitypackage"
+            "txt"
         ]
     },
     {

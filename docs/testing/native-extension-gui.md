@@ -1,6 +1,6 @@
 # 原生扩展的官方 GUI 验收
 
-对应[原生扩展计划的 T15](../exec-plans/native-extension-system.md)。只测试仓库现有 GUI。Chromium 检查界面行为，Windows 桌面测试还经过真实 WebView2、Tauri 命令、账号 IPC、Core 和示例扩展进程。
+对应[原生扩展计划的 T15](../exec-plans/native-extension-system.md)。只测试仓库现有 GUI。Chromium 检查界面行为，Windows 桌面测试还经过真实 WebView2、Tauri 命令、账号 IPC、Core 和测试扩展进程。
 
 ## Chromium
 
@@ -33,13 +33,11 @@ npm.cmd run test:browser --workspace @alcomd/gui -- --project=chromium m7-h3-con
 
 ## Windows 真实窗口
 
-使用已安装 WebView2 的交互式 Windows 会话。运行期间当前账号的 Core 端点需要空闲。启动器为本轮建立独立的 `target/extension-desktop-*`，将新建数据库、WebView2 资料、引导状态、测试扩展和合成输入限制在该目录。Core 在建库前取得实例互斥锁。已有实例占用时启动器终止，不关闭已有实例。只使用下方命令由项目示例生成的测试包。
+使用已安装 WebView2 的交互式 Windows 会话。运行期间当前账号的 Core 端点需要空闲。启动器为本轮建立独立的 `target/extension-desktop-*`，将新建数据库、WebView2 资料、引导状态、测试扩展和合成输入限制在该目录。Core 在建库前取得实例互斥锁。已有实例占用时启动器终止，不关闭已有实例。启动器调用 `prepare_desktop_text_fixture`，在本轮目录的 `inputs` 下生成测试包和两份文本输入。
 
 ```powershell
 npm.cmd run build --workspace @alcomd/gui
 cargo build -p alcomd --bin alcomd
-cargo build -p alcomd-testing --example unitypackage-inspector
-python extensions/examples/unitypackage-inspector/package.py --samples
 $artifacts = cargo test -p alcomd-gui --test extension_desktop --features tauri/custom-protocol --no-run --message-format=json
 if ($LASTEXITCODE -ne 0) { throw "Tauri integration build failed" }
 $test = $artifacts | ConvertFrom-Json | Where-Object { $_.target.name -eq "extension_desktop" -and $_.executable }
@@ -48,4 +46,4 @@ node apps/alcomd-gui/scripts/test-extension-desktop.mjs $test.executable
 
 测试窗口使用正式前端构建、相同的命令注册表和窗口启动代码。测试目标关闭自动启动 Core，使用独立窗口标识，绕开生产单实例转发和系统关联注册。测试专用脚本只通过窗口的实际控件完成操作，借助测试事件把结果返回给启动器。无需开启调试端口。脚本成功时输出 `passed: true`，同时在临时目录保留 `result.json`。默认整仓测试忽略该交互式用例，须单独运行上述命令。
 
-2026-12-12 在 Windows 本机通过的路径包括检查安装摘要，安装并启用 Unity Package Inspector，填写含非 ASCII 字符和空格的原路径，切换页面时保留草稿，解析 28 个资产，分别显示 25 和 3 条记录，刷新第二页，展示损坏包错误，打开说明页并返回新会话。退出时 WebView2 报告一次窗口类注销警告（Windows 1412），测试进程退出码为 0。桌面场景只覆盖当前 Windows 窗口。断线注入、冲突、键盘、三语和缩放由 Chromium 验证。
+2026-12-13，Windows WebView2 实测通过。测试检查安装摘要，安装并启用 Text fixture，填写含非 ASCII 字符和空格的原路径，切换页面时保留草稿，读取 28 行文本，分别显示 25 和 3 条记录，刷新第二页，展示无效 UTF-8 错误，打开说明页并返回新会话。退出时 WebView2 报告窗口类注销警告（Windows 1412），测试退出码为 0。桌面场景只覆盖当前 Windows 窗口。断线注入、冲突、键盘、三语和缩放由 Chromium 验证。

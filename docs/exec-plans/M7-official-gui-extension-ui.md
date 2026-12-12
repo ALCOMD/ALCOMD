@@ -1793,4 +1793,4 @@ H2-A、H2-B、H3 签收保持；H2-B 新增代码、H3 与 H4 仍无对应远端
 
 生产前端构建和 69 项 Chromium 定向复验通过，覆盖空列表、安装、启停、权限、卸载、Portable UI 和 320 至 1280 像素布局。更广的回归中，设置页标题断言因清单漏列已有的「产品更新」而失败，已在隔离的 HEAD 快照复现。原生桌面未验收。
 
-2026-12-12 后续决定取消扩展权限管理。用户在安装或更新前确认整份计划，程序按当前系统账号运行。每个 GUI 在主窗口自行呈现多页内容。文件选择交给 GUI 对应控件，扩展后端可直接解析所选的 `.unitypackage`。参见[原生进程](../adr/0023-native-extension-lifecycle.md)、[扩展页面](../adr/0024-extension-pages.md)以及[运行时限额](../../specs/extensions/runtime-limits-v1.json)。
+2026-12-12 后续决定取消扩展权限管理。用户在安装或更新前确认整份计划，程序按当前系统账号运行。每个 GUI 在主窗口自行呈现多页内容。文件选择交给 GUI 对应控件，扩展后端可直接读取所选文件。参见[原生进程](../adr/0023-native-extension-lifecycle.md)、[扩展页面](../adr/0024-extension-pages.md)以及[运行时限额](../../specs/extensions/runtime-limits-v1.json)。

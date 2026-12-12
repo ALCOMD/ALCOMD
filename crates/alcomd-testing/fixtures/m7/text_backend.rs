@@ -1,0 +1,167 @@
+//! Test-only text rows shared by native page, command and tool calls.
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{self, Read, Write},
+    path::Path,
+};
+
+const PAGE: usize = 25;
+const MAX_FRAME: usize = 1024 * 1024;
+
+fn lines(path: &str, offset: usize) -> Option<Value> {
+    let path = Path::new(path);
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(8193)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() > 8192 {
+        return None;
+    }
+    let rows: Vec<_> = text
+        .lines()
+        .enumerate()
+        .map(|(i, line)| json!({"number":i+1,"text":line,"bytes":line.len()}))
+        .collect();
+    if offset >= rows.len() {
+        return None;
+    }
+    let end = (offset + PAGE).min(rows.len());
+    Some(
+        json!({"lines":&rows[offset..end],"total":rows.len(),"offset":offset,"hasMore":end<rows.len()}),
+    )
+}
+
+#[derive(Default)]
+struct Session {
+    path: String,
+    offset: usize,
+}
+impl Session {
+    fn render(&mut self, p: &Value) -> Value {
+        let (title, choose, open, number, text, bytes, error, description) =
+            match p["locale"].as_str().unwrap_or("en").split('-').next() {
+                Some("zh") => (
+                    "行数",
+                    "文本文件",
+                    "读取",
+                    "行号",
+                    "文本",
+                    "字节",
+                    "无法读取文本文件。",
+                    "只读取测试文本。",
+                ),
+                Some("ja") => (
+                    "行数",
+                    "テキストファイル",
+                    "読み込む",
+                    "行番号",
+                    "テキスト",
+                    "バイト",
+                    "ファイルを読み込めません。",
+                    "テスト用のテキストを表示します。",
+                ),
+                _ => (
+                    "Lines",
+                    "Text file",
+                    "Read",
+                    "Line",
+                    "Text",
+                    "Bytes",
+                    "Cannot read text file.",
+                    "Shows test lines.",
+                ),
+            };
+        if p["pageId"] == "about" {
+            return json!({"nodes":[{"id":"summary","type":"text","text":description}]});
+        }
+        match p["action"].as_str() {
+            Some("read") => {
+                self.path = p["values"]["path"].as_str().unwrap_or_default().to_owned();
+                self.offset = 0;
+            }
+            Some("previous") => self.offset = self.offset.saturating_sub(PAGE),
+            Some("next") => self.offset = self.offset.saturating_add(PAGE),
+            _ => {}
+        }
+        let mut nodes = vec![
+            json!({"type":"form","id":"source","children":[{"type":"file","id":"path","label":choose,"value":self.path,"extensions":["txt"]},{"type":"button","id":"read","label":open,"action":"read"}]}),
+        ];
+        if !self.path.is_empty() {
+            if let Some(result) = lines(&self.path, self.offset) {
+                let rows: Vec<_> = result["lines"]
+                    .as_array()
+                    .expect("array")
+                    .iter()
+                    .map(|v| json!([v["number"].to_string(), v["text"], v["bytes"].to_string()]))
+                    .collect();
+                nodes.push(json!({"type":"detail","id":"count","label":title,"value":format!("{}–{} / {}",self.offset+1,self.offset+rows.len(),result["total"])}));
+                let mut table =
+                    json!({"type":"table","id":"lines","columns":[number,text,bytes],"rows":rows});
+                if self.offset > 0 {
+                    table["previousAction"] = json!("previous")
+                }
+                if result["hasMore"] == true {
+                    table["nextAction"] = json!("next")
+                }
+                nodes.push(table);
+            } else {
+                nodes.push(json!({"type":"error","id":"read_error","text":error}));
+            }
+        }
+        json!({"nodes":nodes})
+    }
+}
+fn main() -> io::Result<()> {
+    let mut sessions = HashMap::<String, Session>::new();
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let mut size = [0; 4];
+    while input.read_exact(&mut size).is_ok() {
+        let n = u32::from_le_bytes(size) as usize;
+        if !(1..=MAX_FRAME).contains(&n) {
+            break;
+        }
+        let mut data = vec![0; n];
+        input.read_exact(&mut data)?;
+        let req: Value = serde_json::from_slice(&data)?;
+        let p = &req["params"];
+        let session = p["sessionId"].as_str().unwrap_or_default();
+        let method = req["method"].as_str().unwrap_or_default();
+        let result = match method {
+            "hello" => Some(p.clone()),
+            "pages.open" | "pages.refresh" | "pages.dispatch" => {
+                Some(sessions.entry(session.to_owned()).or_default().render(p))
+            }
+            "pages.close" => {
+                sessions.remove(session);
+                Some(json!({}))
+            }
+            "entry.invoke" if p["handler"] == "read" => lines(
+                p["arguments"]["path"].as_str().unwrap_or_default(),
+                p["arguments"]["offset"].as_u64().unwrap_or_default() as usize,
+            ),
+            "shutdown" | "cancel" => Some(json!({})),
+            _ => None,
+        };
+        let response = match result {
+            Some(v) => json!({"id":req["id"],"result":v}),
+            None => {
+                json!({"id":req["id"],"error":{"code":"invalid_input","message":"Invalid text or request"}})
+            }
+        };
+        let bytes = serde_json::to_vec(&response)?;
+        out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        out.write_all(&bytes)?;
+        out.flush()?;
+        if method == "shutdown" {
+            break;
+        }
+    }
+    Ok(())
+}

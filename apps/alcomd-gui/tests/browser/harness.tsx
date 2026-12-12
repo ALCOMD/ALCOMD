@@ -344,7 +344,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             if (query.has("unity-picker-path")) return this.value(query.get("unity-picker-path")!);
         }
         return this.value({ repositoryManifest: "C:/fixture/repository.json", unityEditor: "C:/Editors/Unity.exe",
-            extensionFile: "C:/fixture/example.unitypackage", extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip" }[kind]);
+            extensionFile: "C:/fixture/example.txt", extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip" }[kind]);
     }
     async subscribeFileDrag(receive: (event: FileDrag) => void) {
         const listener = (event: Event) => receive((event as CustomEvent<FileDrag>).detail);

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 
 #[path = "../native_backend.rs"]
-pub(crate) mod native;
+mod native;
 
 pub(crate) const ID: &str = "dev.alcomd.tools-fixture";
 
@@ -49,7 +49,28 @@ pub(crate) fn declarations() -> Value {
 pub(crate) fn package(path: &Path, terms: bool) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/alcomd-testing/fixtures/m8/mcp_backend.rs");
-    let binary = native::build_backend(&source);
+    let mut manifest = json!({
+        "schema":1,"id":ID,"api":1,"version":"1.0.0","displayName":"Disposable tool provider",
+        "description":"Tools for isolated tests.",
+        "localizations":{"zh-Hant-TW":{"displayName":"測試工具","description":"測試用工具。"}},
+        "author":{"name":"Test publisher","email":"test@example.test"},"license":"MIT",
+        "mcp":{"tools":"mcp/tools.json"},"cli":{"commands":"cli/commands.json"}
+    });
+    if terms {
+        manifest["installation_terms"] =
+            json!({"title":"Fixture terms","text":"Use only in isolated tests."});
+    }
+    write_package(path, &source, manifest, declarations(), None);
+}
+
+pub(crate) fn write_package(
+    path: &Path,
+    source: &Path,
+    mut manifest: Value,
+    mcp: Value,
+    pages: Option<Value>,
+) {
+    let binary = native::build_backend(source);
     let target = if cfg!(windows) {
         "windows-x86_64"
     } else if cfg!(target_os = "macos") {
@@ -58,26 +79,16 @@ pub(crate) fn package(path: &Path, terms: bool) {
         "linux-x86_64"
     };
     let program = format!("bin/{target}/test-backend{}", std::env::consts::EXE_SUFFIX);
-    let mut manifest = json!({
-        "schema":1,"id":ID,"api":1,"version":"1.0.0","displayName":"Disposable tool provider",
-        "description":"Tools for isolated tests.",
-        "localizations":{"zh-Hant-TW":{"displayName":"測試工具","description":"測試用工具。"}},
-        "author":{"name":"Test publisher","email":"test@example.test"},"license":"MIT",
-        "backend":{"mode":"on_demand","targets":{(target):program}},
-        "mcp":{"tools":"mcp/tools.json"},"cli":{"commands":"cli/commands.json"}
-    });
-    if terms {
-        manifest["installation_terms"] =
-            json!({"title":"Fixture terms","text":"Use only in isolated tests."});
-    }
-    let mcp = declarations();
+    manifest["backend"] = json!({"mode":"on_demand","targets":{(target):program}});
     let cli = json!({"version":1,"commands":mcp["tools"]});
+    let mut files = vec![("mcp/tools.json", mcp), ("cli/commands.json", cli)];
+    if let Some(pages) = pages {
+        manifest["ui"] = json!({"pages":"ui/pages.json"});
+        files.push(("ui/pages.json", pages));
+    }
+    files.push(("package.json", manifest));
     let mut archive = zip::ZipWriter::new(std::fs::File::create(path).expect("test package"));
-    for (name, data) in [
-        ("package.json", manifest),
-        ("mcp/tools.json", mcp),
-        ("cli/commands.json", cli),
-    ] {
+    for (name, data) in files {
         archive
             .start_file(name, zip::write::SimpleFileOptions::default())
             .expect("entry");

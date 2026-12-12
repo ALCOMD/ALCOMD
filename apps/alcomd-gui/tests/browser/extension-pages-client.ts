@@ -70,7 +70,7 @@ function nodes(extensionId: string, pageId: string, values: ExtensionPagesDispat
             { type: "form", id: "settings", children: [
                 { type: "checkbox", id: "enabled", label: "Enable presence", checked: values.enabled !== false },
                 { type: "input", id: "interval", label: "Refresh interval seconds", value: String(values.interval ?? "15"), required: true },
-                { type: "file", id: "package", label: "Unity package", value: String(values.package ?? ""), extensions: ["unitypackage"] },
+                { type: "file", id: "package", label: "Text file", value: String(values.package ?? ""), extensions: ["txt"] },
                 { type: "error", id: "warning", text: "Choose a project to display" },
                 { type: "table", id: "history", columns: ["Activity", "Time"], rows: Array.from({ length: 30 }, (_, index) => ["Editing", String(index)]) },
                 { type: "button", id: "save", label: "Save", action: "save" }

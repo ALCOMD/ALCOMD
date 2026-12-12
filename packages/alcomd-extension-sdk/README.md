@@ -28,4 +28,4 @@ await serve({
 - `await context.task(id)` 注册可在入口返回后继续的工作。把 operationId 返回给用户。用 progress 报告 0 到 1 的进度，关注独立任务的 signal，最终调用 complete 并传入 succeeded、failed 或 cancelled。
 - `context.activity.start` 返回 step、complete、fail、cancel。已有事件可用 activity.report 重发。事件编号只用于去重，不能代替任务或请求键。报告正文不放文件内容、凭据或完整参数。
 
-在仓库根目录运行 `npm.cmd run check --workspace @alcomd/extension-sdk` 和 `npm.cmd test --workspace @alcomd/extension-sdk`。完整的无脚本示例见 [Unity Package Inspector](../../extensions/examples/unitypackage-inspector/README.md)。
+在仓库根目录运行 `npm.cmd run check --workspace @alcomd/extension-sdk` 和 `npm.cmd test --workspace @alcomd/extension-sdk`。

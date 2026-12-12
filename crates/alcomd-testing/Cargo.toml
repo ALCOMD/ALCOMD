@@ -8,15 +8,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-
-[dependencies]
-
-[[example]]
-name = "unitypackage-inspector"
-path = "../../extensions/examples/unitypackage-inspector/main.rs"
-
 [dev-dependencies]
-flate2 = { version = "=1.1.9", default-features = false, features = ["zlib-rs"] }
 rusqlite.workspace = true
 alcomd-daemon = { package = "alcomd", path = "../../apps/alcomd", features = ["test-kill-gates"] }
 alcomd-client.workspace = true

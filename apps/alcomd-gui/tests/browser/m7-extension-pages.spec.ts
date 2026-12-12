@@ -58,9 +58,9 @@ test("two pages keep independent sessions, revision-bound pagination, refresh, b
 test("draft protection covers edits, in-app routes, reopen, original Windows paths and keyboard submit", async ({ page }) => {
     await open(page);
     await pageButton(page, "Select").click();
-    await expect(page.getByLabel("Unity package")).toHaveValue("C:/fixture/example.unitypackage");
-    const path = "\\\\?\\C:\\Fixture\\拡張機能\\Package.unitypackage";
-    await page.getByLabel("Unity package").fill(path);
+    await expect(page.getByLabel("Text file")).toHaveValue("C:/fixture/example.txt");
+    const path = "\\\\?\\C:\\Fixture\\拡張機能\\Lines.txt";
+    await page.getByLabel("Text file").fill(path);
     await input(page).fill("42");
     await expect(pageButton(page, "Refresh")).toBeDisabled();
     await pageButton(page, "Utilities").click();

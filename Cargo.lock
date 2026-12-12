@@ -264,7 +264,6 @@ dependencies = [
  "alcomd-protocol",
  "alcomd-store",
  "alcomd-vpm",
- "flate2",
  "rusqlite",
  "serde",
  "serde_json",
