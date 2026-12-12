@@ -67,6 +67,7 @@ struct Activity {
     reason: Option<Reason>,
     outstanding: usize,
     shutdown_sent: bool,
+    idle_deadline: Option<Instant>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -149,6 +150,23 @@ impl Process {
     fn exited(&self) -> bool {
         matches!(locked(&self.child).try_wait(), Ok(Some(_)))
     }
+    fn terminate(&self) -> Result<(), Error> {
+        let mut child = locked(&self.child);
+        child
+            .kill()
+            .or_else(|err| {
+                if child.try_wait()?.is_some() {
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            })
+            .map_err(|e| Error::new(Code::Busy).with_source(e))?;
+        child
+            .wait()
+            .map_err(|e| Error::new(Code::Busy).with_source(e))?;
+        Ok(())
+    }
     fn request_stop(&self, reason: Reason) -> bool {
         let mut state = locked(&self.activity);
         if state.shutdown_sent || state.reason.is_some_and(|current| current != reason) {
@@ -162,6 +180,11 @@ impl Process {
                 || (state.mode == app::ExtensionRunMode::OnDemand && state.last.elapsed() < IDLE))
         {
             return false;
+        }
+        if reason == Reason::Idle {
+            state
+                .idle_deadline
+                .get_or_insert_with(|| Instant::now() + CONTROL_TIMEOUT);
         }
         state.reason = Some(reason);
         // Stop admitting work immediately. An update or installer waits for
@@ -258,6 +281,7 @@ impl Process {
                 reason: None,
                 outstanding: 0,
                 shutdown_sent: false,
+                idle_deadline: None,
             }),
             inbound: Semaphore::new(64),
             active: Semaphore::new(8),
@@ -587,22 +611,7 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
                 if reason == Reason::Maintenance {
                     return Err(Error::new(Code::Busy));
                 }
-                {
-                    let mut child = locked(&p.child);
-                    child
-                        .kill()
-                        .or_else(|err| {
-                            if child.try_wait()?.is_some() {
-                                Ok(())
-                            } else {
-                                Err(err)
-                            }
-                        })
-                        .map_err(|e| Error::new(Code::Busy).with_source(e))?;
-                    child
-                        .wait()
-                        .map_err(|e| Error::new(Code::Busy).with_source(e))?;
-                }
+                p.terminate()?;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -634,13 +643,19 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
                     self.finish_process(&p).await;
                 }
                 ended.push((p.instance.clone(), reason.unwrap_or(Reason::Crashed)));
-            } else if p.request_stop(Reason::Idle)
-                && self
-                    .stop(p.instance.extension_id.clone(), Reason::Idle)
-                    .await
-                    .is_ok()
-            {
-                ended.push((p.instance.clone(), Reason::Idle));
+            } else if p.request_stop(Reason::Idle) || reason == Some(Reason::Idle) {
+                // Installer maintenance may drop this poll. The original deadline
+                // belongs to the child, and ordinary polls never wait for it.
+                let expired = locked(&p.activity)
+                    .idle_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline);
+                if expired
+                    && !self.live.maintenance.load(Ordering::Acquire)
+                    && p.terminate().is_ok()
+                {
+                    self.finish_process(&p).await;
+                    ended.push((p.instance.clone(), Reason::Idle));
+                }
             } else {
                 self.notify_cancellation(&p).await;
             }
@@ -1138,6 +1153,28 @@ mod tests {
         let ended = runtime.poll().await;
         assert_eq!(ended.len(), 1);
         assert_eq!(ended[0].1, Reason::Maintenance);
+        assert!(runtime.running(&p.instance.extension_id).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn idle_deadline_survives_installer_maintenance_and_does_not_resend_shutdown() {
+        let (runtime, p, rx) = rig();
+        p.ready.send_replace(Some(true));
+        locked(&p.activity).last = Instant::now() - IDLE;
+        assert!(runtime.poll().await.is_empty());
+        let frame: Value =
+            serde_json::from_slice(&rx.try_recv().expect("shutdown")).expect("frame");
+        assert_eq!(frame["method"], "shutdown");
+        let pid = locked(&p.child).id();
+        assert_eq!(runtime.maintenance().await, vec![pid]);
+        locked(&p.activity).idle_deadline = Some(Instant::now());
+        assert_eq!(runtime.maintenance().await, vec![pid]);
+        runtime.resume().await;
+        let ended = runtime.poll().await;
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].1, Reason::Idle);
+        assert!(p.exited());
+        assert!(rx.try_recv().is_err());
         assert!(runtime.running(&p.instance.extension_id).await.is_none());
     }
 
