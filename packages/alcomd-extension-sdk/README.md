@@ -20,7 +20,7 @@ await serve({
 }));
 ```
 
-在包内分别用 [CLI 声明](../../specs/extensions/cli-commands-v1.schema.json)和 [MCP 声明](../../specs/extensions/mcp-tools-provider-v1.schema.json)公开 count，并为 text、count 提供输入输出结构。控制台输出必须使用 stderr。主循环负责握手、拆帧、乱序应答和取消。长工作应检查 context.signal。退出时释放资源并结束程序，不再读写业务数据。
+在包内分别用 [CLI 声明](../../specs/extensions/cli-commands-v1.schema.json)和 [MCP 声明](../../specs/extensions/mcp-tools-provider-v1.schema.json)公开 count，并为 text、count 提供输入输出结构。控制台输出必须使用 stderr。主循环负责握手、拆帧、乱序应答和取消。长工作应检查 context.signal。启动失败时 `serve` 会关闭输入并抛出错误。关闭时应停止工作，在 `shutdown` 中等待独立任务的 `complete` 回执后释放资源并退出。
 
 - `render` 处理打开和刷新，`dispatch` 处理动作。两者返回 PageNode 数组。按 sessionId 区分不同窗口和页面，close 释放临时状态。显示、文件选择和键盘交互由 GUI 自行完成。
 - `context.request` 调用公开 NativeRpcMethods。在入口内执行幂等写操作时，以第三个参数提供稳定步骤标识，省略请求中的 idempotencyKey。分别记录多次调用返回的 operationId。独立后台工作无父调用标识，使用普通客户端执行自主写入。

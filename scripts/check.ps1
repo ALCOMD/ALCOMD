@@ -14,7 +14,7 @@ cargo check --locked --package alcomd-gui
 
 npm run check
 npm run build
-npm run test --workspace @alcomd/sdk
+npm run test --workspace @alcomd/sdk --workspace @alcomd/extension-sdk
 Invoke-MetadataValidator
 & $script:RepositoryPython.Executable @($script:RepositoryPython.PrefixArguments) ./scripts/check-native-sdk.py
 

@@ -145,6 +145,7 @@ export async function serve(
     const pending = new Map<string, (response: Frame) => void>();
     const active = new Map<string, AbortController>();
     const lifetime = new AbortController();
+    const transport = new AbortController();
     const tasks = new Map<string, AbortController>();
     let hello: Readonly<Hello> | undefined;
     let output = Promise.resolve();
@@ -156,7 +157,7 @@ export async function serve(
     const channel = (params: Fields, signal: AbortSignal): Send => {
         const callId = typeof params.callId === "string" ? params.callId : undefined;
         const request: Send = (method, body) => new Promise((resolve, reject) => {
-            if (signal.aborted || lifetime.signal.aborted) return reject(new BackendError("cancelled"));
+            if (signal.aborted || transport.signal.aborted || (lifetime.signal.aborted && method !== "task.complete")) return reject(new BackendError("cancelled"));
             if (pending.size >= 64) return reject(new BackendError("busy"));
             const id = crypto.randomUUID();
             const timeout = setTimeout(() => fail(new BackendError("timed_out")), 30_000);
@@ -212,7 +213,7 @@ export async function serve(
                             return status;
                         },
                         async complete(outcome) {
-                            await background("task.complete", { taskId, outcome });
+                            await channel({}, transport.signal)("task.complete", { taskId, outcome });
                             tasks.delete(taskId);
                         },
                     };
@@ -246,26 +247,34 @@ export async function serve(
         }
         throw new BackendError("invalid_input");
     }
-    let shutdown = false;
-    try {
-        for await (const frame of decodeFrames(input)) {
+    let shutdown: Promise<void> | undefined;
+    let finish!: () => void;
+    let fail!: (error: unknown) => void;
+    const stopped = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
+    const source = input[Symbol.asyncIterator]();
+    async function read() {
+        for await (const frame of decodeFrames({ [Symbol.asyncIterator]: () => source })) {
+            if (transport.signal.aborted) return;
             const { id, method, params } = frame;
             if (!method) { pending.get(id)?.(frame); continue; }
+            if (shutdown) continue;
             if (method === "hello") {
                 if (hello || !params || params.protocol !== 1 || !runModes.includes(params.runMode as RunMode) || !["extensionId", "instanceId", "packageDigest", "dataDirectory"]
                     .every(key => typeof params[key] === "string" && params[key])) throw new BackendError("invalid_input");
                 hello = Object.freeze(params as unknown as Hello);
                 await send({ id, result: hello });
-                startup = Promise.resolve().then(() => backend.start?.(context({}, lifetime.signal))).catch(() => lifetime.abort());
+                startup = Promise.resolve().then(() => backend.start?.(context({}, lifetime.signal)));
+                void startup.catch(error => { if (!lifetime.signal.aborted) fail(error); });
                 continue;
             }
             if (method === "shutdown") {
-                shutdown = true;
                 lifetime.abort();
                 for (const controller of active.values()) controller.abort();
-                await backend.shutdown?.(String(params?.reason));
-                await send({ id, result: {} });
-                break;
+                // Keep reading callback replies while the backend reports terminal task states.
+                shutdown = Promise.resolve().then(() => backend.shutdown?.(String(params?.reason)))
+                    .then(() => send({ id, result: {} }));
+                void shutdown.then(finish, fail);
+                continue;
             }
             if (method === "cancel") {
                 if (typeof params?.taskId === "string") tasks.get(params.taskId)?.abort();
@@ -282,14 +291,22 @@ export async function serve(
             void handle(frame, controller.signal)
                 .then(result => send({ id, result }))
                 .catch(error => send({ id, error: { code: error instanceof BackendError ? error.code : "internal_error", message: "Backend request failed" } }))
-                .catch(() => lifetime.abort())
+                .catch(fail)
                 .finally(() => active.delete(id));
         }
+    }
+    try {
+        await Promise.race([read(), stopped]);
     } finally {
+        transport.abort();
         lifetime.abort();
+        // A pending stdin read must not keep the process alive after a failed start.
+        if ("destroy" in input && typeof input.destroy === "function") input.destroy();
+        void source.return?.().catch(() => {});
         for (const controller of active.values()) controller.abort();
         for (const [id, reply] of pending) reply({ id, error: { code: "interrupted", message: "Pipe closed" } });
-        if (!shutdown) await backend.shutdown?.("eof");
+        if (shutdown) await shutdown;
+        else await backend.shutdown?.("eof");
         await output;
     }
 }

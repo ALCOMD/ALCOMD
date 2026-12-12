@@ -111,3 +111,52 @@ test("independent work retains its operation and reports cancellation after the 
     await serving;
     output.end();
 });
+
+const handshake = { id: "hello", method: "hello", params: { protocol: 1, extensionId: "dev.test",
+    instanceId: "backend", packageDigest: "f".repeat(64), dataDirectory: "/tmp", runMode: "follow_core" } };
+
+test("startup failure closes idle stdin and rejects serve", { timeout: 4000 }, async () => {
+    const input = new PassThrough();
+    const stopped = [];
+    const serving = serve({
+        async start() { throw new Error("startup failed"); },
+        shutdown(reason) { stopped.push(reason); },
+    }, input, () => {});
+    input.write(encodeFrame(handshake));
+    await assert.rejects(serving, /startup failed/);
+    assert.equal(input.destroyed, true);
+    assert.deepEqual(stopped, ["eof"]);
+});
+
+test("shutdown drains task completion replies before acknowledging", { timeout: 4000 }, async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const reader = decodeFrames(output);
+    const next = async () => (await reader.next()).value;
+    const send = frame => input.write(encodeFrame(frame));
+    let job;
+    const serving = serve({
+        async invoke(_, ctx) {
+            job = await ctx.task("work");
+            return {};
+        },
+        async shutdown() {
+            assert.equal(job.signal.aborted, true);
+            await assert.rejects(job.progress(0.5), { code: "cancelled" });
+            await job.complete("cancelled");
+        },
+    }, input, frame => { output.write(frame); });
+    send(handshake);
+    await next();
+    send({ id: "call", method: "entry.invoke", params: { callId: "parent" } });
+    send({ id: (await next()).id, result: { operationId: "operation" } });
+    assert.equal((await next()).id, "call");
+    send({ id: "stop", method: "shutdown", params: { reason: "maintenance" } });
+    const complete = await next();
+    assert.equal(complete.method, "task.complete");
+    assert.deepEqual(complete.params, { taskId: "work", outcome: "cancelled" });
+    send({ id: complete.id, result: {} });
+    assert.deepEqual(await next(), { id: "stop", result: {} });
+    await serving;
+    output.end();
+});
