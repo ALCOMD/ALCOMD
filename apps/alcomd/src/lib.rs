@@ -623,7 +623,14 @@ where
 
 type UninstallProbe<'a> = &'a (dyn Fn() -> io::Result<bool> + Send + Sync);
 
-async fn maintain_extensions(applications: &Applications) -> io::Result<()> {
+async fn maintain_extensions(applications: &Applications, restoring: bool) -> io::Result<()> {
+    if restoring {
+        applications
+            .m6
+            .resume_runtime(current_time_ms().map_err(bind_as_io)?)
+            .await
+            .map_err(|_| io::Error::other("Backend resume failed"))?;
+    }
     let mut followers = [false; 3];
     let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -671,7 +678,7 @@ where
     uninstall_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Poll one persistent maintenance future alongside IPC. A slow backend
     // shutdown must not delay new handshakes or spawn overlapping ticks.
-    let mut runtime_maintenance = Box::pin(maintain_extensions(&applications));
+    let mut runtime_maintenance = Box::pin(maintain_extensions(&applications, false));
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
     discovery_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let discovery_notify = applications.official_gui.project_discovery_notify();
@@ -698,11 +705,14 @@ where
                     Ok(requested) => {
                         uninstall_probe_reported = false;
                         if requested != uninstalling {
-                            if !requested {
+                            if requested {
+                                // Drop the old future and its extension locks. Restoration
+                                // runs only when the listener resumes polling this branch.
+                                runtime_maintenance = Box::pin(maintain_extensions(&applications, true));
+                            } else {
                                 #[cfg(windows)]
                                 { pending_report=(Vec::new(),None); }
                                 applications.extension_runtime.resume().await;
-                                applications.m6.resume_runtime(current_time_ms().map_err(bind_as_io)?).await.map_err(|_|io::Error::other("Backend resume failed"))?;
                             }
                             uninstalling = requested;
                             stop_admitting.send_replace(requested);

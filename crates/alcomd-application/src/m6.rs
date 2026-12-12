@@ -1413,11 +1413,16 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             .recover_instances(self.runtime.daemon_epoch(), now)
             .await?
         {
+            let _guard = self
+                .locks
+                .acquire(vec![ResourceKey::Extension(target.extension_id.clone())])
+                .await;
             if self.runtime.running(&target.extension_id).await.is_none() {
                 self.store
                     .mark_instance_stopped(target.extension_id.clone(), now)
                     .await?;
-                self.start_follower(target.owner, target.extension_id).await;
+                self.resume_follower(target.owner, target.extension_id)
+                    .await;
             }
         }
         Ok(())
