@@ -487,6 +487,22 @@ async fn pages_commands_and_tools_share_one_native_instance() {
         .await
         .expect("old disable must not stop the new backend");
     assert_eq!(refreshed.session_id, reopened.session_id);
+    let mut crash = action(&refreshed, &path, "interrupt", "crash");
+    crash.values.clear();
+    let interrupted = gui
+        .extension_pages_dispatch(crash.clone())
+        .await
+        .expect("accepted work survives backend exit");
+    assert!(interrupted.operation_id.is_some());
+    assert!(
+        matches!(interrupted.nodes.as_slice(), [PageNode::Error { text, .. }] if text == "write_outcome_unknown")
+    );
+    assert_eq!(
+        cli.extension_pages_dispatch(crash)
+            .await
+            .expect("interrupted receipt"),
+        interrupted
+    );
     drop((gui, cli, mcp));
     let _ = stop.send(());
     daemon

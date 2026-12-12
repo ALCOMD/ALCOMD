@@ -189,6 +189,36 @@ fn action_error(error: app::ToolError) -> Failure {
     }
 }
 
+fn receipt_snapshot(
+    p: rpc::ExtensionPagesDispatchParams,
+    receipt: app::ToolCallResult,
+) -> Result<rpc::ExtensionPageResult, Failure> {
+    // Return the original snapshot without restoring the session or invoking the backend.
+    let operation_id = receipt.operation_ids.into_iter().next();
+    let nodes = match receipt.error {
+        None => {
+            serde_json::from_value::<View>(receipt.data)
+                .map_err(|_| malformed())?
+                .nodes
+        }
+        Some(app::ToolError::WriteOutcomeUnknown) if operation_id.is_some() => {
+            vec![PageNode::Error {
+                id: "outcome".into(),
+                text: "write_outcome_unknown".into(),
+            }]
+        }
+        Some(error) => return Err(action_error(error)),
+    };
+    Ok(rpc::ExtensionPageResult {
+        extension_id: p.extension_id,
+        page_id: p.page_id,
+        session_id: p.session_id,
+        revision: p.expected_revision.checked_add(1).ok_or_else(stale)?,
+        nodes,
+        operation_id,
+    })
+}
+
 struct State {
     controls: Controls,
     revision: u64,
@@ -405,30 +435,7 @@ impl Pages {
             .await
             .map_err(action_error)?
         {
-            // Return the original snapshot without restoring the session or invoking the backend.
-            let operation_id = receipt.operation_ids.into_iter().next();
-            let nodes = match receipt.error {
-                None => {
-                    serde_json::from_value::<View>(receipt.data)
-                        .map_err(|_| malformed())?
-                        .nodes
-                }
-                Some(app::ToolError::WriteOutcomeUnknown) if operation_id.is_some() => {
-                    vec![PageNode::Error {
-                        id: "outcome".into(),
-                        text: "write_outcome_unknown".into(),
-                    }]
-                }
-                Some(error) => return Err(action_error(error)),
-            };
-            return Ok(rpc::ExtensionPageResult {
-                extension_id: p.extension_id,
-                page_id: p.page_id,
-                session_id: p.session_id,
-                revision: p.expected_revision.checked_add(1).ok_or_else(stale)?,
-                nodes,
-                operation_id,
-            });
+            return receipt_snapshot(p, receipt);
         }
         let session = self
             .get(connection, &p.extension_id, &p.page_id, &p.session_id)
@@ -445,7 +452,7 @@ impl Pages {
         }
         let record = apps
             .m6
-            .get(access, p.extension_id)
+            .get(access, p.extension_id.clone())
             .await
             .map_err(runtime_error)?;
         let result = m8_tools_rpc::invoke(
@@ -464,8 +471,9 @@ impl Pages {
         )
         .await;
         let result = result.map_err(action_error)?;
-        if let Some(error) = result.error {
-            return Err(action_error(error));
+        if result.error.is_some() || result.replayed {
+            // A lost backend response does not invalidate work already accepted by Core.
+            return receipt_snapshot(p, result);
         }
         session.render(
             &mut state,

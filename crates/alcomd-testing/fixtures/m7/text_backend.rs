@@ -78,7 +78,7 @@ impl Session {
                 ),
             };
         if p["pageId"] == "about" {
-            return json!({"nodes":[{"id":"summary","type":"text","text":description},{"type":"button","id":"task","label":"Test task","action":"task"}]});
+            return json!({"nodes":[{"id":"summary","type":"text","text":description},{"type":"button","id":"task","label":"Test task","action":"task"},{"type":"button","id":"crash","label":"Interrupt test task","action":"crash"}]});
         }
         match p["action"].as_str() {
             Some("read") => {
@@ -145,7 +145,9 @@ fn main() -> io::Result<()> {
         let result = match method {
             "hello" => Some(p.clone()),
             "pages.open" | "pages.refresh" | "pages.dispatch" => {
-                if method == "pages.dispatch" && p["action"] == "task" {
+                if method == "pages.dispatch"
+                    && matches!(p["action"].as_str(), Some("task" | "crash"))
+                {
                     for (name, params) in [
                         (
                             "task.start",
@@ -160,6 +162,9 @@ fn main() -> io::Result<()> {
                         let reply = receive(&mut input)?;
                         assert_eq!(reply["id"], name);
                         assert!(reply.get("result").is_some());
+                        if p["action"] == "crash" {
+                            std::process::exit(8);
+                        }
                     }
                 }
                 Some(sessions.entry(session.to_owned()).or_default().render(p))
