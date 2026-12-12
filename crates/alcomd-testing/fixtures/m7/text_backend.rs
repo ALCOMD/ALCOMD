@@ -189,6 +189,23 @@ fn main() -> io::Result<()> {
                         let reply = receive(&mut input)?;
                         assert_eq!(reply["id"], name);
                         assert!(reply.get("result").is_some());
+                        if name == "task.complete" {
+                            send(
+                                &mut out,
+                                &json!({"id":"retry","method":name,"params":params}),
+                            )?;
+                            assert_eq!(receive(&mut input)?["result"], reply["result"]);
+                            for (method, changed) in [
+                                (name, json!({"taskId":task_id,"outcome":"failed"})),
+                                ("task.progress", json!({"taskId":task_id,"value":0.5})),
+                            ] {
+                                send(
+                                    &mut out,
+                                    &json!({"id":"late","method":method,"params":changed}),
+                                )?;
+                                assert!(receive(&mut input)?.get("error").is_some());
+                            }
+                        }
                         if p["action"] == "crash" {
                             std::process::exit(8);
                         }

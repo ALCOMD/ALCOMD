@@ -817,7 +817,9 @@ async fn callback(
                 locked(&p.activity).tasks.insert(id);
                 return Ok(json!({"operationId":operation}));
             }
-            if !locked(&p.activity).tasks.contains(&id) {
+            // The store checks the exact instance binding and only accepts an
+            // identical terminal outcome after completion. Progress is live-only.
+            if method == "task.progress" && !locked(&p.activity).tasks.contains(&id) {
                 return Err(stale());
             }
             let (outcome, progress) = if method == "task.progress" {
