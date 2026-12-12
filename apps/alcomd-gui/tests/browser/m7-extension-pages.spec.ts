@@ -29,6 +29,23 @@ test("session identity and semantic validation reject crossed replies, revision 
     expect(supportsPage({ id: "b", title: "B", components: ["unsupported"] })).toBe(false);
 });
 
+test("empty display text preserves the page receipt without relaxing identifiers", () => {
+    const identity = { extensionId: id, pageId: "main", sessionId: "fixture" };
+    const result: ExtensionPageResult = {
+        ...identity, revision: 2, operationId: "8dc9f624-69cd-4bc5-94c4-050fb60e9a52",
+        nodes: [{ type: "section", id: "summary", title: "", children: [
+            { type: "detail", id: "detail", label: " ", value: "status" },
+            { type: "button", id: "submit", label: "", action: "save" },
+            { type: "table", id: "table", columns: [""], rows: [["value"]] }
+        ] }]
+    };
+    expect(acceptPage(result, identity, 1).result).toBe(result);
+    for (const invalid of [{ id: "" }, { action: " " }, { label: null }]) {
+        const node = { type: "button", id: "submit", label: "", action: "save", ...invalid };
+        expect(() => acceptPage({ ...result, nodes: [node] } as ExtensionPageResult, identity, 1)).toThrow();
+    }
+});
+
 test("two pages keep independent sessions, revision-bound pagination, refresh, back and forward in one window", async ({ page, context }) => {
     await open(page);
     await expect(input(page)).toHaveValue("15");
