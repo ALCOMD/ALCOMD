@@ -24,6 +24,7 @@ mod local_ipc;
 pub(crate) use local_ipc::executable_path;
 #[path = "windows_installation_ui.rs"]
 mod installation_ui;
+pub mod mcp_credentials;
 #[path = "windows_security.rs"]
 mod security;
 

@@ -159,7 +159,7 @@ pub use windows_url_handler::{
 #[cfg(unix)]
 pub use unix::{
     DaemonInstance, IpcListener, IpcStream, connect, endpoint_display, file_identity_key,
-    state_database_path,
+    mcp_credentials, state_database_path,
 };
 #[cfg(unix)]
 pub use unix_local_ipc::{UnixIpcIdentity, connect_verified_local_socket};
@@ -167,7 +167,7 @@ pub use unix_local_ipc::{UnixIpcIdentity, connect_verified_local_socket};
 pub use windows::{
     CoreProcess, CoreStartupGuard, DaemonInstance, IpcListener, IpcStream, WindowsFileIdentity,
     connect, connect_verified_local_pipe, endpoint_display, file_identity, file_link_count,
-    local_app_data_directory, spawn_core_process, spawn_packaged_core_process, start_core_process,
+    local_app_data_directory, mcp_credentials, spawn_core_process, spawn_packaged_core_process, start_core_process,
     start_packaged_core_process, state_database_path, windows_current_account_sid,
 };
 #[cfg(windows)]

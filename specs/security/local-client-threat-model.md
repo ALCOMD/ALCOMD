@@ -9,7 +9,7 @@
 - 用户隐私设置。
 - 私有仓库凭据。
 - 更新信任链。
-- 扩展权限。
+- 当前监听的回环连接凭据和已确认的扩展安装内容。
 
 ## 威胁
 
@@ -25,13 +25,13 @@
 ## 最低缓解
 
 - 用户限定 IPC ACL。
-- MCP 适配器仅公开正式工具。扩展按实例校验权限。
+- MCP 适配器仅公开正式工具。受管扩展调用关联当前实例、入口和包摘要。
 - MCP 监听需显式启动，限于本机回环端点。
-- HTTP／HTTPS 保留 Host、Origin、代理来源和流量上限检查。
+- HTTP／HTTPS 保留 Host、Origin、代理来源和流量上限检查，并逐请求校验监听期凭据。
 - 幂等键和 revision。
 - 核心重新验证所有路径。
 - 敏感日志脱敏。
-- 审计写操作与授权变化。
+- 审计写操作与安装确认。
 
 ## M10 原生桌面客户端
 
@@ -49,15 +49,22 @@
 本地请求均超出该入口的保护范围。
 
 MCP 适配器以同账号 IPC 连接 Core。公开工具使用共享且受限的 `mcp:local` 调用身份。
-扩展仍须通过沙箱和权限检查。Node SDK 的本机连接不能暴露给不受信任的 WebView、
+原生扩展是同账号程序，用户确认安装的内容能访问该账号的文件及本机连接。Node SDK 的本机连接不能暴露给不受信任的 WebView、
 插件、页面脚本或网络调用者。跨账号和伪造端点属于拒绝场景，SDK 传输失败不会把
 已发送写请求自动重放。公开错误仅暴露批准的结构化字段。
 
 ## MCP transport and observation boundaries
 
-STDIO is scoped to the client-launched adapter process. HTTP and HTTPS are available
-to callers in other accounts on the same machine while a loopback listener is running.
-HTTPS uses server certificate validation. All three transports use the shared MCP
+STDIO is scoped to the client-launched adapter process. HTTP and HTTPS require
+a fresh 256-bit bearer for each listener, obtained over a same-account pipe or
+Unix socket. Every MCP POST is checked before body parsing. Duplicate credentials
+are rejected. HTTPS also uses server certificate validation. The credential is
+never persisted by the adapter, placed in process arguments or sent to Core.
+The optional client launcher supplies it in the trusted child's environment.
+That child must guard its logs, redirects, proxy settings and process descendants.
+Any process with the same account can delegate access by sharing this credential.
+It does not establish human presence or approve an installation. Stopping the
+listener invalidates it. All three transports use the shared MCP
 principal for tools, Plan/Apply and idempotent recovery. This principal limits calls
 to the public tool contract. The reporting role can report observations only. Core
 generates public row IDs and timestamps. Failed reports leave work running.
@@ -68,7 +75,7 @@ unavailable/incomplete, not an assertion of zero activity. A local user able to
 report can fabricate activity, so all rows retain adapterReported source. Reports
 never grant any permission or establish Plan/Operation ownership.
 
-Tool subscriptions use the current Core catalogue, including extension grants and
+Tool subscriptions use the current Core catalogue, including enabled entries and
 provider lifecycle. The adapter compares the catalogue before and after acknowledgement
 to close establishment races. Four streams per adapter, a 600-second lifetime, one
 pending invalidation and bounded blocked writes limit notification backlog. Accepted

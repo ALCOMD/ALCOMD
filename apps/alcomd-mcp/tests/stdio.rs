@@ -8,7 +8,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 async fn http_executable_reports_loopback_listener() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-mcp"));
     command
-        .args(["serve", "--port", "0"])
+        .args(["--no-start-daemon", "serve", "--port", "0"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -39,8 +39,39 @@ async fn http_executable_reports_loopback_listener() {
         .await
         .expect("HTTP deadline")
         .expect("response");
-    assert!(response.starts_with("HTTP/1.1 415"));
-    assert!(!response.to_ascii_lowercase().contains("www-authenticate"));
+    assert!(response.starts_with("HTTP/1.1 401"));
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("www-authenticate: bearer")
+    );
+    let header = alcomd_mcp::loopback_authorization(address.port())
+        .await
+        .expect("receive from another process under this account");
+    let authenticated = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("HTTP client")
+        .post(line.trim())
+        .header("Authorization", header.clone())
+        .send()
+        .await
+        .expect("verify credential");
+    assert_eq!(authenticated.status(), 415);
+    let output = Command::new(env!("CARGO_BIN_EXE_alcomd-mcp"))
+        .args(["connect", "--port", &address.port().to_string(), "--"])
+        .arg(std::env::current_exe().expect("test client"))
+        .args(["--exact", "private_client", "--ignored"])
+        .env("TEST_MCP_URL", line.trim())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .expect("launch local client");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    let token = &header.to_str().expect("ASCII credential")[7..];
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(token));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(token));
     child.kill().await.expect("stop only owned adapter process");
     timeout(DEADLINE, child.wait())
         .await
@@ -61,4 +92,22 @@ async fn http_executable_reports_loopback_listener() {
         .await
         .expect("stdout EOF");
     assert!(stdout.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "invoked as a private subprocess by http_executable_reports_loopback_listener"]
+async fn private_client() {
+    let token = std::env::var("ALCOMD_MCP_BEARER_TOKEN").expect("launched by connect");
+    assert!(!std::env::args().any(|arg| arg.contains(&token)));
+    let status = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("HTTP client")
+        .post(std::env::var("TEST_MCP_URL").expect("test endpoint"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .expect("exchange")
+        .status();
+    assert_eq!(status, 415);
 }

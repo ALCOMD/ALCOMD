@@ -20,6 +20,7 @@ mod stdio_transport;
 mod subscriptions;
 mod tools;
 pub use http::HttpServer;
+pub use http::loopback_authorization;
 
 /// The stateless discovery revision, with required per-request metadata.
 pub const MCP_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;

@@ -30,12 +30,9 @@ impl HttpsFixture {
         let task = tokio::spawn(server.run_until(async {
             let _ = server_stopped.await;
         }));
-        let builder = || {
-            reqwest::Client::builder()
-                .no_proxy()
-                .resolve("localhost", address)
-        };
-        let client = builder()
+        let client = loopback_client(&url)
+            .await
+            .resolve("localhost", address)
             .add_root_certificate(
                 reqwest::Certificate::from_der(CERT).expect("explicit test trust"),
             )
@@ -64,7 +61,7 @@ impl HttpsFixture {
             },
         )
         .await
-        .expect("no-credential discovery over trusted TLS")
+        .expect("same-account discovery over trusted TLS")
     }
 
     pub(super) async fn finish(self) {
@@ -73,7 +70,7 @@ impl HttpsFixture {
 }
 
 real_core_test! {
-async fn trusted_https_uses_mcp_tools_without_client_credentials() {
+async fn trusted_https_requires_same_account_credentials_for_mcp_tools() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-business-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -100,6 +97,18 @@ async fn trusted_https_uses_mcp_tools_without_client_credentials() {
         .build()
         .expect("standard TLS client");
     assert!(untrusted.post(&https.server.url).send().await.is_err());
+    let anonymous = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("localhost", https.address)
+        .add_root_certificate(reqwest::Certificate::from_der(CERT).expect("explicit test trust"))
+        .build()
+        .expect("trusted TLS client without listener credential");
+    for method in ["initialize", "server/discover", "tools/list", "tools/call", "subscriptions/listen"] {
+        let response = anonymous.post(&https.server.url)
+            .json(&json!({"jsonrpc":"2.0","id":7,"method":method}))
+            .send().await.expect("trusted HTTPS server");
+        assert_eq!(response.status(), 401);
+    }
     let sdk = https.sdk().await;
     assert!(
         sdk.list_all_tools()
