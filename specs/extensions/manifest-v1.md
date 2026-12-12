@@ -1,120 +1,100 @@
-# ALCOMD Extension Manifest v1
+# ALCOMD 扩展清单 v1
 
-状态：v1 JSON 清单合同已批准并实施。
+扩展包以根目录的 `package.json` 声明身份和内容。Core 在预览时读取数据，不启动扩展。一个包可以只提供资源，可以只提供原生程序，也可以同时提供两者。启用后，原生程序以当前操作系统账号运行，能直接使用该账号可访问的文件、网络及本地服务。作者应在说明中写清程序会做什么。
 
-`.alcomdextension` 归档在根目录包含一份 `package.json`。文件是无 BOM 的 UTF-8 JSON，最外层为对象。
-所有层级的对象键必须唯一。属性按 [Manifest JSON Schema](manifest-v1.schema.json) 校验，未知字段拒绝。
-文件名和 JSON 格式沿用 VPM 的包清单惯例。 [VPM 包格式](https://vcc.docs.vrchat.com/vpm/packages/)
+[清单结构](manifest-v1.schema.json) · [包内容与摘要](package-content-v1.md) · [资源目录](resources-v1.schema.json) · [在线源](source-v1.md)
 
 ## 清单示例
+
+下面的纯资源扩展为项目添加一个仓库。包内只有两份 JSON 文件。
+
+`package.json`
 
 ```json
 {
     "schema": 1,
-    "id": "dev.example.project-summary",
-    "displayName": "Project Summary",
-    "description": "Summarize the active Unity project.",
-    "localizations": {
-        "zh-CN": {
-            "description": "汇总当前 Unity 项目。"
-        }
-    },
-    "version": "1.0.0",
     "api": 1,
-    "author": {"name": "Example Publisher", "email": "author@example.test"},
+    "id": "dev.example.repositories",
+    "version": "1.0.0",
+    "displayName": "Project repositories",
+    "author": {"name": "Example Studio", "email": "author@example.org"},
     "license": "MIT",
-    "entrypoints": {
-        "component": "component/extension.wasm"
-    },
-    "ui": {
-        "protocol": "portable-v1"
-    },
-    "interfaces": {
-        "required": [
-            "alcomd:extension/host-data@1.0.0",
-            "alcomd:extension/host-projects@1.0.0"
-        ],
-        "optional": []
-    },
-    "permissions": {
-        "required": ["projects.read"],
-        "optional": ["background.run"]
-    }
+    "resources": {"catalog": "resources/catalog.json"}
 }
 ```
 
-`author` 提供作者信息。`name` 必填，采用与 `displayName` 相同的文本规则。`url` 可选。`email` 按 VPM 规则必填。`license` 提供非空白许可证文本，禁止控制字符。包根包含普通文件 `LICENSE.md` 时可以省略 `license`。Core 在归档检查和安装目录复核时验证这个条件。`LICENSE.md` 按普通文件规则计入包内容摘要。`licensesUrl` 可选。两个网址均为无凭据的绝对 HTTP(S) URL。`keywords` 为可选字符串数组，省略等同空数组。邮箱和每个关键词均须为非空白且无控制字符的文本。ExtensionId 是唯一扩展身份。第一方来源与授权由 Core 根据实际来源和用户授权确定。
+`resources/catalog.json`
+
+```json
+{
+    "repositories": [{"key": "official", "url": "https://vrchat.github.io/packages/index.json"}],
+    "templates": []
+}
+```
+
+需要解析本地文件、提供交互页面或注册命令时，可按下一份清单提供原生程序。示例包必须包含清单中列出的全部文件。作者可按实际支持范围省略平台或入口。
+
+```json
+{
+    "schema": 1,
+    "api": 1,
+    "id": "dev.example.inspector",
+    "version": "1.0.0",
+    "displayName": "Package inspector",
+    "author": {"name": "Example Studio", "email": "author@example.org"},
+    "license": "MIT",
+    "backend": {
+        "mode": "on_demand",
+        "targets": {
+            "windows-x86_64": "bin/windows-x86_64/inspect.exe",
+            "linux-x86_64": "bin/linux-x86_64/inspect",
+            "macos-aarch64": "bin/macos-aarch64/inspect"
+        }
+    },
+    "ui": {"pages": "ui/pages.json"},
+    "cli": {"commands": "cli/commands.json"},
+    "mcp": {"tools": "mcp/tools.json"}
+}
+```
+
+## 身份与版本
+
+- 清单为 UTF-8 JSON 对象，最多 128 KiB，无 BOM、重复键或未知字段。可选字段省略时使用默认行为。清单中的 `null` 不代表省略。
+- `schema` 和 `api` 均为整数 1。`id` 为扩展的唯一身份，长 3 到 255 个字符，至少两段，用点分隔。每段使用小写 ASCII 字母、数字及内部连字符。
+- `version` 为最长 128 字节的严格 SemVer。数字核心各项不超过无符号 64 位整数范围。相同 ID 和版本的已登记内容及 ZIP 摘要不可变。
+- `author.name` 遵循显示名称规则，`author.email` 为非空文本。可选的 `author.url` 和 `licensesUrl` 为无账号凭据的绝对 HTTP 或 HTTPS 网址。可选的 `keywords` 为文本数组。
+- 提供 `license` 或根目录的普通文件 `LICENSE.md`，也允许同时提供。仅 `licensesUrl` 不满足要求。电子邮箱、关键词和许可文本均须包含非空白字符，禁止控制字符。
 
 ## 展示文案
+
 
 `displayName` 是扩展的必填显示名称。名称必须非空，最多 120 个 Unicode 字符，禁止控制字符。可选 `description` 必须非空，最多 2,048 个 UTF-8 字节，禁止 NUL。可选对象 `localizations` 按包含语言和地区的 BCP 47 标签记录展示文案。键不区分大小写且必须唯一。每个语言项包含 `displayName`、`description` 中的至少一个字段，各字段与原文应用相同的校验。语言标签指目标界面的语言，文案本身可保留原文。
 
 客户端逐字段应用 [在线源展示文案规则](source-v1.md#展示文案)。扩展身份由 `id` 确定。
 
-## Identity 与版本
+## 安装条款
 
-- `id` 是 3-255 ASCII bytes 的 lowercase reverse-DNS，segment 以字母或数字开始和结束，可含内部 `-`。
-- `version` 是不含前导 `v` 的完整 SemVer，最多 128 bytes；build metadata 是 package identity 的一部分。
-- `api = 1` 表示 Extension ABI major 1。Manifest 不能用范围隐式接受另一 major。
-- required/optional interface 使用完整 versioned WIT interface ID，最多各 32 项。required 不可满足时不能 enable；
-  unknown optional interface 可忽略。
-- 包内容按 [内容摘要合同](package-content-v1.md) 计算 SHA-256。
-
-## Background integration targets
-
-The background integration world is requested by declaring `alcomd:extension/guest-background@1.0.0`, `alcomd:extension/host-local-ipc@1.0.0`, and `alcomd:extension/host-unity-sessions@1.0.0` in `interfaces.required`. Partial declarations and optional declarations of these three interfaces are rejected.
-
-`local_ipc_targets` is a table of up to eight named targets. A manifest with targets declares `local-ipc.connect` as optional and lists `background.run`, `projects.read`, and `unity.sessions.read` as required or optional. Every target supplies a `label` and at least one platform section. Names are sorted, unique literal basenames.
-
-| Platform section | Fields |
-| --- | --- |
-| `windows` | `pipe_names`, `executable_name`, and the exact Authenticode signer organization in `publisher` |
-| `macos` | `socket_names`, `bundle_identifier`, and `team_identifier` from the Apple signing identity |
-| `linux` | `socket_names` and the canonical absolute `system_executable` installed in a root-owned non-user-writable directory tree |
-
-The scope key is lowercase SHA-256 over `alcomd-local-ipc-target-v1`, target ID and label, followed by the present platform sections in Windows, macOS, Linux order. Each section contributes its lowercase name, the identity values in table order, the endpoint names in sorted order, and one empty terminator. Every field is encoded as UTF-8 with a trailing NUL. Declared values contain no NUL. Target declarations are informational until an explicit grant is committed.
-
-## Entrypoint 与 UI
-
-- `component` 必须精确为 `component/extension.wasm`。`background_component` 与 `ui_entry` 是未知字段并 fail closed；
-  不存在 alias、deprecated parser 或 compatibility warning。
-- `ui` 可选，纯后端扩展可以省略。声明时只包含值为 `"portable-v1"` 的 `protocol`，表示唯一隐式 main Portable UI，
-  且要求导出 `alcomd:extension/guest-ui@1.0.0`。每个组件都要求生命周期导出。
-- native DLL、`.so`、`.dylib`、script/shell entrypoint 和 static Web UI asset 均禁止。
-- entrypoint 经过 `package-profile-v1.json` 的 normalized path、type、digest 和 quota 检查。
-
-## 权限
-
-- Manifest 只声明 permission name，不包含 scope 或 grant。scope 由 daemon grant authority 保存。
-- 全部当前可授权扩展权限均可放入required或optional，二者互斥。required未授予时不能enable/打开UI；optional未授予时对应Host调用拒绝，不自动授权。
-- 声明用于说明安装需求，不再是用户显式授权的上限；未声明但可授权的权限也可在管理页开启。接口、工具声明及调用者自身权限仍独立验证。
-- UI-only extension 可由交互 UI 会话按需启动，`background.run` 按权限流程授予。
-  Project read grant 使用 `Global/*`，覆盖当前及以后登记项目的安全摘要，不逐ProjectId授权；
-  它不允许 guest 读取项目路径、项目文件或 `state.db`。
-- `network.request`、filesystem、clipboard、notification、Discord 与 private GUI authority 不属于本合同。
-
-## 长度与确定性
-
-- `package.json` 按 [ZIP 包规范](package-profile-v1.json) 的普通文件规则校验。归档、单文件、解压总量和条目解压倍率采用 ALCOMD 的 VPM 兜底限额。展示文案遵循各字段规则，其他字符串禁止 NUL 和控制字符。数组顺序不影响授权优先级。
-- required/optional permission 各最多 64 项、去重且 lexicographic canonical order。
-- required/optional interface 各最多 32 项、去重且 lexicographic canonical order。
-- 同一 ExtensionId 和 version 的已记录包内容发生冲突时不得静默覆盖。
-
-## 安装条款与明确同意
-
-可选对象 `installation_terms` 包含 `title` 和 `text`。标题非空，最多 128 个 Unicode 字符，禁止控制字符。正文非空，UTF-8 最多 16,384 字节，只允许换行、回车和制表控制字符。Core 从包内 Manifest 读取，界面以纯文本展示。省略该对象时跳过条款步骤。
-
-Plan冻结条款与权限声明。GUI先确认作者条款，再集中确认required权限；最后一次确认才调用带consent的applyInstall。拒绝不提交，不产生安装/授权Operation。Core以相同Plan fingerprint验证同意；安装登记与初始required grants同事务提交；optional/未声明默认关闭。条款同意不构成包安全认证，不替代包内容校验、沙箱及双 Principal 检查。用户发起的安装完成后仍为 `installed_disabled`。随包入口仅接受没有安装条款和必需权限的已验证包。 CLI 命令和 MCP 工具在启用后按各自声明发现。
-
+`installation_terms` 可省略。提供时，只含 `title` 和 `text`，两者都要包含非空白字符。标题最多 128 个 Unicode 字符，禁止控制字符。正文最多 16,384 个 UTF-8 字节，允许换行、回车和制表符。条款在安装和更新预览中展示。任何清单内容变动都会改变内容摘要。
 
 ## 声明固有资源
 
-可选字段 `resources.catalog` 的值为 `"component/resources.json"`，指向扩展包内的封闭 JSON 对象。 [资源声明 Schema](resources-v1.schema.json)
-`repositories` 数组元素有 `key`、`url`，`templates` 数组元素有 `key`、`archive`。
-同一数组的键唯一，可使用以小写 ASCII 字母开头、至多 64 个小写 ASCII 字母、数字或连字符的键。仓库使用匿名 HTTPS。模板归档位于 `component/templates/`，文件名由资源键样式与 `.alcomdtemplate` 后缀组成。
+`resources.catalog` 固定为 `resources/catalog.json`。目录不超过 64 KiB，同时包含 `repositories` 和 `templates` 两个数组。每组最多 256 条，组内 `key` 唯一，满足 `^[a-z][a-z0-9-]{0,63}$`。纯资源包至少包含一项有效资源。
 
-安装校验包结构与内容。启用时 Core 发布资源，禁用、隔离或进入卸载时撤下该扩展的贡献。
+- 仓库使用 `key`、`url`。地址为无凭据、无片段的 HTTPS URL，输入最多 2,048 个 UTF-8 字节。
+- 模板使用 `key`、`archive`，引用包内的 `resources/templates/<文件标识>.alcomdtemplate`。文件标识遵循与资源键相同的字符规则。每份模板必须通过项目模板导入校验。
 
-## 声明命令和工具
+启用时由 Core 按声明顺序登记。停用或卸载撤下该扩展的登记，保留用户自己添加的内容。更新按资源键比较内容，未变化的登记保留身份和位置。变更或新增的资源按声明顺序追加。
 
-必填字段 `entrypoints.component` 指向包内后端。可选字段 `ui.protocol`、`cli.commands` 和 `mcp.tools` 分别声明三个入口，受 Schema 约束的值依次为 `"portable-v1"`、`"component/cli-commands.json"` 和 `"component/mcp-tools.json"`。启用后即可发现已声明的入口。Core 在调用时核实声明中的业务操作、调用者与扩展权限。CLI 的局部命令名由完整扩展 ID 隔离。 [命令声明](cli-commands-v1.schema.json) · [工具声明](mcp-tools-provider-v1.schema.json)
+## 原生程序与入口
+
+`backend.mode` 指定初始运行条件。可选 `on_demand`、`follow_core`、`follow_gui`、`follow_cli`、`follow_mcp`。扩展可通过 `lifecycle.setMode` 保存新条件，详见[生命周期](lifecycle-v1.md)。`backend.targets` 至少声明一个支持平台，平台与程序路径的对应关系见上例。每个程序必须位于 `bin/<平台>/` 内，依赖文件放在同一平台目录。Windows 程序名必须以 `.exe` 结尾。Core 根据本机系统和 CPU 架构选择程序，缺少目标时拒绝安装。
+
+`ui`、`cli`、`mcp` 均可独立省略。提供其中任一项都需要 `backend`。清单只能引用上例所列的固定文件，未声明的入口文件不能随包分发。每份入口目录是最多 64 KiB 的 JSON 对象，包含整数 `version` 1 和 1 到 32 条声明。每组内名称唯一，名称必须匹配 `^[a-z][a-z0-9_]{0,31}$`。
+
+| 目录 | 数组 | 声明 |
+| --- | --- | --- |
+| `ui/pages.json` | `pages` | 每页有 `id`、`title` 和 1 到 64 个不重复的 `components` 名称。各 GUI 在自己的窗口内按节点协议渲染。 |
+| `cli/commands.json` | `commands` | 每项包含 `name`、`title`、`description`、`inputSchema`、`outputSchema`，可用 `handler` 共享实现。 |
+| `mcp/tools.json` | `tools` | 字段与命令相同。Core 将扩展身份和局部名称映射为 MCP 工具名。 |
+
+输入和输出的根类型均为 `object`，不得在输入属性中占用 `idempotency_key`。不允许重复 JSON 键，包括嵌套的 Schema 和平台映射。入口随启用登记，停用或卸载即撤下。

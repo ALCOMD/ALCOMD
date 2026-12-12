@@ -13,7 +13,7 @@
             "result": "invokeResult"
         }
     },
-    "x-authority": "Actual caller and validated extension declarations, business grants and lease",
+    "x-authority": "Committed catalogue and durable call receipts. Core authenticates each business operation.",
     "x-max-call-json-bytes": 65536,
     "$defs": {
         "listParams": {
@@ -76,7 +76,6 @@
                             "description",
                             "inputSchema",
                             "outputSchema",
-                            "requiredPermissions",
                             "effect",
                             "origin"
                         ],
@@ -99,15 +98,6 @@
                             },
                             "outputSchema": {
                                 "type": "object"
-                            },
-                            "requiredPermissions": {
-                                "type": "array",
-                                "maxItems": 8,
-                                "items": {
-                                    "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 128
-                                }
                             },
                             "effect": {
                                 "enum": [
@@ -169,6 +159,10 @@
                     "minLength": 3,
                     "maxLength": 255,
                     "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
+                },
+                "catalogFingerprint": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                 }
             }
         },
@@ -177,17 +171,24 @@
             "additionalProperties": false,
             "required": [
                 "data",
-                "coreEffect",
+                "executionId",
+                "operationIds",
                 "replayed",
                 "error"
             ],
             "properties": {
                 "data": {},
-                "coreEffect": {
-                    "type": [
-                        "object",
-                        "null"
-                    ]
+                "executionId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "operationIds": {
+                    "type": "array",
+                    "maxItems": 256,
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    }
                 },
                 "replayed": {
                     "type": "boolean"

@@ -235,8 +235,19 @@
                                     "succeeded",
                                     "failed",
                                     "cancelled",
-                                    "waiting"
+                                    "waiting",
+                                    "unknown"
                                 ]
+                            },
+                            "source": {
+                                "$ref": "#/$defs/m7-operation-logs.source"
+                            },
+                            "extension_id": {
+                                "$ref": "#/$defs/m7-operation-logs.extensionId"
+                            },
+                            "related_execution_id": {
+                                "type": "string",
+                                "format": "uuid"
                             },
                             "type": {
                                 "enum": [
@@ -248,6 +259,17 @@
                                 ]
                             }
                         }
+                    },
+                    "m7-operation-logs.source": {
+                        "enum": [
+                            "core_execution",
+                            "core_observation",
+                            "extension_report"
+                        ]
+                    },
+                    "m7-operation-logs.extensionId": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9._-]{3,255}$"
                     }
                 }
             },
@@ -281,6 +303,7 @@
                         "required": [
                             "entries",
                             "actors",
+                            "extension_ids",
                             "high_watermark",
                             "has_more"
                         ],
@@ -300,6 +323,14 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 64
+                                }
+                            },
+                            "extension_ids": {
+                                "type": "array",
+                                "maxItems": 256,
+                                "uniqueItems": true,
+                                "items": {
+                                    "$ref": "#/$defs/m7-operation-logs.extensionId"
                                 }
                             },
                             "high_watermark": {
@@ -340,6 +371,8 @@
                             "sequence",
                             "entry_id",
                             "execution_id",
+                            "principal_id",
+                            "source",
                             "actor",
                             "occurred_at_ms",
                             "action",
@@ -358,6 +391,21 @@
                             "execution_id": {
                                 "type": "string",
                                 "format": "uuid"
+                            },
+                            "parent_execution_id": {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            "principal_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "source": {
+                                "$ref": "#/$defs/m7-operation-logs.source"
+                            },
+                            "extension": {
+                                "$ref": "#/$defs/m7-operation-logs.extension"
                             },
                             "actor": {
                                 "type": "string",
@@ -387,7 +435,8 @@
                                     "succeeded",
                                     "failed",
                                     "cancelled",
-                                    "waiting"
+                                    "waiting",
+                                    "unknown"
                                 ]
                             },
                             "target": {
@@ -403,6 +452,53 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                    },
+                    "m7-operation-logs.source": {
+                        "enum": [
+                            "core_execution",
+                            "core_observation",
+                            "extension_report"
+                        ]
+                    },
+                    "m7-operation-logs.extension": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "extension_id",
+                            "version",
+                            "package_digest",
+                            "display_name",
+                            "localized_names"
+                        ],
+                        "properties": {
+                            "extension_id": {
+                                "$ref": "#/$defs/m7-operation-logs.extensionId"
+                            },
+                            "version": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "package_digest": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "display_name": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "localized_names": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string",
+                                    "minLength": 1
+                                }
+                            }
+                        }
+                    },
+                    "m7-operation-logs.extensionId": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9._-]{3,255}$"
                     },
                     "m7-operation-logs.target": {
                         "type": "object",
@@ -852,6 +948,9 @@
                         "minProperties": 1,
                         "properties": {
                             "remember_state": {
+                                "type": "boolean"
+                            },
+                            "run_in_background": {
                                 "type": "boolean"
                             },
                             "fullscreen": {
@@ -1333,10 +1432,15 @@
                         "additionalProperties": false,
                         "required": [
                             "remember_state",
-                            "fullscreen"
+                            "fullscreen",
+                            "run_in_background"
                         ],
                         "properties": {
                             "remember_state": {
+                                "type": "boolean",
+                                "default": false
+                            },
+                            "run_in_background": {
                                 "type": "boolean",
                                 "default": false
                             },
@@ -8988,8 +9092,6 @@
                                     "extension_already_installed",
                                     "extension_not_installed",
                                     "extension_not_enabled",
-                                    "extension_permission_denied",
-                                    "extension_scope_denied",
                                     "extension_api_unsupported",
                                     "extension_source_invalid",
                                     "extension_source_unavailable",
@@ -8998,16 +9100,7 @@
                                     "extension_crashed",
                                     "extension_quarantined",
                                     "extension_plan_stale",
-                                    "extension_data_quota_exceeded",
                                     "extension_recovery_required",
-                                    "extension_ui_not_available",
-                                    "extension_ui_protocol_unsupported",
-                                    "extension_ui_session_not_found",
-                                    "extension_ui_session_stale",
-                                    "extension_ui_snapshot_stale",
-                                    "extension_ui_document_invalid",
-                                    "extension_ui_action_invalid",
-                                    "extension_ui_limit_exceeded",
                                     "operation_not_found",
                                     "operation_not_cancellable",
                                     "operation_cancelled",
@@ -9048,7 +9141,16 @@
                                     "user_package_not_found",
                                     "user_package_source_changed",
                                     "user_package_source_unavailable",
-                                    "user_package_source_unsafe"
+                                    "user_package_source_unsafe",
+                                    "extension_busy",
+                                    "extension_data_choice_required",
+                                    "extension_timed_out",
+                                    "extension_task_failed",
+                                    "extension_cancelled",
+                                    "extension_page_session_stale",
+                                    "extension_page_invalid",
+                                    "extension_page_unavailable",
+                                    "extension_action_invalid"
                                 ]
                             },
                             "message": {

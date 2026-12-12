@@ -16,7 +16,9 @@
                 "backups.create",
                 "backups.restore",
                 "extensions.install",
-                "extensions.uninstall"
+                "extensions.update",
+                "extensions.uninstall",
+                "extensions.invoke"
             ]
         },
         "state": {
@@ -32,5 +34,24 @@
         "errorCode": {"type": "string", "minLength": 1, "maxLength": 128},
         "diagnosticId": {"type": "string", "format": "uuid"},
         "progress": {"$ref": "m4-package-transaction.schema.json#/$defs/operationProgress"}
-    }
+    },
+    "allOf": [{
+        "if": {"properties": {"kind": {"const": "extensions.invoke"}}},
+        "then": {"properties": {"result": {"oneOf": [
+            {
+                "type": "object", "additionalProperties": false,
+                "required": ["source", "outcome"],
+                "properties": {
+                    "source": {"const": "extension_report"},
+                    "outcome": {"enum": ["started", "succeeded", "failed", "cancelled"]},
+                    "progress": {"type": "integer", "minimum": 0, "maximum": 100}
+                }
+            },
+            {
+                "type": "object", "additionalProperties": false,
+                "required": ["source", "outcome"],
+                "properties": {"source": {"const": "core_observation"}, "outcome": {"const": "unknown"}}
+            }
+        ]}}}
+    }]
 }

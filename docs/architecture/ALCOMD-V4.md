@@ -61,7 +61,7 @@ alcomd
 | URI Scheme | `alcomd://` | 否 |
 | 数据目录 | `ALCOMD` | 否 |
 
-用户品牌未来变化时，只修改展示名称、图标与文案。程序名、Bundle ID、安装身份、数据路径、RPC、扩展 API、SDK 与第三方授权不得改变。
+用户品牌未来变化时，只修改展示名称、图标与文案。程序名、Bundle ID、安装身份、数据路径、RPC、扩展 API、SDK 与第三方接入方式不得改变。
 
 ## 3. 程序组成
 
@@ -71,11 +71,10 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 | 程序 | 职责 |
 |---|---|
 | `alcomd` | 每用户唯一核心、唯一状态持有者和唯一写入者 |
-| `alcomd-gui` | 官方 GUI、Portable Extension UI renderer、审批与操作中心 |
+| `alcomd-gui` | 官方 GUI、窗口内扩展页面渲染、确认与操作中心 |
 | `alcomd-cli` | 完整可自动化命令行客户端 |
 | `alcomd-mcp` | 独立 MCP 协议适配器 |
 | `alcomd-api` | 可选 Loopback HTTP 网关 |
-| `alcomd-extension-host` | 第一方与第三方后台扩展沙箱宿主 |
 | `alcomd-updater` | 验证、暂存和切换整产品，协调安装预检、卸载和事务恢复 |
 | `alcomd-importer` | 内置的通用手动来源导入器，当前支持 v3、ALCOM 与 VCC 等来源 |
 
@@ -90,33 +89,28 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 - `alcomd` 每个操作系统用户只运行一个实例。
 - 用户安装和全局安装都使用用户级核心。
 - 第一个客户端可以按需启动核心。
-- 所有客户端连接关闭且全局持久任务均已完成时，核心在1秒连接交接缓冲后自动退出；启动后为首次连接保留5秒。普通 RPC 和事件订阅连接均计入，未来 MCP/API 适配器须在服务客户端期间保持实际 IPC 连接，上游客户端全部关闭后释放相应连接。
-- 后台扩展租约不单独保持核心常驻，核心退出时正常停止扩展宿主；在途发现和仓库刷新完成后再退出。非终态任务及任务状态读取失败均阻止自动退出。
+- 所有客户端连接关闭、全局持久任务（包括扩展任务）均已完成、内部工作结束且未开启后台运行时，核心在1秒连接交接缓冲后自动退出；启动后为首次连接保留5秒。普通 RPC 和事件订阅连接均计入，未来 MCP/API 适配器须在服务客户端期间保持实际 IPC 连接，上游客户端全部关闭后释放相应连接。
+- 扩展可以跟随 Core 或指定客户端，也可以按需启动。扩展进程本身不阻止 Core 退出。维护时等待受管程序退出，支持重试或取消。非终态任务及任务状态读取失败均阻止自动退出。
 - 不默认注册为 Windows 系统服务。
 - 普通项目操作不以管理员身份运行。
 - 更新或机器级安装操作由 `alcomd-updater` 按安装范围单独提权。
 
-建议 IPC：
-
-```text
-Windows: \\.\pipe\alcomd.rpc.<user-sid>
-Unix:   $XDG_RUNTIME_DIR/alcomd/rpc.sock
-```
+各平台本机端点、目录与所有权校验见 [ADR 0002](../adr/0002-single-writer-daemon.md)。
 
 ## 5. 唯一写入者
 
-只有 `alcomd` 可以：
+ALCOMD 受管业务由 `alcomd` 独占提交。其职责包括
 
 - 写入 SQLite。
 - 修改 Unity 项目和 `vpm-manifest.json`。
 - 安装、移除、升级或降级包。
 - 修改仓库、模板和备份状态。
-- 修改扩展安装与权限。
+- 提交扩展安装、更新、启停和卸载。
 - 持久化客户端展示声明并维护实时连接观测。
 - 写入权威设置。
 - 执行应用更新。
 
-GUI、CLI、MCP、API 和扩展只能提交命令或查询。
+GUI、CLI、MCP、API 和扩展通过统一用例提交受管业务。原生程序自主修改外部文件时，Core 无法保证原子性、冲突检测或回滚。
 
 ## 6. 分层与依赖方向
 
@@ -139,7 +133,7 @@ alcomd-store / alcomd-platform / alcomd-vpm / alcomd-extensions
 GUI -> SQLite / VPM implementation / project files
 CLI -> SQLite / VPM implementation / project files
 MCP -> SQLite / VPM implementation / project files
-Extension -> SQLite / project files / private Tauri commands
+Extension -> ALCOMD SQLite / private Tauri commands
 Domain -> Tauri / SQLite / HTTP / MCP / OS APIs
 ```
 
@@ -186,7 +180,7 @@ Apply
 └─ 发布事件
 ```
 
-适用范围包括包变更、项目迁移、备份恢复、扩展安装、权限变更、外部配置修改和应用更新。
+适用范围包括包变更、项目迁移、备份恢复、扩展安装与更新、外部配置修改和应用更新。
 
 ## 9. 资源锁
 
@@ -205,7 +199,7 @@ Extension(extension_id)
 ExternalConfig(provider_id)
 ```
 
-同一项目写操作串行，不同项目可并行。扩展不得实现绕过核心的锁。
+同一项目写操作串行，不同项目可并行。扩展经 Core 操作项目时使用同一把锁。
 
 ## 10. 包事务
 
@@ -257,14 +251,14 @@ ExternalConfig(provider_id)
     "daemonVersion": "4.0.0-alpha.0",
     "dataSchema": 1,
     "configSchema": 1,
-    "extensionApi": {"major": 1, "world": "alcomd:extension/extension-v1@1.0.0"},
+    "extensionApi": {"major": 1, "protocol": 1},
     "capabilities": ["events.replay.v1", "operations.v1"]
 }
 ```
 
 核心在 state store 成功初始化并完成恢复后，返回必填的 `dataSchema: 1` 和 `configSchema: 1`。
 `dataSchema` 由 daemon 报告已打开的存储结构版本，`configSchema` 报告支持的配置格式版本。
-握手必填的 `extensionApi` 报告运行实例的 ABI 主版本和基础 WIT world。宿主在加载扩展时校验组件接口与 WIT world。当前源码基线见 [项目状态](../status.md)。
+握手必填的 `extensionApi` 报告扩展 API 主版本及原生进程协议版本。当前源码基线见 [项目状态](../status.md)。
 每个握手字段的必填性和含义以首发 RPC Schema 为准，capability 由 Core 单独公布。
 
 公共 DTO 与内部领域对象必须分离。已发布公共合同的破坏性变化提升对应协议大版本，
@@ -281,12 +275,12 @@ ExternalConfig(provider_id)
 Principal。官方 GUI、独立 GUI 和 CLI 走同一 RPC 与业务用例。IPC 验证系统账号和
 端点安全属性。该账号中能访问端点的进程共享本机所有者业务权限。Core 按类别和客户端
 声明名称保存展示目录，安装与卸载通知更新目录，实时状态来自当前连接。MCP 使用共享的
-受限业务身份。扩展使用扩展宿主提供的权限与实例边界。
+受限业务身份。受管扩展调用由 Core 绑定原调用者、实例、执行及子步骤。
 
 项目权限按能力一次授予，覆盖当前及未来登记项目。运行时AccessContext不保存项目ID授权集合，
 也不提供逐项目授权构造或检查入口；读取与包修改分别检查projects.read与packages.manage。
 ProjectId仍用于操作目标、资源归属、Plan/修订及文件身份校验，不作为权限范围。
-Portable UI 的 ExtensionId 访问隔离、实际 Principal 和 Operation、幂等归属继续独立检查。MCP 使用下文的连接级规则。
+页面会话、实际 Principal、Operation 和幂等键归属继续独立检查。MCP 使用下文的连接级规则。
 
 
 后续可选 `alcomd-api`：
@@ -327,7 +321,7 @@ Unity
 备份
 操作中心
 扩展管理
-外部访问管理
+客户端
 通用设置
 操作日志
 ```
@@ -336,7 +330,7 @@ GUI 迁移要求用户入口、用例、数据结果、错误、进度和可访�
 导航或视觉重构必须有冻结流程对照与人工截图签收，不能用外观变化掩盖功能或状态缺失。
 
 Tauri command 限于窗口、文件选择器、系统通知等系统/UI 适配以及 typed RPC 桥接。
-Portable Extension UI 经同一 ALCOMD RPC/application 边界，禁止扩展专用私有命令。
+扩展页面经同一 ALCOMD RPC/application 边界，禁止扩展专用私有命令。
 
 Operation 是任务执行权威，业务 Event 和共享变化通知负责数据同步。操作日志由 Core 在真实业务步骤追加，
 记录历史和发起入口。GUI 通过已认证本机所有者的 `logs.read` 和共享提交后通知读取。
@@ -367,100 +361,30 @@ Tauri Bundler 可在某个平台作为 `cargo xtask dist` 的受控底层工具�
 
 stdout 只输出结果，stderr 输出日志和进度。非 TTY 环境不得突然进入交互模式。
 
-## 15. 扩展平台
+## 15. 原生扩展
 
-第一方和第三方扩展必须使用同一套：
+[原生扩展合同](../exec-plans/native-extension-contract-review.md)统一规定第一方和第三方扩展的打包、运行与注册。用户选择安装含程序的扩展，即信任它以当前系统账号运行。ALCOMD 不设置扩展权限或逐项授权。同账号程序能够访问外部文件、调用系统工具和使用网络，用户应只安装可信来源的程序。停止、隔离或卸载不能撤销已经产生的外部效果。
 
-- `.alcomdextension`
-- Extension Manifest
-- Extension API
-- Portable Extension UI contract
-- 权限
-- 数据命名空间
-- WASM/WASI 后台宿主
-- 沙箱
-- 安装、更新与崩溃隔离
-
-区别只允许是发行者、签名、默认安装策略与官方支持等级。
-
-ALCOMD Extension 是 Core Extension，不是 `alcomd-gui` plugin。Extension Runtime compatibility 与
-Extension UI compatibility 相互独立。Extension ABI v1 使用 WASI 0.2 Component Model 和版本化 WIT；后台运行在
-`alcomd-extension-host`。运行时采用实现时合适的 Wasmtime
-LTS 并固定其主版本线，兼容的安全与关键正确性补丁必须升级。采用其他 WASI 版本须独立评估运行时与宿主边界。首发前 Extension ABI 和 WIT 变更直接修订唯一的版本 1 定义。禁止原生 DLL、`.so` 与 `.dylib`
-扩展。
-
-ADR 0024 接受基础 Extension UI 的 GUI-neutral Portable UI Surface 方向。扩展只描述 bounded semantic UI tree、state 与 typed
-action，不携带 HTML、CSS、JavaScript 或 GUI framework code。GUI Host 通过自己的原生组件渲染：
-
-```text
-.alcomdextension
-    -> Extension Host
-    -> Portable UI Surface
-    -> alcomd application
-    -> ALCOMD RPC v1
-        -> alcomd-gui React / Material Design 3 renderer
-        -> third-party GUI renderer
-        -> headless conformance client
-```
-
-`alcomd-gui` 不拥有 Extension Runtime，Portable UI 不依赖 Tauri，第三方 GUI 不需要加载 React、HTML 或扩展网页。
-GUI 不支持某个 Surface 时只影响扩展功能页面，不影响安装、启用、后台运行、权限、数据或生命周期。官方 GUI 的
-扩展页面位于主窗口内容区并统一使用 React/Material Design 3、主题和可访问性体系；不打开额外窗口，不创建
-iframe、child WebView 或 WebviewWindow，也不向扩展授予 Tauri capability。Custom Web UI 和 GUI-specific
-surface 不属于 4.0.0；M8/M9 第一方扩展与第三方扩展使用同一 Portable UI 合同。
-
-系统能力必须是窄接口，例如：
-
-```text
-host.network.request
-host.external-config.plan
-host.external-config.apply
-host.notification.send
-```
-
-任何新能力都必须有公开权限、Schema、威胁模型与审计。
+- [扩展包](../../specs/extensions/manifest-v1.md)以 ZIP 分发。根清单 `package.json` 引用资源、页面、命令和工具声明。纯资源包没有可执行入口。含后端的包按系统和架构提供独立程序及依赖，按需运行或跟随 Core、GUI、CLI、MCP。预览和目录发现都不执行程序。
+- GUI、CLI、MCP 和 SDK 均能一次调用安装或更新。Core 在受理事务记录恢复所需的包信息。只有主动预览并采用该结果时才需传入计划号。安装默认停用。
+- [生命周期](../../specs/extensions/lifecycle-v1.md)由 Core 管理。每账号每扩展至多一个后端，标准输入输出使用小端长度前缀和 UTF-8 JSON。Core 校验实例、代次、包摘要和调用身份。读写 ALCOMD 数据使用公开的业务用例。外部程序可独立处理 `.unitypackage` 等文件，只有 Core 受理的事务和回执具有相应的恢复保证。
+- 各 GUI 在自己的主窗口渲染[页面](../../specs/extensions/pages-v1.schema.json)。会话绑定扩展、页面和状态修订，业务动作带幂等键。没有浏览器引擎的 GUI 也使用原生组件。无法呈现的页面局部报错，不影响其他页面、命令和工具。
+- CLI 通过 `extension commands` 发现命令，通过 `extension run` 调用。MCP 通过 `tools/list`、`tools/call` 和目录变化通知访问工具。Core 只发布已提交、启用且未隔离的条目。客户端带回目录指纹后，目录变化要求重新发现。
+- 入口执行号关联多个子任务及各自回执。日志区分 Core 执行、Core 观察和扩展报告。上报不能改变任务状态。只有具备可验证关联的 MCP 活动向本机所有者额外展示摘要。中断后恢复已受理的任务，尚无证据的外部效果标记为未知。
 
 ## 16. MCP
 
-MCP 分为：
+`alcomd-mcp` 独立于 GUI。STDIO 由客户端启动，回环 HTTP 和 HTTPS 由用户显式启动。两版公开协议 `2025-06-18` 与 `2026-07-28` 共用公开工具目录和 `mcp:local` 业务身份。请求和连接报告的名称仅用于展示，长任务通过 Core 的 `OperationId` 查询和取消。不公布 MCP Tasks。
 
-1. 独立协议适配器 `alcomd-mcp`。
-2. Core 客户端管理用例及 GUI 设置页「客户端」。
+[回环传输](../../specs/mcp/http-loopback-v1.md)在每次请求上验证当前监听期的 Bearer 凭据。客户端通过受保护的同账号本机通道领取。停止监听即失效，不将凭据写入命令行、日志或配置。保留 Host、Origin、代理来源、TLS 与帧大小检查。原生 IPC 和 STDIO 沿用直接连接。
 
-`alcomd-mcp` 必须在 GUI 未运行时工作，并支持 STDIO 与当前规范要求的 HTTP 传输。
-
-MCP 协议基线已冻结为 `2026-07-28`。实施时必须遵守其无会话、按请求携带版本与能力、`server/discover` 和订阅流设计，不得照搬旧版初始化握手或 `Mcp-Session-Id`。
-
-ALCOMD 长任务通过核心 `OperationId` 表达。4.0.0 不采用或广告 MCP Tasks；公开工具提供
-query、input、approve、reject、resume 与 cancel。未来只能以兼容增加方式评估 Tasks，不得把
-旧实验性 Tasks API 当成稳定核心协议。
-
-AI 客户端通过 STDIO、HTTP 或 HTTPS 连接 MCP，三种传输无需应用层凭据。STDIO 使用调用进程启动的适配器。HTTP／HTTPS 仅在用户启动监听时开放回环端点，允许本机不同系统账号访问，保留 Host 和 Origin 校验。HTTPS 使用标准服务器证书。Core 使用共享的本机 MCP 调用者归属业务任务，适配器只转发公开工具。
-
-Core 在内存中记录原生连接与 MCP 观测。GUI 和 CLI 只读展示当前连接、传输和可用名称。显示数据不参与认证或授权。连接关闭或观察过期后从列表移除。详见[直连合同](../exec-plans/direct-connections.md)。
+Core 在内存中记录原生连接与 MCP 观测。GUI 和 CLI 只读展示当前连接、传输和可用名称。连接关闭或观察过期后从列表移除。详见[直连合同](../exec-plans/direct-connections.md)。
 
 ## 17. Discord
 
-Discord 功能全部作为第一方扩展：
+**ALCOMD Discord Presence** 由 `ALCOMD/alcomd-discord-presence` 独立发行，包 ID 为 `com.vrclearn.alcomd-discord-presence`。用户通过标准[单扩展源](../../specs/extensions/source-v1.md)或本地包安装。主产品不预装。
 
-```text
-com.vrclearn.alcomd-discord-presence
-```
-
-扩展显示名为 **ALCOMD Discord Presence**，计划在 `ALCOMD/alcomd-discord-presence` 独立维护，作为完整的第三方扩展示例。扩展负责设置和预览、WASM 后台、Discord IPC、连接与 Rich Presence。主仓提供应用无关的项目与 Unity 用例、权限、生命周期和公开扩展接口。
-
-M9 先核对现有公开接口，确有缺口时单独审批最小通用方案。[架构决策](../adr/0013-discord-first-party-extension.md) · [M9 ExecPlan](../exec-plans/M9-discord-first-party-extension.md)
-
-禁止：
-
-- 读取 Discord token。
-- 读取 Discord 用户数据库。
-- 模拟用户操作。
-- 控制其他应用的 Presence。
-- 任意访问本地命名管道。
-
-禁用或卸载扩展必须立即清除 Presence 并停止 Discord 通信。GUI 关闭后，扩展可在受控后台租约下继续运行。
-Discord 扩展由独立仓库发行，用户通过标准扩展入口自行安装。ALCOMD 安装包不包含 Discord 扩展，首装不预装。[单扩展源](../../specs/extensions/source-v1.md) · [架构决策](../adr/0013-discord-first-party-extension.md)
+开启状态显示后，扩展通过原生进程读取通用 `unity.sessions.current` 和项目资料，自行处理 Discord IPC、隐私过滤、连接与重连、状态更新与清除。默认关闭显示。跟随 GUI 时，最后一个 GUI 离线后释放实例。跟随 Core 时，仅在 Core 仍运行期间继续显示。停用或卸载前应清除状态并停止通信。不得读取 Discord 令牌或用户数据库、模拟用户操作或控制其他程序的展示。详见 [ADR 0013](../adr/0013-discord-first-party-extension.md)。
 
 ## 18. 数据规范
 
@@ -491,13 +415,13 @@ ALCOMD\
    ├─ alcomd.exe
    ├─ alcomd-gui.exe
    ├─ alcomd-mcp.exe
-   ├─ alcomd-extension-host.exe
+   ├─ alcomd-importer.exe
    ├─ alcomd-updater.exe
    └─ 其他内部组件
 ```
 
 Windows 仅将 `ALCOMD\bin` 写入对应 scope 的 PATH。不得把完整安装目录加入 PATH，也不得把
-核心、GUI、MCP、扩展宿主或 updater 暴露为普通终端命令。更新不得重复添加 PATH；
+核心、GUI、MCP、导入器或 updater 暴露为普通终端命令。更新不得重复添加 PATH；
 scope 转换和卸载只移除安装器创建的精确条目。
 
 默认项目与备份目录（Windows 使用用户 Profile，macOS/Linux 使用用户主目录）：
@@ -604,9 +528,8 @@ Residue Audit
 - 项目、仓库、模板、设置和活动记录。
 - 默认项目与备份目录。
 - MCP 客户端配置的精确匹配条目。
-- MCP GUI 偏好到 MCP 扩展命名空间。
 - Discord 偏好和启用状态保存在 v3 原资料中，v4 用户自行安装并配置 Discord 扩展。
-- 扩展启用状态。
+- v3 扩展记录保留在原资料中，原生扩展需另行安装。
 
 需要重建或作废：
 
@@ -666,9 +589,8 @@ alcomd
 alcomd-gui
 alcomd-cli
 alcomd-mcp
-alcomd-extension-host
 alcomd-updater
-release-blocker 第一方扩展
+alcomd-importer
 ```
 
 组件以完整产品包更新。Inno 与 AppImage 的 GUI 通过 `alcomd-updater` 检查签名声明和完整包摘要，同一 Updater 协调确认后的停止、替换、健康检查和恢复。Windows Installer 管理 MSI，微软商店管理 MSIX，包管理器管理 DEB。客户端通过产品安装记录或平台包入口直接启动 Core。Core 验证安装载荷、取得所属安装的运行租约并初始化当前账号后提供 IPC。
@@ -690,8 +612,7 @@ release-blocker 第一方扩展
 cargo xtask dist --target <target>
 ```
 
-它必须构建 Rust 组件与 GUI 前端，用 Tauri 编译 `alcomd-gui`，构建并按 Extension 合同签名
-第一方扩展，将所有 release-blocker 组件收集到统一 staging，验证版本、权限和许可证，再调用
+它必须构建 Rust 组件与 GUI 前端，用 Tauri 编译 `alcomd-gui`，将六个程序收集到统一 staging，验证版本、权限和许可证，再调用
 Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签名/摘要与 update manifest，并在启用
 平台代码签名时执行对应步骤。单一 Tauri bundle 不得被当作完整产品发行物。
 
@@ -705,7 +626,7 @@ Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签�
   发行必须在真实系统验证下载、安装/挂载、首次启动、警告说明和更新。应用层更新签名、
   3.5.0 交接使用的普通安装包签名及包完整性校验仍为强制要求。
 
-扩展独立版本化，通过 Extension API 范围决定兼容性。
+扩展独立发行，按声明的 API、目标平台、协议和内容摘要校验。
 
 Windows Inno Setup 从产品清单读取 v4 永久 AppId `{D8D9EB1C-93FA-48FD-8D83-3AD9F28028B4}`。
 当前用户和所有用户安装、后续版本及品牌变化都沿用该值。[M12 阶段 0 发行合同](../exec-plans/M12-stage-0-release-contract.md)
@@ -722,13 +643,13 @@ Windows Inno Setup 从产品清单读取 v4 永久 AppId `{D8D9EB1C-93FA-48FD-8D
 - ZIP 路径穿越和符号链接逃逸。
 - 包哈希与更新签名。
 - Loopback API 的 Origin / Host / DNS Rebinding。
-- 扩展越权、崩溃和资源配额。
+- 扩展包完整性、调用归属、崩溃隔离和并发上限。
 - MCP 无 GUI 运行。
-- 禁用 MCP UI 不影响协议。
+- 关闭 GUI 不影响 MCP 协议。
 - 禁用 Discord 后清除 Presence。
 - RPC、MCP、CLI 和 Extension Schema 契约快照。
 
-未通过功能对齐、迁移、零残留、并发、安全和扩展隔离测试时，不得向 v3 用户发布 4.0.0。
+未通过功能对齐、迁移、零残留、并发、安全和扩展生命周期测试时，不得向 v3 用户发布 4.0.0。
 
 ## 24. 实施顺序
 
@@ -757,7 +678,7 @@ Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 1. `ALCOMD3` 是当前用户品牌，`ALCOMD` 是永久产品家族，`alcomd` 是永久技术根。
 2. 系统身份永久使用 `com.vrclearn.alcomd`。
 3. 持久目录使用 `ALCOMD`，不使用 `ALCOMD3`。
-4. 只有 `alcomd` 可以写数据库和项目。
+4. 只有 `alcomd` 可以写权威数据库和提交受管项目事务。
 5. 所有入口使用同一应用用例层。
 6. MCP 协议独立于 GUI。
 7. GUI 设置页「客户端」通过 Core 只读展示原生客户端和 AI 客户端的当前连接。
@@ -771,4 +692,4 @@ Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 15. v3 与 vrc-get 不是 v4 的代码上游，VPM 必须独立实现。
 16. ALCOMD 是多组件 Rust 本地应用平台，只有 `alcomd-gui` 是 Tauri 应用。
 17. 正式发行必须打包完整产品；Tauri/Tauri Bundler 只能是受控子工具。
-18. Extension Runtime compatibility 与 Portable Extension UI compatibility 相互独立；官方 GUI 只是第一个 renderer。
+18. 扩展进程与页面呈现相互独立。每个 GUI 在主窗口使用自身组件渲染。

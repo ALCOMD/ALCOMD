@@ -1,5 +1,7 @@
 # M11 扩展入口与客户端管理合同审阅
 
+> **2026-12-12 合同替代说明。** 原入口评审已由[原生扩展的 CLI 与 MCP 入口](native-extension-contract-review.md)替代。声明、注册、调用和恢复以新合同为准。原候选的实施和验收记录只对应当时版本。现行定义见[原生扩展合同](native-extension-contract-review.md)，进度见[项目状态](../status.md)。
+
 基线为 `main` 的 `94b3413e`。所有者已核定 E1–E14 及下列八个删除路径，涵盖 GUI/CLI/MCP 入口、公开方法、权限、WIT 和 State1。原生管理替代通过验收后删除第一方管理扩展。所有自有合同原位保持版本 1。
 
 ## 现有调用与拟改权限
@@ -11,7 +13,7 @@
 | E3 · 工具发现 | `mcp.tools.catalog` → `apps/alcomd/src/m8_tools_rpc.rs::entries` → `crates/alcomd-store/src/m8_tools.rs::snapshot`。SQL JOIN 要求发布 grant；daemon 又排除缺少任一业务 grant 的声明，目录指纹含 grantRevision/grants。 | 验证真实调用者后，列出已启用且未隔离的扩展包内核验过的签名声明。无业务授权也可发现其名称、Schema、来源、效果及所需权限。指纹只绑定影响当前可见目录和分页的数据。业务授权变化本身不撤下声明；禁用、隔离、卸载、签名或活动包变动立即反映。保留 MCP 分页及目录变化通知。 |
 | E4 · 调用与重放 | `extensions.mcpTools.call` 在目录解析之前可以先按键读写回执。`store::m8_tools::check` 在实际 Host 访问时检查 lease、主体、包身份、声明、发布 grant 和业务 grants；`lookup` 单独检查调用者的业务权限。 | 进入调用和取回已提交结果均验证实际客户端、当前扩展可用性与业务权限，声明中列出的 Host 操作继续受限。提交产生副作用的事务再次验证权限、lease、原目标及修订。关闭权限后条目仍可见，受限调用得到普通权限错误；关闭扩展或撤销客户端后不能用旧键取回受限结果。成功重放一次写入的原始 Core 效果。纯计算允许 `uses: []`。 |
 
-现状代码可从[包验证](../../crates/alcomd-extensions/src/package.rs)、[权限目录](../../crates/alcomd-application/src/m6.rs)、[业务操作与效果映射](../../crates/alcomd-application/src/m8_tools.rs)、[工具目录和调用](../../apps/alcomd/src/m8_tools_rpc.rs)、[Store 授权与回执](../../crates/alcomd-store/src/m8_tools.rs)、[State1 DDL](../../crates/alcomd-store/src/schema.sql)及[宿主类型预检](../../apps/alcomd-extension-host/src/mcp_tools.rs)复核。
+现状代码可从[包验证](../../crates/alcomd-extensions/src/package.rs)、[权限目录](../../crates/alcomd-application/src/m6.rs)、[业务操作与效果映射](../../crates/alcomd-application/src/m8_tools.rs)、[工具目录和调用](../../apps/alcomd/src/m8_tools_rpc.rs)、[Store 授权与回执](../../crates/alcomd-store/src/m8_tools.rs)、[State1 DDL](../../crates/alcomd-store/src/schema.sql)及宿主类型预检（历史文件 `apps/alcomd-extension-host/src/mcp_tools.rs`）复核。
 
 ## 声明、命令与公共 wire 拟案
 
@@ -36,7 +38,7 @@ E11 的六项业务操作及其现有授权如下。签名声明列明允许调�
 | `operations.get` | `operations.read` |
 | `operations.cancel` | `operations.cancel` |
 
-同步范围包括[基础 world](../../specs/extensions/wit/extension-v1/world.wit)、[MCP provider world](../../specs/extensions/wit/mcp-tools-v1/world.wit)、[宿主入口](../../apps/alcomd-extension-host/src/main.rs)、[私有宿主 IPC](../../crates/alcomd-extensions/src/host_protocol.rs)、[原生协议 DTO](../../crates/alcomd-protocol/src/m8_tools.rs)、[CLI 分派](../../apps/alcomd-cli/src/main.rs)、[Manifest Schema](../../specs/extensions/manifest-v1.schema.json)、[权限规范](../../specs/extensions/permissions-v1.md)、[扩展威胁模型](../../specs/security/extension-threat-model.md)与[首发注册清单](../../specs/first-release-contracts.json)。构建门禁应以消费真实绑定的签名组件验证任意端组合。
+同步范围包括基础 world（历史文件 `specs/extensions/wit/extension-v1/world.wit`）、MCP provider world（历史文件 `specs/extensions/wit/mcp-tools-v1/world.wit`）、宿主入口（历史文件 `apps/alcomd-extension-host/src/main.rs`）、私有宿主 IPC（历史文件 `crates/alcomd-extensions/src/host_protocol.rs`）、[原生协议 DTO](../../crates/alcomd-protocol/src/m8_tools.rs)、[CLI 分派](../../apps/alcomd-cli/src/main.rs)、[Manifest Schema](../../specs/extensions/manifest-v1.schema.json)、权限规范（历史文件 `specs/extensions/permissions-v1.md`）、[扩展威胁模型](../../specs/security/extension-threat-model.md)与[首发注册清单](../../specs/first-release-contracts.json)。构建门禁应以消费真实绑定的签名组件验证任意端组合。
 
 ## 第一方管理功能的替换与保留
 
@@ -72,4 +74,4 @@ E11 的六项业务操作及其现有授权如下。签名声明列明允许调�
 3. 在真实 Core 启动 CLI 与 OAuth MCP。冻结原计划、修订和键，覆盖取消确认、确认后一次提交、系统断开、相同请求重试、不同参数、越主体、撤销认证、权限撤销及相同本地名跨入口。逐项断言业务写次数、Core 效果与重放结果。静态合同检查覆盖 State1 单一表、1 个新能力与 2 个原生方法、权限目录和 Schema/SDK/WIT 一致。
 4. 三个原生入口在无管理扩展时完成客户端登记、签发、活动查看和撤销；验证一次性秘密不出现在列表、观察投影和日志。普通第三方 guest 独立验证已公开的五项授权、管理和两类观察 WIT。分别保留 WASM 签名、清单边界和资源限制回归。
 
-现有定向入口包括 [CLI 真实调用](../../apps/alcomd-cli/tests/m1_cli.rs)、[MCP 扩展工具流程](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)、[Host 管理接口](../../apps/alcomd-extension-host/tests/support/m8_observation_flow.rs)、[Store 权限和 DDL 测试](../../crates/alcomd-store/src/sqlite_authority_tests.rs)、[MCP 工具静态合同](../../crates/alcomd-testing/tests/m8_extension_tools_contract.rs)和[GUI 权限浏览器回归](../../apps/alcomd-gui/tests/browser/m8-management-permissions.spec.ts)。上述回归是后续实现的验收条件，本次 PR1 审阅只核对仓库现状。
+现有定向入口包括 [CLI 真实调用](../../apps/alcomd-cli/tests/m1_cli.rs)、[MCP 扩展工具流程](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)、Host 管理接口（历史文件 `apps/alcomd-extension-host/tests/support/m8_observation_flow.rs`）、[Store 权限和 DDL 测试](../../crates/alcomd-store/src/sqlite_authority_tests.rs)、[MCP 工具静态合同](../../crates/alcomd-testing/tests/m8_extension_tools_contract.rs)和GUI 权限浏览器回归（历史文件 `apps/alcomd-gui/tests/browser/m8-management-permissions.spec.ts`）。上述回归是后续实现的验收条件，本次 PR1 审阅只核对仓库现状。

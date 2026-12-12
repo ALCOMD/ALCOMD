@@ -457,13 +457,15 @@
             "additionalProperties": false,
             "required": [
                 "rememberState",
-                "fullscreen"
+                "fullscreen",
+                "runInBackground"
             ],
             "properties": {
                 "rememberState": {
                     "type": "boolean",
                     "default": false
                 },
+                "runInBackground": { "type": "boolean", "default": false },
                 "fullscreen": {
                     "type": "boolean",
                     "default": false
@@ -478,6 +480,7 @@
                 "rememberState": {
                     "type": "boolean"
                 },
+                "runInBackground": { "type": "boolean" },
                 "fullscreen": {
                     "type": "boolean"
                 }
@@ -932,9 +935,14 @@
             "additionalProperties": false,
             "required": [
                 "remember_state",
-                "fullscreen"
+                "fullscreen",
+                "run_in_background"
             ],
             "properties": {
+                "run_in_background": {
+                    "type": "boolean",
+                    "default": false
+                },
                 "remember_state": {
                     "type": "boolean",
                     "default": false
@@ -1018,6 +1026,7 @@
         "rememberState": "Core-settings-authority",
         "geometry": "discardable-GUI-view-cache-only",
         "newPermissionOrStateSchema": false,
+        "runInBackground": "Core-settings-authority",
         "fullscreen": "Core-settings-authority"
     },
     "x-alcomd-project-discovery": {

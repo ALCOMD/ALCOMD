@@ -20,25 +20,27 @@
 | `backups.restoreDefaults` | 已提供 · 选择 ZIP 后由 Core 返回建议名称和父目录 | 仅本机交互 · 原生 SDK 可读取，backup restore 可直接采用 Core 默认值 | 仅本机交互 · alcomd_restore_backup 可直接采用 Core 默认值 |
 | `events.list` | 已提供 · 任务页查看历史事件，按上一页的末序号续读 | 已提供 · events list | 已提供 · alcomd_list_events |
 | `events.subscribe` | 已提供 · 应用连接到 Core 后订阅任务和资源变化，按会话游标续接 | 已提供 · events subscribe 等待一个通知 | 已提供 · alcomd_subscribe_events 最多等待十秒，在 HTTP 请求期限内返回。CLI 和 MCP 使用返回的游标续接 |
-| `extensions.cliCommands.invoke` | 协议专用 · GUI 按已签名的可移植界面声明展示并分派控件动作 | 已提供 · `extension run` | 协议专用 · MCP 使用单独签名的工具声明和导出 |
-| `extensions.cliCommands.list` | 协议专用 · GUI 按已签名的可移植界面声明展示并分派控件动作 | 已提供 · `extension commands` | 协议专用 · MCP 使用单独签名的工具声明和导出 |
-| `extensions.applyInstall` | 已提供 · 扩展安装审阅后同意权限并提交原计划 | 已提供 · `extension apply-install` | 已提供 · `alcomd_apply_extension_install` |
-| `extensions.applyUninstall` | 已提供 · 扩展卸载对话框确认已显示计划 | 已提供 · `extension apply-uninstall` | 已提供 · `alcomd_apply_extension_uninstall` |
-| `extensions.disable` | 已提供 · 扩展列表或详情的停用按钮 | 已提供 · `extension disable` | 已提供 · `alcomd_disable_extension` |
-| `extensions.enable` | 已提供 · 扩展列表或详情的启用按钮 | 已提供 · `extension enable` | 已提供 · `alcomd_enable_extension` |
-| `extensions.get` | 已提供 · 扩展详情或打开扩展视图时读取记录 | 已提供 · `extension get` | 已提供 · `alcomd_get_extension` |
-| `extensions.inspectSource` | 已提供 · 扩展安装对话框检查远程来源 | 已提供 · `extension inspect-source` | 已提供 · `alcomd_inspect_extension_source` |
-| `extensions.list` | 已提供 · 扩展管理页读取当前扩展 | 已提供 · `extension list` | 已提供 · `alcomd_list_extensions` |
-| `extensions.permissions.list` | 已提供 · 扩展详情的权限面板读取授权 | 已提供 · `extension permissions` | 已提供 · `alcomd_list_extension_permissions` |
-| `extensions.planInstall` | 已提供 · 扩展安装对话框选择本地包并预演 | 已提供 · `extension plan-install` | 已提供 · `alcomd_plan_extension_install` |
-| `extensions.planInstallFromSource` | 已提供 · 扩展安装对话框选定已检查的源及版本再预演 | 已提供 · `extension plan-install-from-source` | 已提供 · `alcomd_plan_extension_install_from_source` |
-| `extensions.planUninstall` | 已提供 · 扩展详情预演卸载 | 已提供 · `extension plan-uninstall` | 已提供 · `alcomd_plan_extension_uninstall` |
-| `extensions.revokeGrant` | 已提供 · 扩展权限面板撤销选定授权 | 已提供 · `extension revoke` | 已提供 · `alcomd_revoke_extension_permission` |
-| `extensions.setGrant` | 已提供 · 扩展权限面板授予选定权限 | 已提供 · `extension grant` | 已提供 · `alcomd_grant_extension_permission` |
-| `extensions.ui.close` | 已提供 · 离开扩展页面或关闭视图后释放原会话 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
-| `extensions.ui.dispatch` | 已提供 · 在扩展视图内操作控件，发送会话、快照修订和事件序号 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
-| `extensions.ui.open` | 已提供 · 从导航或扩展页打开界面并取得会话 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
-| `extensions.ui.refresh` | 已提供 · [扩展视图刷新按钮](../../apps/alcomd-gui/src/App.tsx)传入当前会话 ID 与快照修订；[浏览器回归](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts)连续刷新并核对两次实际请求 | 协议专用 · 可移植视图绑定原 Core IPC 连接，独立 CLI 命令结束时连接关闭 | 协议专用 · MCP 工具没有该可移植视图的连接及控件状态，MCP 可调用独立签名工具 |
+| `extensions.install` | 已提供 · 直接安装 | 已提供 · `extension install` | 已提供 · `alcomd_install_extension` |
+| `extensions.update` | 已提供 · 直接更新 | 已提供 · `extension update` | 已提供 · `alcomd_update_extension` |
+| `extensions.applyInstall` | 已提供 · 提交预览 | 已提供 · `extension apply-install` | 已提供 · `alcomd_apply_extension_install` |
+| `extensions.applyUninstall` | 已提供 · 确认卸载与资料选择 | 已提供 · `extension apply-uninstall` | 已提供 · `alcomd_apply_extension_uninstall` |
+| `extensions.applyUpdate` | 已提供 · 提交预览 | 已提供 · `extension apply-update` | 已提供 · `alcomd_apply_extension_update` |
+| `extensions.checkUpdate` | 已提供 · 检查在线来源的版本 | 已提供 · `extension check-update` | 已提供 · `alcomd_check_extension_update` |
+| `extensions.cliCommands.invoke` | 协议专用 · GUI 使用独立页面 | 已提供 · `extension run` | 协议专用 · MCP 使用独立工具 |
+| `extensions.cliCommands.list` | 协议专用 · GUI 使用独立页面 | 已提供 · `extension commands` | 协议专用 · MCP 使用独立工具 |
+| `extensions.disable` | 已提供 · 停用并撤下入口 | 已提供 · `extension disable` | 已提供 · `alcomd_disable_extension` |
+| `extensions.enable` | 已提供 · 启用或重试隔离的程序 | 已提供 · `extension enable` | 已提供 · `alcomd_enable_extension` |
+| `extensions.get` | 已提供 · 查看已安装扩展详情 | 已提供 · `extension get` | 已提供 · `alcomd_get_extension` |
+| `extensions.inspectSource` | 已提供 · 查看在线版本 | 已提供 · `extension inspect-source` | 已提供 · `alcomd_inspect_extension_source` |
+| `extensions.list` | 已提供 · 打开扩展工作区 | 已提供 · `extension list` | 已提供 · `alcomd_list_extensions` |
+| `extensions.pages.close` | 已提供 · 释放原连接的页面 | 协议专用 · 命令通过独立声明调用 | 协议专用 · 工具通过独立声明调用 |
+| `extensions.pages.dispatch` | 已提供 · 提交操作和当前修订 | 协议专用 · 命令通过独立声明调用 | 协议专用 · 工具通过独立声明调用 |
+| `extensions.pages.open` | 已提供 · 按扩展和页面标识打开会话 | 协议专用 · 命令通过独立声明调用 | 协议专用 · 工具通过独立声明调用 |
+| `extensions.pages.refresh` | 已提供 · 刷新当前页面 | 协议专用 · 命令通过独立声明调用 | 协议专用 · 工具通过独立声明调用 |
+| `extensions.planInstallFromSource` | 已提供 · 预览在线包 | 已提供 · `extension plan-install-from-source` | 已提供 · `alcomd_plan_extension_install_from_source` |
+| `extensions.planInstall` | 已提供 · 预览本地包 | 已提供 · `extension plan-install` | 已提供 · `alcomd_plan_extension_install` |
+| `extensions.planUninstall` | 已提供 · 选择保留或清除当前资料 | 已提供 · `extension plan-uninstall` | 已提供 · `alcomd_plan_extension_uninstall` |
+| `extensions.planUpdate` | 已提供 · 预览新版本及摘要 | 已提供 · `extension plan-update` | 已提供 · `alcomd_plan_extension_update` |
 | `logs.read` | 已提供 · 日志页筛选、续页和展开已保存的预演详情 | 已提供 · logs read，返回相同行的预演详情 | 已提供 · alcomd_read_logs，返回相同行的预演详情 |
 | `operations.cancel` | 已提供 · 任务详情确认取消 | 已提供 · operation cancel | 已提供 · alcomd_cancel_operation |
 | `operations.get` | 已提供 · 打开任务、查看进度和终态 | 已提供 · operation get 和 operation follow 按同一任务 ID 查询 | 已提供 · alcomd_get_operation |
@@ -102,6 +104,7 @@
 | `system.status` | 已提供 · 建立连接或重新连接时读取 Core 状态和已协商能力 | 已提供 · system status | 已提供 · alcomd_get_system_status |
 | `unity.hub.open` | 已提供 · Unity 设置启动已确认路径的 Hub | 已提供 · unity hub-open | 已提供 · alcomd_open_unity_hub |
 | `unity.installations.get` | 已提供 · Unity 设置查看选定安装详情 | 已提供 · unity get | 已提供 · alcomd_get_unity_installation |
+| `unity.sessions.current` | 已提供 · Discord 扩展显示当前会话 | 协议专用 · 通过原生客户端查询 | 协议专用 · 通过扩展后端查询 |
 | `unity.installations.list` | 已提供 · Unity 设置读取安装，创建项目时读取可选版本 | 已提供 · unity list | 已提供 · alcomd_list_unity_installations |
 | `unity.installations.refresh` | 已提供 · Unity 设置发现编辑器 | 已提供 · unity refresh | 已提供 · alcomd_refresh_unity_installations |
 | `unity.installations.register` | 已提供 · Unity 设置指定编辑器路径登记 | 已提供 · unity register | 已提供 · alcomd_register_unity_installation |
@@ -126,7 +129,7 @@
 
 | 服务方法 | GUI | CLI | MCP |
 |---|---|---|---|
-| `extensions.mcpTools.call` | 协议专用 · GUI 的可移植扩展界面走 UI 分派，MCP 工具调用属于工具传输 | 协议专用 · CLI 没有 MCP 工具传输会话 | 协议专用 · tools/call 分派已公布的扩展工具，宿主复核扩展权限和沙箱 |
+| `extensions.mcpTools.call` | 协议专用 · GUI 的扩展页面走 UI 分派，MCP 工具调用属于工具传输 | 协议专用 · CLI 没有 MCP 工具传输会话 | 协议专用 · tools/call 分派已公布的扩展工具，Core 复核已提交声明和调用回执 |
 | `mcp.packages.plan` | 协议专用 · 项目包表走原生 packages.plan*，无需 MCP 工具投影 | 协议专用 · package 命令走原生计划方法 | 协议专用 · 安装、重装及通用计划工具将工具意图转成 mcp.packages.plan |
 | `mcp.packages.query` | 协议专用 · 项目包表走 queryProjectCandidates，不使用工具分页投影 | 协议专用 · 此适配器服务 MCP 工具；CLI 的项目候选入口见主表 | 协议专用 · alcomd_search_packages、alcomd_get_package 和 alcomd_list_package_sources 调用同一目录查询 |
 | `mcp.tools.catalog` | 协议专用 · GUI 查看管理运行快照，工具发现属于 MCP 传输 | 协议专用 · CLI 没有工具目录协商流程 | 协议专用 · MCP tools/list、扩展工具发现和目录变更订阅读取 Core 目录 |
@@ -145,5 +148,5 @@
 | 软件包 | 单包及批量默认安装、升级时省略版本；显式范围、来源、精确版本及 Unity 例外逐项对照。Apply 复核计划原项目、修订、可见候选及调用者。[GUI 请求构造](../../apps/alcomd-gui/src/CoreActions.tsx) · [GUI 版本与来源选择](../../apps/alcomd-gui/tests/browser/m7-package-candidates.spec.ts) · [MCP 包投影](../../apps/alcomd-mcp/src/tools/packages.rs) · [MCP 包测试](../../apps/alcomd-mcp/tests/support/package_catalog_flow.rs) · [真实包 RPC](../../crates/alcomd-testing/tests/m4_package_rpc.rs) |
 | 仓库、设置与同步 | 仓库清单保持自身分页、排序与完整收录范围。更新设置时对照部分字段、显式 false、预期修订和关闭预发布可见性后的偏好复位。仓库登记重试绑定调用者、原来源和原键。[GUI 仓库文件导入导出](../../apps/alcomd-gui/src/RepositoryListDialog.tsx) · [MCP 仓库适配](../../apps/alcomd-mcp/src/tools/operations.rs) · [跨客户端仓库 RPC](../../crates/alcomd-testing/tests/m7_repository_list_rpc.rs) · [GUI 设置回归](../../apps/alcomd-gui/tests/browser/m7-settings-autosave.spec.ts) · [CLI 真实 IPC](../../apps/alcomd-cli/tests/m1_cli.rs) |
 | 模板、备份与 Unity | 对照模板 ID、ZIP 目标、明确覆盖的选项、启动参数及原修订。GUI 文件选择和 CLI/MCP 路径输入最终指向同一个 Core 目标。[GUI 创建与恢复](../../apps/alcomd-gui/src/ProjectCreationDialogs.tsx) · [GUI 模板工作区](../../apps/alcomd-gui/src/ProjectTemplatesWorkspace.tsx) · [备份用例](../../apps/alcomd-gui/tests/browser/m7-project-backup-defaults.spec.ts) · [MCP 模板测试](../../apps/alcomd-mcp/tests/support/project_assets_flow.rs) · [真实 Unity RPC](../../crates/alcomd-testing/tests/m5_unity_rpc.rs) |
-| 日志、事件与 GUI 扩展 | 日志、资源变化和调用者任务分别观察。计划详情来自预演提交时的日志，检查展开同一行并读取当时保存的细节。另核对订阅续接、会话 ID、快照修订、事件序号和显式授权。适配器未接入的按钮不能通过调用测试桩代替。[GUI 事件消费](../../apps/alcomd-gui/src/core-events.ts) · [日志页面](../../apps/alcomd-gui/src/OperationLogsRoute.tsx) · [GUI 便携界面分派](../../apps/alcomd-gui/src/App.tsx) · [会话交互测试](../../apps/alcomd-gui/tests/browser/m7-h4-portable.spec.ts) |
+| 日志、事件与 GUI 扩展 | 日志、资源变化和调用者任务分别观察。计划详情来自预演提交时的日志，检查展开同一行并读取当时保存的细节。另核对订阅续接、会话 ID、页面修订、动作幂等键和跨连接重开。适配器未接入的按钮不能通过调用测试桩代替。[GUI 事件消费](../../apps/alcomd-gui/src/core-events.ts) · [日志页面](../../apps/alcomd-gui/src/OperationLogsRoute.tsx) · [GUI 页面分派](../../apps/alcomd-gui/src/App.tsx) · [会话交互测试](../../apps/alcomd-gui/tests/browser/m7-extension-pages.spec.ts) |
 | 连接与观察服务 | Core 原生 IPC、MCP 三种传输、连接生命周期及扩展只读观察见[直连验收计划](direct-connections.md)。 |

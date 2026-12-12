@@ -21,12 +21,28 @@
             },
             "not": {"required": ["beforeSequence", "afterSequence"]}
         },
+        "source": {"enum": ["core_execution", "core_observation", "extension_report"]},
+        "extensionId": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{3,255}$"},
+        "extension": {
+            "type": "object", "additionalProperties": false,
+            "required": ["extensionId", "version", "packageDigest", "displayName", "localizedNames"],
+            "properties": {
+                "extensionId": {"$ref": "#/$defs/extensionId"},
+                "version": {"type": "string", "minLength": 1, "maxLength": 128},
+                "packageDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "displayName": {"type": "string", "minLength": 1},
+                "localizedNames": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+            }
+        },
         "filter": {
             "type": "object", "additionalProperties": false,
             "properties": {
                 "search": {"type": "string", "maxLength": 256},
                 "actor": {"type": "string", "minLength": 1, "maxLength": 64},
-                "outcome": {"enum": ["started", "succeeded", "failed", "cancelled", "waiting"]},
+                "outcome": {"enum": ["started", "succeeded", "failed", "cancelled", "waiting", "unknown"]},
+                "source": {"$ref": "#/$defs/source"},
+                "extensionId": {"$ref": "#/$defs/extensionId"},
+                "relatedExecutionId": {"type": "string", "format": "uuid"},
                 "type": {"enum": ["read", "write", "passive", "open", "maintenance"]}
             }
         },
@@ -40,27 +56,32 @@
         },
         "entry": {
             "type": "object", "additionalProperties": false,
-            "required": ["sequence", "entryId", "executionId", "actor", "occurredAtMs", "action", "step", "outcome"],
+            "required": ["sequence", "entryId", "executionId", "principalId", "source", "actor", "occurredAtMs", "action", "step", "outcome"],
             "properties": {
                 "sequence": {"$ref": "#/$defs/sequence", "minimum": 1},
                 "entryId": {"type": "string", "format": "uuid"},
                 "executionId": {"type": "string", "format": "uuid"},
+                "parentExecutionId": {"type": "string", "format": "uuid"},
+                "principalId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "source": {"$ref": "#/$defs/source"},
+                "extension": {"$ref": "#/$defs/extension"},
                 "actor": {"type": "string", "minLength": 1, "maxLength": 64},
                 "operationId": {"type": "string", "format": "uuid"},
                 "occurredAtMs": {"$ref": "#/$defs/sequence"},
                 "action": {"type": "string", "minLength": 1, "maxLength": 128},
                 "step": {"type": "string", "minLength": 1, "maxLength": 128},
-                "outcome": {"enum": ["started", "succeeded", "failed", "cancelled", "waiting"]},
+                "outcome": {"enum": ["started", "succeeded", "failed", "cancelled", "waiting", "unknown"]},
                 "target": {"$ref": "#/$defs/target"},
                 "details": {"type": "string", "maxLength": 262144}
             }
         },
         "result": {
             "type": "object", "additionalProperties": false,
-            "required": ["entries", "actors", "highWatermark", "hasMore"],
+            "required": ["entries", "actors", "extensionIds", "highWatermark", "hasMore"],
             "properties": {
                 "entries": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/entry"}},
                 "actors": {"type": "array", "maxItems": 256, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64}},
+                "extensionIds": {"type": "array", "maxItems": 256, "uniqueItems": true, "items": {"$ref": "#/$defs/extensionId"}},
                 "highWatermark": {"$ref": "#/$defs/sequence"},
                 "hasMore": {"type": "boolean"},
                 "nextSequence": {"$ref": "#/$defs/sequence", "minimum": 1}

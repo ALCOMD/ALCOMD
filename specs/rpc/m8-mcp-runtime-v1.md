@@ -14,8 +14,8 @@ Read groups require `mcp.connections.read` and `mcp.requests.read` independently
 An absent permission omits its group and returns its canRead flag false; no permitted
 group returns the existing permission_denied. Filters cannot supply an identity.
 Authenticated GUI, CLI and MCP clients use the same Core observation permissions.
-When an extension reads these groups, the Host checks both principals, the
-extension declaration, its lease and lifecycle and the current UI authority.
+Managed requests retain their original business principal. A native extension using
+its own IPC connection operates under that connection’s actual account identity.
 
 Default limit25, range1–100 per group; a response is at most65536 serialized UTF-8
 bytes. totalTracked refers to matching tracked rows; truncated reports row/byte

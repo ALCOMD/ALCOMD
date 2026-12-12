@@ -1,0 +1,543 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://alcomd.vrclearn.com/schema/extensions/v1/native-protocol.json",
+    "title": "Native extension process protocol",
+    "oneOf": [
+        {
+            "$ref": "#/$defs/request"
+        },
+        {
+            "$ref": "#/$defs/response"
+        },
+        {
+            "$ref": "#/$defs/error"
+        }
+    ],
+    "$defs": {
+        "hello": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "protocol",
+                "extensionId",
+                "instanceId",
+                "packageDigest",
+                "dataDirectory",
+                "runMode"
+            ],
+            "properties": {
+                "protocol": {
+                    "const": 1
+                },
+                "extensionId": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 255,
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
+                },
+                "instanceId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "packageDigest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                },
+                "dataDirectory": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runMode": {
+                    "$ref": "#/$defs/runMode"
+                }
+            }
+        },
+        "request": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "method",
+                "params"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "method": {
+                    "enum": [
+                        "hello",
+                        "shutdown",
+                        "cancel",
+                        "entry.invoke",
+                        "pages.open",
+                        "pages.refresh",
+                        "pages.dispatch",
+                        "pages.close",
+                        "core.request",
+                        "activity.report",
+                        "task.start",
+                        "task.progress",
+                        "task.complete",
+                        "lifecycle.setMode"
+                    ]
+                },
+                "params": {
+                    "type": "object"
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "hello"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/hello"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "cancel"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/cancel"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "entry.invoke"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/invoke"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "core.request"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/coreRequest"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "activity.report"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/activity"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "task.start"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/taskStart"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "task.progress"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/taskProgress"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "task.complete"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/taskComplete"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "method": {
+                                "const": "lifecycle.setMode"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "params": {
+                                "$ref": "#/$defs/setMode"
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "response": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "result"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "result": {}
+            }
+        },
+        "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "error"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "error": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "code",
+                        "message"
+                    ],
+                    "properties": {
+                        "code": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "message": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "diagnosticId": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "data": {}
+                    }
+                }
+            }
+        },
+        "invoke": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "kind",
+                "name",
+                "handler",
+                "arguments",
+                "callId",
+                "executionId"
+            ],
+            "properties": {
+                "kind": {
+                    "enum": [
+                        "cli",
+                        "mcp"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "handler": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "arguments": {
+                    "type": "object"
+                },
+                "callId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "executionId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+            }
+        },
+        "coreRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "method",
+                "params"
+            ],
+            "properties": {
+                "callId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "stepId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "method": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "params": {
+                    "type": "object"
+                }
+            }
+        },
+        "activity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "eventId",
+                "action",
+                "step",
+                "outcome"
+            ],
+            "properties": {
+                "callId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "executionId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "action": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "step": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "outcome": {
+                    "enum": [
+                        "started",
+                        "waiting",
+                        "succeeded",
+                        "cancelled",
+                        "failed",
+                        "unknown"
+                    ]
+                },
+                "details": {
+                    "type": "string",
+                    "maxLength": 512
+                }
+            }
+        },
+        "cancel": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "taskId"
+                    ],
+                    "properties": {
+                        "taskId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                        }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "requestId"
+                    ],
+                    "properties": {
+                        "requestId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                        }
+                    }
+                }
+            ]
+        },
+        "taskStart": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "taskId"
+            ],
+            "properties": {
+                "taskId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "callId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+            }
+        },
+        "taskProgress": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "taskId",
+                "value"
+            ],
+            "properties": {
+                "taskId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "value": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                }
+            }
+        },
+        "taskComplete": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "taskId",
+                "outcome"
+            ],
+            "properties": {
+                "taskId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "outcome": {
+                    "enum": [
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                    ]
+                }
+            }
+        },
+        "taskAccepted": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "operationId"
+            ],
+            "properties": {
+                "operationId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+            }
+        },
+        "taskStatus": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "cancelRequested"
+            ],
+            "properties": {
+                "cancelRequested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "runMode": {
+            "enum": [
+                "on_demand",
+                "follow_core",
+                "follow_gui",
+                "follow_cli",
+                "follow_mcp"
+            ]
+        },
+        "setMode": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "mode"
+            ],
+            "properties": {
+                "mode": {
+                    "$ref": "#/$defs/runMode"
+                },
+                "callId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                }
+            }
+        }
+    }
+}

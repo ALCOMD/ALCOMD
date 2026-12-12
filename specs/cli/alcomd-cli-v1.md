@@ -93,7 +93,28 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 `package apply-plan`、`project apply-copy`、`project apply-delete-directory` 和 `project apply-unity-migration` 接受原预演返回的 planId、`--idempotency-key` 和 `--yes`。按 ID 执行时，`--yes` 明确确认已审阅原预演，各命令的一体化预演流程仍可交互确认。包候选与包计划的 `--expected-content-revision` 取 `project get` 返回的 `project.contentRevision`。Core 根据原包计划的内容修订复验执行条件。复制与删除可选择传入 `--expected-revision`，Core 核对原计划绑定的登记修订。历史预演的业务细节可在 `logs read` 的对应计划行查阅。
 
-按 ID 执行 `extension apply-install` 和 `extension apply-uninstall` 也须通过 `--yes` 确认原预演。安装还须传原计划的 `--plan-fingerprint` 及适用的 `--accept-terms`、`--accept-required-permissions`。卸载修订在 `extension plan-uninstall` 时提供，由 Core 在 Apply 中复验。
+扩展安装和更新使用一条命令。下面是本地安装、从本地包更新，以及指定在线来源和版本安装的示例。
+
+```text
+alcomd-cli extension install C:\Packages\example.alcomdextension --enable
+alcomd-cli extension update dev.example.tools C:\Packages\tools.alcomdextension --data-choice reuse
+alcomd-cli extension install --url https://example.org/index.json --version 1.0.0
+```
+
+`extension update ID` 同样接受 `--url URL --version VERSION`。可选 `--expected-source-fingerprint` 限定来源，更新可选 `--expected-revision` 限定当前修订。未指定时 Core 自行读取。默认安装后停用，更新保留启用状态。资料选择使用 `--data-choice reuse` 或 `--data-choice fresh`。两条命令均可省略 `--idempotency-key`，需要跨进程重试时应主动传入稳定键。
+
+只有希望先检查包内容并锁定版本时才需要以下预演与提交命令。
+
+预演结果包含 `plan`。调用者保存 `plan.planId`，同一主体可立即提交。
+
+更新预演会并列显示现有版本与候选版本的作者、来源、运行模式和包摘要，列出有变化的页面、CLI 命令、MCP 工具、仓库与模板。机器输出通过 `plan.updateReview` 提供原版本信息和变更列表。
+
+1. `extension plan-install PACKAGE` 或 `extension plan-install-from-source URL VERSION --expected-source-fingerprint DIGEST` 生成计划。默认停用，`--enable` 表示安装并启用。用 `extension inspect-source URL` 取得版本和来源指纹。
+2. 更新时可先执行 `extension check-update ID`。用 `extension plan-update ID --expected-revision N` 指定当前修订，再选 `--package-path PACKAGE` 或 `--url URL --version VERSION --expected-source-fingerprint DIGEST`。更换来源时用 `--data-choice reuse` 继续使用原资料，或用 `--data-choice fresh` 保留旧资料并新建目录。更新保留启用意图。
+3. 使用返回的 `planId` 和自选幂等键执行 `extension apply-install PLAN --idempotency-key KEY` 或 `extension apply-update PLAN --idempotency-key KEY`。原调用方可直接提交，不需要审批。
+4. 回复丢失时按原参数和原键取回任务。
+
+`extension enable ID` 和 `extension disable ID` 使用 `--expected-revision N --idempotency-key KEY`。启用时加 `--recover` 请求重试已隔离的后端。卸载用 `extension plan-uninstall ID --expected-revision N`，默认保留资料，显式加 `--data-disposition delete-data` 才删除。用 `extension apply-uninstall PLAN --idempotency-key KEY --yes` 确认原预演。
 
 项目复制、目录删除和 Unity 迁移使用 `--plan-idempotency-key` 创建计划。直接确认执行时另传 `--idempotency-key`，预演可省略执行键。回执未知时携原参数与原键重试。
 # Core desktop actions
@@ -103,9 +124,11 @@ NDJSON。普通日志不得污染任何 machine stdout。
 
 ## 扩展声明的 CLI 命令
 
-`extension commands [--extension-id ID] [--cursor CURSOR] [--limit LIMIT]` 列出已启用扩展声明的命令。`extension run EXTENSION_ID COMMAND [--arguments JSON]` 在 Core 的扩展宿主内运行该扩展的 CLI 导出。未传参数时输入为空对象。Core 会再次检查实际扩展权限和调用者身份。
+`extension commands [--extension-id ID] [--cursor CURSOR] [--limit LIMIT]` 列出已启用扩展的命令和参数结构。`extension run EXTENSION_ID COMMAND [--arguments JSON] [--idempotency-key KEY] [--catalog-fingerprint DIGEST]` 由 Core 向同一受管原生进程分派，默认输入为空对象。幂等键单独传入。自动化调用应保存此键。传入的目录指纹取自按相同 ID 查询的 `extension commands --extension-id ID`。省略时 CLI 在分派前读取当前目录指纹。发现目录变化时须重新查看命令。
 
-声明为 plan 的命令可用 `--dry-run` 获取真实计划。plan、apply、cancel 均需 `--idempotency-key`。apply 必须传入 `--plan-id`、原计划的 `--expected-revision` 和确认已审阅的 `--yes`。cancel 使用 `--operation-id`、`--expected-revision` 及确认。[声明 Schema](../extensions/cli-commands-v1.schema.json) · [原生 RPC](../rpc/extension-cli-commands-v1.schema.json)
+命令不提供通用 `--dry-run`。返回的 `executionId` 可用于查询关联记录，`operationIds` 列出 Core 已受理的任务。即使扩展中断也应核查这些任务，用原命令、原参数和原键恢复回执。同键异参冲突。日志示例为 `logs read --filter '{"relatedExecutionId":"22222222-2222-4222-8222-222222222222"}'`。
+
+扩展停用、隔离、更新或卸载后，原主体仍可按原参数和原键找回回执。已受理调用可携带原目录指纹。恢复不启动扩展。新调用必须通过当前目录、实例和参数校验，已经撤下的命令无法接受新请求。
 
 
 `settings update`、`unity hub-open` 和 `repository export-list-file` 要求 `--idempotency-key`。同一次操作的回执丢失时，发送原参数和原键。Hub 使用 `--expected-revision` 及设置中观察到的 `--expected-target-token`，目标为 null 时省略 token。仓库导出写入 `.alcomdrepositories`，需要目标文件路径和 `--expected-fingerprint`。交互模式中确认导出，自动化调用显式提供 `--yes`。

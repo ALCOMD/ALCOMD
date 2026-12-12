@@ -1,8 +1,7 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://alcomd.vrclearn.com/schema/extensions/mcp-tools-provider-v1.json",
-    "title": "Extension MCP declarations",
-    "x-max-serialized-bytes": 65536,
+    "$id": "https://alcomd.vrclearn.com/schema/extensions/v1/mcp-tools-provider.json",
+    "title": "Native tools",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -25,11 +24,14 @@
                     "title",
                     "description",
                     "inputSchema",
-                    "outputSchema",
-                    "uses"
+                    "outputSchema"
                 ],
                 "properties": {
                     "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    },
+                    "handler": {
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]{0,31}$"
                     },
@@ -43,84 +45,29 @@
                         "maxLength": 2048
                     },
                     "inputSchema": {
-                        "type": "object"
+                        "type": "object",
+                        "required": [
+                            "type"
+                        ],
+                        "properties": {
+                            "type": {
+                                "const": "object"
+                            }
+                        }
                     },
                     "outputSchema": {
-                        "type": "object"
-                    },
-                    "uses": {
-                        "type": "array",
-                        "maxItems": 6,
-                        "uniqueItems": true,
-                        "items": {
-                            "enum": [
-                                "projects.list",
-                                "projects.get",
-                                "packages.planUninstall",
-                                "packages.applyPlan",
-                                "operations.get",
-                                "operations.cancel"
-                            ]
+                        "type": "object",
+                        "required": [
+                            "type"
+                        ],
+                        "properties": {
+                            "type": {
+                                "const": "object"
+                            }
                         }
                     }
                 }
             }
         }
-    },
-    "$defs": {
-        "preview": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-                "name",
-                "title",
-                "description",
-                "requiredPermissions",
-                "effect"
-            ],
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                },
-                "title": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 256
-                },
-                "description": {
-                    "type": "string",
-                    "maxLength": 2048
-                },
-                "requiredPermissions": {
-                    "type": "array",
-                    "maxItems": 8,
-                    "uniqueItems": true,
-                    "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
-                    }
-                },
-                "effect": {
-                    "enum": [
-                        "pure",
-                        "read",
-                        "plan",
-                        "apply",
-                        "cancel"
-                    ]
-                }
-            }
-        }
-    },
-    "x-schema-policy": {
-        "draft": "2020-12",
-        "externalRefs": false,
-        "dynamicRefs": false,
-        "cyclicRefs": false,
-        "headerMapping": false,
-        "validatorProcess": "supervised extension Host"
     }
 }

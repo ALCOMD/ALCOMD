@@ -1,4 +1,4 @@
-"""Check the owned contract registry, SDK schemas and component imports together."""
+"""Check the owned contract registry, SDK schemas and native process contracts together."""
 import json
 import os
 from pathlib import Path
@@ -68,18 +68,20 @@ def check_first_release_versions(release):
     schemas = release["schemas"]
     config = read_json(SPEC / schemas["Config"])
     hello = read_json(SPEC / schemas["Handshake"])["properties"]["result"]["properties"]
-    abi = read_json(SPEC / schemas["Extension ABI"])
+    manifest = read_json(SPEC / schemas["Extension package"])
+    protocol = read_json(SPEC / schemas["Extension protocol"])
     abi_fields = hello["extensionApi"]["properties"]
-    if abi_fields["world"]["const"] != abi["world"]:
-        raise ValueError("handshake base world disagrees with the extension ABI contract")
+
     exchange = read_json(SPEC / "formats/repository-configuration-v1.schema.json")
     change_set = read_json(SPEC / "rpc/m4-package-transaction.schema.json")["$defs"]["changeSet"]
     versions = {
         "registry": release["contractVersion"],
         "RPC": release["rpcVersion"],
         "Config": config["properties"]["schema"]["const"],
-        "ABI": abi["abiMajor"],
-        "handshake ABI": abi_fields["major"]["const"],
+        "extension package": manifest["properties"]["api"]["const"],
+        "native protocol": protocol["$defs"]["hello"]["properties"]["protocol"]["const"],
+        "handshake protocol": abi_fields["protocol"]["const"],
+        "handshake API": abi_fields["major"]["const"],
         "repository exchange": exchange["properties"]["version"]["const"],
         "package change set": change_set["properties"]["formatVersion"]["const"],
         **{name: hello[name]["const"] for name in ("rpcVersion", "dataSchema", "configSchema")},
@@ -131,7 +133,7 @@ def main():
     expected_methods = unique_names([*manifest["methods"], *release["serviceMethods"]], "release method")
     if methods != expected_methods or capabilities != unique_names(release["capabilities"], "release capability"):
         raise ValueError("Core declarations disagree with the first-release manifest")
-    for relative in [release["permissions"], *release["schemas"].values()]:
+    for relative in release["schemas"].values():
         if not (SPEC / relative).is_file():
             raise ValueError(f"missing contract: {relative}")
     matrix = (ROOT / "docs/exec-plans/M11-client-operation-matrix.md").read_text(encoding="utf-8")
@@ -165,10 +167,13 @@ def main():
         if not re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", matrix):
             raise ValueError(f"missing client catalogue entry in the operation matrix: {name}")
 
-    for path in (SPEC / "extensions/wit").rglob("*.wit"):
-        for version in re.findall(r'alcomd:[\w/-]+@(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)', path.read_text(encoding="utf-8")):
-            if version != "1.0.0":
-                raise ValueError(f"{path}: invalid first-release interface {version}")
+    package = read_json(SPEC / release["schemas"]["Extension package"])
+    if set(package["properties"]) & {"permissions", "interfaces", "entrypoints"}:
+        raise ValueError("package schema must contain only the current native declarations")
+    protocol = read_json(SPEC / release["schemas"]["Extension protocol"])
+    for name in ("hello", "request", "response", "error"):
+        if protocol["$defs"][name].get("additionalProperties") is not False:
+            raise ValueError(f"native {name} envelope must be closed")
     for path in SPEC.rglob("*.json"):
         document = read_json(path)
         if isinstance(document, dict):

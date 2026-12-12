@@ -35,8 +35,9 @@
                         "maxProperties": 256,
                         "propertyNames": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 128
+                            "minLength": 5,
+                            "maxLength": 128,
+                            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
                         },
                         "additionalProperties": {
                             "type": "object",
@@ -48,9 +49,15 @@
                                 "zipSHA256"
                             ],
                             "properties": {
-                                "displayName": {"$ref": "#/$defs/displayName"},
-                                "description": {"$ref": "#/$defs/description"},
-                                "localizations": {"$ref": "#/$defs/localizations"},
+                                "displayName": {
+                                    "$ref": "#/$defs/displayName"
+                                },
+                                "description": {
+                                    "$ref": "#/$defs/description"
+                                },
+                                "localizations": {
+                                    "$ref": "#/$defs/localizations"
+                                },
                                 "apiMajor": {
                                     "type": "integer",
                                     "minimum": 1,
@@ -60,7 +67,8 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 8192,
-                                    "pattern": "^https://"
+                                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/?#@\\u0000-\\u001F\\u007F]+(?:[/?][^#\\u0000-\\u001F\\u007F]*)?$",
+                                    "format": "uri"
                                 },
                                 "zipSHA256": {
                                     "type": "string",
@@ -97,12 +105,16 @@
                 "additionalProperties": false,
                 "minProperties": 1,
                 "properties": {
-                    "displayName": {"$ref": "#/$defs/displayName"},
-                    "description": {"$ref": "#/$defs/description"}
+                    "displayName": {
+                        "$ref": "#/$defs/displayName"
+                    },
+                    "description": {
+                        "$ref": "#/$defs/description"
+                    }
                 }
             },
             "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
         }
     },
-    "$comment": "Core additionally rejects duplicate JSON keys and validates strict SemVer, identity, anonymous HTTPS URLs and UTF-8 byte limits. Index <=1 MiB; optional description <=2048 UTF-8 bytes."
+    "$comment": "One anonymous HTTPS source per extension. Only API 1 packages can be installed. Core validates the 1 MiB document limit, normalized URLs and unique JSON keys."
 }
