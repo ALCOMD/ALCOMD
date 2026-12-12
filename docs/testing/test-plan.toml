@@ -395,58 +395,52 @@ description = "记录已拒绝的 iframe/managed-child WebView 设计研究；�
 evidence = ["specs/gui/m7-stop-a.md"]
 
 [[test]]
-id = "gui.m7-portable-ui-contract"
+id = "gui.extension-pages-contract"
 stage = "M7"
 kind = "contract"
 platforms = ["all"]
-status = "implemented"
-description = "验证 Portable UI v1 Manifest/package/WIT/ABI、State1、权限和 RPC DTO，以及节点、动作、单页、表单、配额、重放、错误和渲染合同。"
-evidence = ["specs/extensions/manifest-v1.schema.json", "specs/extensions/package-profile-v1.json", "specs/extensions/abi-compatibility-v1.json", "specs/extensions/wit/extension-v1", "specs/extensions/portable-ui-v1.md", "specs/extensions/portable-ui-v1.schema.json", "specs/extensions/portable-ui-limits-v1.json", "specs/extensions/host-protocol-invocation-context-v1.md", "specs/rpc/m7-portable-ui.schema.json", "crates/alcomd-store/src/schema.sql", "specs/security/extension-portable-ui-threat-model.md", "specs/gui/portable-ui-renderer-v1.md", "crates/alcomd-testing/fixtures/m7", "crates/alcomd-testing/tests/m7_contract.rs"]
+status = "planned"
+description = "多页清单、组件需求、文件引用、会话、动作及状态修订按同一 v1 验证。"
 
 [[test]]
-id = "gui.m7-portable-ui-core"
+id = "gui.extension-pages-core"
 stage = "M7"
 kind = "integration-security"
 platforms = ["all"]
-status = "implemented"
-description = "真实 daemon/RPC/Extension Host 与 Component 覆盖 UI-only/background interactive lifecycle、InvocationContext capability matrix、render write denial/action write、memory-only Session、cross-connection ownership、current-only replay、disconnect/disable stale、malformed document termination 与 quarantine；不包含 official renderer、headless consumer 或最终三平台验收。"
-evidence = ["crates/alcomd-application/src/m7.rs", "crates/alcomd-protocol/src/m7.rs", "apps/alcomd/src/m6_runtime.rs", "apps/alcomd/src/m7_rpc.rs", "apps/alcomd-extension-host/src/main.rs", "apps/alcomd-extension-host/tests/minimal_component.rs", "apps/alcomd-extension-host/tests/m6_lifecycle.rs"]
+status = "planned"
+description = "真实 Core 覆盖页面所有者、会话过期、断线、停用与回包丢失后只查询。"
 
 [[test]]
-id = "gui.m7-portable-ui-production"
+id = "gui.extension-pages-production"
 stage = "M7"
 kind = "integration"
 platforms = ["all"]
-status = "implemented"
-description = "B0-D 已完成 active Manifest/package/WIT/Host/Core/RPC/持久化、interactive-ui lease、InvocationContext、session lifecycle、official renderer、headless与security/fault production tests及完整本地 gate；最终三平台/a11y证据与人工验收仍未完成。"
-evidence = ["crates/alcomd-testing/tests/m7_contract.rs", "apps/alcomd-extension-host/tests/m6_lifecycle.rs", "crates/alcomd-testing/tests/m7_official_renderer.rs", "crates/alcomd-testing/tests/m7_headless_conformance.rs", "crates/alcomd-testing/tests/m7_security_conformance.rs"]
+status = "planned"
+description = "一个扩展提供两个内嵌页面、CLI 和 MCP，覆盖发现、启用、调用和撤下。"
 
 [[test]]
-id = "gui.m7-portable-ui-renderer"
+id = "gui.extension-pages-renderer"
 stage = "M7"
 kind = "ui-contract"
 platforms = ["all"]
-status = "implemented"
-description = "Official React/MD3 renderer 通过同一 public DTO 与 MCP/Discord synthetic Fixture exhaustive match 17 node/2 action，覆盖 typed editable set、disabled/read-only 排除、dirty memory draft、monotonic Snapshot、unknown protocol/node fail closed、host-owned chrome、320px/reduced-motion/focus/ARIA 静态边界；不冒充 headless、完整 a11y 或最终三平台 GUI 验收。"
-evidence = ["apps/alcomd-gui/src/PortableUiRenderer.tsx", "apps/alcomd-gui/src/portable-ui.ts", "apps/alcomd-gui/src/portable-ui.test.ts", "apps/alcomd-gui/src/App.tsx", "crates/alcomd-testing/tests/m7_official_renderer.rs"]
+status = "planned"
+description = "现有 GUI 验证路径原值、键盘焦点、三语、缩放、草稿保护、分页和操作失败。"
 
 [[test]]
-id = "gui.m7-portable-ui-conformance"
+id = "gui.extension-pages-conformance"
 stage = "M7"
 kind = "contract-integration"
 platforms = ["all"]
-status = "implemented"
-description = "独立 non-Tauri/non-GUI headless consumer 仅使用 public protocol DTO，对同一 MCP/Discord synthetic Fixture 产生确定性 semantic summary，exhaustive match全部17 node/2 action，并覆盖typed完整form、unknown protocol/node/tree fail closed与hostile document/action quotas。"
-evidence = ["crates/alcomd-testing/tests/m7_headless_conformance.rs", "crates/alcomd-testing/fixtures/m7/headless-renderer-conformance.json", "crates/alcomd-testing/tests/m7_official_renderer.rs"]
+status = "planned"
+description = "框架无关夹具覆盖全部语义组件，缺少组件仅影响相应页面。"
 
 [[test]]
-id = "gui.m7-portable-ui-security"
+id = "gui.extension-pages-security"
 stage = "M7"
 kind = "security"
 platforms = ["all"]
-status = "implemented"
-description = "Core/Host/Store与Slice D conformance覆盖explicit capability matrix、Client exact scope与Extension lease双重route、Host binding forge/stale拒绝、render purity/action write、current-only replay、ownership/concurrency/lifecycle/quarantine、exact caps/rate/timeouts、hostile document/action、payload无日志sink及close后memory-only cache不可访问；不表示真实external credential enrollment/revocation或最终三平台GUI验收已完成。"
-evidence = ["crates/alcomd-testing/tests/m7_security_conformance.rs", "crates/alcomd-application/src/m7.rs", "apps/alcomd/src/m6_runtime.rs", "apps/alcomd-extension-host/tests/m6_lifecycle.rs", "crates/alcomd-store/tests/m6_runtime.rs", "crates/alcomd-testing/tests/m7_headless_conformance.rs"]
+status = "planned"
+description = "拒绝跨会话动作、过期包与目录引用、畸形文档和越界响应。只在主窗口渲染，禁止注入脚本。"
 
 [[test]]
 id = "gui.m7-accessibility"
@@ -454,7 +448,7 @@ stage = "M7"
 kind = "accessibility"
 platforms = ["all"]
 status = "implemented"
-description = "使用获批 Playwright Chromium 执行真实 DOM/browser keyboard-focus-ARIA、live region、contrast、200% deterministic layout、320px、reduced-motion 与全部 Portable UI node semantics；不冒充平台 screen-reader 认证。"
+description = "使用获批 Playwright Chromium 执行真实 DOM/browser keyboard-focus-ARIA、live region、contrast、200% deterministic layout、320px、reduced-motion 与全部内嵌扩展页面组件语义；不冒充平台 screen-reader 认证。"
 evidence = ["apps/alcomd-gui/tests/browser/m7-accessibility.spec.ts", "apps/alcomd-gui/tests/browser/harness.tsx", "apps/alcomd-gui/playwright.config.ts"]
 
 [[test]]
@@ -481,7 +475,7 @@ stage = "M7"
 kind = "component-ui"
 platforms = ["all"]
 status = "planned"
-description = "验证 @alcomd/ui 的真实 Material Web 2.5.0 component presence，以及 Core/Portable UI 共用 typed wrapper、React 19 properties/events/forms/refs、MD3 token propagation、hover/pressed/focus/ripple/disabled observable behavior；不测试 Material shadow DOM 私有实现。"
+description = "验证 @alcomd/ui 的真实 Material Web 2.5.0 component presence，以及 核心页面和扩展页面共用 typed wrapper、React 19 properties/events/forms/refs、MD3 token propagation、hover/pressed/focus/ripple/disabled observable behavior；不测试 Material shadow DOM 私有实现。"
 evidence = ["docs/gui/m7-material-component-audit.md"]
 
 [[test]]
@@ -490,7 +484,7 @@ stage = "M7"
 kind = "manual-ui"
 platforms = ["one-interactive-desktop"]
 status = "planned"
-description = "四个阻塞截图/交互 gate 依次签收 main shell/navigation、Projects/packages/repositories、remaining core pages、Portable UI/settings/diagnostics；每个 gate 使用真实 GUI 与仓库外 bounded screenshot。"
+description = "四个阻塞截图/交互 gate 依次签收 main shell/navigation、Projects/packages/repositories、remaining core pages、扩展页面、设置和日志；每个 gate 使用真实 GUI 与仓库外 bounded screenshot。"
 evidence = ["docs/testing/m7-official-gui-manual-checklist.md", "docs/gui/m7-layout-mapping.md"]
 
 [[test]]
@@ -661,35 +655,32 @@ stage = "M7"
 kind = "security"
 platforms = ["all"]
 status = "implemented"
-description = "diagnostics.list 只返回 bounded structured redacted items，并验证 permission、pagination及 token/Authorization/argv/env/path/SQL/Debug/backtrace/extension value/Portable UI payload 均不可见。"
+description = "diagnostics.list 只返回 bounded structured redacted items，并验证 permission、pagination及 token/Authorization/argv/env/path/SQL/Debug/backtrace/extension value/扩展页面内容 均不可见。"
 evidence = ["crates/alcomd-store/src/m7_official.rs", "crates/alcomd-store/tests/store_handle.rs", "crates/alcomd-testing/tests/m7_official_rpc.rs", "specs/security/official-gui-read-model-threat-model.md"]
 
 [[test]]
-id = "extensions.m6-contract"
+id = "extensions.package-contract"
 stage = "M6"
 kind = "contract"
 platforms = ["all"]
-status = "implemented"
-description = "冻结并验证 .alcomdextension/Manifest/signature/WIT compatibility、permission/scope/lease/revocation、desired/runtime state、State1/RPC contract、keyset cursor、KV/runtime quota 与 hostile vectors；M6 backend evidence 保持有效，未发布 UI-specific contract 已由 M7 Portable UI 方向 supersede。"
-evidence = ["crates/alcomd-testing/tests/m6_contract.rs", "crates/alcomd-testing/fixtures/m6", "crates/alcomd-protocol/tests/schema_contract.rs", "crates/alcomd-store/tests/m6_runtime.rs"]
+status = "planned"
+description = "覆盖资源与原生归档、目标平台、摘要、版本和来源冲突、一次确认、启停、更新、资源差异及卸载保留。"
 
 [[test]]
 id = "extensions.first-third-parity"
 stage = "M6"
 kind = "contract"
 platforms = ["all"]
-status = "implemented"
-description = "同一 package/signature/WIT/Host/data/project capability pipeline 不接收 first-party authority；official 与 owner-approved policy 只改变 trust/source evidence，runtime grant、scope、lease 与 capability 结果保持一致。未来 Portable UI 同样不得拥有 first-party-only 页面、node 或 renderer authority。"
-evidence = ["crates/alcomd-store/tests/m6_runtime.rs::first_party_policy_and_owner_approved_policy_share_the_same_runtime_authority", "apps/alcomd-extension-host/tests/m6_lifecycle.rs", "crates/alcomd-testing/tests/m6_contract.rs"]
+status = "planned"
+description = "两款独立扩展与第三方样板使用公开安装和运行合同。引导自动路径逐项验证指定官方来源的无条款纯资源身份。"
 
 [[test]]
-id = "extensions.sandbox-abuse"
+id = "extensions.process-faults"
 stage = "M6"
 kind = "security"
 platforms = ["all"]
-status = "implemented"
-description = "真实 Wasmtime Host 覆盖 trap、无限循环/fuel/epoch、crash quarantine、Host authority/sequence/rate limits；package 覆盖签名、路径、case collision 与 link 拒绝，store 覆盖 scope、quota、revocation stale lease。旧 headless UI Bridge spoof/replay/flood evidence 只作历史 M6 UI-specific evidence，不是 Portable UI product test。"
-evidence = ["apps/alcomd-extension-host/tests/minimal_component.rs", "apps/alcomd-extension-host/tests/m6_lifecycle.rs", "apps/alcomd-extension-host/src/main.rs::tests", "crates/alcomd-extensions/src/package.rs::tests", "crates/alcomd-extensions/src/ui_bridge.rs::tests", "crates/alcomd-store/tests/m6_runtime.rs"]
+status = "planned"
+description = "拒绝路径逃逸、链接、重复键、名称碰撞和超预算归档。验证进程唯一性、并发、背压、迟到帧、崩溃隔离和维护取消。"
 
 [[test]]
 id = "mcp.protocol-conformance"
@@ -713,7 +704,7 @@ stage = "M8"
 kind = "integration"
 platforms = ["all"]
 status = "planned"
-description = "GUI 关闭或 MCP 管理扩展禁用/卸载后，STDIO 与 HTTP 协议服务仍可运行。"
+description = "GUI 关闭或扩展停用后，独立 MCP 服务仍可运行。"
 
 [[test]]
 id = "discord.lifecycle"
@@ -721,7 +712,7 @@ stage = "M9"
 kind = "integration"
 platforms = ["all"]
 status = "planned"
-description = "覆盖公开 Presence 能力、设置迁移、后台租约、撤销、禁用和卸载时立即清除。"
+description = "覆盖普通 Unity 会话查询、隐私配置、常驻实例与断线重连，以及停用和卸载时的清理。"
 
 [[test]]
 id = "api.loopback-security"
@@ -1236,12 +1227,21 @@ description = "cargo xtask dist 为每个目标收集完整 release-blocker 组�
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution.rs", "apps/alcomd-updater/src/distribution.rs"]
 
 [[test]]
+id = "distribution.native-extension-boundary"
+stage = "M12"
+kind = "contract"
+platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
+status = "implemented"
+description = "用三个目标的合成载荷逐项移除六个必需程序并增加额外程序，验证签名输入要求完整、独立的产品程序集合。验证 Windows 维护报告的 PID 变化、句柄释放和签名文件内容保持。"
+evidence = ["xtask/src/distribution.rs::only_the_six_product_executables_are_signed_for_each_platform", "crates/alcomd-platform/src/windows_installation_registration.rs::maintenance_reports_only_pending_backend_pids_without_touching_payload"]
+
+[[test]]
 id = "distribution.offline-payload-verification"
 stage = "M12"
 kind = "contract"
 platforms = ["windows-x86_64"]
-status = "implemented"
-description = "Windows 上运行三目标合成载荷验签，用本轮编译的七个 Windows 运行程序复验带空格和中文的暂存路径。拒绝改动文件、覆盖清单以及从未提交工作树构建发行候选。"
+status = "planned"
+description = "三目标合成载荷验签并以六个 Windows 运行程序复验暂存路径。拒绝改动文件、覆盖清单和未提交候选。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution.rs"]
 
 [[test]]
@@ -1268,7 +1268,7 @@ stage = "M12"
 kind = "distribution"
 platforms = ["macos-aarch64"]
 status = "implemented"
-description = "在 macOS Hosted 用真实 arm64 构建产物和开发夹具签名组装 DMG。只读挂载后复验七个程序、运行清单与扩展、GUI 入口副本、执行权限、Info.plist、图标和 Applications 快捷方式。独立核对最低运行版本 11.0。"
+description = "在 macOS Hosted 用真实 arm64 构建产物和开发夹具签名组装 DMG。只读挂载后复验六个程序、运行清单和独立扩展的分发边界、GUI 入口副本、执行权限、Info.plist、图标和 Applications 快捷方式。独立核对最低运行版本 11.0。"
 evidence = [".github/workflows/ci.yml", "scripts/check-macos-target.sh", "xtask/src/distribution/dmg.rs", "xtask/src/distribution/native_package.rs"]
 
 [[test]]
@@ -1286,7 +1286,7 @@ stage = "M12"
 kind = "contract"
 platforms = ["all"]
 status = "blocked"
-description = "验证 staging、二进制、扩展、安装器元数据、应用层签名/摘要、可选平台签名状态与更新 Manifest 的产品版本、目标和组件清单一致。"
+description = "验证 staging、六个程序、安装器元数据、应用层签名/摘要、可选平台签名状态与更新 Manifest 的产品版本、目标和组件清单一致。"
 
 [[test]]
 id = "distribution.engineering-candidate-windows-linux"
@@ -2137,7 +2137,7 @@ stage = "M11"
 kind = "contract"
 platforms = ["all"]
 status = "implemented"
-description = "在 cargo xtask check 核对自有首发版本号、实际 RPC 与 capability 唯一性、SDK 目录、操作矩阵、WIT 引用以及有效文档链接。"
+description = "在 cargo xtask check 核对自有首发版本号、实际 RPC 与 capability 唯一性、SDK 目录、操作矩阵、原生扩展协议以及有效文档链接。"
 
 [[test]]
 id = "alcomd3-handoff::cleanup::tests::changed_file_stops_cleanup_and_retry_finishes_only_confirmed_files"

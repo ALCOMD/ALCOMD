@@ -12,33 +12,30 @@ use alcomd_application::{
     ApplyPlanOutcome, BackupArchiveEvidence, BackupCreateOptions, BackupCreateOutcome,
     BackupCreateRequest, BackupOperationRecord, BackupPhase, BackupRestoreInput,
     BackupRestoreOperationRecord, BackupRestorePhase, BackupRestoreRequest, CheckClassification,
-    CreateOperationOutcome, EventCommitWatermark, EventPage, ExtensionApplyOutcome,
-    ExtensionDataValue, ExtensionDataWriteResult, ExtensionFilesystemJournalEntry,
-    ExtensionGrantMutation, ExtensionGrantRecord, ExtensionInstallPlanDraft,
-    ExtensionInstanceLease, ExtensionPlanRecord, ExtensionRecord, ExtensionUninstallPlanDraft,
-    FilesystemJournalEntry, IdempotencyKey, M3Error, M3RegistryStore, M4Error, M4Store,
-    M5BackupError, M5BackupStore, M5UnityError, M5UnityStore, M6Error, M6Store, M7CopyError,
-    M7CopyStore, M7DeleteError, M7DeleteStore, M7UnityMigrationError, M7UnityMigrationStore,
-    OperationCursor, OperationId, OperationPage, OperationRecord, PackageApplyCompletion,
-    PackageCursor, PackagePage, PackagePlanDraft, PackagePlanRecord, PlanId, PrincipalId,
-    ProjectCopyApplyOutcome, ProjectCopyInventoryEvidence, ProjectCopyOperationRecord,
-    ProjectCopyPhase, ProjectCopyPlanDraft, ProjectCopyPlanOutcome, ProjectCopyPlanRecord,
-    ProjectDeleteApplyOutcome, ProjectDeleteFilesystemEvidence, ProjectDeleteOperationRecord,
-    ProjectDeletePhase, ProjectDeletePlanDraft, ProjectDeletePlanOutcome, ProjectDeletePlanRecord,
-    ProjectId, ProjectObservation, ProjectPage, ProjectRecord, ProjectUnityLaunchConfig,
-    PublishedProjectCopy, RegistryCursor, RepositoryArchivePinStore, RepositoryId,
-    RepositoryObservation, RepositoryPackageSourcePin, RepositoryPage, RepositoryRecord,
-    RepositoryValidators, ResolverCatalog, RestoredProject, Revision, StateCheckResult, StateStore,
-    StoreError, SyncWrite, UnityInstallationCursor, UnityInstallationId,
-    UnityInstallationObservation, UnityInstallationPage, UnityInstallationRecord, UnityLaunchId,
-    UnityLaunchRecord, UnityLaunchState, UnityMigrationApplyOutcome, UnityMigrationEvidence,
-    UnityMigrationOperationRecord, UnityMigrationPhase, UnityMigrationPlanDraft,
-    UnityMigrationPlanOutcome, UnityMigrationPlanRecord, UnregisterResult, UserPackageCursor,
-    UserPackageError, UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord,
-    UserPackageSnapshot, UserPackageStore, UserPackageUnregisterResult, UserPackageWriteResult,
+    CreateOperationOutcome, EventCommitWatermark, EventPage, FilesystemJournalEntry,
+    IdempotencyKey, M3Error, M3RegistryStore, M4Error, M4Store, M5BackupError, M5BackupStore,
+    M5UnityError, M5UnityStore, M6Error, M7CopyError, M7CopyStore, M7DeleteError, M7DeleteStore,
+    M7UnityMigrationError, M7UnityMigrationStore, OperationCursor, OperationId, OperationPage,
+    OperationRecord, PackageApplyCompletion, PackageCursor, PackagePage, PackagePlanDraft,
+    PackagePlanRecord, PlanId, PrincipalId, ProjectCopyApplyOutcome, ProjectCopyInventoryEvidence,
+    ProjectCopyOperationRecord, ProjectCopyPhase, ProjectCopyPlanDraft, ProjectCopyPlanOutcome,
+    ProjectCopyPlanRecord, ProjectDeleteApplyOutcome, ProjectDeleteFilesystemEvidence,
+    ProjectDeleteOperationRecord, ProjectDeletePhase, ProjectDeletePlanDraft,
+    ProjectDeletePlanOutcome, ProjectDeletePlanRecord, ProjectId, ProjectObservation, ProjectPage,
+    ProjectRecord, ProjectUnityLaunchConfig, PublishedProjectCopy, RegistryCursor,
+    RepositoryArchivePinStore, RepositoryId, RepositoryObservation, RepositoryPackageSourcePin,
+    RepositoryPage, RepositoryRecord, RepositoryValidators, ResolverCatalog, RestoredProject,
+    Revision, StateCheckResult, StateStore, StoreError, SyncWrite, UnityInstallationCursor,
+    UnityInstallationId, UnityInstallationObservation, UnityInstallationPage,
+    UnityInstallationRecord, UnityLaunchId, UnityLaunchRecord, UnityLaunchState,
+    UnityMigrationApplyOutcome, UnityMigrationEvidence, UnityMigrationOperationRecord,
+    UnityMigrationPhase, UnityMigrationPlanDraft, UnityMigrationPlanOutcome,
+    UnityMigrationPlanRecord, UnregisterResult, UserPackageCursor, UserPackageError,
+    UserPackageErrorCode, UserPackageId, UserPackagePage, UserPackageRecord, UserPackageSnapshot,
+    UserPackageStore, UserPackageUnregisterResult, UserPackageWriteResult,
 };
 use alcomd_application::{ProjectRefreshItem, ProjectRefreshProgress, ProjectRefreshStore};
-use tokio::sync::{OwnedRwLockReadGuard, RwLock, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 impl ProjectRefreshStore for StateStoreHandle {
     async fn read_project_refresh(
@@ -86,6 +83,7 @@ mod events_tests;
 mod idle_shutdown_tests;
 
 mod config;
+mod extension_tasks;
 mod m3;
 mod m4;
 mod m5;
@@ -98,9 +96,9 @@ mod m7_copy;
 mod m7_delete;
 mod m7_unity_migration;
 mod m7_user_packages;
-pub use m6_resources::OrdinaryResourceAction;
 mod m8_packages;
 mod m8_tools;
+pub use m8_tools::{EntryRequest, EntryStart, EntryStep};
 mod m8_workflows;
 pub use m8_packages::{
     DelegatedPackageCatalog, DelegatedPackageSource, DelegatedSourceAvailability,
@@ -173,7 +171,6 @@ struct StoreInner {
     commands: Mutex<Option<mpsc::Sender<Command>>>,
     worker: Option<thread::JoinHandle<()>>,
     event_commits: watch::Receiver<EventCommitWatermark>,
-    extension_authority: Arc<RwLock<()>>,
 }
 
 impl Drop for StoreInner {
@@ -190,58 +187,6 @@ impl Drop for StoreInner {
 }
 
 impl StateStoreHandle {
-    /// Read or seed a verified installed namespace before the extension has run.
-    /// Offline native import may insert a missing value or reuse identical bytes.
-    pub async fn initialization_extension_value(
-        &self,
-        extension_id: String,
-        package_digest: [u8; 32],
-        key: String,
-        seed: Option<(Vec<u8>, u64)>,
-    ) -> Result<Option<Vec<u8>>, M6Error> {
-        self.request_worker(
-            move |connection| {
-                m6::initialization_extension_value(
-                    connection,
-                    &extension_id,
-                    package_digest,
-                    &key,
-                    seed.as_ref().map(|(value, now)| (value.as_slice(), *now)),
-                )
-            },
-            m6::unavailable,
-        )
-        .await
-    }
-
-    /// Holds the current grant through bounded side effects, ordered against durable revocation.
-    pub async fn authorize_background_integration(
-        &self,
-        lease: ExtensionInstanceLease,
-        target_scope: Option<String>,
-    ) -> Result<OwnedRwLockReadGuard<()>, M6Error> {
-        let guard = Arc::clone(&self.inner.extension_authority)
-            .read_owned()
-            .await;
-        self.request_worker(
-            move |connection| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .and_then(|duration| u64::try_from(duration.as_millis()).ok())
-                    .ok_or_else(m6::unavailable)?;
-                m6::require_background_integration_grant(
-                    connection,
-                    &lease,
-                    target_scope.as_deref(),
-                    now,
-                )
-            },
-            m6::unavailable,
-        )
-        .await?;
-        Ok(guard)
-    }
     /// Initializes or reopens the current database and starts the single SQLite worker.
     pub fn open(path: PathBuf) -> Result<Self, StoreOpenError> {
         let (commands, receiver) = mpsc::channel(128);
@@ -277,7 +222,6 @@ impl StateStoreHandle {
                 commands: Mutex::new(Some(commands)),
                 worker: Some(worker),
                 event_commits,
-                extension_authority: Arc::default(),
             }),
         })
     }
@@ -297,8 +241,7 @@ impl StateStoreHandle {
             .ok_or_else(sqlite::unavailable)?;
         commands
             .send(Command::WithLogContext(
-                alcomd_application::log_write_context(),
-                alcomd_application::tool_invocation().map(Box::new),
+                Box::new(alcomd_application::log_write_context()),
                 Box::new(create(sender)),
             ))
             .await
@@ -336,15 +279,11 @@ impl StateStoreHandle {
             .cloned()
             .ok_or_else(&unavailable)?;
         let log_context = alcomd_application::log_write_context();
-        let tool_context = alcomd_application::tool_invocation();
         let workflow_context = alcomd_application::workflow_authentication();
-        let resource_context = m6_resources::current_action();
         commands
             .send(Command::M3(Box::new(move |connection| {
                 let _log = operation_logs::ContextGuard::install(log_context);
-                let _tool = m8_tools::ContextGuard::install(tool_context);
                 let _workflow = m8_workflows::ContextGuard::install(workflow_context);
-                let _resource = m6_resources::ContextGuard::install(resource_context);
                 let _ = reply.send(work(connection));
                 false
             })))
@@ -358,9 +297,6 @@ impl StateStoreHandle {
         &self,
         work: impl FnOnce(&mut rusqlite::Connection) -> Result<(T, bool), M6Error> + Send + 'static,
     ) -> Result<T, M6Error> {
-        let authority = Arc::clone(&self.inner.extension_authority)
-            .write_owned()
-            .await;
         let (reply, response) = oneshot::channel();
         let commands = self
             .inner
@@ -371,12 +307,9 @@ impl StateStoreHandle {
             .cloned()
             .ok_or_else(m6::unavailable)?;
         let log_context = alcomd_application::log_write_context();
-        let tool_context = alcomd_application::tool_invocation();
         commands
             .send(Command::M3(Box::new(move |connection| {
-                let _authority = authority;
                 let _log = operation_logs::ContextGuard::install(log_context);
-                let _tool = m8_tools::ContextGuard::install(tool_context);
                 let (result, changed) = match work(connection) {
                     Ok((value, changed)) => (Ok(value), changed),
                     Err(error) => (Err(error), false),
@@ -1228,498 +1161,6 @@ impl UserPackageStore for StateStoreHandle {
                 )
             },
             || UserPackageError::new(UserPackageErrorCode::StoreUnavailable),
-        )
-        .await
-    }
-}
-
-impl M6Store for StateStoreHandle {
-    async fn list_extensions(
-        &self,
-        owner: PrincipalId,
-        cursor: Option<alcomd_application::ExtensionCursor>,
-        limit: u32,
-    ) -> Result<alcomd_application::ExtensionPage, M6Error> {
-        self.request_worker(
-            move |connection| m6::list_extensions(connection, &owner, cursor.as_ref(), limit),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn get_extension(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.request_worker(
-            move |connection| m6::get_extension(connection, &owner, &extension_id),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn list_permissions(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        cursor: Option<alcomd_application::ExtensionPermissionsCursor>,
-        limit: u32,
-    ) -> Result<alcomd_application::ExtensionPermissionsPage, M6Error> {
-        self.request_worker(
-            move |connection| {
-                m6::list_permissions(connection, &owner, &extension_id, cursor.as_ref(), limit)
-            },
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn live_package_locator(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-    ) -> Result<String, M6Error> {
-        self.request_worker(
-            move |connection| m6::live_package_locator(connection, &owner, &extension_id),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn has_background_authority(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-    ) -> Result<bool, M6Error> {
-        self.request_worker(
-            move |connection| m6::has_background_authority(connection, &owner, &extension_id),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn has_scoped_background_work(
-        &self,
-        daemon_epoch: String,
-        now_ms: u64,
-    ) -> Result<bool, M6Error> {
-        self.request_worker(
-            move |connection| m6::has_scoped_background_work(connection, &daemon_epoch, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn create_install_plan(
-        &self,
-        owner: PrincipalId,
-        draft: ExtensionInstallPlanDraft,
-        now_ms: u64,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        self.request_worker(
-            move |connection| m6::create_install_plan(connection, &owner, draft, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn create_uninstall_plan(
-        &self,
-        owner: PrincipalId,
-        draft: ExtensionUninstallPlanDraft,
-        now_ms: u64,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        self.request_worker(
-            move |connection| m6::create_uninstall_plan(connection, &owner, draft, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn accept_plan(
-        &self,
-        owner: PrincipalId,
-        plan_id: PlanId,
-        consent: Option<alcomd_application::ExtensionInstallConsent>,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionApplyOutcome, M6Error> {
-        self.request_worker(
-            move |connection| m6::accept_plan(connection, &owner, plan_id, consent, &key, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn installation_source(
-        &self,
-        owner: PrincipalId,
-        expected: ExtensionRecord,
-    ) -> Result<Option<alcomd_application::ExtensionInstallationSource>, M6Error> {
-        self.request_worker(
-            move |connection| m6::installation_source(connection, &owner, &expected),
-            m6::unavailable,
-        )
-        .await
-    }
-    async fn get_plan(&self, plan_id: PlanId) -> Result<ExtensionPlanRecord, M6Error> {
-        self.request_worker(
-            move |connection| m6::get_plan(connection, plan_id),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn begin_apply(
-        &self,
-        operation_id: OperationId,
-        now_ms: u64,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::begin_apply(connection, operation_id, now_ms)
-        })
-        .await
-    }
-
-    async fn append_filesystem_journal(
-        &self,
-        entry: ExtensionFilesystemJournalEntry,
-    ) -> Result<(), M6Error> {
-        self.request_worker(
-            move |connection| m6::append_filesystem_journal(connection, entry),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn next_filesystem_journal_step(
-        &self,
-        operation_id: OperationId,
-    ) -> Result<u64, M6Error> {
-        self.request_worker(
-            move |connection| m6::next_filesystem_journal_step(connection, operation_id),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn filesystem_journal_has_phase(
-        &self,
-        operation_id: OperationId,
-        phase: alcomd_application::ExtensionJournalPhase,
-    ) -> Result<bool, M6Error> {
-        self.request_worker(
-            move |connection| m6::filesystem_journal_has_phase(connection, operation_id, phase),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn recover_operations(&self, now_ms: u64) -> Result<Vec<OperationId>, M6Error> {
-        self.request_worker(
-            move |connection| m6::recover_operations(connection, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn finish_install(
-        &self,
-        operation_id: OperationId,
-        live_locator: String,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_worker(
-            move |connection| m6::finish_install(connection, operation_id, &live_locator, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn finish_uninstall(
-        &self,
-        operation_id: OperationId,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_worker(
-            move |connection| m6::finish_uninstall(connection, operation_id, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn complete_operation(
-        &self,
-        operation_id: OperationId,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_worker(
-            move |connection| m6::complete_operation(connection, operation_id, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn fail_operation(
-        &self,
-        operation_id: OperationId,
-        code: alcomd_application::M6ErrorCode,
-        diagnostic_id: String,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_worker(
-            move |connection| {
-                m6::fail_operation(connection, operation_id, code, diagnostic_id, now_ms)
-            },
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn enable(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::set_desired(
-                connection,
-                &owner,
-                &extension_id,
-                expected,
-                &key,
-                true,
-                now_ms,
-                None,
-                None,
-            )
-        })
-        .await
-    }
-
-    async fn enable_consented(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-        activation: alcomd_application::VerifiedExtensionActivation,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::set_desired(
-                connection,
-                &owner,
-                &extension_id,
-                expected,
-                &key,
-                true,
-                now_ms,
-                Some(activation),
-                None,
-            )
-        })
-        .await
-    }
-
-    async fn enable_resources(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-        evidence: alcomd_application::ExtensionEnableEvidence,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::set_desired(
-                connection,
-                &owner,
-                &extension_id,
-                expected,
-                &key,
-                true,
-                now_ms,
-                evidence.activation,
-                Some((evidence.package_digest, evidence.resources)),
-            )
-        })
-        .await
-    }
-
-    async fn disable(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::set_desired(
-                connection,
-                &owner,
-                &extension_id,
-                expected,
-                &key,
-                false,
-                now_ms,
-                None,
-                None,
-            )
-        })
-        .await
-    }
-
-    async fn set_grant(
-        &self,
-        owner: PrincipalId,
-        mutation: ExtensionGrantMutation,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionGrantRecord, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::set_grant(
-                connection,
-                &owner,
-                &mutation.extension_id,
-                &mutation.permission,
-                &mutation.resource_kind,
-                &mutation.resource_id,
-                mutation.expected_revision,
-                &key,
-                mutation.grant,
-                now_ms,
-            )
-        })
-        .await
-    }
-
-    async fn data_get(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        now_ms: u64,
-    ) -> Result<Option<ExtensionDataValue>, M6Error> {
-        self.request_worker(
-            move |connection| m6::data_get(connection, &lease, &key, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn data_set(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        value: Vec<u8>,
-        expected: Option<Revision>,
-        now_ms: u64,
-    ) -> Result<ExtensionDataWriteResult, M6Error> {
-        self.request_worker(
-            move |connection| m6::data_set(connection, &lease, &key, &value, expected, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn data_delete(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        expected: Revision,
-        now_ms: u64,
-    ) -> Result<ExtensionDataWriteResult, M6Error> {
-        self.request_worker(
-            move |connection| m6::data_delete(connection, &lease, &key, expected, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn prepare_instance(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        daemon_epoch: String,
-        now_ms: u64,
-    ) -> Result<alcomd_application::ExtensionStartContext, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::prepare_instance(connection, &owner, &extension_id, &daemon_epoch, now_ms)
-        })
-        .await
-    }
-
-    async fn mark_instance_running(
-        &self,
-        lease: ExtensionInstanceLease,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::mark_instance_running(connection, &lease, now_ms)
-        })
-        .await
-    }
-
-    async fn mark_instance_stopped(
-        &self,
-        extension_id: String,
-        _now_ms: u64,
-    ) -> Result<(), M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::mark_instance_stopped(connection, &extension_id)
-        })
-        .await
-    }
-
-    async fn renew_instance(
-        &self,
-        lease: ExtensionInstanceLease,
-        now_ms: u64,
-    ) -> Result<ExtensionInstanceLease, M6Error> {
-        self.request_worker(
-            move |connection| m6::renew_instance(connection, &lease, now_ms),
-            m6::unavailable,
-        )
-        .await
-    }
-
-    async fn record_instance_crash(
-        &self,
-        lease: ExtensionInstanceLease,
-        reason: String,
-        now_ms: u64,
-    ) -> Result<alcomd_application::ExtensionCrashDecision, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::record_instance_crash(connection, &lease, &reason, now_ms)
-        })
-        .await
-    }
-
-    async fn recover_instances(
-        &self,
-        daemon_epoch: String,
-        now_ms: u64,
-    ) -> Result<Vec<alcomd_application::ExtensionRuntimeTarget>, M6Error> {
-        self.request_extension_write(move |connection| {
-            m6::recover_instances(connection, &daemon_epoch, now_ms)
-        })
-        .await
-    }
-
-    async fn project_summary(
-        &self,
-        lease: ExtensionInstanceLease,
-        project_id: String,
-        now_ms: u64,
-    ) -> Result<alcomd_application::ExtensionProjectSummary, M6Error> {
-        self.request_worker(
-            move |connection| m6::project_summary(connection, &lease, &project_id, now_ms),
-            m6::unavailable,
         )
         .await
     }
@@ -2893,11 +2334,7 @@ enum Command {
     HasUnfinishedOperations {
         reply: oneshot::Sender<Result<bool, StoreError>>,
     },
-    WithLogContext(
-        alcomd_application::LogWriteContext,
-        Option<Box<alcomd_application::ToolInvocation>>,
-        Box<Command>,
-    ),
+    WithLogContext(Box<alcomd_application::LogWriteContext>, Box<Command>),
     M3(Box<dyn FnOnce(&mut rusqlite::Connection) -> bool + Send>),
     CreateStateCheck {
         owner: PrincipalId,
@@ -3023,18 +2460,11 @@ fn run_worker(
     commits: watch::Sender<EventCommitWatermark>,
 ) {
     while let Some(command) = receiver.blocking_recv() {
-        let (command, log_context, tool_context) = match command {
-            Command::WithLogContext(context, tool, command) => {
-                (*command, context, tool.map(|v| *v))
-            }
-            command => (
-                command,
-                alcomd_application::LogWriteContext::default(),
-                None,
-            ),
+        let (command, log_context) = match command {
+            Command::WithLogContext(context, command) => (*command, *context),
+            command => (command, alcomd_application::LogWriteContext::default()),
         };
         let _log = operation_logs::ContextGuard::install(log_context);
-        let _tool = m8_tools::ContextGuard::install(tool_context);
         let changes = connection.total_changes();
         let was_autocommit = connection.is_autocommit();
         let mut extensions_changed = false;

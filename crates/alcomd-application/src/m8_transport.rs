@@ -6,12 +6,10 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::Future,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-pub const MCP_TRANSPORT_INTERFACE: &str = "alcomd:mcp-transport/observations@1.0.0";
 pub const MCP_TRANSPORT_BYTES: usize = 65_536;
 pub const MCP_TRANSPORT_ROWS: usize = 4096;
 
@@ -31,14 +29,6 @@ impl TransportReadAccess {
                 .is_ok(),
         }
     }
-}
-pub trait McpTransportAuthorityStore: Clone + Send + Sync + 'static {
-    fn mcp_transport_access(
-        &self,
-        lease: crate::ExtensionInstanceLease,
-        authority: crate::ExtensionUiInvocationAuthority,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<TransportReadAccess, ManagementError>> + Send;
 }
 
 #[derive(Clone)]

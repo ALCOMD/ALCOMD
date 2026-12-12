@@ -13,30 +13,6 @@ use tokio::task::{JoinError, JoinHandle};
 
 static TEST_DATA_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-// This module is compiled only with test-kill-gates. Keep the existing bounded
-// timeout diagnostics here; Portable UI runtime code has no logging sink.
-pub(crate) fn trace_host_ui_dispatch_expired() {
-    eprintln!("test Host UI dispatch limit: remaining_ms=0");
-}
-
-pub(crate) fn trace_host_invocation_deadline(export: &str, timeout: std::time::Duration) {
-    eprintln!(
-        "test Host invocation deadline: export={export} budget_ms={}",
-        timeout.as_millis()
-    );
-}
-
-pub(crate) fn trace_host_read_limit(
-    phase: &str,
-    timeout: std::time::Duration,
-    reason: &std::sync::mpsc::RecvTimeoutError,
-) {
-    eprintln!(
-        "test Host read limit: phase={phase} budget_ms={} reason={reason}",
-        timeout.as_millis()
-    );
-}
-
 /// A ready test daemon that retains endpoint ownership until the handle drops.
 ///
 /// Keeping the listener separate from the serving task prevents a failed task
@@ -92,60 +68,6 @@ impl TestDaemon {
             .desktop_driver
             .get_or_init(Default::default)
             .clone()
-    }
-    /// Exercises the existing application/real Host path with a deliberately narrowed UI caller.
-    /// Native owner IPC has full authority; this is only a test-context constructor, not an authentication branch.
-    pub async fn extension_activity_with_access(
-        &self,
-        access: alcomd_application::AccessContext,
-        extension_id: String,
-    ) -> Result<Vec<u8>, alcomd_application::M7Error> {
-        let connection = alcomd_application::OperationId::new().to_string();
-        let instance = alcomd_application::OperationId::new().to_string();
-        let now = super::current_time_ms().expect("test clock");
-        let opened = self
-            .applications
-            .m7
-            .open(
-                &access,
-                connection.clone(),
-                instance,
-                extension_id,
-                "zh-CN".into(),
-                now,
-            )
-            .await?;
-        let mut document = opened.snapshot.document;
-        if String::from_utf8_lossy(&document).contains("\"actionId\":\"activity\"") {
-            let action = br#"{"kind":"activate","actionId":"activity"}"#.to_vec();
-            let fingerprint = alcomd_extensions::portable_ui_action_fingerprint(&action);
-            let result = self
-                .applications
-                .m7
-                .dispatch(
-                    &access,
-                    &connection,
-                    &opened.session.session_id,
-                    opened.snapshot.snapshot_revision,
-                    1,
-                    alcomd_application::OperationId::new().to_string(),
-                    action,
-                    fingerprint,
-                    super::current_time_ms().expect("test clock"),
-                )
-                .await;
-            self.applications
-                .m7
-                .close_connection(&connection, super::current_time_ms().expect("test clock"))
-                .await;
-            document = result?.snapshot.document;
-        } else {
-            self.applications
-                .m7
-                .close_connection(&connection, super::current_time_ms().expect("test clock"))
-                .await;
-        }
-        Ok(document)
     }
     /// Holds one authenticated Core projects.list before its use case. No production RPC or cancellation semantics change.
     pub async fn hold_next_runtime_project_list(&self) -> Arc<RuntimeCallGate> {
@@ -418,7 +340,7 @@ impl McpWriteResponseGate {
         {
             response["result"].clone()
         } else {
-            serde_json::json!({"operationId":response["result"]["coreEffect"]["operationId"],"replayed":response["result"]["replayed"]})
+            serde_json::json!({"operationId":response["result"]["operationIds"][0],"replayed":response["result"]["replayed"]})
         };
         *self.accepted.lock().await = Some(accepted_value);
         self.ready.notify_one();
@@ -697,12 +619,12 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    #[ignore = "requires the separately built, synthetic-signed ALCOMD_VRCHAT_TEST_PACKAGE"]
+    #[ignore = "requires the separately built ALCOMD_VRCHAT_TEST_PACKAGE"]
     async fn independent_vrchat_package_enables_in_isolated_core_without_client_transport() {
         use alcomd_application::{
-            AccessContext, ExtensionDesiredState, ExtensionInstallConsent, ExtensionSourceKind,
-            IdempotencyKey, OperationState, ResourceOrigin, ResourceProvider, StateStore,
-            encode_hex,
+            AccessContext, ExtensionDesiredState, ExtensionEnableChange, ExtensionInstallOptions,
+            ExtensionPackageSource, IdempotencyKey, OperationState, ResourceOrigin,
+            ResourceProvider, StateStore,
         };
 
         let path = std::env::var("ALCOMD_VRCHAT_TEST_PACKAGE").expect("fixture path");
@@ -713,19 +635,19 @@ mod tests {
         let access = AccessContext::local_owner();
         let now = || crate::current_time_ms().expect("clock");
         let key = |value| IdempotencyKey::parse(value).expect("fixture key");
-        let evidence = apps
-            .m6
-            .inspect_install(&access, ExtensionSourceKind::LocalOwnerSelected, path)
-            .await
-            .expect("production package engine");
-        let extension_id = evidence.extension_id.clone();
-        assert_eq!(extension_id, "com.vrclearn.alcomd-vrchat-resources");
-        let package_digest = evidence.package_digest;
         let plan = apps
             .m6
-            .plan_install(&access, evidence, None, package_digest, now())
+            .plan_package(
+                &access,
+                ExtensionPackageSource::Local(path),
+                ExtensionInstallOptions::default(),
+                now(),
+            )
             .await
             .expect("install plan");
+        let extension_id = plan.evidence.extension_id.clone();
+        assert_eq!(extension_id, "com.vrclearn.alcomd-vrchat-resources");
+        assert!(plan.evidence.backend.is_none());
         let operation = apps
             .m6
             .apply(
@@ -733,11 +655,6 @@ mod tests {
                 plan.plan_id,
                 key("vrchat-core-install"),
                 "install",
-                Some(ExtensionInstallConsent {
-                    plan_fingerprint: encode_hex(&plan.plan_fingerprint),
-                    installation_terms_accepted: false,
-                    required_permissions_accepted: false,
-                }),
                 now(),
             )
             .await
@@ -796,15 +713,24 @@ mod tests {
 
         let enabled = apps
             .m6
-            .enable(
+            .set_enabled(
                 &access,
                 extension_id.clone(),
-                installed.revision,
-                key("vrchat-core-enable"),
+                ExtensionEnableChange {
+                    expected: installed.revision,
+                    key: key("vrchat-core-enable"),
+                    enabled: true,
+                    onboarding: false,
+                    recover: false,
+                },
                 now(),
             )
             .await
             .expect("enable independent package");
+        assert_eq!(
+            enabled.runtime_state,
+            alcomd_application::ExtensionRuntimeState::Stopped
+        );
         let repositories = apps
             .m3
             .list_repositories(&access, None, 10)
@@ -826,11 +752,16 @@ mod tests {
         );
 
         apps.m6
-            .disable(
+            .set_enabled(
                 &access,
-                extension_id,
-                enabled.revision,
-                key("vrchat-core-disable"),
+                extension_id.clone(),
+                ExtensionEnableChange {
+                    expected: enabled.revision,
+                    key: key("vrchat-core-disable"),
+                    enabled: false,
+                    onboarding: false,
+                    recover: false,
+                },
                 now(),
             )
             .await

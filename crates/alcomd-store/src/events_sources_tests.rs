@@ -2,8 +2,9 @@ use super::events_tests::{Directory, installed_extension_for};
 use super::*;
 use alcomd_application::{
     AccessContext, Application, EventInvalidation, ExtensionDataDisposition, ExtensionDesiredState,
-    ManifestState, ProjectType, RepositorySource, UnityArchitecture,
-    UnityMigrationClassificationKind, UnitySourceKind, UnityWriterState, UnityWriterStateKind,
+    ExtensionUninstallPlanDraft, M6Store, ManifestState, ProjectType, RepositorySource,
+    UnityArchitecture, UnityMigrationClassificationKind, UnitySourceKind, UnityWriterState,
+    UnityWriterStateKind,
 };
 use rusqlite::{Connection, params};
 
@@ -239,24 +240,18 @@ async fn beginning_a_real_uninstall_publishes_extensions_invalidation_only_for_i
         )
         .await
         .expect("uninstall plan");
-        let accepted = M6Store::accept_plan(
-            &store,
-            owner.clone(),
-            plan.plan_id,
-            None,
-            key("uninstall"),
-            11,
-        )
-        .await
-        .expect("accept uninstall");
+        let accepted =
+            M6Store::accept_plan(&store, owner.clone(), plan.plan_id, key("uninstall"), 11)
+                .await
+                .expect("accept uninstall");
         StateStore::list_events(&store, owner.clone(), 0, 100)
             .await
             .expect("commit fence");
         let mut commits = store.event_commits();
         assert_eq!(
             commits.borrow_and_update().resources_revision,
-            0,
-            "install begin has no installed resource transition"
+            u64::from(owner == PrincipalId::local_owner()),
+            "the local installation commit publishes the new directory"
         );
         let app = Application::new(store.clone());
         let mut subscription = app
@@ -272,7 +267,7 @@ async fn beginning_a_real_uninstall_publishes_extensions_invalidation_only_for_i
         if owner == PrincipalId::local_owner() {
             let page = subscription.next_page().await.expect("uninstall signal");
             assert_eq!(page.invalidated_scopes, [EventInvalidation::Extensions]);
-            assert_eq!(page.resources_revision, 1);
+            assert_eq!(page.resources_revision, 2);
             assert_eq!(page.events.len(), 1);
             assert_eq!(page.events[0].kind, "operation.state_changed");
         } else {
@@ -1061,7 +1056,7 @@ fn recover(connection: &mut Connection, kind: &str, time: u64) -> Result<Vec<Ope
         "projects.create" => {
             project_create::pending(connection, time).map_err(|error| format!("{error:?}"))
         }
-        "extensions.install" => {
+        "extensions.install" | "extensions.update" | "extensions.uninstall" => {
             m6::recover_operations(connection, time).map_err(|error| format!("{error:?}"))
         }
         "projects.copy" => m7_copy::recover(connection, time).map_err(|error| format!("{error:?}")),
@@ -1084,6 +1079,8 @@ fn each_existing_recovery_commits_state_revision_and_event_atomically_and_repeat
         "backups.restore",
         "projects.create",
         "extensions.install",
+        "extensions.update",
+        "extensions.uninstall",
         "projects.copy",
         "projects.delete-directory",
         "projects.unity-migration",
@@ -1229,7 +1226,6 @@ async fn extension_worker_failure_keeps_task_diagnostic_and_replay_is_quiet() {
         &store,
         owner.clone(),
         plan.plan_id,
-        None,
         key("failed-uninstall"),
         11,
     )

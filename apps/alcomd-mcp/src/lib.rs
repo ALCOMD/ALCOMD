@@ -101,6 +101,7 @@ where
     let service = serve_directly(
         ProtocolService {
             core: tokio::sync::Mutex::new(client),
+            listed_catalog: Mutex::new(None),
             bound,
             events_config: configuration.clone(),
             configuration,
@@ -142,6 +143,7 @@ enum StdioPhase {
 
 struct ProtocolService {
     core: tokio::sync::Mutex<Option<alcomd_client::AlcomdClient>>,
+    listed_catalog: Mutex<Option<String>>,
     events_config: Option<alcomd_client::ClientConfig>,
     bound: bool,
     configuration: Option<alcomd_client::ClientConfig>,
@@ -357,14 +359,18 @@ impl Service<RoleServer> for ProtocolService {
                 // connection cannot be opened, the unnamed control connection still works.
                 let mut named_core = None;
                 if let (Some(config), Some(name)) = (&self.configuration, stdio_name.as_deref()) {
-                    named_core = alcomd_client::AlcomdClient::connect(
-                        config.clone().with_client_name(name),
-                    )
-                    .await
-                    .ok();
+                    named_core =
+                        alcomd_client::AlcomdClient::connect(config.clone().with_client_name(name))
+                            .await
+                            .ok();
                 }
                 let core = named_core.as_mut().unwrap_or(core);
-                tools::execute(core, request.params, self.events_config.as_ref())
+                let listed = self
+                    .listed_catalog
+                    .lock()
+                    .map_err(|_| lifecycle_unavailable())?
+                    .clone();
+                tools::execute(core, request.params, self.events_config.as_ref(), listed)
                     .await
                     .map(ServerResult::CallToolResult)
             };
@@ -400,9 +406,12 @@ impl Service<RoleServer> for ProtocolService {
                 let cursor = request.params.and_then(|p| p.cursor);
                 let mut guard = self.core_client().await?;
                 let core = guard.as_mut().ok_or_else(unsupported_method)?;
-                Ok(ServerResult::ListToolsResult(
-                    tools::list(core, cursor).await?,
-                ))
+                let (page, fingerprint) = tools::list(core, cursor).await?;
+                *self
+                    .listed_catalog
+                    .lock()
+                    .map_err(|_| lifecycle_unavailable())? = Some(fingerprint);
+                Ok(ServerResult::ListToolsResult(page))
             }
             // A protocol-only test transport does not advertise business tools.
             _ => Err(unsupported_method()),

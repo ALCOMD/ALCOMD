@@ -1,0 +1,40 @@
+[
+    {
+        "id": "com.vrclearn.alcomd-vrchat-resources",
+        "version": "0.1.0",
+        "release": "https://github.com/ALCOMD/alcomd-vrchat-resources/releases/tag/v0.1.0",
+        "source": "https://alcomd.github.io/alcomd-vrchat-resources/com.vrclearn.alcomd-vrchat-resources/index.json",
+        "candidateIndex": "c84a3ca6684237104586047aa210bb873ce104814fa15fbeea45a02821066a66",
+        "before": {
+            "archive": "bab4beab1dbf2d83d2855f50ba0479e8161c630f40de6419abbb4ec91bf687d9",
+            "manifest": "6967d8fb1be9fe770a9e2e0d00db23766174de66aef01a4daaa47f9d02ecc5ec",
+            "checksums": "2c92c8b070af880dd685e0d9310d05e6ffec8085ae96fc866827eeaded379911",
+            "content": "492bdd069e6b055d9f273283788ccbf52fff196f0b28ba9550e6963bd528a85a"
+        },
+        "candidate": {
+            "archive": "561be0aad2de7f1a7d4da638d4d86e3d704eb9a3646e76b99012b25ce110f9c1",
+            "manifest": "f90c6a71177980f262d32883de3d43105247123b0a760befc02e1c01432df5f8",
+            "checksums": "d56244ddc2a33a04a40b55c51b67fd93c687ce01c1c9eecbb60eac2870f32ff5",
+            "content": "ab2af160dc0e54f7c652d7dc04b108e6087559fd44ca4002cb6d6fe587de1fd4"
+        }
+    },
+    {
+        "id": "com.vrclearn.alcomd-discord-presence",
+        "version": "0.1.0",
+        "release": "https://github.com/ALCOMD/alcomd-discord-presence/releases/tag/v0.1.0",
+        "source": "https://alcomd.github.io/alcomd-discord-presence/com.vrclearn.alcomd-discord-presence/index.json",
+        "candidateIndex": "a593bc4ad22ae0c3ead57f105eab980f5bd5f305d5cc9e821e70d7723e04ff19",
+        "before": {
+            "archive": "63e134ed1a9dbf1faa00d5402c37af55ba46ab1c995f5347950dbe17a638f27e",
+            "manifest": "0de2ab61e7d3f2a75402620954736550569dd773ed33caecbfeba40c0061f9c3",
+            "checksums": "230461d9a8cad9237364f45ade85ea31ea4cb8b9440b7a14f78d5b9bc9b0f033",
+            "content": "f4e81debe460feb06049f1b8796cdc51cb906551028a135b05a6a78ddb003cd9"
+        },
+        "candidate": {
+            "archive": "f9821ec9ef96dd18420686916fb03ab666539ad0005197a96195ac3bd37d4ffe",
+            "manifest": "ddadbbd73934fd9e71b3227aa2a7ad6d50e61c058a7e27554a9e20443080b9d4",
+            "checksums": "bb5b155956947c5fd69618762db1339c8f71cc5266a2d1235d91d6ffc7fc2e85",
+            "content": "4b6b7f964a67bc135b2595a4f01c37a6ed4b20625adc315543d1b56647cf3ef1"
+        }
+    }
+]

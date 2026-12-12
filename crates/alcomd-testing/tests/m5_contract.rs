@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 const CLI_SCHEMA: &str = include_str!("../../../specs/cli/alcomd-cli-v1.schema.json");
 const COMMAND_CATALOG: &str = include_str!("../../../specs/cli/command-catalog-v1.json");
 const UNITY_SCHEMA: &str = include_str!("../../../specs/rpc/m5-unity.schema.json");
-const PERMISSIONS: &str = include_str!("../../../specs/extensions/permissions-v1.md");
 
 #[test]
 fn cli_machine_contract_freezes_modes_options_records_and_exit_codes() {
@@ -91,7 +90,7 @@ fn command_catalog_has_unique_names_and_freezes_core_aliases() {
 }
 
 #[test]
-fn unity_contract_keeps_permissions_capabilities_and_writer_states_narrow() {
+fn unity_contract_keeps_capabilities_and_writer_states_narrow() {
     let schema: Value = serde_json::from_str(UNITY_SCHEMA).expect("Unity Schema JSON");
     assert_eq!(
         schema["$defs"]["capability"]["enum"],
@@ -106,17 +105,7 @@ fn unity_contract_keeps_permissions_capabilities_and_writer_states_narrow() {
             "unknown"
         ])
     );
-    for permission in [
-        "unity.read",
-        "unity.manage",
-        "unity.launch",
-        "projects.create",
-    ] {
-        assert!(
-            PERMISSIONS.lines().any(|line| line.trim() == permission),
-            "{permission}"
-        );
-    }
+    assert!(!UNITY_SCHEMA.contains("requiredPermissions"));
     let db = state::current();
     let installations = state::definition(&db, "table", "unity_installations");
     assert!(installations.contains("filesystem_identity_key BLOB NOT NULL UNIQUE"));

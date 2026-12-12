@@ -72,7 +72,7 @@ pub(super) fn list(
         .prepare(&format!(
             "SELECT declaration_json, revision, locked, aggregate_id, extension_id,
                     CASE WHEN extension_id IS NOT NULL THEN 1 WHEN locked=1 THEN 0 ELSE 2 END AS sort_group,
-                    CASE WHEN extension_id IS NOT NULL THEN revision ELSE 0 END AS sort_sequence
+                    COALESCE(registration_sequence, 0) AS sort_sequence
              FROM project_templates
              WHERE owner_principal_id=?1 AND (sort_group, sort_sequence, template_id, aggregate_id)>(?2, ?3, ?4, ?5) AND {VISIBLE}
              ORDER BY sort_group, sort_sequence, template_id, aggregate_id LIMIT ?6",
@@ -465,6 +465,57 @@ pub(super) fn publish_extension_templates(
     Ok(())
 }
 
+/// Keep a declaration's identity and registration position when only its
+/// content changes. Retired keys and repurposed template IDs leave the catalog.
+pub(super) fn retire_extension_templates(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+    declarations: &[(String, ProjectTemplateDeclaration)],
+    now_ms: u64,
+) -> Result<(), ProjectCreateError> {
+    let existing = transaction
+        .prepare(
+            "SELECT declaration_key, aggregate_id, template_id FROM project_templates
+             WHERE owner_principal_id=?1 AND extension_id=?2 ORDER BY registration_sequence",
+        )
+        .map_err(db_error)?
+        .query_map(params![owner.as_str(), extension_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+    for (key, record_id, content_id) in existing {
+        if declarations
+            .iter()
+            .any(|(k, d)| k == &key && d.id == content_id)
+        {
+            continue;
+        }
+        transaction
+            .execute(
+                "DELETE FROM project_templates WHERE aggregate_id=?1",
+                [&record_id],
+            )
+            .map_err(db_error)?;
+        let revision = allocate_revision(transaction)?;
+        changed(
+            transaction,
+            owner,
+            &record_id,
+            revision,
+            &content_id,
+            now_ms,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn notify_extension_templates(
     transaction: &Transaction<'_>,
     owner: &PrincipalId,
@@ -622,8 +673,8 @@ fn insert(
         .execute(
             "INSERT INTO project_templates (
                 owner_principal_id, template_id, aggregate_id, declaration_json, revision, locked,
-                extension_id, declaration_key
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                extension_id, declaration_key, registration_sequence
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,CASE WHEN ?7 IS NOT NULL THEN ?5 END)",
             params![
                 owner.as_str(),
                 declaration.id,

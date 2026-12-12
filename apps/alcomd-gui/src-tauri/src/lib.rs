@@ -1,9 +1,5 @@
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
-use alcomd_protocol::{
-    ExtensionResult, ExtensionUiCloseParams, ExtensionUiCloseResult, ExtensionUiDispatchParams,
-    ExtensionUiDispatchResult, ExtensionUiOpenParams, ExtensionUiOpenResult,
-    ExtensionUiRefreshParams, ExtensionUiSnapshotResult, RpcError,
-};
+use alcomd_protocol::{ExtensionResult, RpcError};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -27,7 +23,7 @@ struct GuiClientState {
     work: rpc_clients::ClientPool,
     control: rpc_clients::ClientPool,
     repository: rpc_clients::ClientPool,
-    extension_ui: rpc_clients::ClientPool,
+    extension_pages: rpc_clients::ClientPool,
     extension_sources: rpc_clients::ClientPool,
 }
 
@@ -40,7 +36,7 @@ impl Default for GuiClientState {
             // These contracts bind previews/sessions to a connection. Preserve
             // their affinity without serializing unrelated GUI commands.
             repository: rpc_clients::ClientPool::new(1),
-            extension_ui: rpc_clients::ClientPool::new(1),
+            extension_pages: rpc_clients::ClientPool::new(1),
             extension_sources: rpc_clients::ClientPool::new(2),
         }
     }
@@ -351,6 +347,7 @@ async fn gui_select_file(
     app: tauri::AppHandle,
     kind: String,
     current_path: Option<String>,
+    extensions: Option<Vec<String>>,
 ) -> Result<Option<String>, RpcError> {
     let picker = picker_at_current_path(
         &app,
@@ -361,6 +358,24 @@ async fn gui_select_file(
         "backupZip" => picker.add_filter("ZIP archive", &["zip"]),
         "repositoryManifest" => picker.add_filter("JSON manifest", &["json"]),
         "extensionPackage" => picker.add_filter("ALCOMD extension", &["alcomdextension"]),
+        "extensionFile" => {
+            let suffixes = extensions.as_deref().unwrap_or_default();
+            if suffixes.is_empty() {
+                picker
+            } else if suffixes.len() <= 32
+                && suffixes.iter().all(|suffix| {
+                    (1..=64).contains(&suffix.len())
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                })
+            {
+                let filters = suffixes.iter().map(String::as_str).collect::<Vec<_>>();
+                picker.add_filter(filters.join(", "), &filters)
+            } else {
+                return Err(RpcError::invalid_request());
+            }
+        }
         "unityEditor" if cfg!(windows) => picker.add_filter("Executable", &["exe"]),
         "unityEditor" | "templateAttachment" => picker,
         _ => return Err(RpcError::invalid_request()),
@@ -1585,20 +1600,6 @@ async fn gui_extension_get(
     finish_call(&mut client, result)
 }
 
-#[tauri::command]
-async fn gui_extension_permissions_list(
-    state: State<'_, GuiClientState>,
-    params: alcomd_protocol::ExtensionPermissionsListParams,
-) -> Result<alcomd_protocol::ExtensionPermissionsListResult, RpcError> {
-    let mut client = state.reads.lock().await;
-    connect_if_needed(&mut client).await?;
-    let result = match client.as_mut() {
-        Some(client) => client.extension_permissions_list(params).await,
-        None => return Err(daemon_unavailable()),
-    };
-    finish_call(&mut client, result)
-}
-
 // Preparation uses a separate bounded pool so ordinary reads/control stay available.
 #[tauri::command]
 async fn gui_extension_inspect_source(
@@ -1643,6 +1644,34 @@ async fn gui_extension_plan_install(
 }
 
 #[tauri::command]
+async fn gui_extension_install(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ExtensionInstallParams,
+) -> Result<alcomd_protocol::ExtensionOperationResult, RpcError> {
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.extension_install(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_extension_update(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ExtensionUpdateParams,
+) -> Result<alcomd_protocol::ExtensionOperationResult, RpcError> {
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.extension_update(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
 async fn gui_extension_apply_install(
     state: State<'_, GuiClientState>,
     params: alcomd_protocol::ExtensionInstallApplyParams,
@@ -1664,7 +1693,7 @@ async fn gui_extension_enable(
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_enable_with_consent(params).await,
+        Some(client) => client.extension_enable(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1713,84 +1742,98 @@ async fn gui_extension_apply_uninstall(
 }
 
 #[tauri::command]
-async fn gui_extension_set_grant(
+async fn gui_extension_apply_update(
     state: State<'_, GuiClientState>,
-    params: alcomd_protocol::ExtensionGrantParams,
-) -> Result<alcomd_protocol::ExtensionGrantResult, RpcError> {
+    params: alcomd_protocol::ExtensionInstallApplyParams,
+) -> Result<alcomd_protocol::ExtensionOperationResult, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_set_grant(params).await,
+        Some(client) => client.extension_apply_update(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_extension_revoke_grant(
+async fn gui_extension_check_update(
     state: State<'_, GuiClientState>,
-    params: alcomd_protocol::ExtensionGrantParams,
-) -> Result<alcomd_protocol::ExtensionGrantResult, RpcError> {
-    let mut client = state.work.lock().await;
+    params: alcomd_protocol::ExtensionIdParams,
+) -> Result<alcomd_protocol::ExtensionSourcePreview, RpcError> {
+    let mut client = state.extension_sources.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_revoke_grant(params).await,
+        Some(client) => client.extension_check_update(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_extension_ui_open(
+async fn gui_extension_pages_close(
     state: State<'_, GuiClientState>,
-    params: ExtensionUiOpenParams,
-) -> Result<ExtensionUiOpenResult, RpcError> {
-    let mut client = state.extension_ui.lock().await;
+    params: alcomd_protocol::ExtensionPagesCloseParams,
+) -> Result<alcomd_protocol::ExtensionPagesCloseResult, RpcError> {
+    let mut client = state.extension_pages.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_ui_open(params).await,
+        Some(client) => client.extension_pages_close(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_extension_ui_refresh(
+async fn gui_extension_pages_dispatch(
     state: State<'_, GuiClientState>,
-    params: ExtensionUiRefreshParams,
-) -> Result<ExtensionUiSnapshotResult, RpcError> {
-    let mut client = state.extension_ui.lock().await;
+    params: alcomd_protocol::ExtensionPagesDispatchParams,
+) -> Result<alcomd_protocol::ExtensionPageResult, RpcError> {
+    let mut client = state.extension_pages.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_ui_refresh(params).await,
+        Some(client) => client.extension_pages_dispatch(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_extension_ui_dispatch(
+async fn gui_extension_pages_open(
     state: State<'_, GuiClientState>,
-    params: ExtensionUiDispatchParams,
-) -> Result<ExtensionUiDispatchResult, RpcError> {
-    let mut client = state.extension_ui.lock().await;
+    params: alcomd_protocol::ExtensionPagesOpenParams,
+) -> Result<alcomd_protocol::ExtensionPageResult, RpcError> {
+    let mut client = state.extension_pages.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_ui_dispatch(params).await,
+        Some(client) => client.extension_pages_open(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
 }
 
 #[tauri::command]
-async fn gui_extension_ui_close(
+async fn gui_extension_pages_refresh(
     state: State<'_, GuiClientState>,
-    params: ExtensionUiCloseParams,
-) -> Result<ExtensionUiCloseResult, RpcError> {
-    let mut client = state.extension_ui.lock().await;
+    params: alcomd_protocol::ExtensionPagesRefreshParams,
+) -> Result<alcomd_protocol::ExtensionPageResult, RpcError> {
+    let mut client = state.extension_pages.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
-        Some(client) => client.extension_ui_close(params).await,
+        Some(client) => client.extension_pages_refresh(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_extension_plan_update(
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ExtensionPlanUpdateParams,
+) -> Result<alcomd_protocol::ExtensionPlanResult, RpcError> {
+    let mut client = state.extension_sources.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.extension_plan_update(params).await,
         None => return Err(daemon_unavailable()),
     };
     finish_call(&mut client, result)
@@ -1900,6 +1943,10 @@ pub fn run() {
         }));
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
+    run_window(builder, tauri::generate_context!());
+}
+
+fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri::Wry>) {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(window_startup::WindowStartup::default())
@@ -2045,23 +2092,25 @@ pub fn run() {
             gui_backup_restore,
             gui_extensions_list,
             gui_extension_get,
-            gui_extension_permissions_list,
             gui_extension_plan_install,
             gui_extension_inspect_source,
             gui_extension_plan_install_from_source,
+            gui_extension_install,
+            gui_extension_update,
             gui_extension_apply_install,
             gui_extension_enable,
             gui_extension_disable,
             gui_extension_plan_uninstall,
             gui_extension_apply_uninstall,
-            gui_extension_set_grant,
-            gui_extension_revoke_grant,
-            gui_extension_ui_open,
-            gui_extension_ui_refresh,
-            gui_extension_ui_dispatch,
-            gui_extension_ui_close
+            gui_extension_apply_update,
+            gui_extension_check_update,
+            gui_extension_pages_close,
+            gui_extension_pages_dispatch,
+            gui_extension_pages_open,
+            gui_extension_pages_refresh,
+            gui_extension_plan_update
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build alcomd-gui")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

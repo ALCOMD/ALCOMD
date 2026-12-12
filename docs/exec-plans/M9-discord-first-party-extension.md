@@ -1,5 +1,7 @@
 # M9 ALCOMD Discord Presence
 
+> **2026-12-12 合同替代说明。** [现行 Discord 决策](../adr/0013-discord-first-party-extension.md)使用常驻原生程序和通用 `unity.sessions.current`。下列接口核对、构建及发行记录归档，独立项目重新验收见 [T13](native-extension-system.md)。原候选的实施和验收记录只对应当时版本。现行定义见[原生扩展合同](native-extension-contract-review.md)，进度见[项目状态](../status.md)。
+
 状态为已完成。扩展沿用 v3 的 Discord 应用身份。当前阶段见[项目状态](../status.md)。
 
 ## 交付范围
@@ -25,11 +27,11 @@
 | 发现、跟踪 Unity 项目会话 | 已公开的扩展激活上下文只有扩展及实例信息。当前 guest WIT 缺少读取当前 Unity 会话或接收其变化的入口。Core 已有按项目检查 Unity 写入状态的用例，可作为进一步核对的上游证据。 |
 | 与本机应用通信 | 当前 Host 链接的公开 WIT 没有本地 IPC 通道。扩展的 Discord 协议实现缺少可用传输。 |
 
-接口依据为 [当前 Extension WIT](../../specs/extensions/wit/extension-v1/world.wit)、[激活上下文](../../specs/extensions/wit/extension-v1/types.wit)、[公开 Host 合同](../../specs/extensions/host-protocol-v1.md)及 [Unity 状态用例](../../apps/alcomd/src/m5_rpc.rs)。
+接口依据为 当前 Extension WIT（历史文件 `specs/extensions/wit/extension-v1/world.wit`）、激活上下文（历史文件 `specs/extensions/wit/extension-v1/types.wit`）、公开 Host 合同（历史文件 `specs/extensions/host-protocol-v1.md`）及 [Unity 状态用例](../../apps/alcomd/src/m5_rpc.rs)。
 
 ## 第一批公共合同
 
-以现有 `extension-v1` world 为基础，增加独立版本化接口和 `background-integration-v1` world。现有 world、调用签名和旧组件的 linker 保持兼容。只有在 Core 授权、宿主连接和兼容性验证齐备后才发布新 world 的运行时资格。[WIT](../../specs/extensions/wit/extension-v1/background-integration.wit)
+以现有 `extension-v1` world 为基础，增加独立版本化接口和 `background-integration-v1` world。现有 world、调用签名和旧组件的 linker 保持兼容。只有在 Core 授权、宿主连接和兼容性验证齐备后才发布新 world 的运行时资格。WIT（历史文件 `specs/extensions/wit/extension-v1/background-integration.wit`）
 
 ### Unity 会话与后台回调
 

@@ -37,11 +37,10 @@ pub use file_identity::{WindowsFileIdentity, file_identity, file_link_count};
 pub(crate) use file_identity::{file_identity_from_file, is_volume_root};
 pub(crate) use file_publish::{delete_open_file, lock_file_byte, publish_path_no_replace};
 pub(crate) use known_folder::ComInitializationGuard;
-pub use local_ipc::connect_verified_local_pipe;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
 pub use security::{
-    CoreProcess, spawn_core_process, spawn_packaged_core_process, start_core_process,
-    start_packaged_core_process,
+    CoreProcess, bind_extension_process, spawn_core_process, spawn_packaged_core_process,
+    start_core_process, start_packaged_core_process,
 };
 
 /// Returns the SID from the calling process's Windows account token.
@@ -82,8 +81,7 @@ pub struct DaemonInstance {
 impl DaemonInstance {
     /// Acquires the current-user named mutex without publishing a pipe endpoint.
     pub fn acquire(config: &IpcConfig) -> Result<Self, BindError> {
-        reject_runtime_override(config)?;
-        let sid = security::current_user_sid_string()?;
+        let sid = ipc_scope(config)?;
         let endpoint = format!(r"\\.\pipe\vrclearn.ALCOMD.{sid}.rpc-v1");
         let mutex_name = format!(r"Local\vrclearn.ALCOMD.{sid}.daemon-v1");
         let instance = security::acquire_instance_mutex(&mutex_name)?;
@@ -199,8 +197,7 @@ async fn connect_current_user_endpoint(endpoint: &str) -> io::Result<NamedPipeCl
 
 /// Returns the SID-qualified pipe name.
 pub fn endpoint_display(config: &IpcConfig) -> io::Result<String> {
-    reject_runtime_override(config)?;
-    let sid = security::current_user_sid_string()?;
+    let sid = ipc_scope(config)?;
     Ok(format!(r"\\.\pipe\vrclearn.ALCOMD.{sid}.rpc-v1"))
 }
 
@@ -249,14 +246,25 @@ pub(super) fn data_directory_path(config: &DataConfig) -> io::Result<std::path::
     }
 }
 
-fn reject_runtime_override(config: &IpcConfig) -> io::Result<()> {
+fn ipc_scope(config: &IpcConfig) -> io::Result<String> {
+    // A test daemon must never share the developer's mutex or named pipe.
+    #[cfg(feature = "isolated-test-ipc")]
+    if let Some(token) = config.runtime_directory().and_then(|path| path.to_str())
+        && token.len() == 32
+        && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Ok(format!(
+            "{}.test.{token}",
+            security::current_user_sid_string()?
+        ));
+    }
     if config.runtime_directory().is_some() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "runtime-directory overrides are not supported on Windows",
         ));
     }
-    Ok(())
+    security::current_user_sid_string()
 }
 
 #[cfg(test)]

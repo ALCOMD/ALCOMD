@@ -196,7 +196,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
     std::fs::create_dir_all(&root).expect("owned test directory");
     let root = root.canonicalize().expect("absolute test directory");
     let package = root.join("fixture.alcomdextension");
-    extension_tools_flow::package_with_install_requirements(&package, true);
+    extension_tools_flow::package(&package, true);
     let archive = std::fs::read(&package).expect("extension fixture");
     let source = HttpsSource::start(archive).await;
     let cache = root.join("cache");
@@ -310,6 +310,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
                 url: url.clone(),
                 version: "1.0.0".into(),
                 expected_source_fingerprint: preview.source_fingerprint,
+            enable:false, data_choice:None, onboarding:false,
             })
             .await,
         "revision_conflict",
@@ -344,6 +345,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
                     url,
                     version: version.into(),
                     expected_source_fingerprint: preview.source_fingerprint,
+            enable:false, data_choice:None, onboarding:false,
                 })
                 .await,
             code,
@@ -370,6 +372,7 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             url: url.clone(),
             version: "1.0.0".into(),
             expected_source_fingerprint: preview.source_fingerprint,
+            enable:false, data_choice:None, onboarding:false,
         })
         .await
         .expect("real extension install plan")
@@ -377,33 +380,14 @@ async fn remote_extension_source_real_https_install_and_refusals() {
     assert_eq!(plan.source_kind, "remote_extension_source");
     assert_eq!(plan.installation_source.as_ref().expect("origin").url, url);
     assert!(plan.installation_terms.is_some());
-    assert_eq!(plan.required_permissions, ["projects.read"]);
-    for (terms, permissions) in [(false, false), (true, false), (false, true)] {
-        rejected(
-            owner
-                .extension_apply_install(ExtensionInstallApplyParams {
-                    plan_id: plan.plan_id.clone(),
-                    idempotency_key: uuid::Uuid::new_v4().to_string(),
-                    consent: ExtensionInstallConsent {
-                        plan_fingerprint: plan.plan_fingerprint.clone(),
-                        installation_terms_accepted: terms,
-                        required_permissions_accepted: permissions,
-                    },
-                })
-                .await,
-            "permission_denied",
-        )
-        .await;
-    }
+    assert!(!plan.enable);
     let params = ExtensionInstallApplyParams {
         plan_id: plan.plan_id.clone(),
         idempotency_key: uuid::Uuid::new_v4().to_string(),
-        consent: ExtensionInstallConsent {
-            plan_fingerprint: plan.plan_fingerprint.clone(),
-            installation_terms_accepted: true,
-            required_permissions_accepted: true,
-        },
     };
+    let mut outsider=AlcomdClient::connect(core.client.clone().with_mcp_local()).await.expect("MCP");
+    assert!(outsider.extension_apply_install(params.clone()).await.is_err());
+    drop(outsider);
     let accepted = owner
         .extension_apply_install(params.clone())
         .await
@@ -446,16 +430,25 @@ async fn remote_extension_source_real_https_install_and_refusals() {
             .as_deref(),
         Some("測試用工具。")
     );
-    let permissions = owner
-        .extension_permissions_list(ExtensionPermissionsListParams {
-            extension_id: ID.into(),
-            cursor: None,
-            limit: Some(100),
-        })
-        .await
-        .expect("authority grants");
-    assert_eq!(permissions.grants.len(), 1);
-    assert_eq!(permissions.grants[0].permission, "projects.read");
+    assert_eq!(installed.extension.desired_state, ExtensionDesiredState::InstalledDisabled);
+    assert_eq!(installed.extension.archive_digest,plan.archive_digest);
+    let direct = ExtensionUpdateParams {
+        extension_id: ID.into(), expected_revision: None, package_path: None,
+        url: Some(url.clone()), version: Some("1.0.0".into()),
+        expected_source_fingerprint: None, data_choice: None,
+        idempotency_key: "direct-online-update".into(),
+    };
+    let updated = owner.extension_update(direct.clone()).await.expect("update without prior inspection");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let op = owner.operation_get(updated.operation_id.clone()).await.expect("direct update");
+        match op.state {
+            OperationState::Succeeded => break,
+            OperationState::Failed | OperationState::Cancelled => panic!("update failed {op:?}"),
+            _ => assert!(tokio::time::Instant::now() < deadline),
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     drop(owner);
     stop.send(()).expect("stop owned Core");
     daemon.await.expect("join Core").expect("graceful Core");
@@ -477,6 +470,9 @@ async fn remote_extension_source_real_https_install_and_refusals() {
         .await
         .expect("reconnect");
     let source_requests = source.requests.lock().await.len();
+    let retried = owner.extension_update(direct).await.expect("recover after restart");
+    assert!(retried.replayed);
+    assert_eq!(retried.operation_id, updated.operation_id);
     let restored = owner
         .extension_get(ID.into())
         .await

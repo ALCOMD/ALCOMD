@@ -30,6 +30,24 @@ pub(super) async fn dispatch(
     access: &AccessContext,
 ) -> DispatchAction {
     match request.method.as_str() {
+        rpc::METHOD_UNITY_SESSIONS_CURRENT => {
+            require!(request, state, rpc::CAPABILITY_UNITY_READ_V1);
+            let _ = parse!(request, rpc::UnitySessionsCurrentParams);
+            match application.current_sessions(access).await {
+                Ok(v) => success_action(
+                    request.id,
+                    rpc::UnitySessionsCurrentResult {
+                        editor_count: v.editor_count,
+                        current_session: v.current_session.map(|session| rpc::UnitySession {
+                            project_id: session.project_id.to_string(),
+                            started_at_ms: session.started_at_ms,
+                        }),
+                    },
+                    None,
+                ),
+                Err(err) => m5_error(request.id, err),
+            }
+        }
         rpc::METHOD_UNITY_INSTALLATIONS_LIST => {
             require!(request, state, rpc::CAPABILITY_UNITY_READ_V1);
             let params = parse!(request, rpc::UnityInstallationsListParams);

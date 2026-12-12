@@ -446,6 +446,13 @@ impl<S: M5UnityStore + M3RegistryStore, P: M5UnityPlatform> M5UnityApplication<S
     }
 
     /// Core-only projection. The calling adapter must authorize the current invocation.
+    pub async fn current_sessions(
+        &self,
+        access: &AccessContext,
+    ) -> Result<UnitySessionObservation, M5UnityError> {
+        require(access, Permission::UnityRead)?;
+        self.observe_local_unity_sessions().await
+    }
     pub async fn observe_local_unity_sessions(
         &self,
     ) -> Result<UnitySessionObservation, M5UnityError> {

@@ -1,7 +1,8 @@
 use super::*;
 use alcomd_application::{
-    AccessContext, Application, EventInvalidation, EventsCursor, ExtensionInstallPlanDraft,
-    ExtensionPackageEvidence, ExtensionSourceKind, FilesystemPhase, JournalState, Permission,
+    AccessContext, Application, EventInvalidation, EventsCursor, ExtensionBackend,
+    ExtensionEnableEvidence, ExtensionInstallPlanDraft, ExtensionPackageEvidence, ExtensionRecord,
+    ExtensionRunMode, ExtensionSourceKind, FilesystemPhase, JournalState, M6Store, Permission,
 };
 use rusqlite::params;
 use std::time::Duration;
@@ -51,66 +52,54 @@ pub(super) async fn installed_extension_for(
     store: &StateStoreHandle,
     owner: PrincipalId,
 ) -> ExtensionRecord {
+    let evidence = ExtensionPackageEvidence {
+        author: "Test author".into(),
+        repository_keys: Default::default(),
+        template_digests: Default::default(),
+        source_kind: ExtensionSourceKind::LocalOwnerSelected,
+        source_locator: "<FIXTURE>/extension.alcomdextension".to_owned(),
+        source_identity: vec![7; 24],
+        extension_id: "dev.example.live".to_owned(),
+        version: "1.0.0".to_owned(),
+        presentation: alcomd_application::ExtensionPresentation {
+            display_name: "Live fixture".to_owned(),
+            description: None,
+            localizations: Default::default(),
+        },
+        api_major: 1,
+        profile_version: 1,
+        package_digest: [1; 32],
+        manifest_digest: [2; 32],
+        archive_digest: [3; 32],
+        backend: Some(ExtensionBackend {
+            mode: ExtensionRunMode::FollowCore,
+            targets: [("test-platform".into(), "bin/test-platform/fixture".into())].into(),
+        }),
+        pages: Vec::new(),
+        installation_terms: None,
+        remote_source: None,
+        mcp_tools: Vec::new(),
+        cli_commands: Vec::new(),
+        resources: Default::default(),
+    };
     let plan = M6Store::create_install_plan(
         store,
         owner.clone(),
         ExtensionInstallPlanDraft {
-            evidence: ExtensionPackageEvidence {
-                source_kind: ExtensionSourceKind::LocalOwnerSelected,
-                source_locator: "<FIXTURE>/extension.alcomdextension".to_owned(),
-                source_identity: vec![7; 24],
-                extension_id: "dev.example.live".to_owned(),
-                version: "1.0.0".to_owned(),
-                presentation: alcomd_application::ExtensionPresentation {
-                    display_name: "Live fixture".to_owned(),
-                    description: None,
-                    localizations: Default::default(),
-                },
-                api_major: 1,
-                profile_version: 1,
-                package_digest: [1; 32],
-                manifest_digest: [2; 32],
-                component_digest: [3; 32],
-                installation_terms: None,
-                remote_source: None,
-                required_permissions: vec!["background.run".to_owned()],
-                optional_permissions: vec![],
-                mcp_tools: Vec::new(),
-                cli_commands: Vec::new(),
-                resources: Default::default(),
-                required_interfaces: vec!["alcomd:extension/host-data@1.0.0".to_owned()],
-                optional_interfaces: vec![],
-                ui_protocol: None,
-            },
+            evidence,
             expected_revision: None,
             plan_fingerprint: [8; 32],
+            enable: true,
+            data_choice: None,
+            onboarding: false,
         },
         1,
     )
     .await
     .expect("frozen extension fixture");
-    let accepted = M6Store::accept_plan(
-        store,
-        owner.clone(),
-        plan.plan_id,
-        if plan.action == "install" {
-            Some(alcomd_application::ExtensionInstallConsent {
-                plan_fingerprint: plan
-                    .plan_fingerprint
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect(),
-                installation_terms_accepted: plan.evidence.installation_terms.is_some(),
-                required_permissions_accepted: !plan.evidence.required_permissions.is_empty(),
-            })
-        } else {
-            None
-        },
-        key("install"),
-        2,
-    )
-    .await
-    .expect("accept extension install");
+    let accepted = M6Store::accept_plan(store, owner.clone(), plan.plan_id, key("install"), 2)
+        .await
+        .expect("accept extension install");
     M6Store::begin_apply(store, accepted.operation_id, 3)
         .await
         .expect("begin");
@@ -118,6 +107,7 @@ pub(super) async fn installed_extension_for(
         store,
         accepted.operation_id,
         "<FIXTURE>/installed".to_owned(),
+        Default::default(),
         4,
     )
     .await
@@ -149,13 +139,14 @@ async fn extension_changes_of_another_owner_do_not_invalidate_local_resources() 
     let installed = installed_extension_for(&store, owner.clone()).await;
     let mut commits = store.event_commits();
     commits.borrow_and_update();
-    M6Store::disable(
+    M6Store::set_desired(
         &store,
         owner,
         installed.extension_id,
         installed.revision,
         key("foreign-disable"),
         6,
+        None,
     )
     .await
     .expect("foreign owner commit");
@@ -191,23 +182,17 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
     let old_cursor = subscription.baseline_cursor.clone();
     let mut commits = store.event_commits();
     commits.borrow_and_update();
-    let grant = ExtensionGrantMutation {
-        extension_id: installed.extension_id.clone(),
-        permission: "background.run".to_owned(),
-        resource_kind: "Extension".to_owned(),
-        resource_id: installed.extension_id.clone(),
-        expected_revision: installed.grant_revision,
-        grant: true,
-    };
-    M6Store::set_grant(
-        &store,
-        PrincipalId::local_owner(),
-        grant.clone(),
-        key("grant"),
-        6,
-    )
-    .await
-    .expect("grant commit");
+    let disabled = store
+        .set_desired(
+            PrincipalId::local_owner(),
+            installed.extension_id.clone(),
+            installed.revision,
+            key("disable"),
+            6,
+            None,
+        )
+        .await
+        .expect("disable commit");
     let page = subscription.next_page().await.expect("resource-only page");
     assert!(page.events.is_empty());
     assert_eq!(page.next_sequence, old_cursor.sequence);
@@ -227,10 +212,18 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
             .is_err()
     );
     commits.borrow_and_update();
-    let replay = M6Store::set_grant(&store, PrincipalId::local_owner(), grant, key("grant"), 7)
+    let replay = store
+        .set_desired(
+            PrincipalId::local_owner(),
+            installed.extension_id.clone(),
+            installed.revision,
+            key("disable"),
+            7,
+            None,
+        )
         .await
-        .expect("replay");
-    assert!(replay.replayed);
+        .expect("disable replay");
+    assert_eq!(replay, disabled);
     M6Store::mark_instance_stopped(&store, installed.extension_id.clone(), 8)
         .await
         .expect("no instance");
@@ -257,39 +250,49 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
     )
     .await
     .expect("current");
-    let enabled = M6Store::enable(
-        &store,
-        PrincipalId::local_owner(),
-        installed.extension_id.clone(),
-        current.revision,
-        key("enable"),
-        9,
-    )
-    .await
-    .expect("enable");
+    let activate = || {
+        Some(ExtensionEnableEvidence {
+            package_digest: current.package_digest,
+            onboarding: false,
+            recover: false,
+            resources: Default::default(),
+        })
+    };
+    let enabled = store
+        .set_desired(
+            PrincipalId::local_owner(),
+            installed.extension_id.clone(),
+            current.revision,
+            key("enable"),
+            9,
+            activate(),
+        )
+        .await
+        .expect("enable");
     let page = subscription.next_page().await.expect("enable invalidation");
     assert!(page.events.is_empty());
     assert_eq!(page.next_sequence, reset.baseline_cursor.sequence);
     subscription
         .advance(page.next_sequence, page.resources_revision)
         .expect("enable ACK");
-    let replay = M6Store::enable(
-        &store,
-        PrincipalId::local_owner(),
-        installed.extension_id.clone(),
-        current.revision,
-        key("enable"),
-        10,
-    )
-    .await
-    .expect("enable replay");
+    let replay = store
+        .set_desired(
+            PrincipalId::local_owner(),
+            installed.extension_id.clone(),
+            current.revision,
+            key("enable"),
+            10,
+            activate(),
+        )
+        .await
+        .expect("enable replay");
     assert_eq!(replay, enabled);
     commits.borrow_and_update();
     StateStore::list_operations(&store, PrincipalId::local_owner(), None, 100, false)
         .await
         .expect("fence");
     assert!(!commits.has_changed().expect("replay is not a change"));
-    // A real runtime transition invalidates; lease renewal remains quiet.
+    // Only a real runtime transition invalidates. Observing it again remains quiet.
     let start = M6Store::prepare_instance(
         &store,
         PrincipalId::local_owner(),
@@ -299,7 +302,7 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
     )
     .await
     .expect("prepare runtime");
-    M6Store::mark_instance_running(&store, start.lease.clone(), 12)
+    M6Store::mark_instance_running(&store, start, 12)
         .await
         .expect("running");
     let page = subscription
@@ -310,17 +313,11 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
         .advance(page.next_sequence, page.resources_revision)
         .expect("runtime ACK");
     commits.borrow_and_update();
-    M6Store::renew_instance(&store, start.lease, 13)
+    store
+        .get_extension(PrincipalId::local_owner(), installed.extension_id.clone())
         .await
-        .expect("lease heartbeat");
-    StateStore::list_operations(&store, PrincipalId::local_owner(), None, 100, false)
-        .await
-        .expect("fence");
-    assert!(
-        !commits
-            .has_changed()
-            .expect("heartbeat is not visible state")
-    );
+        .expect("runtime status");
+    assert!(!commits.has_changed().expect("read is quiet"));
     // The real worker reports a commit even after its reply receiver is dropped.
     let (reply, response) = oneshot::channel();
     drop(response);
@@ -340,9 +337,7 @@ async fn extension_commits_invalidate_without_fabricating_persistent_events() {
                 &enabled.extension_id,
                 enabled.revision,
                 &key("disable-dropped"),
-                false,
                 14,
-                None,
                 None,
             );
             let changed = result.as_ref().is_ok_and(|(_, changed)| *changed);

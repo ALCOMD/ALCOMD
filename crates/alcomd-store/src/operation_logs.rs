@@ -1,12 +1,15 @@
 use std::cell::RefCell;
 
 use alcomd_application::{
-    LogOutcome, LogTarget, LogWriteContext, OperationId, OperationLogEntry, OperationLogPage,
-    OperationLogQuery, OperationLogStore, PrincipalId, StoreError, StoreErrorKind,
+    LogOutcome, LogSource, LogTarget, LogWriteContext, OperationId, OperationLogEntry,
+    OperationLogPage, OperationLogQuery, OperationLogStore, PrincipalId, StoreError,
+    StoreErrorKind,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::StateStoreHandle;
+mod extension;
+pub(super) use extension::{task_accepted, task_call_id, task_finished};
 
 thread_local! {
     static CONTEXT: RefCell<LogWriteContext> = RefCell::default();
@@ -131,6 +134,10 @@ pub(super) fn committed(
             sequence: 0,
             entry_id: OperationId::new().to_string(),
             execution_id,
+            parent_execution_id: None,
+            principal_id: owner.as_str().to_owned(),
+            extension: None,
+            source: LogSource::CoreExecution,
             actor,
             operation_id,
             occurred_at_ms,
@@ -207,10 +214,15 @@ pub(super) fn operation_edge(
         params![owner.as_str(), id.to_string()],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     ).map_err(failure)?;
+    // An extension reports its own work. Acceptance and final evidence are
+    // written alongside the task, with their actual source, in this transaction.
+    if action == "extensions.invoke" && edge != "operation.cancel_requested" {
+        return Ok(());
+    }
     let phase;
     let (step, outcome) = match edge {
         "operation.created" => ("accepted", LogOutcome::Started),
-        "operation.cancel_requested" => ("request_cancel", LogOutcome::Succeeded),
+        "operation.cancel_requested" => ("request_cancel", LogOutcome::Started),
         "operation.progress" => {
             phase = serde_json::from_str::<serde_json::Value>(phase_payload).map_err(failure)?;
             let Some(step) = phase.get("phase").and_then(serde_json::Value::as_str) else {
@@ -437,17 +449,49 @@ pub(super) fn append(
     owner: &PrincipalId,
     entry: &OperationLogEntry,
 ) -> Result<(), StoreError> {
+    let context = CONTEXT.with(|slot| {
+        slot.borrow()
+            .call
+            .as_ref()
+            .filter(|call| &call.owner == owner)
+            .and_then(|call| call.extension.clone())
+    });
+    let association = extension::for_core_fact(connection, owner, entry, context.as_ref())?;
+    insert(connection, owner, entry, association.as_ref(), None)
+}
+
+fn insert(
+    connection: &Connection,
+    owner: &PrincipalId,
+    entry: &OperationLogEntry,
+    association: Option<&extension::Association>,
+    report: Option<(&str, &str)>,
+) -> Result<(), StoreError> {
     if !entry.valid() {
         return Err(StoreError::new(StoreErrorKind::CorruptState));
     }
     let outcome = entry.outcome.as_str();
+    let extension = association.map(|item| &item.snapshot);
+    let parent = association.and_then(|item| item.parent.as_deref());
+    let root = association.map_or(&entry.execution_id, |item| &item.root);
+    if let Some(ext) = extension {
+        let mut enriched = entry.clone();
+        enriched.extension = Some(ext.clone());
+        enriched.parent_execution_id = parent.map(str::to_owned);
+        if !enriched.valid() {
+            return Err(StoreError::new(StoreErrorKind::CorruptState));
+        }
+    }
     connection.execute(
         "INSERT INTO operation_log_entries
-         (entry_id, owner, execution_id, actor, operation_id, occurred_at_ms, action, step, outcome, target_json, details)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (entry_id, owner, execution_id, actor, operation_id, occurred_at_ms, action, step, outcome, target_json, details,
+          parent_execution_id,root_execution_id,source,extension_id,extension_json,verified_call_id,report_event_id,report_fingerprint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![entry.entry_id, owner.as_str(), entry.execution_id, entry.actor, entry.operation_id,
             i64::try_from(entry.occurred_at_ms).map_err(failure)?, entry.action, entry.step, outcome,
-            serde_json::to_string(&entry.target).map_err(failure)?, entry.details],
+            serde_json::to_string(&entry.target).map_err(failure)?, entry.details, parent, root, entry.source.as_str(),
+            extension.map(|ext| ext.extension_id.as_str()), extension.map(serde_json::to_string).transpose().map_err(failure)?,
+            association.and_then(|item| item.call_id.as_deref()), report.map(|v| v.0), report.map(|v| v.1)],
     ).map_err(failure)?;
     Ok(())
 }
@@ -470,6 +514,14 @@ fn row_entry(row: &Row<'_>) -> rusqlite::Result<OperationLogEntry> {
         outcome: serde_json::from_value(serde_json::Value::String(outcome)).map_err(decode)?,
         target: serde_json::from_str(&target).map_err(decode)?,
         details: row.get(10)?,
+        parent_execution_id: row.get(11)?,
+        principal_id: row.get(12)?,
+        source: serde_json::from_value(serde_json::Value::String(row.get(13)?)).map_err(decode)?,
+        extension: row
+            .get::<_, Option<String>>(14)?
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(decode)?,
     })
 }
 
@@ -492,40 +544,70 @@ pub(super) fn read(
         return Err(StoreError::new(StoreErrorKind::CorruptState));
     }
     let transaction = connection.transaction().map_err(failure)?;
+    // The same projection gates rows, aggregates, search and related-execution
+    // resolution. A foreign target, argument, actor or detail cannot become a
+    // search oracle. Only public operation edges of a verified MCP dispatch are
+    // summarized for the local owner.
+    let visible = "WITH visible AS NOT MATERIALIZED (
+        SELECT sequence,entry_id,execution_id,actor,operation_id,occurred_at_ms,
+            action,step,outcome,target_json,details,parent_execution_id,owner,source,
+            extension_json,extension_id,root_execution_id
+        FROM operation_log_entries WHERE owner=?1
+        UNION ALL
+        SELECT sequence,entry_id,execution_id,'MCP',NULL,occurred_at_ms,
+            CASE WHEN source='extension_report' THEN 'extensions.activity' ELSE action END,
+            CASE WHEN source='extension_report' THEN 'reported' ELSE step END,
+            outcome,'null',NULL,parent_execution_id,owner,source,
+            extension_json,extension_id,root_execution_id
+        FROM operation_log_entries WHERE ?1='builtin:local-owner' AND owner='mcp:local'
+            AND verified_call_id IS NOT NULL
+            AND (source<>'core_execution' OR step IN (
+                'accepted','completed','failed','cancelled','request_cancel','interrupted',
+                'recover','recovered','recovery_required','waiting_for_input'))
+        ), scoped AS (
+            -- A detached task can be the only evidence for its original root.
+            SELECT * FROM visible WHERE ?2 IS NULL OR root_execution_id=?2 OR root_execution_id IN (
+                SELECT root_execution_id FROM visible WHERE execution_id=?2 OR parent_execution_id=?2
+            )
+        )";
+    let related = query.filter.related_execution_id.as_deref();
     let high_watermark = transaction
         .query_row(
-            "SELECT coalesce(max(sequence), 0) FROM operation_log_entries WHERE owner=?1",
-            [owner.as_str()],
+            &format!("{visible} SELECT coalesce(max(sequence), 0) FROM scoped"),
+            params![owner.as_str(), related],
             |r| nonnegative(r, 0),
         )
         .map_err(failure)?;
-    let actors = {
+    let choices = |column: &str| -> Result<Vec<String>, StoreError> {
         let mut statement = transaction
-            .prepare(
-                "SELECT actor FROM (
-                    SELECT actor FROM operation_log_entries WHERE owner=?1
-                    GROUP BY actor ORDER BY MAX(sequence) DESC LIMIT 256
-                 ) ORDER BY actor COLLATE BINARY",
-            )
+            .prepare(&format!(
+                "{visible} SELECT {column} FROM (
+                    SELECT {column} FROM scoped WHERE {column} IS NOT NULL
+                    GROUP BY {column} ORDER BY MAX(sequence) DESC LIMIT 256
+                 ) ORDER BY {column} COLLATE BINARY"
+            ))
             .map_err(failure)?;
         statement
-            .query_map([owner.as_str()], |row| row.get::<_, String>(0))
+            .query_map(params![owner.as_str(), related], |row| {
+                row.get::<_, String>(0)
+            })
             .map_err(failure)?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failure)?
+            .map_err(failure)
     };
+    let actors = choices("actor")?;
+    let extension_ids = choices("extension_id")?;
     let forward = query.after_sequence.is_some();
-    let sql = if forward {
-        "SELECT sequence, entry_id, execution_id, actor, operation_id, occurred_at_ms, action, step, outcome, target_json, details
-         FROM operation_log_entries WHERE owner=?1 AND sequence>?2
+    let (comparison, direction) = if forward { (">", "ASC") } else { ("<", "DESC") };
+    let sql = format!(
+        "{visible}
+         SELECT sequence,entry_id,execution_id,actor,operation_id,occurred_at_ms,
+            action,step,outcome,target_json,details,parent_execution_id,owner,source,extension_json
+         FROM scoped WHERE sequence {comparison} ?3
          AND (?4 IS NULL OR actor=?4) AND (?5 IS NULL OR outcome=?5)
-         ORDER BY sequence ASC LIMIT ?3"
-    } else {
-        "SELECT sequence, entry_id, execution_id, actor, operation_id, occurred_at_ms, action, step, outcome, target_json, details
-         FROM operation_log_entries WHERE owner=?1 AND sequence<?2
-         AND (?4 IS NULL OR actor=?4) AND (?5 IS NULL OR outcome=?5)
-         ORDER BY sequence DESC LIMIT ?3"
-    };
+         AND (?6 IS NULL OR source=?6) AND (?7 IS NULL OR extension_id=?7)
+         ORDER BY sequence {direction} LIMIT ?8"
+    );
     let cursor = i64::try_from(
         query
             .after_sequence
@@ -548,21 +630,26 @@ pub(super) fn read(
     } else {
         -1
     };
-    let mut statement = transaction.prepare(sql).map_err(failure)?;
+    let mut statement = transaction.prepare(&sql).map_err(failure)?;
     let rows = statement
         .query_map(
             params![
                 owner.as_str(),
+                related,
                 cursor,
-                scan_limit,
                 query.filter.actor,
-                query.filter.outcome.map(LogOutcome::as_str)
+                query.filter.outcome.map(LogOutcome::as_str),
+                query.filter.source.map(LogSource::as_str),
+                query.filter.extension_id,
+                scan_limit
             ],
             row_entry,
         )
         .map_err(failure)?;
     let mut entries = Vec::new();
-    let mut bytes = serde_json::to_vec(&actors).map_err(failure)?.len();
+    let mut bytes = serde_json::to_vec(&(&actors, &extension_ids))
+        .map_err(failure)?
+        .len();
     let mut has_more = false;
     for row in rows {
         let entry = row.map_err(failure)?;
@@ -595,6 +682,7 @@ pub(super) fn read(
     Ok(OperationLogPage {
         entries,
         actors,
+        extension_ids,
         high_watermark,
         has_more,
         next_sequence,
@@ -641,11 +729,17 @@ mod tests {
     };
     use std::time::Duration;
 
+    mod extension_tests;
+
     fn fact(actor: &str, details: Option<String>) -> OperationLogEntry {
         OperationLogEntry {
             sequence: 0,
             entry_id: OperationId::new().to_string(),
             execution_id: OperationId::new().to_string(),
+            parent_execution_id: None,
+            principal_id: PrincipalId::LOCAL_OWNER.to_owned(),
+            extension: None,
+            source: LogSource::CoreExecution,
             actor: actor.to_owned(),
             operation_id: None,
             occurred_at_ms: 1_793_937_603_000,
@@ -785,6 +879,7 @@ mod tests {
                 actor: Some("CLI".to_owned()),
                 outcome: Some(LogOutcome::Failed),
                 operation_type: Some(OperationLogType::Write),
+                ..Default::default()
             },
             ..Default::default()
         };

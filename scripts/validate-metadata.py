@@ -54,22 +54,29 @@ def validate_current_settings_contract() -> None:
                      "hideLocalUserPackages", "hiddenRepositoryPackages"},
         "unitySettings": {"hubPath", "defaultLaunchArguments"},
         "pathSettings": {"projectDirectory", "backupDirectory"},
-        "windowSettings": {"rememberState", "fullscreen"},
+        "windowSettings": {"rememberState", "fullscreen", "runInBackground"},
         "backupSettings": {"compressionMode", "includeVpmPackages", "includeLibrary"},
         "settings": {"appearance", "packages", "unity", "locale", "paths", "window",
                      "backups", "projects", "integrations", "network"},
     }
+    optional = {"settings": {"updateSource"}}
     for name, required in fields.items():
         definition = definitions[name]
-        require(set(definition["properties"]) == set(definition["required"]) == required and
+        require(set(definition["required"]) == required and
+                set(definition["properties"]) == required | optional.get(name, set()) and
                 definition["additionalProperties"] is False, f"Incomplete or open settings snapshot {name}")
     for name, whole in (("partialUpdate", "settings"), ("partialPackagesUpdate", "packages"),
                         ("partialPathUpdate", "pathSettings"), ("partialUnityUpdate", "unitySettings"),
                         ("partialWindowUpdate", "windowSettings"), ("partialBackupsUpdate", "backupSettings")):
         partial = definitions[name]
         require(partial["additionalProperties"] is False and partial["minProperties"] == 1 and
-                set(partial["properties"]) == fields[whole] and "required" not in partial,
+                set(partial["properties"]) == fields[whole] | optional.get(whole, set()) and
+                "required" not in partial,
                 f"Unexpected partial settings update shape {name}")
+    require(all(definitions[name]["properties"]["updateSource"] == {"$ref": "#/$defs/updateSource"}
+                for name in ("settings", "partialUpdate")) and
+            definitions["updateSource"] == {"enum": ["officialOnly", "preferOfficial", "preferMirror"]},
+            "The optional product update source must match the published values")
     packages = definitions["packages"]["properties"]
     require(packages["showPrerelease"]["default"] is True and packages["preferPrerelease"]["default"] is False,
             "Package versions must default to visible prereleases with stable preference")
@@ -80,7 +87,7 @@ def validate_current_settings_contract() -> None:
     require(all(field == {"type": "boolean", "default": False}
                 for field in definitions["windowSettings"]["properties"].values()) and
             all(field == {"type": "boolean"} for field in definitions["partialWindowUpdate"]["properties"].values()),
-            "Window settings must have two default-false boolean fields and accept explicit false updates")
+            "Window settings must have three default-false boolean fields and accept explicit false updates")
     require(schema["x-alcomd-field-permissions"]["settings.update.projects.autoDiscover"] ==
             ["settings.manage", "projects.manage"] and
             definitions["partialUnityUpdate"]["x-alcomd-field-permissions"]["defaultLaunchArguments"] ==
@@ -103,6 +110,8 @@ def validate_current_settings_contract() -> None:
         require(set(definition["required"]) <= keys <= set(definition["properties"]) and
                 definition["additionalProperties"] is False, f"Invalid persisted field names in {section}")
     settings = wire["settings"]
+    require(stored["window"]["run_in_background"] == settings["window"]["runInBackground"],
+            "Background preference must agree in TOML and RPC snapshots")
     for file_name, wire_name in (("hidden_repository_packages", "hiddenRepositoryPackages"),
                                  ("show_prerelease", "showPrerelease"), ("prefer_prerelease", "preferPrerelease")):
         require(stored["packages"][file_name] == settings["packages"][wire_name],
@@ -127,17 +136,11 @@ def main() -> int:
             "Workspace authors do not match the publisher")
     require(workspace["homepage"] == product["product"]["homepage_url"],
             "Workspace homepage does not match the product")
-    runtime_guest = load_toml("crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.toml")
-    require(runtime_guest["package"]["authors"] == workspace["authors"]
-            and runtime_guest["package"]["homepage"] == workspace["homepage"]
-            and runtime_guest["package"]["repository"] == PROJECT_REPOSITORY
-            and runtime_guest["package"]["license"] == PROJECT_LICENSE
-            and runtime_guest["package"]["rust-version"] == RUST_VERSION,
-            "Test guest metadata does not match the product/toolchain")
-    require(runtime_guest["dependencies"]["wit-bindgen"] == {
-        "version": "=0.57.1", "default-features": False,
-        "features": ["macros", "realloc", "std"],
-    }, "Unexpected MCP guest binding features")
+    # First-party archives are built and verified independently.
+    require(product["protocols"]["extension_api_major"] == 1,
+            "Unexpected extension protocol version")
+    require(product["formats"]["extension_extension"] == "alcomdextension",
+            "Unexpected extension package suffix")
     require(product["product"]["version"] == "4.0.0-alpha.0", "Unexpected product version")
     require(
         product["identity"]["bundle_identifier"] == "com.vrclearn.alcomd",
@@ -167,7 +170,6 @@ def main() -> int:
         "cli": "alcomd-cli",
         "mcp": "alcomd-mcp",
         "api": "alcomd-api",
-        "extension_host": "alcomd-extension-host",
         "updater": "alcomd-updater",
         "importer": "alcomd-importer",
     }
@@ -677,30 +679,6 @@ def main() -> int:
         "Invalid MCP conformance integrity",
     )
 
-    bundle_id = product["identity"]["bundle_identifier"]
-    extension_ids = {
-        "discord": f"{bundle_id}-discord-presence",
-    }
-    for extension_name, extension_id in extension_ids.items():
-        relative = (
-            "extensions/first-party/"
-            f"alcomd-extension-{extension_name}/package.json"
-        )
-        manifest = load_json(relative)
-        require(manifest["schema"] == 1, f"Unsupported extension schema: {relative}")
-        require(
-            manifest["id"] == extension_id,
-            f"Unexpected first-party extension ID: {relative}",
-        )
-        require(
-            manifest["author"]["name"] == product["product"]["publisher_name"],
-            f"Unexpected first-party extension publisher: {relative}",
-        )
-        require(
-            manifest["license"] == PROJECT_LICENSE,
-            f"Unexpected first-party extension license: {relative}",
-        )
-
     cargo_workspace = load_toml("Cargo.toml")
     workspace_package = cargo_workspace["workspace"]["package"]
     require(
@@ -725,7 +703,6 @@ def main() -> int:
         "apps/alcomd-cli",
         "apps/alcomd-mcp",
         "apps/alcomd-api",
-        "apps/alcomd-extension-host",
         "apps/alcomd-updater",
         "apps/alcomd-gui/src-tauri",
         "crates/alcomd-domain",
@@ -781,10 +758,10 @@ def main() -> int:
             "Win32_System_ApplicationInstallationAndServicing",
             "Win32_System_Com",
             "Win32_System_IO",
+            "Win32_System_JobObjects",
             "Win32_System_Pipes",
             "Win32_System_ProcessStatus",
             "Win32_System_Registry",
-            "Win32_System_RemoteDesktop",
             "Win32_System_StationsAndDesktops",
             "Win32_System_SystemInformation",
             "Win32_System_Threading",
@@ -875,52 +852,26 @@ def main() -> int:
         "Approved M4 archive/hash/normalization dependency closure is not locked",
     )
     extension_manifest = load_toml("crates/alcomd-extensions/Cargo.toml")
-    host_manifest = load_toml("apps/alcomd-extension-host/Cargo.toml")
     require(
         "ed25519-dalek" not in extension_manifest["dependencies"],
         "alcomd-extensions package validation uses SHA-256 content digests",
     )
+    # The product supplies no guest engine or component compiler. Check the whole
+    # graph, including build tools and indirect dependencies.
+    forbidden_engines = {"wasmtime", "wit-component"}
     require(
-        host_manifest["dependencies"]["wasmtime"] == {"workspace": True},
-        "alcomd-extension-host must use the approved workspace Wasmtime",
+        not forbidden_engines.intersection(cargo_workspace["workspace"]["dependencies"]),
+        "The native extension protocol needs no embedded component runtime or compiler",
+    )
+    require(
+        not forbidden_engines.intersection(name for name, _ in locked_packages),
+        "An embedded component runtime or compiler entered the product dependency graph",
     )
     ed25519 = cargo_workspace["workspace"]["dependencies"]["ed25519-dalek"]
     require(ed25519["version"] == "=3.0.0", "Unexpected ed25519-dalek version")
     require(
         ed25519["default-features"] is False,
         "ed25519-dalek defaults must be disabled",
-    )
-    wasmtime = cargo_workspace["workspace"]["dependencies"]["wasmtime"]
-    require(wasmtime["version"] == "=48.0.8", "Unexpected Wasmtime version")
-    require(
-        wasmtime["default-features"] is False,
-        "Wasmtime defaults must be disabled",
-    )
-    require(
-        set(wasmtime["features"])
-        == {"async", "component-model", "cranelift", "runtime", "std"},
-        "Unexpected Wasmtime feature set",
-    )
-    for relative in [
-        "apps/alcomd/Cargo.toml",
-        "apps/alcomd-cli/Cargo.toml",
-        "apps/alcomd-gui/src-tauri/Cargo.toml",
-        "crates/alcomd-application/Cargo.toml",
-        "crates/alcomd-client/Cargo.toml",
-        "crates/alcomd-domain/Cargo.toml",
-        "crates/alcomd-platform/Cargo.toml",
-        "crates/alcomd-protocol/Cargo.toml",
-        "crates/alcomd-store/Cargo.toml",
-        "crates/alcomd-vpm/Cargo.toml",
-    ]:
-        manifest = load_toml(relative)
-        require(
-            "wasmtime" not in manifest.get("dependencies", {}),
-            f"Wasmtime escaped the Extension Host graph: {relative}",
-        )
-    require(
-        ("wasmtime", "48.0.8") in locked_packages,
-        "Approved Extension Host Wasmtime version is not locked",
     )
     require(
         ("libsqlite3-sys", "0.38.1") in locked_packages,

@@ -1,5 +1,7 @@
 # M8 管理扩展人工查看准备
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 ## 2026-11-18 本批自动验证通过
 
 `origin/main` 的 `2d6e4bb235bc40e85b93b4159e7a6df729d8602f` 已通过 [CI 44254367013](https://github.com/ALCOMD/ALCOMD/actions/runs/44254367013) 和 [CodeQL 44254366154](https://github.com/ALCOMD/ALCOMD/actions/runs/44254366154) 的首次自动运行。Windows、Ubuntu、macOS 各自完整 Chromium 731/0，四项静态分析均通过。扩展人工检查仍延期，现有窗口和数据未参与本轮自动检查。

@@ -215,6 +215,7 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
             }),
             window: Some(alcomd_protocol::WindowSettingsUpdate {
                 remember_state: Some(true),
+                run_in_background: None,
                 fullscreen: None,
             }),
             network: Some(alcomd_protocol::NetworkSettings {
@@ -760,6 +761,7 @@ default_launch_arguments = ["-logFile", " C:\\logs with spaces\\Editor.log ", ""
 [window]
 remember_state = true
 fullscreen = false
+run_in_background = false
 
 [projects]
 auto_discover = false
@@ -891,6 +893,7 @@ async fn fullscreen_settings_survive_daemon_restart_and_narrow_changes_preserve_
             expected_revision: defaults.revision,
             update: SettingsUpdate {
                 window: Some(alcomd_protocol::WindowSettingsUpdate {
+                    run_in_background: None,
                     fullscreen: Some(true),
                     remember_state: None,
                 }),
@@ -907,6 +910,7 @@ async fn fullscreen_settings_survive_daemon_restart_and_narrow_changes_preserve_
             expected_revision: enabled.revision,
             update: SettingsUpdate {
                 window: Some(alcomd_protocol::WindowSettingsUpdate {
+                    run_in_background: None,
                     fullscreen: None,
                     remember_state: Some(true),
                 }),
@@ -939,6 +943,7 @@ async fn fullscreen_settings_survive_daemon_restart_and_narrow_changes_preserve_
             expected_revision: remembered.revision,
             update: SettingsUpdate {
                 window: Some(alcomd_protocol::WindowSettingsUpdate {
+                    run_in_background: None,
                     fullscreen: Some(false),
                     remember_state: None,
                 }),

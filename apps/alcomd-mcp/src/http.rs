@@ -455,6 +455,12 @@ impl State {
         // Resolve tool metadata after reading the body but before the SDK can
         // send SSE headers.
         let call_writes = match (method, value["params"]["name"].as_str()) {
+            ("tools/call", Some(name))
+                if tools::keyed_extension(name, value["params"]["arguments"].as_object()) =>
+            {
+                // The live catalogue may no longer include a recoverable call.
+                Ok(Some(true))
+            }
             ("tools/call", Some(name)) => {
                 match tokio::time::timeout_at(deadline, tools::descriptor(&mut core, name)).await {
                     Ok(Ok(tool)) => Ok(tool.as_ref().map(tools::descriptor_writes)),
@@ -503,6 +509,9 @@ impl State {
             };
         let service = Arc::new(ProtocolService {
             core: Mutex::new(core),
+            // HTTP has no persistent MCP session. A client can return the
+            // catalog_fingerprint advertised by its own tools/list response.
+            listed_catalog: Default::default(),
             bound: true,
             events_config: Some(config),
             configuration: None,
@@ -859,14 +868,6 @@ impl ServerHandler for HttpHandler {
         // Conservatively retain unknown-write semantics when reserved write controls exist.
         let writing = match bound.call_writes.clone()? {
             Some(writes) => writes,
-            None if params.name.starts_with("alcomd_ext_")
-                && params
-                    .arguments
-                    .as_ref()
-                    .is_some_and(|a| a.contains_key("idempotency_key")) =>
-            {
-                true
-            }
             None => {
                 let builtin = tools::builtin_definition(params.name.as_ref())?
                     .ok_or_else(super::unsupported_method)?;

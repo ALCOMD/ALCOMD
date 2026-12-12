@@ -5,7 +5,7 @@ use alcomd_application::package_archive_limits::MAX_ARCHIVE_BYTES;
 use alcomd_application::{
     ExtensionFilesystemJournalEntry, ExtensionJournalPhase, ExtensionJournalState,
     ExtensionPackageEvidence, ExtensionPlanRecord, ExtensionPresentation, ExtensionSourceKind,
-    ExtensionUiProtocol, M6Error, M6ErrorCode, M6PackageAdapter, M6Store, OperationId,
+    M6Error, M6ErrorCode, M6PackageAdapter, M6Store, OperationId,
 };
 
 use crate::package::ResourceArchiveReader;
@@ -18,7 +18,6 @@ use crate::{
 pub struct ExtensionEngine<S: M6Store> {
     store: S,
     root: PathBuf,
-    tools_validator: Option<PathBuf>,
     source_fetcher: Option<std::sync::Arc<dyn alcomd_application::ExtensionSourceFetcher>>,
     template_importer: Option<TemplateImporter>,
 }
@@ -51,7 +50,6 @@ impl<S: M6Store> ExtensionEngine<S> {
         Ok(Self {
             store,
             root,
-            tools_validator: None,
             source_fetcher: None,
             template_importer: None,
         })
@@ -135,7 +133,7 @@ impl<S: M6Store> ExtensionEngine<S> {
 
     async fn inspect_installed(
         &self,
-        record: alcomd_application::ExtensionRecord,
+        record: ExtensionPackageEvidence,
         live_locator: String,
     ) -> Result<VerifiedExtensionPackage, M6Error> {
         let path = PathBuf::from(live_locator);
@@ -143,13 +141,11 @@ impl<S: M6Store> ExtensionEngine<S> {
             .await
             .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
             .map_err(map_package_error)?;
-        self.validate_tools(&verified).await?;
         if record.extension_id != verified.manifest.id
             || record.version != verified.manifest.version
             || record.api_major != verified.manifest.api
             || record.package_digest != verified.package_digest
-            || record.ui_protocol != manifest_ui_protocol(&verified)
-            || !required_interfaces_supported(&verified.manifest.interfaces.required)
+            || record.manifest_digest != verified.manifest_digest
         {
             return Err(error(M6ErrorCode::PackageInvalid));
         }
@@ -164,113 +160,19 @@ impl<S: M6Store> ExtensionEngine<S> {
         self
     }
 
-    /// A trusted sibling Host validates schemas and the provider ABI without guest execution.
-    pub fn with_tools_validator(mut self, host: PathBuf) -> Self {
-        self.tools_validator = Some(host);
-        self
-    }
-
-    async fn validate_tools(&self, verified: &VerifiedExtensionPackage) -> Result<(), M6Error> {
-        let host = self
-            .tools_validator
-            .clone()
-            .ok_or_else(|| error(M6ErrorCode::ApiUnsupported))?;
-        let root = self.root.join("staging");
-        let bytes = verified.component_bytes.clone();
-        let declarations = serde_json::to_vec(&crate::EntryPreflight {
-            ui: verified.manifest.ui.is_some(),
-            background: verified.manifest.background_integration().enabled,
-            host_resources: verified.manifest.host_resources(),
-            tools: verified.mcp_tools.clone(),
-            commands: verified.cli_commands.clone(),
-        })
-        .map_err(|_| error(M6ErrorCode::PackageInvalid))?;
-        let id = verified.manifest.id.clone();
-        tokio::task::spawn_blocking(move || {
-            use std::io::Write;
-            use std::process::{Command, Stdio};
-            #[cfg(feature = "test-kill-gates")]
-            let trace = |stage: &str, elapsed: Option<std::time::Duration>, exit: Option<i32>| {
-                if std::env::var_os("ALCOMD_TEST_TRACE_EXTENSION_PREFLIGHT").is_some() {
-                    eprintln!(
-                        "extension preflight stage={stage} elapsed_ms={:?} exit={exit:?}",
-                        elapsed.map(|value| value.as_millis())
-                    );
-                }
-            };
-            let directory = root.join(format!("validate-{}", OperationId::new()));
-            std::fs::create_dir(&directory)
-                .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))?;
-            struct TemporaryDirectory(PathBuf);
-            impl Drop for TemporaryDirectory {
-                fn drop(&mut self) {
-                    let _ = std::fs::remove_file(self.0.join("extension.wasm"));
-                    let _ = std::fs::remove_dir(&self.0);
-                }
-            }
-            let _directory = TemporaryDirectory(directory.clone());
-            let path = directory.join("extension.wasm");
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))?;
-            file.write_all(&bytes)
-                .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))?;
-            drop(file);
-            #[cfg(feature = "test-kill-gates")]
-            trace("launch", None, None);
-            let mut child = Command::new(host)
-                .args(["--extension", &id, "--component"])
-                .arg(&path)
-                .arg("--check-entries")
-                .env_clear()
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))?;
-            let write = child
-                .stdin
-                .take()
-                .ok_or_else(|| error(M6ErrorCode::PackageInvalid))
-                .and_then(|mut input| {
-                    input
-                        .write_all(&declarations)
-                        .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))
-                });
-            let started = std::time::Instant::now();
-            let deadline = started + std::time::Duration::from_secs(5);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        #[cfg(feature = "test-kill-gates")]
-                        trace(
-                            if write.is_ok() { "exit" } else { "stdin" },
-                            Some(started.elapsed()),
-                            status.code(),
-                        );
-                        return if status.success() && write.is_ok() {
-                            Ok(())
-                        } else {
-                            Err(error(M6ErrorCode::PackageInvalid))
-                        };
-                    }
-                    Ok(None) if std::time::Instant::now() < deadline => {
-                        std::thread::sleep(std::time::Duration::from_millis(10))
-                    }
-                    _ => {
-                        #[cfg(feature = "test-kill-gates")]
-                        trace("wait_failed_or_expired", Some(started.elapsed()), None);
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(error(M6ErrorCode::PackageInvalid));
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|_| error(M6ErrorCode::Internal))?
+    fn data_path(&self, id: &str) -> Result<PathBuf, M6Error> {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err(error(M6ErrorCode::InvalidInput));
+        }
+        let root = self.root.join("data");
+        if !root.exists() {
+            std::fs::create_dir_all(&root)
+                .map_err(|e| error(M6ErrorCode::RecoveryRequired).with_source(e))?
+        }
+        if std::fs::canonicalize(&root).ok().as_ref() != Some(&root) {
+            return Err(error(M6ErrorCode::RecoveryRequired));
+        }
+        Ok(root.join(id))
     }
 
     fn package_path(&self, plan: &ExtensionPlanRecord) -> PathBuf {
@@ -367,6 +269,9 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         if evidence.extension_id != source.preview.extension_id || evidence.version != version {
             return Err(error(M6ErrorCode::SourceInvalid));
         }
+        if evidence.archive_digest != crate::remote::decode_digest(&selected.zip_sha256)? {
+            return Err(error(M6ErrorCode::IntegrityMismatch));
+        }
         let remote = alcomd_application::ExtensionRemoteSourceEvidence {
             url: source.preview.url.clone(),
             version,
@@ -411,46 +316,79 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                 .await
                 .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))?
                 .map_err(map_package_error)?;
-        self.validate_tools(&verified).await?;
         let resources_source = canonical.clone();
         let _resources = self
             .prepare_resources(&verified, move || {
                 ResourceArchiveReader::from_archive(&resources_source)
             })
             .await?;
-        package_evidence(source_kind, canonical, identity, verified)
+        tokio::task::spawn_blocking(move || {
+            package_evidence(source_kind, canonical, identity, verified)
+        })
+        .await
+        .map_err(|e| error(M6ErrorCode::Internal).with_source(e))?
     }
 
     async fn verify_installed(
         &self,
         record: alcomd_application::ExtensionRecord,
         live_locator: String,
-    ) -> Result<alcomd_application::ExtensionBackgroundIntegration, M6Error> {
-        let verified = self.inspect_installed(record, live_locator).await?;
-        Ok(verified.manifest.background_integration())
+    ) -> Result<Option<String>, M6Error> {
+        let verified = self
+            .inspect_installed(record.evidence, live_locator.clone())
+            .await?;
+        let Some(backend) = verified.manifest.backend else {
+            return Ok(None);
+        };
+        let program = PathBuf::from(live_locator).join(&backend.targets[crate::CURRENT_TARGET]);
+        let metadata = std::fs::symlink_metadata(&program)
+            .map_err(|e| error(M6ErrorCode::PackageInvalid).with_source(e))?;
+        if !metadata.is_file() || metadata.len() == 0 {
+            return Err(error(M6ErrorCode::PackageInvalid));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o100 == 0 {
+                return Err(error(M6ErrorCode::PackageInvalid));
+            }
+        }
+        Ok(Some(
+            program
+                .to_str()
+                .ok_or_else(|| error(M6ErrorCode::PackageInvalid))?
+                .to_owned(),
+        ))
+    }
+
+    fn data_directory(&self, id: &str) -> Result<String, M6Error> {
+        let dir = self.data_path(id)?;
+        if !dir.exists() {
+            std::fs::create_dir(&dir)
+                .map_err(|e| error(M6ErrorCode::RecoveryRequired).with_source(e))?;
+        }
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+            || std::fs::canonicalize(&dir).ok().as_ref() != Some(&dir)
+        {
+            return Err(error(M6ErrorCode::RecoveryRequired));
+        }
+        dir.into_os_string()
+            .into_string()
+            .map_err(|_| error(M6ErrorCode::InvalidInput))
     }
 
     async fn verify_activation(
         &self,
-        record: alcomd_application::ExtensionRecord,
+        evidence: ExtensionPackageEvidence,
         live_locator: String,
-    ) -> Result<
-        (
-            alcomd_application::ExtensionBackgroundIntegration,
-            alcomd_application::ExtensionResources,
-        ),
-        M6Error,
-    > {
-        let resources_source = PathBuf::from(&live_locator);
-        let verified = self.inspect_installed(record, live_locator).await?;
-        let resources = self
-            .prepare_resources(&verified, move || {
-                Ok(ResourceArchiveReader::from_directory(resources_source))
-            })
-            .await?;
-        Ok((verified.manifest.background_integration(), resources))
+    ) -> Result<alcomd_application::ExtensionResources, M6Error> {
+        let path = PathBuf::from(&live_locator);
+        let verified = self.inspect_installed(evidence, live_locator).await?;
+        self.prepare_resources(&verified, move || {
+            Ok(ResourceArchiveReader::from_directory(path))
+        })
+        .await
     }
-
     async fn install(
         &self,
         operation_id: OperationId,
@@ -502,38 +440,15 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
             ExtensionJournalState::Completed,
         )
         .await?;
-        if let Some(remote) = &plan.evidence.remote_source {
-            let pinned = crate::remote::decode_digest(&remote.artifact_sha256)?;
-            let archive = source.clone();
-            tokio::task::spawn_blocking(move || {
-                use sha2::{Digest, Sha256};
-                use std::io::Read;
-                let mut file = std::fs::File::open(&archive)
-                    .map_err(|e| error(M6ErrorCode::PlanStale).with_source(e))?;
-                let mut hash = Sha256::new();
-                let mut buffer = [0u8; 65536];
-                let mut total = 0u64;
-                loop {
-                    let n = file
-                        .read(&mut buffer)
-                        .map_err(|e| error(M6ErrorCode::PlanStale).with_source(e))?;
-                    if n == 0 {
-                        break;
-                    }
-                    total += n as u64;
-                    if total > MAX_ARCHIVE_BYTES {
-                        return Err(error(M6ErrorCode::DownloadTooLarge));
-                    }
-                    hash.update(&buffer[..n]);
-                }
-                let actual: [u8; 32] = hash.finalize().into();
-                if actual != pinned {
-                    return Err(error(M6ErrorCode::IntegrityMismatch));
-                }
-                Ok(())
-            })
+
+        let pinned = plan.evidence.archive_digest;
+        let archive = source.clone();
+        if tokio::task::spawn_blocking(move || archive_sha256(&archive))
             .await
-            .map_err(|_| error(M6ErrorCode::Internal))??;
+            .map_err(|_| error(M6ErrorCode::Internal))??
+            != pinned
+        {
+            return Err(error(M6ErrorCode::IntegrityMismatch));
         }
         let inspect_source = source.clone();
         let verified =
@@ -637,7 +552,7 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         self.journal(
             operation_id,
             &plan,
-            ExtensionJournalPhase::HostStopped,
+            ExtensionJournalPhase::BackendStopped,
             ExtensionJournalState::Completed,
         )
         .await?;
@@ -700,9 +615,27 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         plan: ExtensionPlanRecord,
     ) -> Result<(), M6Error> {
         let staging = self.staging_path(operation_id);
+
+        let data = (plan.action == "uninstall"
+            && plan.data_disposition
+                == Some(alcomd_application::ExtensionDataDisposition::DeleteData))
+        .then(|| self.data_path(&plan.data_directory_id))
+        .transpose()?;
+        let previous = plan
+            .previous_package_digest
+            .filter(|digest| plan.action == "update" && *digest != plan.evidence.package_digest)
+            .map(|digest| {
+                self.root
+                    .join("packages")
+                    .join(&plan.evidence.extension_id)
+                    .join(hex(&digest))
+            });
         let backup = self.backup_path(operation_id);
         tokio::task::spawn_blocking(move || {
-            for path in [staging, backup] {
+            for path in [Some(staging), Some(backup), previous, data]
+                .into_iter()
+                .flatten()
+            {
                 if path.exists() {
                     std::fs::remove_dir_all(path)
                         .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?;
@@ -728,22 +661,39 @@ fn package_evidence(
     source_identity: Vec<u8>,
     package: VerifiedExtensionPackage,
 ) -> Result<ExtensionPackageEvidence, M6Error> {
-    if !required_interfaces_supported(&package.manifest.interfaces.required) {
-        return Err(error(M6ErrorCode::ApiUnsupported));
-    }
+    let archive_digest = archive_sha256(&source)?;
     let source_locator = source
         .to_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| error(M6ErrorCode::PackageInvalid))?;
-    let ui_protocol = manifest_ui_protocol(&package);
-    let mcp_tools = alcomd_application::ExtensionEntryPreview::from_declarations(
-        Some(&package.manifest.id),
-        &package.mcp_tools,
-    )?;
-    let cli_commands =
-        alcomd_application::ExtensionEntryPreview::from_declarations(None, &package.cli_commands)?;
     let presentation = installed_presentation(&package);
+    let author = &package.manifest.author;
+    let mut contact = format!("{} <{}>", author.name, author.email);
+    if let Some(url) = &author.url {
+        contact.push(' ');
+        contact.push_str(url);
+    }
+    let template_digests = package
+        .resources
+        .templates
+        .iter()
+        .map(|item| {
+            let digest = package
+                .resource_archive_digests
+                .get(&item.archive)
+                .ok_or_else(|| error(M6ErrorCode::PackageInvalid))?;
+            Ok((item.key.clone(), *digest))
+        })
+        .collect::<Result<_, M6Error>>()?;
     Ok(ExtensionPackageEvidence {
+        author: contact,
+        repository_keys: package
+            .resources
+            .repositories
+            .iter()
+            .map(|r| (r.url.clone(), r.key.clone()))
+            .collect(),
+        template_digests,
         source_kind,
         source_locator,
         source_identity,
@@ -754,13 +704,14 @@ fn package_evidence(
         profile_version: 1,
         package_digest: package.package_digest,
         manifest_digest: package.manifest_digest,
-        component_digest: package.component_digest,
+
+        archive_digest,
+        backend: package.manifest.backend,
+        pages: package.pages,
+        cli_commands: package.cli_commands,
+        mcp_tools: package.mcp_tools,
         installation_terms: package.manifest.installation_terms,
         remote_source: None,
-        required_permissions: package.manifest.permissions.required,
-        optional_permissions: package.manifest.permissions.optional,
-        mcp_tools,
-        cli_commands,
         resources: alcomd_application::ExtensionResourcePreview {
             repositories: package
                 .resources
@@ -775,24 +726,6 @@ fn package_evidence(
                 .map(|t| t.key)
                 .collect(),
         },
-        required_interfaces: package.manifest.interfaces.required,
-        optional_interfaces: package.manifest.interfaces.optional,
-        ui_protocol,
-    })
-}
-
-fn required_interfaces_supported(interfaces: &[String]) -> bool {
-    interfaces.iter().all(|interface| {
-        alcomd_application::BACKGROUND_INTEGRATION_INTERFACES.contains(&interface.as_str())
-            || matches!(
-                interface.as_str(),
-                "alcomd:extension/host-data@1.0.0"
-                    | "alcomd:extension/host-projects@1.0.0"
-                    | "alcomd:mcp-runtime/observations@1.0.0"
-                    | "alcomd:mcp-transport/observations@1.0.0"
-                    | "alcomd:extension/host-operations@1.0.0"
-                    | "alcomd:extension/host-resources@1.0.0"
-            )
     })
 }
 
@@ -807,26 +740,16 @@ fn verify_plan(
         || evidence.profile_version != 1
         || evidence.package_digest != package.package_digest
         || evidence.manifest_digest != package.manifest_digest
-        || evidence.component_digest != package.component_digest
         || evidence.presentation != installed_presentation(package)
         || evidence.installation_terms != package.manifest.installation_terms
-        || evidence.required_permissions != package.manifest.permissions.required
-        || evidence.optional_permissions != package.manifest.permissions.optional
-        || evidence.required_interfaces != package.manifest.interfaces.required
-        || evidence.optional_interfaces != package.manifest.interfaces.optional
-        || evidence.ui_protocol != manifest_ui_protocol(package)
+        || evidence.backend != package.manifest.backend
+        || evidence.pages != package.pages
+        || evidence.cli_commands != package.cli_commands
+        || evidence.mcp_tools != package.mcp_tools
     {
         return Err(error(M6ErrorCode::PlanStale));
     }
     Ok(())
-}
-
-fn manifest_ui_protocol(package: &VerifiedExtensionPackage) -> Option<ExtensionUiProtocol> {
-    package
-        .manifest
-        .ui
-        .as_ref()
-        .map(|_| ExtensionUiProtocol::PortableV1)
 }
 
 fn installed_presentation(package: &VerifiedExtensionPackage) -> ExtensionPresentation {
@@ -889,21 +812,26 @@ fn test_kill_gate(_checkpoint: &str) -> Result<(), M6Error> {
     Ok(())
 }
 
-#[cfg(test)]
-mod management_interface_tests {
-    use super::required_interfaces_supported;
-
-    #[test]
-    fn additive_management_import_keeps_unknown_and_future_versions_rejected() {
-        assert!(required_interfaces_supported(&[]));
-        assert!(required_interfaces_supported(&[
-            "alcomd:extension/host-data@1.0.0".into(),
-        ]));
-        for unsupported in [
-            "alcomd:mcp-management/issue-credential@1.0.0",
-            "wasi:filesystem/types@0.2.0",
-        ] {
-            assert!(!required_interfaces_supported(&[unsupported.into()]));
+fn archive_sha256(path: &std::path::Path) -> Result<[u8; 32], M6Error> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| error(M6ErrorCode::PlanStale).with_source(e))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    let mut total = 0;
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| error(M6ErrorCode::PlanStale).with_source(e))?;
+        if n == 0 {
+            break;
         }
+        total += n as u64;
+        if total > MAX_ARCHIVE_BYTES {
+            return Err(error(M6ErrorCode::DownloadTooLarge));
+        }
+        hash.update(&buffer[..n]);
     }
+    Ok(hash.finalize().into())
 }

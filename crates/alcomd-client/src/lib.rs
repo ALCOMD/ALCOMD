@@ -373,12 +373,17 @@ impl AlcomdClient {
                 alcomd_protocol::CAPABILITY_BACKUPS_RESTORE_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_EXTENSIONS_LIFECYCLE_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_READ_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_UI_PORTABLE_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_EXTENSIONS_PAGES_V1.to_owned(),
             ],
         };
-        let mut hello: HelloResult = self.call(METHOD_SYSTEM_HELLO, &params).await?;
+        let mut hello: HelloResult = self
+            .call_once(
+                METHOD_SYSTEM_HELLO,
+                &params,
+                read_deadline(METHOD_SYSTEM_HELLO),
+                false,
+            )
+            .await?;
         if hello.rpc_version != params.rpc_version || hello.validate().is_err() {
             self.usable = false;
             return Err(ClientError::InvalidResponse);
@@ -514,14 +519,6 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn extension_permissions_list(
-        &mut self,
-        params: alcomd_protocol::ExtensionPermissionsListParams,
-    ) -> Result<alcomd_protocol::ExtensionPermissionsListResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_PERMISSIONS_LIST, params)
-            .await
-    }
-
     pub async fn extension_inspect_source(
         &mut self,
         params: alcomd_protocol::ExtensionInspectSourceParams,
@@ -547,6 +544,22 @@ impl AlcomdClient {
             .await
     }
 
+    pub async fn extension_install(
+        &mut self,
+        params: alcomd_protocol::ExtensionInstallParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_INSTALL, params)
+            .await
+    }
+
+    pub async fn extension_update(
+        &mut self,
+        params: alcomd_protocol::ExtensionUpdateParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_UPDATE, params)
+            .await
+    }
+
     pub async fn extension_apply_install(
         &mut self,
         params: alcomd_protocol::ExtensionInstallApplyParams,
@@ -556,14 +569,6 @@ impl AlcomdClient {
     }
 
     pub async fn extension_enable(
-        &mut self,
-        params: alcomd_protocol::ExtensionLifecycleParams,
-    ) -> Result<alcomd_protocol::ExtensionResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_ENABLE, params)
-            .await
-    }
-
-    pub async fn extension_enable_with_consent(
         &mut self,
         params: alcomd_protocol::ExtensionEnableParams,
     ) -> Result<alcomd_protocol::ExtensionResult, ClientError> {
@@ -595,51 +600,67 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn extension_set_grant(
+    pub async fn extension_check_update(
         &mut self,
-        params: alcomd_protocol::ExtensionGrantParams,
-    ) -> Result<alcomd_protocol::ExtensionGrantResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_SET_GRANT, params)
+        params: alcomd_protocol::ExtensionIdParams,
+    ) -> Result<alcomd_protocol::ExtensionSourcePreview, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_CHECK_UPDATE, params)
             .await
     }
 
-    pub async fn extension_revoke_grant(
+    pub async fn extension_plan_update(
         &mut self,
-        params: alcomd_protocol::ExtensionGrantParams,
-    ) -> Result<alcomd_protocol::ExtensionGrantResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_REVOKE_GRANT, params)
+        params: alcomd_protocol::ExtensionPlanUpdateParams,
+    ) -> Result<alcomd_protocol::ExtensionPlanResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PLAN_UPDATE, params)
             .await
     }
 
-    pub async fn extension_ui_open(
+    pub async fn extension_apply_update(
         &mut self,
-        params: alcomd_protocol::ExtensionUiOpenParams,
-    ) -> Result<alcomd_protocol::ExtensionUiOpenResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_OPEN, params)
+        params: alcomd_protocol::ExtensionInstallApplyParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_APPLY_UPDATE, params)
             .await
     }
 
-    pub async fn extension_ui_refresh(
+    pub async fn extension_pages_open(
         &mut self,
-        params: alcomd_protocol::ExtensionUiRefreshParams,
-    ) -> Result<alcomd_protocol::ExtensionUiSnapshotResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_REFRESH, params)
+        params: alcomd_protocol::ExtensionPagesOpenParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_OPEN, params)
             .await
     }
 
-    pub async fn extension_ui_dispatch(
+    pub async fn extension_pages_refresh(
         &mut self,
-        params: alcomd_protocol::ExtensionUiDispatchParams,
-    ) -> Result<alcomd_protocol::ExtensionUiDispatchResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_DISPATCH, params)
+        params: alcomd_protocol::ExtensionPagesRefreshParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_REFRESH, params)
             .await
     }
 
-    pub async fn extension_ui_close(
+    pub async fn extension_pages_dispatch(
         &mut self,
-        params: alcomd_protocol::ExtensionUiCloseParams,
-    ) -> Result<alcomd_protocol::ExtensionUiCloseResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_CLOSE, params)
+        params: alcomd_protocol::ExtensionPagesDispatchParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_DISPATCH, params)
+            .await
+    }
+
+    pub async fn extension_pages_close(
+        &mut self,
+        params: alcomd_protocol::ExtensionPagesCloseParams,
+    ) -> Result<alcomd_protocol::ExtensionPagesCloseResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_CLOSE, params)
+            .await
+    }
+
+    pub async fn unity_sessions_current(
+        &mut self,
+        params: alcomd_protocol::UnitySessionsCurrentParams,
+    ) -> Result<alcomd_protocol::UnitySessionsCurrentResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_UNITY_SESSIONS_CURRENT, params)
             .await
     }
 
@@ -1928,7 +1949,7 @@ mod connection_reuse_tests {
                 "capabilities": [CAPABILITY_OPERATIONS_V1, "future.capability.v1"],
                 "dataSchema": 1,
                 "configSchema": 1,
-                "extensionApi": {"major":1,"world":"alcomd:extension/extension-v1@1.0.0"},
+                "extensionApi": {"major":1,"protocol":1},
                 "futureOptional": true
             }),
         ));

@@ -373,6 +373,26 @@ struct PackageResult {
     plan_id: String,
     change_set_fingerprint: String,
 }
+fn valid_extension_task_result(value: &Value) -> bool {
+    let Some(fields) = value.as_object() else {
+        return false;
+    };
+    let outcome = fields.get("outcome").and_then(Value::as_str);
+    match fields.get("source").and_then(Value::as_str) {
+        Some("core_observation") => fields.len() == 2 && outcome == Some("unknown"),
+        Some("extension_report") => {
+            matches!(
+                outcome,
+                Some("started" | "succeeded" | "cancelled" | "failed")
+            ) && match fields.get("progress") {
+                Some(n) => fields.len() == 3 && n.as_u64().is_some_and(|value| value <= 100),
+                None => fields.len() == 2,
+            }
+        }
+        _ => false,
+    }
+}
+
 fn operation(mut value: rpc::Operation) -> Result<Value, Failure> {
     if !canonical_id(&value.operation_id) || !revision(value.revision) {
         return Err(Failure::InvalidCore);
@@ -395,6 +415,14 @@ fn operation(mut value: rpc::Operation) -> Result<Value, Failure> {
             return Ok(snake(
                 serde_json::to_value(value).map_err(|_| Failure::InvalidCore)?,
             ));
+        }
+        if value.kind == "extensions.invoke"
+            && value
+                .result
+                .as_ref()
+                .is_some_and(|v| !valid_extension_task_result(v))
+        {
+            return Err(Failure::InvalidCore);
         }
         if value.kind == "state.check"
             && let Some(result) = value.result.as_ref()
@@ -519,7 +547,7 @@ fn failure_with_profile(cause: Failure, profile: Option<&str>) -> CallToolResult
         {
             error(
                 &e.code,
-                "The extension tool is unavailable or did not complete. Inspect any accepted Core effect before retrying.",
+                "The extension tool is unavailable or did not complete. Inspect any accepted Core operations before retrying.",
                 false,
                 None,
                 false,
@@ -628,27 +656,21 @@ fn extension_result(mut value: rpc::ExtensionMcpToolsCallResult) -> CallToolResu
         value.error = Some("mcp_tool_output_invalid".into());
     }
     let mut result = if value.error.is_some() {
-        CallToolResult::error(vec![ContentBlock::text(if value.core_effect.is_some() {
-            "Core accepted an action, but the extension did not complete. Inspect coreEffect; do not retry automatically."
-        } else {
-            "The extension tool did not complete."
-        })])
+        CallToolResult::error(vec![ContentBlock::text(
+            if !value.operation_ids.is_empty() {
+                "Core accepted operations, but the extension did not complete. Inspect operationIds before retrying."
+            } else {
+                "The extension tool did not complete."
+            },
+        )])
     } else {
         CallToolResult::success(vec![ContentBlock::text(if value.replayed {
-            "Restored the accepted Core effect without rerunning the extension."
+            "Restored the original receipt without rerunning the extension."
         } else {
             "Extension tool completed."
         })])
     };
-    let error = value
-        .error
-        .map(|code| json!({"code":code,"retryable":false}));
-    result.structured_content = Some(json!({
-        "data": value.data,
-        "coreEffect": value.core_effect,
-        "replayed": value.replayed,
-        "error": error
-    }));
+    result.structured_content = Some(json!(value));
     result
 }
 
@@ -656,6 +678,7 @@ pub async fn execute(
     client: &mut AlcomdClient,
     params: CallToolRequestParams,
     events_config: Option<&alcomd_client::ClientConfig>,
+    listed_catalog: Option<String>,
 ) -> Result<CallToolResult, ErrorData> {
     if params
         .arguments
@@ -664,7 +687,7 @@ pub async fn execute(
     {
         return Err(invalid());
     }
-    let result = execute_validated(client, params, events_config).await?;
+    let result = execute_validated(client, params, events_config, listed_catalog).await?;
     if result
         .structured_content
         .as_ref()
@@ -675,30 +698,80 @@ pub async fn execute(
     Ok(result)
 }
 
+/// A key may refer to a durable receipt even after the extension disappears.
+/// Core checks ownership and the request fingerprint before admitting new work.
+pub(crate) fn keyed_extension(
+    name: &str,
+    arguments: Option<&serde_json::Map<String, Value>>,
+) -> bool {
+    name.starts_with("alcomd_ext_")
+        && arguments.is_some_and(|fields| fields.contains_key("idempotency_key"))
+}
+
 async fn execute_validated(
     client: &mut AlcomdClient,
     params: CallToolRequestParams,
     events_config: Option<&alcomd_client::ClientConfig>,
+    listed_catalog: Option<String>,
 ) -> Result<CallToolResult, ErrorData> {
-    let descriptor = match descriptor(client, params.name.as_ref()).await {
-        Ok(value) => value,
-        Err(error) => return Ok(failure(Failure::Remote(error, false))),
+    let keyed = keyed_extension(params.name.as_ref(), params.arguments.as_ref());
+    let descriptor = if keyed {
+        None
+    } else {
+        match descriptor(client, params.name.as_ref()).await {
+            Ok(value) => value,
+            Err(error) => return Ok(failure(Failure::Remote(error, false))),
+        }
     };
-    if let Some(descriptor) = descriptor.as_ref().filter(|entry| entry.origin.is_some()) {
+    if keyed
+        || descriptor
+            .as_ref()
+            .is_some_and(|entry| entry.origin.is_some())
+    {
         if params.input_responses.is_some() || params.request_state.is_some() {
             return Err(invalid());
         }
-        let arguments = Value::Object(params.arguments.unwrap_or_default());
-        let writing = descriptor_writes(descriptor) || arguments.get("idempotency_key").is_some();
+        let mut fields = params.arguments.unwrap_or_default();
+        let catalog_fingerprint = match fields.remove("catalog_fingerprint") {
+            None => listed_catalog,
+            Some(Value::String(value))
+                if value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+            {
+                // For keyed calls an explicitly submitted snapshot takes
+                // precedence. Core still rejects stale snapshots on new calls.
+                if !keyed && listed_catalog.is_some_and(|seen| seen != value) {
+                    return Ok(error(
+                        "revision_conflict",
+                        "The extension catalogue changed. List tools again.",
+                        false,
+                        None,
+                        false,
+                    ));
+                }
+                Some(value)
+            }
+            _ => return Err(invalid()),
+        };
+        let arguments = Value::Object(fields);
+        let writing = keyed || descriptor.as_ref().is_some_and(descriptor_writes);
         let value = match client
             .extension_mcp_tools_call(rpc::ExtensionMcpToolsCallParams {
                 name: params.name.into_owned(),
                 arguments,
+                catalog_fingerprint,
             })
             .await
         {
             Ok(value) => value,
-            Err(error) => return Ok(failure(Failure::Remote(error, writing))),
+            Err(error) => {
+                return Ok(failure_with_profile(
+                    Failure::Remote(error, writing),
+                    Some("extension"),
+                ));
+            }
         };
         return Ok(extension_result(value));
     }
@@ -827,7 +900,7 @@ pub(crate) async fn descriptor(
 pub(crate) async fn list(
     client: &mut AlcomdClient,
     cursor: Option<String>,
-) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+) -> Result<(rmcp::model::ListToolsResult, String), ErrorData> {
     let page = client
         .mcp_tools_catalog(rpc::McpToolsCatalogParams {
             name: None,
@@ -841,15 +914,19 @@ pub(crate) async fn list(
                 None,
             )
         })?;
-    let tools = page.tools.into_iter().map(|tool| {
+    let tools = page.tools.into_iter().map(|mut tool| {
         let writing = descriptor_writes(&tool);
         let annotations = if tool.origin.is_none() {
             builtin_definition(&tool.name)?.and_then(|definition| definition.annotations)
         } else {
+            tool.input_schema["properties"]["catalog_fingerprint"]=json!({
+                "type":"string","const":page.catalog_fingerprint,
+                "description":"Include this value to bind the call to the listed catalogue."
+            });
             None
         };
         let annotations = annotations.map_or_else(
-            || json!({"readOnlyHint":!writing,"destructiveHint":writing,"idempotentHint":!writing,"openWorldHint":false}),
+            || json!({"readOnlyHint":!writing,"destructiveHint":writing,"idempotentHint":!writing,"openWorldHint":tool.origin.is_some()}),
             |value| json!(value),
         );
         serde_json::from_value::<Tool>(json!({"name":tool.name,"title":tool.title,"description":tool.description,"inputSchema":tool.input_schema,"outputSchema":tool.output_schema,"annotations":annotations})).map_err(|_|internal_protocol())
@@ -858,7 +935,7 @@ pub(crate) async fn list(
         .with_ttl_ms(0)
         .with_cache_scope(rmcp::model::CacheScope::Private);
     result.next_cursor = page.next_cursor;
-    Ok(result)
+    Ok((result, page.catalog_fingerprint))
 }
 
 #[cfg(test)]
@@ -866,12 +943,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extension_output_outside_the_wire_range_keeps_the_accepted_effect() {
-        let effect = json!({"kind":"apply","operationId":"11111111-1111-4111-8111-111111111111"});
+    fn extension_output_outside_the_wire_range_keeps_all_accepted_operations() {
+        let operation_ids = vec![
+            "11111111-1111-4111-8111-111111111111".to_owned(),
+            "22222222-2222-4222-8222-222222222222".to_owned(),
+        ];
+        let execution_id = "33333333-3333-4333-8333-333333333333".to_owned();
         for replayed in [false, true] {
             let result = extension_result(rpc::ExtensionMcpToolsCallResult {
                 data: json!({"report":[MAX_SAFE + 1]}),
-                core_effect: Some(effect.clone()),
+                operation_ids: operation_ids.clone(),
+                execution_id: execution_id.clone(),
                 replayed,
                 error: None,
             });
@@ -882,9 +964,10 @@ mod tests {
                 wire,
                 json!({
                     "data":null,
-                    "coreEffect":effect,
+                    "operationIds":operation_ids,
+                    "executionId":execution_id,
                     "replayed":replayed,
-                    "error":{"code":"mcp_tool_output_invalid","retryable":false}
+                    "error":"mcp_tool_output_invalid"
                 })
             );
         }
@@ -908,6 +991,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn task_result_distinguishes_extension_reports_from_core_observations() {
+        for valid in [
+            json!({"source":"extension_report","outcome":"started","progress":0}),
+            json!({"source":"extension_report","outcome":"succeeded","progress":100}),
+            json!({"source":"extension_report","outcome":"failed"}),
+            json!({"source":"extension_report","outcome":"cancelled"}),
+            json!({"source":"core_observation","outcome":"unknown"}),
+        ] {
+            assert!(valid_extension_task_result(&valid));
+        }
+        for invalid in [
+            json!({"source":"extension_report","outcome":"unknown"}),
+            json!({"source":"extension_report","outcome":"started","progress":101}),
+            json!({"source":"extension_report","outcome":"failed","private":"text"}),
+            json!({"source":"core_observation","outcome":"succeeded"}),
+            json!({"source":"core_observation","outcome":"unknown","progress":0}),
+        ] {
+            assert!(!valid_extension_task_result(&invalid));
+        }
+    }
     #[test]
     fn input_contract_rejects_missing_confirmation_unknown_fields_and_unsafe_revisions() {
         let id = "11111111-1111-4111-8111-111111111111";

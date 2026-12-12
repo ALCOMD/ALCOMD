@@ -1,9 +1,10 @@
-use crate::{CliError, ExecutionOptions, confirm_high_impact, confirm_reviewed_plan};
+use crate::{CliError, ExecutionOptions, OutputMode, confirm_high_impact, confirm_reviewed_plan};
 use alcomd_client::AlcomdClient;
 use alcomd_protocol as rpc;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 use serde_json::Value;
+use std::io::{self, Write};
 
 #[derive(Debug, Args)]
 pub(crate) struct Page {
@@ -23,27 +24,16 @@ pub(crate) struct Lifecycle {
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct Grant {
-    extension_id: String,
-    permission: String,
-    #[arg(long)]
-    resource_kind: String,
-    #[arg(long)]
-    resource_id: String,
-    #[arg(long)]
-    expected_grant_revision: u64,
+pub(crate) struct Apply {
+    plan_id: String,
     #[arg(long)]
     idempotency_key: String,
 }
 
-impl From<Grant> for rpc::ExtensionGrantParams {
-    fn from(value: Grant) -> Self {
+impl From<Apply> for rpc::ExtensionInstallApplyParams {
+    fn from(value: Apply) -> Self {
         Self {
-            extension_id: value.extension_id,
-            permission: value.permission,
-            resource_kind: value.resource_kind,
-            resource_id: value.resource_id,
-            expected_grant_revision: value.expected_grant_revision,
+            plan_id: value.plan_id,
             idempotency_key: value.idempotency_key,
         }
     }
@@ -55,60 +45,129 @@ pub(crate) enum DataDisposition {
     DeleteData,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum DataChoice {
+    Reuse,
+    Fresh,
+}
+
+impl From<DataChoice> for rpc::ExtensionDataChoice {
+    fn from(choice: DataChoice) -> Self {
+        match choice {
+            DataChoice::Reuse => Self::Reuse,
+            DataChoice::Fresh => Self::Fresh,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PackageInput {
+    /// Local .alcomdextension file. For a remote package use --url and --version.
+    #[arg(conflicts_with = "url", required_unless_present = "url")]
+    package_path: Option<String>,
+    #[arg(long, requires = "version")]
+    url: Option<String>,
+    #[arg(long, requires = "url")]
+    version: Option<String>,
+    #[arg(long, requires = "url")]
+    expected_source_fingerprint: Option<String>,
+    #[arg(long, value_enum)]
+    data_choice: Option<DataChoice>,
+    /// Supply a stable key to recover a receipt after an interrupted invocation.
+    #[arg(long)]
+    idempotency_key: Option<String>,
+}
+
+fn submission_key(key: Option<String>) -> String {
+    key.unwrap_or_else(|| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        format!("cli-{}-{}", std::process::id(), now.as_nanos())
+    })
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Install a package directly, optionally enabling it immediately.
+    Install {
+        #[command(flatten)]
+        input: PackageInput,
+        #[arg(long)]
+        enable: bool,
+    },
+    /// Replace an installed extension directly, preserving its enabled state.
+    Update {
+        extension_id: String,
+        #[command(flatten)]
+        input: PackageInput,
+        #[arg(long)]
+        expected_revision: Option<u64>,
+    },
     /// List installed extensions. Continue with the cursor from the previous page.
     List(Page),
     /// Read the installed identity, lifecycle status and declared entries.
     Get { extension_id: String },
-    /// Read available permissions and current grants.
-    Permissions {
-        extension_id: String,
-        #[command(flatten)]
-        page: Page,
-    },
     /// Inspect an extension source and obtain its version list and fingerprint.
     InspectSource { url: String },
-    /// Review an extension package and its installation plan.
+    /// Plan a local installation from a package. Defaults to disabled.
     PlanInstall {
         package_path: String,
         #[arg(long, default_value_t = 0)]
         expected_revision: u64,
+        #[arg(long)]
+        enable: bool,
+        #[arg(long, value_enum)]
+        data_choice: Option<DataChoice>,
     },
-    /// Review a selected source version against its inspected fingerprint.
+    /// Request review of a selected source version against its inspected fingerprint.
     PlanInstallFromSource {
         url: String,
         version: String,
         #[arg(long)]
         expected_source_fingerprint: String,
+        #[arg(long)]
+        enable: bool,
+        #[arg(long, value_enum)]
+        data_choice: Option<DataChoice>,
     },
-    /// Apply the reviewed plan with its exact consent fingerprint.
-    ApplyInstall {
-        plan_id: String,
+    /// Submit an installation with its plan ID and key.
+    ApplyInstall(Apply),
+    /// Inspect updates from the current installation source.
+    CheckUpdate { extension_id: String },
+    /// Review the replacement package or a specific version at a remote source.
+    PlanUpdate {
+        extension_id: String,
         #[arg(long)]
-        plan_fingerprint: String,
-        #[arg(long)]
-        accept_terms: bool,
-        #[arg(long)]
-        accept_required_permissions: bool,
-        #[arg(long)]
-        idempotency_key: String,
+        expected_revision: u64,
+        #[arg(long, conflicts_with = "url", required_unless_present = "url")]
+        package_path: Option<String>,
+        #[arg(long, requires_all = ["version", "expected_source_fingerprint"])]
+        url: Option<String>,
+        #[arg(long, requires = "url")]
+        version: Option<String>,
+        #[arg(long, requires = "url")]
+        expected_source_fingerprint: Option<String>,
+        #[arg(long, value_enum)]
+        data_choice: Option<DataChoice>,
     },
-    /// Enable the installed package at the reviewed revision.
+    /// Submit a planned update. Retry with the original request and key.
+    ApplyUpdate(Apply),
+    /// Enable the installed package. Use --recover to retry a quarantined backend.
     Enable {
         #[command(flatten)]
         target: Lifecycle,
         #[arg(long)]
-        activation_package_digest: Option<String>,
+        recover: bool,
     },
     /// Disable the installed package at the reviewed revision.
     Disable(Lifecycle),
-    /// Review removal and choose what happens to extension-owned data.
+    /// Review removal. Extension-owned data is retained by default.
     PlanUninstall {
         extension_id: String,
         #[arg(long)]
         expected_revision: u64,
-        #[arg(long, value_enum)]
+        #[arg(long, value_enum, default_value = "retain-data")]
         data_disposition: DataDisposition,
     },
     /// Apply the original reviewed removal plan.
@@ -117,28 +176,26 @@ pub(crate) enum Command {
         #[arg(long)]
         idempotency_key: String,
     },
-    /// Grant the permission on the selected resource.
-    Grant(Grant),
-    /// Revoke the permission on the selected resource.
-    Revoke(Grant),
 }
 
 impl Command {
     pub(super) fn name(&self) -> &'static str {
         match self {
+            Self::Install { .. } => "extension install",
+            Self::Update { .. } => "extension update",
             Self::List(_) => "extension list",
             Self::Get { .. } => "extension get",
-            Self::Permissions { .. } => "extension permissions",
             Self::InspectSource { .. } => "extension inspect-source",
             Self::PlanInstall { .. } => "extension plan-install",
             Self::PlanInstallFromSource { .. } => "extension plan-install-from-source",
-            Self::ApplyInstall { .. } => "extension apply-install",
+            Self::ApplyInstall(_) => "extension apply-install",
+            Self::CheckUpdate { .. } => "extension check-update",
+            Self::PlanUpdate { .. } => "extension plan-update",
+            Self::ApplyUpdate(_) => "extension apply-update",
             Self::Enable { .. } => "extension enable",
             Self::Disable(_) => "extension disable",
             Self::PlanUninstall { .. } => "extension plan-uninstall",
             Self::ApplyUninstall { .. } => "extension apply-uninstall",
-            Self::Grant(_) => "extension grant",
-            Self::Revoke(_) => "extension revoke",
         }
     }
     pub(super) fn supports_preview(&self) -> bool {
@@ -146,6 +203,7 @@ impl Command {
             self,
             Self::PlanInstall { .. }
                 | Self::PlanInstallFromSource { .. }
+                | Self::PlanUpdate { .. }
                 | Self::PlanUninstall { .. }
         )
     }
@@ -156,6 +214,80 @@ fn output<T: Serialize>(value: T) -> Result<Value, CliError> {
         .map_err(|_| CliError::Client(alcomd_client::ClientError::InvalidResponse))
 }
 
+fn write_update_review(mut out: impl Write, plan: &rpc::ExtensionPlan) -> io::Result<()> {
+    let Some(change) = &plan.update_review else {
+        return Ok(());
+    };
+    let mode = |value| match value {
+        rpc::ExtensionRunMode::Resource => "resource only",
+        rpc::ExtensionRunMode::OnDemand => "on demand",
+        rpc::ExtensionRunMode::FollowCore => "follow_core",
+        rpc::ExtensionRunMode::FollowGui => "follow_gui",
+        rpc::ExtensionRunMode::FollowCli => "follow_cli",
+        rpc::ExtensionRunMode::FollowMcp => "follow_mcp",
+    };
+    let source = plan.installation_source.as_ref().map(|s| s.url.as_str());
+    // Quote every author-controlled string, including control characters.
+    writeln!(
+        out,
+        "Update review for {:?} (installed -> proposed)",
+        plan.extension_id
+    )?;
+    for (label, before, after) in [
+        (
+            "Version",
+            change.previous_version.as_str(),
+            plan.version.as_str(),
+        ),
+        (
+            "Author",
+            change.previous_author.as_str(),
+            change.author.as_str(),
+        ),
+        (
+            "Source",
+            change.previous_source.as_deref().unwrap_or("local file"),
+            source.unwrap_or("local file"),
+        ),
+        (
+            "Run mode",
+            mode(change.previous_run_mode),
+            mode(plan.run_mode),
+        ),
+        (
+            "Package digest",
+            plan.previous_package_digest
+                .as_deref()
+                .unwrap_or("unavailable"),
+            plan.package_digest.as_str(),
+        ),
+    ] {
+        writeln!(out, "  {label:<15} {before:?} -> {after:?}")?;
+    }
+    for (label, changes) in [
+        ("Pages", &change.changed_pages),
+        ("CLI commands", &change.changed_cli_commands),
+        ("MCP tools", &change.changed_mcp_tools),
+        ("Repositories", &change.changed_repositories),
+        ("Templates", &change.changed_templates),
+    ] {
+        if !changes.is_empty() {
+            writeln!(out, "  {label:<15} changed {changes:?}")?;
+        }
+    }
+    Ok(())
+}
+
+fn plan_output(
+    result: rpc::ExtensionPlanResult,
+    options: ExecutionOptions,
+) -> Result<Value, CliError> {
+    if options.output_mode == OutputMode::Human && !options.quiet {
+        write_update_review(io::stderr().lock(), &result.plan).map_err(CliError::LocalIo)?;
+    }
+    output(result)
+}
+
 pub(super) async fn execute(
     client: &mut AlcomdClient,
     command: Command,
@@ -163,6 +295,45 @@ pub(super) async fn execute(
 ) -> Result<Value, CliError> {
     use Command::*;
     match command {
+        Install { input, enable } => output(
+            client
+                .extension_install(rpc::ExtensionInstallParams {
+                    package_path: input
+                        .package_path
+                        .map(|path| crate::absolute_path(path.into()))
+                        .transpose()
+                        .map_err(CliError::LocalIo)?,
+                    url: input.url,
+                    version: input.version,
+                    expected_source_fingerprint: input.expected_source_fingerprint,
+                    data_choice: input.data_choice.map(Into::into),
+                    enable,
+                    idempotency_key: submission_key(input.idempotency_key),
+                })
+                .await?,
+        ),
+        Update {
+            extension_id,
+            input,
+            expected_revision,
+        } => output(
+            client
+                .extension_update(rpc::ExtensionUpdateParams {
+                    package_path: input
+                        .package_path
+                        .map(|path| crate::absolute_path(path.into()))
+                        .transpose()
+                        .map_err(CliError::LocalIo)?,
+                    url: input.url,
+                    version: input.version,
+                    expected_source_fingerprint: input.expected_source_fingerprint,
+                    data_choice: input.data_choice.map(Into::into),
+                    extension_id,
+                    expected_revision,
+                    idempotency_key: submission_key(input.idempotency_key),
+                })
+                .await?,
+        ),
         List(page) => output(
             client
                 .extensions_list(rpc::ExtensionsListParams {
@@ -172,15 +343,6 @@ pub(super) async fn execute(
                 .await?,
         ),
         Get { extension_id } => output(client.extension_get(extension_id).await?),
-        Permissions { extension_id, page } => output(
-            client
-                .extension_permissions_list(rpc::ExtensionPermissionsListParams {
-                    extension_id,
-                    cursor: page.cursor,
-                    limit: page.limit,
-                })
-                .await?,
-        ),
         InspectSource { url } => output(
             client
                 .extension_inspect_source(rpc::ExtensionInspectSourceParams { url })
@@ -189,62 +351,78 @@ pub(super) async fn execute(
         PlanInstall {
             package_path,
             expected_revision,
-        } => output(
+            enable,
+            data_choice,
+        } => plan_output(
             client
                 .extension_plan_install(rpc::ExtensionPlanInstallParams {
                     package_path,
                     expected_revision,
+                    enable,
+                    data_choice: data_choice.map(Into::into),
                     source_kind: rpc::ExtensionSourceKind::LocalOwnerSelected,
                 })
                 .await?,
+            options,
         ),
         PlanInstallFromSource {
             url,
             version,
             expected_source_fingerprint,
-        } => output(
+            enable,
+            data_choice,
+        } => plan_output(
             client
                 .extension_plan_install_from_source(rpc::ExtensionPlanInstallFromSourceParams {
                     url,
                     version,
                     expected_source_fingerprint,
+                    enable,
+                    data_choice: data_choice.map(Into::into),
+                    onboarding: false,
                 })
                 .await?,
+            options,
         ),
-        ApplyInstall {
-            plan_id,
-            plan_fingerprint,
-            accept_terms,
-            accept_required_permissions,
-            idempotency_key,
-        } => {
-            confirm_reviewed_plan(options)?;
-            output(
-                client
-                    .extension_apply_install(rpc::ExtensionInstallApplyParams {
-                        plan_id,
-                        idempotency_key,
-                        consent: rpc::ExtensionInstallConsent {
-                            plan_fingerprint,
-                            installation_terms_accepted: accept_terms,
-                            required_permissions_accepted: accept_required_permissions,
-                        },
-                    })
-                    .await?,
-            )
-        }
-        Enable {
-            target,
-            activation_package_digest,
-        } => {
+        ApplyInstall(apply) => output(client.extension_apply_install(apply.into()).await?),
+        CheckUpdate { extension_id } => output(
+            client
+                .extension_check_update(rpc::ExtensionIdParams { extension_id })
+                .await?,
+        ),
+        PlanUpdate {
+            extension_id,
+            expected_revision,
+            package_path,
+            url,
+            version,
+            expected_source_fingerprint,
+            data_choice,
+        } => plan_output(
+            client
+                .extension_plan_update(rpc::ExtensionPlanUpdateParams {
+                    extension_id,
+                    expected_revision,
+                    package_path,
+                    url,
+                    version,
+                    expected_source_fingerprint,
+                    data_choice: data_choice.map(Into::into),
+                })
+                .await?,
+            options,
+        ),
+        ApplyUpdate(apply) => output(client.extension_apply_update(apply.into()).await?),
+        Enable { target, recover } => {
             confirm_high_impact(options)?;
             output(
                 client
-                    .extension_enable_with_consent(rpc::ExtensionEnableParams {
+                    .extension_enable(rpc::ExtensionEnableParams {
                         extension_id: target.extension_id,
                         expected_revision: target.expected_revision,
                         idempotency_key: target.idempotency_key,
-                        activation_package_digest,
+                        recover,
+                        onboarding: false,
                     })
                     .await?,
             )
@@ -291,13 +469,53 @@ pub(super) async fn execute(
                     .await?,
             )
         }
-        Grant(grant) => {
-            confirm_high_impact(options)?;
-            output(client.extension_set_grant(grant.into()).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frozen_update_review_displays_identity_and_changed_entries_safely() {
+        let mut plan: rpc::ExtensionPlan = serde_json::from_value(serde_json::json!({
+            "displayName":"Importer", "extensionId":"example.importer", "version":"2.0.0",
+            "planId":"b1f14b3b-4926-43a5-b91d-82b8c14d1be0", "action":"update", "state":"planned",
+            "sourceKind":"local_owner_selected", "apiMajor":1, "profileVersion":1, "enable":true,
+            "archiveDigest":"d".repeat(64), "planFingerprint":"e".repeat(64),
+            "previousPackageDigest":"a".repeat(64), "packageDigest":"b".repeat(64),
+            "runMode":"follow_core", "dataDisposition":"retain_data",
+            "pages":[], "cliCommands":[], "mcpTools":[], "resources":{"repositories":[], "templates":[]},
+            "updateReview":{
+                "previousVersion":"1.0.0", "previousRunMode":"on_demand",
+                "previousSource":"https://example.invalid/old", "previousAuthor":"Team A",
+                "author":"Team B\u{1b}[31m", "changedPages":["browse"], "changedCliCommands":["parse"],
+                "changedMcpTools":["inspect"], "changedRepositories":["local-library"], "changedTemplates":["avatar"]
+            }
+        })).expect("frozen update");
+        let mut bytes = Vec::new();
+        write_update_review(&mut bytes, &plan).expect("summary");
+        let summary = String::from_utf8(bytes).expect("terminal UTF-8");
+        for value in [
+            "1.0.0",
+            "2.0.0",
+            "https://example.invalid/old",
+            "local file",
+            "Team A",
+            "Team B",
+            "on demand",
+            "follow_core",
+            "browse",
+            "parse",
+            "inspect",
+            "local-library",
+            "avatar",
+        ] {
+            assert!(summary.contains(value), "{value}");
         }
-        Revoke(grant) => {
-            confirm_high_impact(options)?;
-            output(client.extension_revoke_grant(grant.into()).await?)
-        }
+        assert!(!summary.contains('\u{1b}'));
+        plan.update_review = None;
+        let mut bytes = Vec::new();
+        write_update_review(&mut bytes, &plan).expect("no comparison");
+        assert!(bytes.is_empty());
     }
 }

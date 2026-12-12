@@ -109,7 +109,7 @@ mod tests {
                 work.push(state.work.lock().await);
             }
             let _repository_preview = state.repository.lock().await;
-            let _extension_dispatch = state.extension_ui.lock().await;
+            let _extension_dispatch = state.extension_pages.lock().await;
             let mut queued_work = pin!(state.work.lock());
             assert!(
                 poll_fn(|cx| Poll::Ready(queued_work.as_mut().poll(cx)))

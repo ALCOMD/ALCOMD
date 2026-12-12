@@ -10,7 +10,6 @@ use serde::Deserialize;
 mod distribution;
 mod release_catalog;
 
-const LICENSE: &str = "AGPL-3.0-only";
 const FORBIDDEN_PRODUCTION_TOKENS: &[&str] = &["com.cqmhv.", "CQMHV", "alcomd3-mcp", "ALCOMD3.exe"];
 const PRODUCTION_ROOTS: &[&str] = &["apps", "crates", "extensions", "packages", "sdk"];
 const REQUIRED_PATHS: &[&str] = &[
@@ -27,7 +26,7 @@ const REQUIRED_PATHS: &[&str] = &[
     "apps/alcomd-cli",
     "apps/alcomd-mcp",
     "apps/alcomd-updater",
-    "extensions/first-party/alcomd-extension-discord",
+    "packages/alcomd-extension-sdk",
 ];
 
 type Member = (&'static str, &'static str, &'static [&'static str]);
@@ -55,14 +54,9 @@ const MEMBERS: &[Member] = &[
     (
         "apps/alcomd-mcp",
         "alcomd-mcp",
-        &["alcomd-client", "alcomd-protocol"],
+        &["alcomd-client", "alcomd-platform", "alcomd-protocol"],
     ),
     ("apps/alcomd-api", "alcomd-api", &["alcomd-client"]),
-    (
-        "apps/alcomd-extension-host",
-        "alcomd-extension-host",
-        &["alcomd-application", "alcomd-extensions"],
-    ),
     (
         "apps/alcomd-updater",
         "alcomd-updater",
@@ -174,13 +168,13 @@ struct Identity {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Binaries {
     daemon: String,
     gui: String,
     cli: String,
     mcp: String,
     api: String,
-    extension_host: String,
     updater: String,
     importer: String,
 }
@@ -192,40 +186,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match command.as_str() {
         "check" => check(&root),
         "tree" => print_tree(&root),
-        "component" => encode_component(),
         "dist" => Ok(distribution::run(&root)?),
         "release-catalog" => Ok(release_catalog::run(&root)?),
         other => Err(format!("unknown xtask command: {other}").into()),
     }
-}
-
-/// Development packaging only: the encoder validates the component before creating a new file.
-fn encode_component() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write;
-    let mut args = env::args().skip(2);
-    let input = args
-        .next()
-        .ok_or("usage: cargo xtask component <core.wasm> <new-component.wasm>")?;
-    let output = args.next().ok_or("missing component output path")?;
-    if args.next().is_some() {
-        return Err("unexpected component argument".into());
-    }
-    let bytes = fs::read(input)?;
-    let component = wit_component::ComponentEncoder::default()
-        .module(&bytes)?
-        .validate(true)
-        .encode()?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&output)?;
-    if let Err(error) = file.write_all(&component).and_then(|()| file.sync_all()) {
-        drop(file);
-        // Only this invocation's exclusively-created output can be removed.
-        let _ = fs::remove_file(&output);
-        return Err(error.into());
-    }
-    Ok(())
 }
 
 fn workspace_root() -> PathBuf {
@@ -349,7 +313,7 @@ fn check_unsafe_boundary(
         "crates/alcomd-platform/src/windows_unity_version.rs",
         // M7: Windows-owned event, process and window handles stay in the native adapter.
         "crates/alcomd-platform/src/windows_unity_window.rs",
-        // M9: outbound named-pipe peer, process token, and Authenticode inspection.
+        // Core pipe peer, installation image path and Authenticode inspection.
         "crates/alcomd-platform/src/windows_local_ipc.rs",
         // Windows file publication, deletion through a verified handle, and maintenance leases.
         "crates/alcomd-platform/src/windows_file_publish.rs",
@@ -532,11 +496,6 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
         ("CLI binary", product.binaries.cli.as_str(), "alcomd-cli"),
         ("MCP binary", product.binaries.mcp.as_str(), "alcomd-mcp"),
         ("API binary", product.binaries.api.as_str(), "alcomd-api"),
-        (
-            "extension host binary",
-            product.binaries.extension_host.as_str(),
-            "alcomd-extension-host",
-        ),
         (
             "updater binary",
             product.binaries.updater.as_str(),
@@ -755,21 +714,6 @@ fn check_derived_identity(
         if actual != Some(expected.as_str()) {
             errors.push(format!("{label} does not match alcomd.product.toml"));
         }
-    }
-
-    let relative = "extensions/first-party/alcomd-extension-discord/package.json";
-    let manifest: serde_json::Value = read_json(&root.join(relative))?;
-    let expected_id = format!("{}-discord-presence", product.identity.bundle_identifier);
-    if manifest["id"].as_str() != Some(&expected_id) {
-        errors.push(format!("{relative} ID does not match alcomd.product.toml"));
-    }
-    if manifest["author"]["name"].as_str() != Some(product.product.publisher_name.as_str()) {
-        errors.push(format!(
-            "{relative} publisher does not match alcomd.product.toml"
-        ));
-    }
-    if manifest["license"].as_str() != Some(LICENSE) {
-        errors.push(format!("{relative} must use {LICENSE}"));
     }
 
     let identity_tokens = [

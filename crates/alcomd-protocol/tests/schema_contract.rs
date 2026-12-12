@@ -676,7 +676,9 @@ fn installed_extension_record_carries_verified_presentation() {
         "displayName": "Example", "description": "An installed extension.",
         "localizations": {"fr-CA": {"description": "Une extension installée."}},
         "packageDigest": "a".repeat(64), "desiredState": "installed_disabled",
-        "quarantineState": "clear", "runtimeState": "stopped", "grantRevision": 1,
+        "quarantineState": "clear", "runtimeState": "stopped", "runMode":"resource",
+        "archiveDigest":"b".repeat(64), "pages":[], "mcpTools":[], "cliCommands":[],
+        "resources":{"repositories":[],"templates":["demo"]},
         "lifecycleGeneration": 1, "revision": 1
     });
     let typed: alcomd_protocol::ExtensionRecord =
@@ -693,88 +695,21 @@ fn installed_extension_record_carries_verified_presentation() {
 }
 
 #[test]
-fn m6_permissions_read_contract_is_bounded_owner_scoped_and_snapshot_bound() {
+fn extension_plan_binds_package_and_entries() {
     let contract = schema("m6-extension-runtime");
-    assert_eq!(
-        contract["x-alcomd-method-permissions"]["extensions.permissions.list"],
-        json!(["extensions.read"])
-    );
-    assert_eq!(
-        contract["x-alcomd-method-results"]["extensions.permissions.list"],
-        "#/$defs/permissionsListResult"
-    );
-    assert_eq!(
-        contract["x-alcomd-permissions-pagination"]["order"],
-        json!(["permission", "resourceKind", "resourceId"])
-    );
-    assert_eq!(
-        contract["x-alcomd-permissions-pagination"]["changedSnapshotError"],
-        "revision_conflict"
-    );
-    assert_eq!(contract["$defs"]["permissionDeclarations"]["maxItems"], 64);
-    assert_eq!(
-        contract["$defs"]["permissionDeclarations"]["items"]["maxLength"],
-        128
-    );
-    assert_eq!(
-        contract["$defs"]["permissionsListParams"]["additionalProperties"],
-        false
-    );
-    assert_eq!(
-        contract["$defs"]["permissionsListParams"]["properties"]["limit"]["maximum"],
-        1_000
-    );
-    let params: alcomd_protocol::ExtensionPermissionsListParams =
-        serde_json::from_value(json!({"extensionId":"dev.example.fixture"}))
-            .expect("optional paging");
-    assert!(params.cursor.is_none());
-    assert!(params.limit.is_none());
-    assert!(
-        serde_json::from_value::<alcomd_protocol::ExtensionPermissionsListParams>(
-            json!({"extensionId":"dev.example.fixture", "owner":"other"})
-        )
-        .is_err()
-    );
-    assert_eq!(
-        contract["$defs"]["permissionGrant"]["properties"]["resourceKind"]["enum"],
-        json!(["Extension", "Global", "LocalIpcTarget"])
-    );
-    assert_eq!(
-        contract["$defs"]["permissionScope"]["oneOf"][1]["properties"]["resourceKind"]["const"],
-        "Global"
-    );
-    assert_eq!(
-        contract["$defs"]["permissionScope"]["oneOf"][1]["properties"]["resourceId"]["const"],
-        "*"
-    );
-    let local_scope = &contract["$defs"]["permissionScope"]["oneOf"][2]["properties"];
-    assert_eq!(local_scope["permission"]["const"], "local-ipc.connect");
-    assert_eq!(local_scope["resourceKind"]["const"], "LocalIpcTarget");
-    assert_eq!(local_scope["resourceId"]["minLength"], 64);
-    assert_eq!(local_scope["resourceId"]["maxLength"], 64);
-    let result = alcomd_protocol::ExtensionPermissionsListResult {
-        available_permissions: vec!["projects.read".to_owned()],
-        extension_id: "dev.example.fixture".to_owned(),
-        grant_revision: 3,
-        required_permissions: vec!["background.run".to_owned()],
-        optional_permissions: vec!["projects.read".to_owned()],
-        grants: vec![alcomd_protocol::ExtensionPermissionGrant {
-            permission: "projects.read".to_owned(),
-            resource_kind: "Global".to_owned(),
-            resource_id: "*".to_owned(),
-        }],
-        next_cursor: None,
-    };
-    let value = serde_json::to_value(result).expect("typed permissions result");
-    assert_eq!(
-        value,
-        json!({"availablePermissions":["projects.read"],"extensionId":"dev.example.fixture","grantRevision":3,"requiredPermissions":["background.run"],"optionalPermissions":["projects.read"],"grants":[{"permission":"projects.read","resourceKind":"Global","resourceId":"*"}]})
-    );
     let required = contract["$defs"]["planRecord"]["required"]
         .as_array()
-        .expect("plan required fields");
-    assert!(required.contains(&json!("requiredPermissions")));
-    assert!(required.contains(&json!("optionalPermissions")));
+        .expect("array");
+    for field in [
+        "packageDigest",
+        "archiveDigest",
+        "runMode",
+        "enable",
+        "pages",
+        "planFingerprint",
+    ] {
+        assert!(required.contains(&json!(field)));
+    }
 }
 
 #[test]
@@ -1333,7 +1268,7 @@ fn project_launch_config_get_requires_default_and_effective_projection() {
 fn config1_window_settings_are_closed_required_bool_and_false_is_an_explicit_update() {
     use alcomd_protocol::{Settings, SettingsUpdate, WindowSettings};
     for remember_state in [false, true] {
-        let window = json!({"rememberState":remember_state,"fullscreen":false});
+        let window = json!({"rememberState":remember_state,"fullscreen":false,"runInBackground":remember_state});
         let typed: WindowSettings = serde_json::from_value(window.clone()).expect("window setting");
         assert_eq!(typed.remember_state, remember_state);
         let wire = json!({"window":window});
@@ -1975,7 +1910,9 @@ fn m4_operation_and_data_schema_are_compatible_additions() {
             "backups.create",
             "backups.restore",
             "extensions.install",
-            "extensions.uninstall"
+            "extensions.update",
+            "extensions.uninstall",
+            "extensions.invoke"
         ])
     );
     assert!(operation["properties"].get("progress").is_some());
@@ -2526,7 +2463,7 @@ fn m1_examples_match_the_frozen_json_shape() {
                 "daemonVersion": env!("CARGO_PKG_VERSION"),
                 "dataSchema": 1,
                 "configSchema": 1,
-                "extensionApi": {"major":1,"world":"alcomd:extension/extension-v1@1.0.0"},
+                "extensionApi": {"major":1,"protocol":1},
                 "capabilities": []
             }
         })
@@ -2567,7 +2504,7 @@ fn m2_hello_advertises_only_negotiated_capabilities_and_ready_schema() {
             "capabilities": ["state.check.v1", "operations.v1", "events.replay.v1"],
             "dataSchema": 1,
             "configSchema": 1,
-            "extensionApi": {"major":1,"world":"alcomd:extension/extension-v1@1.0.0"}
+            "extensionApi": {"major":1,"protocol":1}
         })
     );
 }
@@ -2972,9 +2909,10 @@ fn config1_fullscreen_is_required_in_snapshots_and_optional_nonnullable_in_narro
         assert_eq!(window.fullscreen, Some(fullscreen));
         assert_eq!(window.remember_state, None);
         assert_eq!(serde_json::to_value(typed).expect("roundtrip"), wire);
-        let complete: WindowSettings =
-            serde_json::from_value(json!({"rememberState":true,"fullscreen":fullscreen}))
-                .expect("complete snapshot");
+        let complete: WindowSettings = serde_json::from_value(
+            json!({"rememberState":true,"fullscreen":fullscreen,"runInBackground":false}),
+        )
+        .expect("complete snapshot");
         assert!(complete.remember_state);
         assert_eq!(complete.fullscreen, fullscreen);
     }
@@ -3003,7 +2941,10 @@ fn config1_fullscreen_is_required_in_snapshots_and_optional_nonnullable_in_narro
     ))
     .expect("Config1 schema");
     let complete = &current["$defs"]["windowSettings"];
-    assert_eq!(complete["required"], json!(["rememberState", "fullscreen"]));
+    assert_eq!(
+        complete["required"],
+        json!(["rememberState", "fullscreen", "runInBackground"])
+    );
     assert_eq!(complete["properties"]["fullscreen"]["type"], "boolean");
     let update = &current["$defs"]["partialUpdate"]["properties"]["window"];
     assert_eq!(update["$ref"], "#/$defs/partialWindowUpdate");
@@ -3013,23 +2954,15 @@ fn config1_fullscreen_is_required_in_snapshots_and_optional_nonnullable_in_narro
 }
 
 #[test]
-fn install_apply_requires_explicit_bounded_plan_consent_and_does_not_change_uninstall() {
-    let base = json!({"planId":"00000000-0000-4000-8000-000000000001","idempotencyKey":"install"});
-    assert!(
-        serde_json::from_value::<alcomd_protocol::ExtensionInstallApplyParams>(base.clone())
-            .is_err()
-    );
+fn apply_needs_only_plan_and_idempotency_key() {
+    let base = json!({"planId":"e9c7ea7c-ecc2-445f-b609-d77f07d181e2","idempotencyKey":"apply"});
     assert!(serde_json::from_value::<alcomd_protocol::ExtensionApplyParams>(base.clone()).is_ok());
     let mut request = base;
-    request["consent"] = json!({"planFingerprint":"a".repeat(64),"installationTermsAccepted":true,"requiredPermissionsAccepted":true});
     assert!(
         serde_json::from_value::<alcomd_protocol::ExtensionInstallApplyParams>(request.clone())
             .is_ok()
     );
-    assert!(
-        serde_json::from_value::<alcomd_protocol::ExtensionApplyParams>(request.clone()).is_err()
-    );
-    request["consent"]["grantAll"] = json!(true);
+    request["unexpected"] = json!(true);
     assert!(
         serde_json::from_value::<alcomd_protocol::ExtensionInstallApplyParams>(request).is_err()
     );

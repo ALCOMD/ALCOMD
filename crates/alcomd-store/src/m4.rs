@@ -338,21 +338,11 @@ pub(super) fn create_package_plan_inner(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(store_error)?;
-    let tool_guard = super::m8_tools::guard(
-        &transaction,
-        alcomd_application::ToolOperation::PlanUninstall,
-    )
-    .map_err(|_| M4Error::new(M4ErrorCode::PermissionDenied))?;
     if let Some(authentication) = authentication {
-        if tool_guard.is_some() {
-            return Err(denied());
-        }
         require_delegated_access(&transaction, owner, authentication, false)?;
         delegated_project_content_revision(&transaction, draft.project_id)?;
         validate_delegated_pins(&transaction, &draft.source_set)?;
-    } else if owner.as_str().starts_with("mcp:")
-        && (tool_guard.is_none() || draft.action != PlanAction::Remove)
-    {
+    } else if owner.as_str().starts_with("mcp:") {
         return Err(denied());
     }
     let content_revision = transaction
@@ -438,7 +428,6 @@ pub(super) fn create_package_plan_inner(
         }),
     )
     .map_err(|error| M4Error::from(error.kind()).with_source(error))?;
-    super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::PlanUninstall,serde_json::json!({"kind":"plan","planId":record.plan_id.to_string(),"projectRevision":record.project_revision.get(),"changeSetFingerprint":alcomd_application::encode_hex(&record.change_set_fingerprint)})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;
     transaction.commit().map_err(store_error)?;
     Ok(record)
 }
@@ -489,22 +478,8 @@ pub(super) fn accept_package_plan_inner(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(store_error)?;
-    let tool_guard =
-        super::m8_tools::guard(&transaction, alcomd_application::ToolOperation::ApplyPlan)
-            .map_err(|_| M4Error::new(M4ErrorCode::PermissionDenied))?;
-    if let Some(tool) = tool_guard.as_ref()
-        && (tool.control["plan_id"].as_str() != Some(plan_id.to_string().as_str())
-            || tool.control["expected_revision"].as_u64() != Some(expected_revision.get())
-            || tool.control["confirm"] != true
-            || tool.control["idempotency_key"].as_str() != Some(idempotency_key.as_str()))
-    {
-        return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-    }
     let delegated_content_revision = if let Some(authentication) = authentication {
         let plan = load_plan(&transaction, owner, plan_id)?;
-        if tool_guard.is_some() {
-            return Err(denied());
-        }
         require_delegated_access(&transaction, owner, authentication, true)?;
         if plan.state == PlanState::Unapplied {
             validate_delegated_pins(&transaction, &plan.source_set)?;
@@ -514,11 +489,7 @@ pub(super) fn accept_package_plan_inner(
             plan.project_id,
         )?)
     } else if owner.as_str().starts_with("mcp:") {
-        if tool_guard.is_none() {
-            return Err(denied());
-        }
-        let plan = load_plan(&transaction, owner, plan_id)?;
-        Some(require_mcp_removal_write(&transaction, owner, &plan)?)
+        return Err(denied());
     } else {
         None
     };
@@ -540,7 +511,6 @@ pub(super) fn accept_package_plan_inner(
             serde_json::from_str(&response_json).map_err(|_| internal())?;
         outcome.replayed = true;
         outcome.schedule = false;
-        super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::ApplyPlan,serde_json::json!({"kind":"apply","operationId":outcome.operation_id.to_string(),"replayed":true})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;
         transaction.commit().map_err(store_error)?;
         return Ok(outcome);
     }
@@ -652,7 +622,6 @@ pub(super) fn accept_package_plan_inner(
             ],
         )
         .map_err(store_error)?;
-    super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::ApplyPlan,serde_json::json!({"kind":"apply","operationId":saved.operation_id.to_string(),"replayed":saved.replayed})).map_err(|_|M4Error::new(M4ErrorCode::PermissionDenied))?;
     transaction.commit().map_err(store_error)?;
     Ok(saved)
 }
@@ -667,18 +636,22 @@ fn require_delegated_access(
     authentication: &alcomd_application::ToolAuthentication,
     apply: bool,
 ) -> Result<(), M4Error> {
-    use alcomd_application::ToolOperation;
+    use alcomd_application::Permission;
     let access = authentication.access();
     if !access.is_mcp_client() || access.principal() != actor {
         return Err(denied());
     }
-    let operation = if apply {
-        ToolOperation::ApplyPlan
-    } else {
-        ToolOperation::PlanUninstall
-    };
-    for permission in operation.permissions() {
-        access.require(*permission).map_err(|_| denied())?;
+    for permission in [
+        Permission::ProjectsRead,
+        Permission::RepositoriesRead,
+        Permission::PackagesRead,
+    ] {
+        access.require(permission).map_err(|_| denied())?;
+    }
+    if apply {
+        access
+            .require(Permission::PackagesManage)
+            .map_err(|_| denied())?;
     }
     Ok(())
 }
@@ -746,25 +719,6 @@ pub(super) fn validate_delegated_pins(
 }
 
 /// This check executes in the acceptance transaction, before any idempotency replay.
-fn require_mcp_removal_write(
-    db: &Connection,
-    actor: &PrincipalId,
-    plan: &PackagePlanRecord,
-) -> Result<i64, M4Error> {
-    if plan.action != PlanAction::Remove || !plan.source_set.is_empty() {
-        return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-    }
-    db.query_row(
-        "SELECT p.content_revision FROM projects p
-         WHERE p.project_id=?2 AND ?1='mcp:local' AND p.owner_principal_id='builtin:local-owner'",
-        params![actor.as_str(), plan.project_id.to_string()],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(store_error)?
-    .ok_or_else(|| M4Error::new(M4ErrorCode::PermissionDenied))
-}
-
 /// Authority is the accepted Operation/Plan/journal binding, not current grants.
 /// Revocation blocks new requests; it cannot retarget or implicitly cancel an accepted job.
 fn accepted_resource_owner(

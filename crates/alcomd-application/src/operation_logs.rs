@@ -1,5 +1,6 @@
 //! Core-owned, append-only facts about business execution, independent of UI feedback.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
 use std::pin::Pin;
@@ -36,6 +37,7 @@ pub enum LogOutcome {
     Failed,
     Cancelled,
     Waiting,
+    Unknown,
 }
 
 impl LogOutcome {
@@ -46,7 +48,101 @@ impl LogOutcome {
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
             Self::Waiting => "waiting",
+            Self::Unknown => "unknown",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    CoreExecution,
+    CoreObservation,
+    ExtensionReport,
+}
+
+impl LogSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CoreExecution => "core_execution",
+            Self::CoreObservation => "core_observation",
+            Self::ExtensionReport => "extension_report",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogExtension {
+    pub extension_id: String,
+    pub version: String,
+    pub package_digest: String,
+    pub display_name: String,
+    pub localized_names: BTreeMap<String, String>,
+}
+
+/// Supplied by Core for one dispatch or autonomous activity, never deserialized from the backend.
+#[derive(Clone, Debug)]
+pub struct ExtensionLogContext {
+    pub instance: crate::ExtensionInstance,
+    pub owner: PrincipalId,
+    pub actor: String,
+    pub execution_id: String,
+    pub parent_execution_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionActivityReport {
+    pub event_id: String,
+    pub action: String,
+    pub step: String,
+    pub outcome: LogOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
+}
+
+impl ExtensionActivityReport {
+    pub fn valid(&self, context: &ExtensionLogContext) -> bool {
+        let local_key = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        local_key(&self.event_id)
+            && local_key(&self.action)
+            && local_key(&self.step)
+            && self
+                .execution_id
+                .as_ref()
+                .is_none_or(|id| id == &context.execution_id)
+            && self.details.as_deref().is_none_or(|text| {
+                // A short, single-line summary. Protocol payloads, paths, URLs and
+                // credential material do not belong in the activity channel.
+                let lower = text.to_ascii_lowercase();
+                !text.trim().is_empty()
+                    && text.len() <= 512
+                    && !text.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c, '{' | '}' | '[' | ']' | '\\' | '/' | '=' | '"')
+                    })
+                    && ![
+                        "authorization",
+                        "bearer",
+                        "password",
+                        "secret",
+                        "token",
+                        "api_key",
+                        "api-key",
+                        "cookie",
+                        "private key",
+                        "credential",
+                    ]
+                    .iter()
+                    .any(|keyword| lower.contains(keyword))
+            })
     }
 }
 
@@ -89,6 +185,12 @@ pub struct OperationLogEntry {
     pub sequence: u64,
     pub entry_id: String,
     pub execution_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_execution_id: Option<String>,
+    pub principal_id: String,
+    pub source: LogSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension: Option<LogExtension>,
     /// The invoking program/entry point, never an inferred human/AI identity.
     pub actor: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,8 +208,12 @@ pub struct OperationLogEntry {
 impl OperationLogEntry {
     pub fn operation_type(&self) -> Option<OperationLogType> {
         use OperationLogType::{Maintenance, Open, Passive, Read, Write};
+        if self.source == LogSource::ExtensionReport {
+            return Some(Passive);
+        }
         match self.action.as_str() {
             "projects.register" if self.actor == "Core" => Some(Passive),
+            "extensions.invoke" | "extensions.activity" => Some(Passive),
             "projects.refreshAll" | "repositories.refresh" | "packages.userPackages.refresh" => {
                 Some(Read)
             }
@@ -142,7 +248,7 @@ impl OperationLogEntry {
             | "extensions.uninstall"
             | "extensions.enable"
             | "extensions.disable"
-            | "extensions.permission"
+            | "extensions.update"
             | "unity.projectLaunchConfig"
             | "unity.installations.register"
             | "unity.installations.remove"
@@ -159,6 +265,12 @@ impl OperationLogEntry {
             Some(self.step.as_str()),
             Some(self.outcome.as_str()),
             Some(self.execution_id.as_str()),
+            self.operation_id.as_deref(),
+            self.parent_execution_id.as_deref(),
+            Some(self.principal_id.as_str()),
+            Some(self.source.as_str()),
+            self.extension.as_ref().map(|ext| ext.display_name.as_str()),
+            self.extension.as_ref().map(|ext| ext.extension_id.as_str()),
             self.operation_type().map(OperationLogType::as_str),
             target.and_then(|t| t.name.as_deref()),
             target.and_then(|t| t.path.as_deref()),
@@ -167,12 +279,22 @@ impl OperationLogEntry {
         .into_iter()
         .flatten()
         .any(|value| value.to_lowercase().contains(normalized))
+            || self.extension.as_ref().is_some_and(|ext| {
+                ext.localized_names
+                    .values()
+                    .any(|name| name.to_lowercase().contains(normalized))
+            })
     }
 
     pub fn valid(&self) -> bool {
         self.sequence <= LOG_MAX_SAFE_SEQUENCE
             && self.entry_id.len() == 36
             && self.execution_id.len() == 36
+            && self
+                .parent_execution_id
+                .as_ref()
+                .is_none_or(|id| id.len() == 36 && id != &self.execution_id)
+            && (1..=128).contains(&self.principal_id.len())
             && !self.actor.is_empty()
             && self.actor.len() <= LOG_MAX_ACTOR_BYTES
             && !self.action.is_empty()
@@ -198,6 +320,9 @@ pub struct LogFilter {
     pub actor: Option<String>,
     pub outcome: Option<LogOutcome>,
     pub operation_type: Option<OperationLogType>,
+    pub source: Option<LogSource>,
+    pub extension_id: Option<String>,
+    pub related_execution_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -211,6 +336,17 @@ pub struct OperationLogQuery {
 impl OperationLogQuery {
     pub fn valid(&self) -> bool {
         (1..=200).contains(&self.limit)
+            && self.filter.extension_id.as_ref().is_none_or(|id| {
+                (3..=255).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+            })
+            && self
+                .filter
+                .related_execution_id
+                .as_ref()
+                .is_none_or(|id| OperationId::parse(id).is_ok())
             && !(self.before_sequence.is_some() && self.after_sequence.is_some())
             && self
                 .filter
@@ -235,6 +371,7 @@ impl OperationLogQuery {
 pub struct OperationLogPage {
     pub entries: Vec<OperationLogEntry>,
     pub actors: Vec<String>,
+    pub extension_ids: Vec<String>,
     pub high_watermark: u64,
     pub has_more: bool,
     pub next_sequence: Option<u64>,
@@ -262,6 +399,7 @@ pub struct LogCall {
     pub owner: PrincipalId,
     pub actor: String,
     pub execution_id: String,
+    pub extension: Option<ExtensionLogContext>,
     // Only explicit, named application steps enter this short buffer. A replay
     // never commits them. An actual store change flushes them in its transaction.
     pending: Arc<Mutex<Vec<OperationLogEntry>>>,
@@ -281,6 +419,10 @@ impl LogCall {
             sequence: 0,
             entry_id: OperationId::new().to_string(),
             execution_id: self.execution_id.clone(),
+            parent_execution_id: None,
+            principal_id: self.owner.as_str().to_owned(),
+            extension: None,
+            source: LogSource::CoreExecution,
             actor: self.actor.clone(),
             operation_id: None,
             occurred_at_ms: log_time_ms(),
@@ -323,6 +465,25 @@ pub async fn with_log_caller<S: OperationLogStore, T>(
     access: &AccessContext,
     body: impl Future<Output = T>,
 ) -> T {
+    with_log_context(store, access, None, body).await
+}
+
+/// Associate a child with a managed dispatch without borrowing the parent's authority.
+pub async fn with_extension_log_caller<S: OperationLogStore, T>(
+    store: S,
+    access: &AccessContext,
+    context: &ExtensionLogContext,
+    body: impl Future<Output = T>,
+) -> T {
+    with_log_context(store, access, Some(context.clone()), body).await
+}
+
+async fn with_log_context<S: OperationLogStore, T>(
+    store: S,
+    access: &AccessContext,
+    extension: Option<ExtensionLogContext>,
+    body: impl Future<Output = T>,
+) -> T {
     let writer: Writer = Arc::new(move |owner, entries| {
         let store = store.clone();
         Box::pin(async move { store.append_operation_logs(owner, entries).await })
@@ -331,6 +492,7 @@ pub async fn with_log_caller<S: OperationLogStore, T>(
         owner: access.principal().clone(),
         actor: access.actor().to_owned(),
         execution_id: OperationId::new().to_string(),
+        extension,
         pending: Arc::default(),
     };
     CALL.scope((call, writer), body).await
@@ -385,6 +547,10 @@ pub async fn log_external_fact(
         sequence: 0,
         entry_id: OperationId::new().to_string(),
         execution_id: call.execution_id,
+        parent_execution_id: None,
+        principal_id: call.owner.as_str().to_owned(),
+        extension: None,
+        source: LogSource::CoreExecution,
         actor: call.actor,
         operation_id: None,
         occurred_at_ms: log_time_ms(),

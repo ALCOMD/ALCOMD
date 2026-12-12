@@ -9,11 +9,11 @@ use std::sync::Arc;
 use alcomd_application::{
     AccessContext, Application, ApplicationError, EventRecord as ApplicationEvent, IdempotencyKey,
     M3Application, M4Application, M5BackupApplication as BackupService,
-    M5UnityApplication as M5Application, M6Application, M7Application,
-    M7CopyApplication as ProjectCopyService, M7DeleteApplication as ProjectDeleteService,
-    M7OfficialApplication, M7UnityMigrationApplication as UnityMigrationService, OperationCursor,
-    OperationId, OperationRecord, OperationState as DomainState, ResourceLockCoordinator, Revision,
-    StateStore, StoreErrorKind, UserPackageApplication as UserPackageService,
+    M5UnityApplication as M5Application, M6Application, M7CopyApplication as ProjectCopyService,
+    M7DeleteApplication as ProjectDeleteService, M7OfficialApplication,
+    M7UnityMigrationApplication as UnityMigrationService, OperationCursor, OperationId,
+    OperationRecord, OperationState as DomainState, ResourceLockCoordinator, Revision, StateStore,
+    StoreErrorKind, UserPackageApplication as UserPackageService,
 };
 use alcomd_platform::{BindError, DaemonInstance, DataConfig, IpcConfig, IpcListener, IpcStream};
 use alcomd_protocol::{
@@ -132,7 +132,6 @@ mod m8_project_assets_rpc;
 mod m8_runtime_rpc;
 mod m8_tools_rpc;
 mod m8_transport_rpc;
-mod m9_runtime;
 mod project_create_rpc;
 mod project_discovery_platform;
 mod project_paths_rpc;
@@ -178,12 +177,6 @@ type M6ExtensionApplication = M6Application<
     alcomd_extensions::ExtensionEngine<StateStoreHandle>,
     m6_runtime::PlatformExtensionRuntime,
 >;
-type M7ExtensionApplication = M7Application<
-    StateStoreHandle,
-    alcomd_extensions::ExtensionEngine<StateStoreHandle>,
-    m6_runtime::PlatformExtensionRuntime,
-    m7_rpc::ProtocolUiValidator,
->;
 type M7OfficialGuiApplication = M7OfficialApplication;
 type ProjectCandidateApplication = alcomd_application::ProjectCandidateApplication<
     StateStoreHandle,
@@ -206,7 +199,6 @@ struct Applications {
     desktop_driver: std::sync::OnceLock<Arc<test_support::ObservedDesktop>>,
     client_registry: alcomd_application::ClientRegistry,
     client_catalog: client_catalog::ClientCatalog,
-    locks: Arc<ResourceLockCoordinator>,
     tools_cursor_key: [u8; 32],
     mcp_runtime: alcomd_application::McpRuntimeObservations,
     mcp_transport: alcomd_application::McpTransportObservations,
@@ -230,7 +222,7 @@ struct Applications {
     project_create: ProjectCreateApplication,
     backups: BackupApplication,
     m6: M6ExtensionApplication,
-    m7: M7ExtensionApplication,
+    m7: m7_rpc::Pages,
     official_gui: M7OfficialGuiApplication,
     candidates: ProjectCandidateApplication,
     project_copy: ProjectCopyApplication,
@@ -484,12 +476,10 @@ async fn initialize_daemon_with_adapters(
         )
         .map_err(|_| BindError::Io(io::Error::other("User Package initialization failed")))?,
     );
-    let extension_runtime = m6_runtime::PlatformExtensionRuntime::new(store.clone())
-        .map_err(|_| BindError::Io(io::Error::other("Extension Host initialization failed")))?;
+    let extension_runtime = m6_runtime::PlatformExtensionRuntime::new();
     let extension_engine =
         alcomd_extensions::ExtensionEngine::new(store.clone(), data_root.join("extensions"))
             .map_err(|_| BindError::Io(io::Error::other("Extension engine initialization failed")))?
-            .with_tools_validator(extension_runtime.host_executable())
             .with_template_importer(project_create.template_archive_write_lock(), move |bytes| {
                 project_create_engine.prepare_extension_template(bytes)
             })
@@ -511,11 +501,8 @@ async fn initialize_daemon_with_adapters(
         extension_runtime.clone(),
         Arc::clone(&locks),
     );
-    m6.recover(current_time_ms()?)
-        .await
-        .map_err(|_| BindError::Io(io::Error::other("Extension recovery failed")))?;
     prune_repository_preferences(&official_gui, &store).await;
-    let m7 = M7Application::new(m6.clone(), m7_rpc::ProtocolUiValidator);
+    let m7 = m7_rpc::Pages::new(extension_runtime.clone());
     if let Ok(defaults) = official_gui
         .observe_storage_directories(&alcomd_application::ConfigSnapshot::default())
         .await
@@ -562,7 +549,6 @@ async fn initialize_daemon_with_adapters(
         desktop_driver: std::sync::OnceLock::new(),
         client_registry: alcomd_application::ClientRegistry::default(),
         client_catalog: client_catalog::ClientCatalog::open(&data_root),
-        locks: Arc::clone(&locks),
         tools_cursor_key,
         mcp_runtime: alcomd_application::McpRuntimeObservations::new(),
         mcp_transport: alcomd_application::McpTransportObservations::new(),
@@ -606,6 +592,12 @@ async fn initialize_daemon_with_adapters(
     applications
         .extension_runtime
         .attach(Arc::downgrade(&applications));
+    applications
+        .m6
+        .recover(current_time_ms()?)
+        .await
+        .map_err(|_| BindError::Io(io::Error::other("Extension recovery failed")))?;
+
     let listener = instance.bind()?;
     Ok((listener, applications))
 }
@@ -643,9 +635,12 @@ where
     let mut connections = tokio::task::JoinSet::new();
     let (stop_admitting, _) = tokio::sync::watch::channel(false);
     let mut uninstalling = false;
+    #[cfg(windows)]
+    let mut pending_report: (Vec<u32>, Option<std::fs::File>) = (Vec::new(), None);
     let mut uninstall_probe_reported = false;
     let mut uninstall_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     uninstall_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut followers = [false; 3];
     let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
@@ -662,12 +657,7 @@ where
     > = tokio::task::JoinSet::new();
     let mut discovery_requested = false;
     let mut repository_refresh_tasks = tokio::task::JoinSet::new();
-    let idle = idle_shutdown::wait(
-        &applications.m2,
-        &applications.m6,
-        idle_shutdown::STARTUP_GRACE,
-        false,
-    );
+    let idle = idle_shutdown::wait(&applications, idle_shutdown::STARTUP_GRACE, false);
     tokio::pin!(idle);
     tokio::pin!(shutdown);
     loop {
@@ -679,9 +669,15 @@ where
                     Ok(requested) => {
                         uninstall_probe_reported = false;
                         if requested != uninstalling {
+                            if !requested {
+                                #[cfg(windows)]
+                                { pending_report=(Vec::new(),None); }
+                                applications.extension_runtime.resume();
+                                applications.m6.resume_runtime(current_time_ms().map_err(bind_as_io)?).await.map_err(|_|io::Error::other("Backend resume failed"))?;
+                            }
                             uninstalling = requested;
                             stop_admitting.send_replace(requested);
-                            idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
+                            idle.set(idle_shutdown::wait(&applications, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
                         }
                     }
                     Err(error) if !uninstall_probe_reported => {
@@ -702,14 +698,24 @@ where
             result = connections.join_next(), if !connections.is_empty() => {
                 let _ = result;
                 if connections.is_empty() {
-                    idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
+                    idle.set(idle_shutdown::wait(&applications, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
                 }
             }
             () = &mut idle, if connections.is_empty() => {
                 if discovery_tasks.is_empty() && repository_refresh_tasks.is_empty() {
-                    break;
+                    if !uninstalling { break; }
+                    let pending=applications.extension_runtime.maintenance().await;
+                    if pending.is_empty(){break}
+                    #[cfg(windows)]
+                    if pending_report.0!=pending{
+                        pending_report.1.take();
+                        match alcomd_platform::report_windows_pending_backends(&std::env::current_exe()?,&pending){
+                            Ok(report)=>pending_report=(pending,report),
+                            Err(error)=>eprintln!("Could not report pending extension processes: {error}"),
+                        }
+                    }
                 }
-                idle.set(idle_shutdown::wait(&applications.m2, &applications.m6, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
+                idle.set(idle_shutdown::wait(&applications, idle_shutdown::DISCONNECTED_GRACE, uninstalling));
             }
             _ = discovery_tick.tick(), if !uninstalling => discovery_requested = true,
             () = applications.repository_refresh_requested.notified(), if !uninstalling && repository_refresh_tasks.is_empty() => {
@@ -741,6 +747,11 @@ where
             }
             _ = discovery_tasks.join_next(), if !discovery_tasks.is_empty() => {}
             _ = runtime_tick.tick(), if !uninstalling => {
+                let connected = applications.client_registry.connected_clients(alcomd_platform::PRODUCT_CLIENT_NAMES);
+                if followers != connected {
+                    applications.m6.clients_changed().await.map_err(|_| io::Error::other("Extension client lifecycle failed"))?;
+                    followers = connected;
+                }
                 applications
                     .m6
                     .maintain_runtime(current_time_ms().map_err(bind_as_io)?)
@@ -884,8 +895,7 @@ async fn serve_connection(
                     if action.response["result"]["operationId"].is_string() =>
                     Some(test_support::McpWriteResponseKind::Apply),
                 Some(alcomd_protocol::METHOD_EXTENSION_MCP_TOOLS_CALL)
-                    if action.response["result"]["coreEffect"]["kind"] == "apply"
-                        && action.response["result"]["coreEffect"]["operationId"].is_string() =>
+                    if action.response["result"]["operationIds"][0].is_string() =>
                     Some(test_support::McpWriteResponseKind::Apply),
                 Some(alcomd_protocol::METHOD_BACKUPS_CREATE)
                     if action.response["result"]["operationId"].is_string() =>
@@ -1027,7 +1037,7 @@ async fn dispatch_payload(
         .is_mcp()
         .then_some(alcomd_application::ToolAuthentication::LocalMcp);
     let public = alcomd_protocol::is_public_native_method(&request.method);
-    let dispatch = dispatch_authenticated(request, state, applications, &access, payload);
+    let dispatch = dispatch_authenticated(request, state, applications, &access, payload, None);
     let action = if let Some(authentication) = authentication {
         alcomd_application::with_workflow_authentication(authentication, dispatch).await
     } else {
@@ -1049,6 +1059,7 @@ async fn dispatch_authenticated(
     applications: &Applications,
     access: &AccessContext,
     payload: &[u8],
+    extension: Option<&alcomd_application::ExtensionLogContext>,
 ) -> DispatchAction {
     let _observed_call = if access.is_mcp_client() {
         alcomd_application::ObservedCoreMethod::parse_static(&request.method).map(|method| {
@@ -1122,6 +1133,14 @@ async fn dispatch_authenticated(
         )
     } else if request.method == METHOD_SYSTEM_STATUS {
         dispatch_status(request, state)
+    } else if let Some(context) = extension {
+        alcomd_application::with_extension_log_caller(
+            applications.store.clone(),
+            access,
+            context,
+            dispatch_m2(request, state, applications, access),
+        )
+        .await
     } else {
         alcomd_application::with_log_caller(
             applications.store.clone(),
@@ -1138,33 +1157,8 @@ async fn dispatch_authenticated(
     action
 }
 
-fn dispatch_hello(request: RequestEnvelope, state: &ConnectionState) -> DispatchAction {
-    if state.handshake_complete {
-        return error_action(
-            Some(request.id),
-            RpcError::handshake_already_completed(),
-            false,
-        );
-    }
-    let hello: HelloParams = match serde_json::from_value(request.params) {
-        Ok(hello) => hello,
-        Err(_) => {
-            return error_action(Some(request.id), RpcError::invalid_request(), false);
-        }
-    };
-    if hello.validate().is_err() {
-        return error_action(Some(request.id), RpcError::invalid_request(), false);
-    }
-    if hello.rpc_version != RPC_VERSION {
-        return error_action(
-            Some(request.id),
-            RpcError::rpc_version_unsupported(hello.rpc_version),
-            true,
-        );
-    }
-    let role = hello.connection_role;
-    let transport_observer = matches!(role, Some(ConnectionRole::McpTransportObserver));
-    let supported = [
+fn supported_capabilities() -> &'static [&'static str] {
+    &[
         alcomd_protocol::CAPABILITY_CLIENTS_CATALOG_V1,
         alcomd_protocol::CAPABILITY_CLIENTS_CONNECTIONS_V1,
         alcomd_protocol::CAPABILITY_DESKTOP_ACTIONS_V1,
@@ -1206,10 +1200,37 @@ fn dispatch_hello(request: RequestEnvelope, state: &ConnectionState) -> Dispatch
         alcomd_protocol::CAPABILITY_BACKUPS_RESTORE_V1,
         alcomd_protocol::CAPABILITY_EXTENSIONS_LIFECYCLE_V1,
         alcomd_protocol::CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1,
-        alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_V1,
-        alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_READ_V1,
-        alcomd_protocol::CAPABILITY_EXTENSIONS_UI_PORTABLE_V1,
-    ];
+        alcomd_protocol::CAPABILITY_EXTENSIONS_PAGES_V1,
+    ]
+}
+
+fn dispatch_hello(request: RequestEnvelope, state: &ConnectionState) -> DispatchAction {
+    if state.handshake_complete {
+        return error_action(
+            Some(request.id),
+            RpcError::handshake_already_completed(),
+            false,
+        );
+    }
+    let hello: HelloParams = match serde_json::from_value(request.params) {
+        Ok(hello) => hello,
+        Err(_) => {
+            return error_action(Some(request.id), RpcError::invalid_request(), false);
+        }
+    };
+    if hello.validate().is_err() {
+        return error_action(Some(request.id), RpcError::invalid_request(), false);
+    }
+    if hello.rpc_version != RPC_VERSION {
+        return error_action(
+            Some(request.id),
+            RpcError::rpc_version_unsupported(hello.rpc_version),
+            true,
+        );
+    }
+    let role = hello.connection_role;
+    let transport_observer = matches!(role, Some(ConnectionRole::McpTransportObserver));
+    let supported = supported_capabilities();
     let client_instance_id = hello.client.instance_id.clone();
     let capabilities = hello
         .capabilities
@@ -1491,22 +1512,15 @@ async fn dispatch_m2(
         _ if request.method.starts_with("extensions.") => {
             if matches!(
                 request.method.as_str(),
-                alcomd_protocol::METHOD_EXTENSIONS_UI_OPEN
-                    | alcomd_protocol::METHOD_EXTENSIONS_UI_REFRESH
-                    | alcomd_protocol::METHOD_EXTENSIONS_UI_DISPATCH
-                    | alcomd_protocol::METHOD_EXTENSIONS_UI_CLOSE
+                alcomd_protocol::METHOD_EXTENSIONS_PAGES_OPEN
+                    | alcomd_protocol::METHOD_EXTENSIONS_PAGES_REFRESH
+                    | alcomd_protocol::METHOD_EXTENSIONS_PAGES_DISPATCH
+                    | alcomd_protocol::METHOD_EXTENSIONS_PAGES_CLOSE
             ) {
-                m7_rpc::dispatch(request, state, &applications.m7, access).await
+                m7_rpc::dispatch(request, state, applications, access).await
             } else {
                 let disabling = request.method == alcomd_protocol::METHOD_EXTENSIONS_DISABLE;
-                let action = m6_rpc::dispatch(
-                    request,
-                    state,
-                    &applications.m6,
-                    access,
-                    &applications.store,
-                )
-                .await;
+                let action = m6_rpc::dispatch(request, state, &applications.m6, access).await;
                 if disabling && action.response.get("result").is_some() {
                     prune_repository_preferences(&applications.official_gui, &applications.store)
                         .await;

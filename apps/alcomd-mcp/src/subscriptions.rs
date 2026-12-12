@@ -92,7 +92,7 @@ impl Prepared {
                 _ = ticks.tick() => {},
             }
             // First tick is immediate, closing the pre-ack snapshot race. A failed
-            // read is never interpreted as an empty catalogue or a grant change.
+            // read is never interpreted as an empty catalogue.
             let current = tokio::select! {
                 biased;
                 () = context.cancelled() => return Ok(()),

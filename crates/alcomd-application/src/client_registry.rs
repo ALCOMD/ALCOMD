@@ -79,6 +79,17 @@ impl ClientRegistry {
         }
     }
 
+    /// Liveness hints only. A client label is never an authorization credential.
+    pub fn connected_clients(&self, names: [&str; 3]) -> [bool; 3] {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        names.map(|name| {
+            state
+                .connections
+                .values()
+                .any(|client| client.client_name.as_deref() == Some(name))
+        })
+    }
+
     pub fn closed(&self, connection_id: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.connections.remove(connection_id);

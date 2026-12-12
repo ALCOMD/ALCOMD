@@ -1,4 +1,4 @@
-//! Shared errors for read-only extension and transport observations.
+//! Shared errors for read-only client and transport observations.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -6,9 +6,6 @@ use serde::{Deserialize, Serialize};
 pub enum ManagementErrorCode {
     InvalidArgument,
     PermissionDenied,
-    ScopeDenied,
-    LeaseExpired,
-    LeaseRevoked,
     RevisionConflict,
     IdempotencyConflict,
     ResourceLimit,

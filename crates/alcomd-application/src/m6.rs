@@ -1,19 +1,13 @@
-pub const EXTENSION_PERMISSIONS: &[&str] = &[
-    "background.run",
-    "projects.read",
-    "projects.manage",
-    "repositories.manage",
-    "mcp.connections.read",
-    "mcp.requests.read",
-    "mcp.subscription-streams.read",
-    "repositories.read",
-    "packages.read",
-    "packages.manage",
-    "operations.read",
-    "operations.cancel",
-    crate::UNITY_SESSION_PERMISSION,
-    crate::LOCAL_IPC_PERMISSION,
-];
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    AccessContext, ExtensionLocalization, IdempotencyKey, OperationId, PlanId, PrincipalId,
+    ResourceKey, ResourceLockCoordinator, Revision,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,46 +29,11 @@ impl ExtensionInstallationTerms {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionInstallConsent {
-    pub plan_fingerprint: String,
-    pub installation_terms_accepted: bool,
-    pub required_permissions_accepted: bool,
-}
-
-pub const EXTENSION_GLOBAL_PERMISSIONS: &[&str] = &[
-    "projects.read",
-    "projects.manage",
-    "repositories.manage",
-    "mcp.connections.read",
-    "mcp.requests.read",
-    "mcp.subscription-streams.read",
-    "repositories.read",
-    "packages.read",
-    "packages.manage",
-    "operations.read",
-    "operations.cancel",
-    crate::UNITY_SESSION_PERMISSION,
-];
-
-use std::collections::BTreeMap;
-use std::future::Future;
-use std::sync::Arc;
-
-use serde::{Deserialize, Serialize};
-
-use crate::{
-    AccessContext, ApplicationError, ExtensionLocalization, IdempotencyKey, OperationId,
-    Permission, PlanId, PrincipalId, ResourceKey, ResourceLockCoordinator, Revision,
-};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionSourceKind {
     NotApplicable,
     LocalOwnerSelected,
-    FirstPartyPackaged,
     RemoteExtensionSource,
 }
 
@@ -111,53 +70,35 @@ pub enum ExtensionDataDisposition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExtensionUiProtocol {
-    PortableV1,
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionDataChoice {
+    Reuse,
+    Fresh,
 }
 
-impl ExtensionUiProtocol {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::PortableV1 => "portable-v1",
-        }
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionRunMode {
+    OnDemand,
+    FollowCore,
+    FollowGui,
+    FollowCli,
+    FollowMcp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionEntryPreview {
-    pub name: String,
-    pub title: String,
-    pub description: String,
-    pub required_permissions: Vec<String>,
-    pub effect: crate::ToolEffect,
+pub struct ExtensionBackend {
+    pub mode: ExtensionRunMode,
+    pub targets: BTreeMap<String, String>,
 }
 
-impl ExtensionEntryPreview {
-    pub fn from_declarations(
-        extension_id: Option<&str>,
-        declarations: &[crate::ToolDeclaration],
-    ) -> Result<Vec<Self>, M6Error> {
-        declarations
-            .iter()
-            .map(|tool| {
-                Ok(Self {
-                    name: extension_id.map_or_else(
-                        || tool.name.clone(),
-                        |id| crate::tool_public_name(id, &tool.name),
-                    ),
-                    title: tool.title.clone(),
-                    description: tool.description.clone(),
-                    required_permissions: tool.permissions(),
-                    effect: tool
-                        .effect()
-                        .map_err(|_| M6Error::new(M6ErrorCode::PackageInvalid))?,
-                })
-            })
-            .collect()
-    }
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionPageDeclaration {
+    pub id: String,
+    pub title: String,
+    pub components: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -191,6 +132,9 @@ impl ExtensionPresentation {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPackageEvidence {
+    pub author: String,
+    pub repository_keys: BTreeMap<String, String>,
+    pub template_digests: BTreeMap<String, [u8; 32]>,
     pub source_kind: ExtensionSourceKind,
     pub source_locator: String,
     pub source_identity: Vec<u8>,
@@ -201,17 +145,42 @@ pub struct ExtensionPackageEvidence {
     pub profile_version: u32,
     pub package_digest: [u8; 32],
     pub manifest_digest: [u8; 32],
-    pub component_digest: [u8; 32],
-    pub required_permissions: Vec<String>,
-    pub optional_permissions: Vec<String>,
+
+    pub archive_digest: [u8; 32],
+    pub backend: Option<ExtensionBackend>,
+    pub pages: Vec<ExtensionPageDeclaration>,
     pub installation_terms: Option<ExtensionInstallationTerms>,
     pub remote_source: Option<crate::ExtensionRemoteSourceEvidence>,
-    pub mcp_tools: Vec<ExtensionEntryPreview>,
-    pub cli_commands: Vec<ExtensionEntryPreview>,
+    pub mcp_tools: Vec<crate::ToolDeclaration>,
+    pub cli_commands: Vec<crate::ToolDeclaration>,
     pub resources: ExtensionResourcePreview,
-    pub required_interfaces: Vec<String>,
-    pub optional_interfaces: Vec<String>,
-    pub ui_protocol: Option<ExtensionUiProtocol>,
+}
+
+pub const VRCHAT_RESOURCES_ID: &str = "com.vrclearn.alcomd-vrchat-resources";
+pub const VRCHAT_RESOURCES_SOURCE: &str = "https://alcomd.github.io/alcomd-vrchat-resources/com.vrclearn.alcomd-vrchat-resources/index.json";
+
+impl ExtensionPackageEvidence {
+    /// The index selection and package bytes are verified separately by the source adapter.
+    pub fn eligible_for_onboarding(&self) -> bool {
+        self.extension_id == VRCHAT_RESOURCES_ID
+            && self.source_kind == ExtensionSourceKind::RemoteExtensionSource
+            && self.remote_source.as_ref().is_some_and(|source| {
+                source.url == VRCHAT_RESOURCES_SOURCE && source.version == self.version
+            })
+            && !self
+                .version
+                .split('+')
+                .next()
+                .unwrap_or_default()
+                .contains('-')
+            && self.api_major == 1
+            && self.installation_terms.is_none()
+            && self.backend.is_none()
+            && self.pages.is_empty()
+            && self.cli_commands.is_empty()
+            && self.mcp_tools.is_empty()
+            && !(self.resources.repositories.is_empty() && self.resources.templates.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -230,7 +199,8 @@ pub struct ExtensionResources {
 
 pub struct ExtensionEnableEvidence {
     pub package_digest: [u8; 32],
-    pub activation: Option<crate::VerifiedExtensionActivation>,
+    pub onboarding: bool,
+    pub recover: bool,
     pub resources: ExtensionResources,
 }
 
@@ -257,6 +227,7 @@ pub fn canonical_extension_repository_url(value: &str) -> Option<String> {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionRecord {
+    pub mode_override: Option<ExtensionRunMode>,
     pub extension_id: String,
     pub version: String,
     pub presentation: ExtensionPresentation,
@@ -265,10 +236,10 @@ pub struct ExtensionRecord {
     pub desired_state: ExtensionDesiredState,
     pub quarantine_state: ExtensionQuarantineState,
     pub runtime_state: ExtensionRuntimeState,
-    pub grant_revision: Revision,
     pub lifecycle_generation: Revision,
     pub revision: Revision,
-    pub ui_protocol: Option<ExtensionUiProtocol>,
+    pub evidence: ExtensionPackageEvidence,
+    pub data_directory_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -297,65 +268,6 @@ pub struct ExtensionPage {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionPermissionGrant {
-    pub permission: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionPermissionsCursor {
-    pub extension_id: String,
-    pub grant_revision: Revision,
-    pub record_revision: Revision,
-    pub package_digest: [u8; 32],
-    pub manifest_digest: [u8; 32],
-    pub component_digest: [u8; 32],
-    pub installed_at_ms: u64,
-    pub install_plan_id: PlanId,
-    pub after: ExtensionPermissionGrant,
-}
-
-impl ExtensionPermissionsCursor {
-    pub fn validate(&self) -> Result<(), M6Error> {
-        let scope_valid = match (
-            self.after.permission.as_str(),
-            self.after.resource_kind.as_str(),
-        ) {
-            ("background.run", "Extension") => self.after.resource_id == self.extension_id,
-            (crate::LOCAL_IPC_PERMISSION, crate::LOCAL_IPC_RESOURCE_KIND) => {
-                crate::valid_local_ipc_scope_key(&self.after.resource_id)
-            }
-            (permission, "Global") if crate::EXTENSION_GLOBAL_PERMISSIONS.contains(&permission) => {
-                self.after.resource_id == "*"
-            }
-            _ => false,
-        };
-        if !valid_extension_id(&self.extension_id)
-            || Revision::new(self.grant_revision.get()).is_none()
-            || Revision::new(self.record_revision.get()).is_none()
-            || self.installed_at_ms > i64::MAX as u64
-            || !scope_valid
-        {
-            return Err(M6Error::new(M6ErrorCode::InvalidInput));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionPermissionsPage {
-    pub extension_id: String,
-    pub grant_revision: Revision,
-    pub required_permissions: Vec<String>,
-    pub optional_permissions: Vec<String>,
-    pub grants: Vec<ExtensionPermissionGrant>,
-    pub next_cursor: Option<ExtensionPermissionsCursor>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPlanRecord {
     pub plan_id: PlanId,
@@ -367,6 +279,12 @@ pub struct ExtensionPlanRecord {
     pub data_disposition: Option<ExtensionDataDisposition>,
     pub plan_fingerprint: [u8; 32],
     pub apply_operation_id: Option<OperationId>,
+    pub enable: bool,
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub onboarding: bool,
+    pub data_directory_id: String,
+    pub previous_package_digest: Option<[u8; 32]>,
+    pub previous_evidence: Option<Box<ExtensionPackageEvidence>>,
     pub created_at_ms: u64,
 }
 
@@ -375,6 +293,9 @@ pub struct ExtensionInstallPlanDraft {
     pub evidence: ExtensionPackageEvidence,
     pub expected_revision: Option<Revision>,
     pub plan_fingerprint: [u8; 32],
+    pub enable: bool,
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub onboarding: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -415,9 +336,8 @@ pub enum ExtensionJournalPhase {
     StagingComplete,
     PublishIntent,
     PackagePublished,
-    GrantsRevoked,
-    LeaseRevoked,
-    HostStopped,
+    Draining,
+    BackendStopped,
     PackageBackupIntent,
     PackageMovedToBackup,
     DataDeleteIntent,
@@ -436,9 +356,8 @@ impl ExtensionJournalPhase {
             Self::StagingComplete => "staging_complete",
             Self::PublishIntent => "publish_intent",
             Self::PackagePublished => "package_published",
-            Self::GrantsRevoked => "grants_revoked",
-            Self::LeaseRevoked => "lease_revoked",
-            Self::HostStopped => "host_stopped",
+            Self::Draining => "draining",
+            Self::BackendStopped => "backend_stopped",
             Self::PackageBackupIntent => "package_backup_intent",
             Self::PackageMovedToBackup => "package_moved_to_backup",
             Self::DataDeleteIntent => "data_delete_intent",
@@ -463,74 +382,21 @@ pub struct ExtensionFilesystemJournalEntry {
     pub updated_at_ms: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionGrantRecord {
-    pub extension_id: String,
-    pub permission: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub granted: bool,
-    pub grant_revision: Revision,
-    pub replayed: bool,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionGrantMutation {
-    pub extension_id: String,
-    pub permission: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub expected_revision: Revision,
-    pub grant: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionDataValue {
-    pub value: Vec<u8>,
-    pub key_revision: Revision,
-    pub namespace_revision: Revision,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionDataWriteResult {
-    pub key_revision: Revision,
-    pub namespace_revision: Revision,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionInstanceLease {
-    pub lease_id: String,
+pub struct ExtensionInstance {
     pub extension_id: String,
     pub instance_id: String,
-    pub principal_id: PrincipalId,
-    pub grant_revision: Revision,
     pub lifecycle_generation: Revision,
+    pub package_digest: [u8; 32],
     pub daemon_epoch: String,
-    pub expires_at_ms: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExtensionStartContext {
-    pub lease: ExtensionInstanceLease,
-    pub component_path: String,
-    pub activation_kind: ExtensionActivationKind,
-    pub background_integration: crate::ExtensionBackgroundIntegration,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExtensionActivationKind {
-    BusinessEntry,
-    Background,
-    InteractiveUi,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExtensionRuntimePoll {
-    pub active: Vec<ExtensionInstanceLease>,
-    pub exited: Vec<ExtensionInstanceLease>,
+    pub instance: ExtensionInstance,
+    pub executable: String,
+    pub data_directory: String,
+    pub mode: ExtensionRunMode,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -548,22 +414,13 @@ pub struct ExtensionCrashDecision {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExtensionStopReason {
+    Crashed,
     Disabled,
-    PermissionRevoked,
-    LeaseExpired,
     DaemonShutdown,
     Uninstalling,
-    InteractiveUiIdle,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionProjectSummary {
-    pub project_id: String,
-    pub display_name: String,
-    pub kind: String,
-    pub unity_version: Option<String>,
-    pub revision: Revision,
+    Updating,
+    Maintenance,
+    Idle,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -576,7 +433,10 @@ pub enum M6ErrorCode {
     AlreadyInstalled,
     NotInstalled,
     ProjectNotFound,
-    ScopeDenied,
+    Busy,
+    DataChoiceRequired,
+    TimedOut,
+    Cancelled,
     ApiUnsupported,
     SourceInvalid,
     SourceUnavailable,
@@ -587,7 +447,6 @@ pub enum M6ErrorCode {
     Crashed,
     Quarantined,
     PlanStale,
-    DataQuotaExceeded,
     RecoveryRequired,
     RevisionConflict,
     IdempotencyConflict,
@@ -689,16 +548,13 @@ pub trait M6PackageAdapter: Clone + Send + Sync + 'static {
         &self,
         record: ExtensionRecord,
         live_locator: String,
-    ) -> impl Future<Output = Result<crate::ExtensionBackgroundIntegration, M6Error>> + Send;
-
+    ) -> impl Future<Output = Result<Option<String>, M6Error>> + Send;
     fn verify_activation(
         &self,
-        record: ExtensionRecord,
+        evidence: ExtensionPackageEvidence,
         live_locator: String,
-    ) -> impl Future<
-        Output = Result<(crate::ExtensionBackgroundIntegration, ExtensionResources), M6Error>,
-    > + Send;
-
+    ) -> impl Future<Output = Result<ExtensionResources, M6Error>> + Send;
+    fn data_directory(&self, directory_id: &str) -> Result<String, M6Error>;
     fn install(
         &self,
         operation_id: OperationId,
@@ -718,35 +574,36 @@ pub trait M6PackageAdapter: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
 }
 
+impl ExtensionRecord {
+    pub fn effective_mode(&self) -> Option<ExtensionRunMode> {
+        self.evidence
+            .backend
+            .as_ref()
+            .map(|backend| self.mode_override.unwrap_or(backend.mode))
+    }
+}
+
 pub trait M6RuntimeAdapter: Clone + Send + Sync + 'static {
     fn daemon_epoch(&self) -> String;
     fn start(
         &self,
         context: ExtensionStartContext,
+        commit: impl Future<Output = Result<(), M6Error>> + Send,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
     fn stop(
         &self,
         extension_id: String,
         reason: ExtensionStopReason,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
-    fn clear_before_disable(
-        &self,
-        _extension_id: String,
-        _lifecycle_generation: Revision,
-    ) -> impl Future<Output = ()> + Send {
-        std::future::ready(())
-    }
-    fn poll(&self) -> impl Future<Output = Result<ExtensionRuntimePoll, M6Error>> + Send;
-    fn update_lease(
-        &self,
-        lease: ExtensionInstanceLease,
-    ) -> impl Future<Output = Result<(), M6Error>> + Send;
+    fn running(&self, extension_id: &str)
+    -> impl Future<Output = Option<ExtensionInstance>> + Send;
+    fn poll(&self) -> impl Future<Output = Vec<(ExtensionInstance, ExtensionStopReason)>> + Send;
+    fn follows(&self, mode: ExtensionRunMode) -> bool;
     fn shutdown(
         &self,
         installation_maintenance: bool,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
 }
-
 pub trait M6Store: Clone + Send + Sync + 'static {
     fn list_extensions(
         &self,
@@ -759,28 +616,37 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         owner: PrincipalId,
         extension_id: String,
     ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
-    fn list_permissions(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        cursor: Option<ExtensionPermissionsCursor>,
-        limit: u32,
-    ) -> impl Future<Output = Result<ExtensionPermissionsPage, M6Error>> + Send;
     fn live_package_locator(
         &self,
         owner: PrincipalId,
         extension_id: String,
     ) -> impl Future<Output = Result<String, M6Error>> + Send;
-    fn has_background_authority(
+
+    fn get_evidence(
         &self,
         owner: PrincipalId,
         extension_id: String,
-    ) -> impl Future<Output = Result<bool, M6Error>> + Send;
-    fn has_scoped_background_work(
+    ) -> impl Future<Output = Result<ExtensionPackageEvidence, M6Error>> + Send;
+    fn follower_targets(
         &self,
-        daemon_epoch: String,
+    ) -> impl Future<Output = Result<Vec<ExtensionRuntimeTarget>, M6Error>> + Send;
+    fn set_run_mode(
+        &self,
+        instance: ExtensionInstance,
+        mode: ExtensionRunMode,
+    ) -> impl Future<Output = Result<(), M6Error>> + Send;
+    fn direct_receipt(
+        &self,
+        owner: PrincipalId,
+        request: DirectExtensionRequest,
+    ) -> impl Future<Output = Result<Option<ExtensionApplyOutcome>, M6Error>> + Send;
+    fn accept_direct(
+        &self,
+        owner: PrincipalId,
+        request: DirectExtensionRequest,
+        draft: ExtensionInstallPlanDraft,
         now_ms: u64,
-    ) -> impl Future<Output = Result<bool, M6Error>> + Send;
+    ) -> impl Future<Output = Result<ExtensionApplyOutcome, M6Error>> + Send;
     fn create_install_plan(
         &self,
         owner: PrincipalId,
@@ -797,7 +663,6 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         &self,
         owner: PrincipalId,
         plan_id: PlanId,
-        consent: Option<ExtensionInstallConsent>,
         key: IdempotencyKey,
         now_ms: u64,
     ) -> impl Future<Output = Result<ExtensionApplyOutcome, M6Error>> + Send;
@@ -836,6 +701,7 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         &self,
         operation_id: OperationId,
         live_locator: String,
+        resources: ExtensionResources,
         now_ms: u64,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
     fn finish_uninstall(
@@ -855,78 +721,26 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         diagnostic_id: String,
         now_ms: u64,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
-    fn enable(
+
+    fn set_desired(
         &self,
         owner: PrincipalId,
         extension_id: String,
         expected: Revision,
         key: IdempotencyKey,
         now_ms: u64,
+        enable: Option<ExtensionEnableEvidence>,
     ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
-    fn enable_consented(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-        activation: crate::VerifiedExtensionActivation,
-    ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
-    fn enable_resources(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-        evidence: ExtensionEnableEvidence,
-    ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
-    fn disable(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        expected: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionRecord, M6Error>> + Send;
-    fn set_grant(
-        &self,
-        owner: PrincipalId,
-        mutation: ExtensionGrantMutation,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionGrantRecord, M6Error>> + Send;
-    fn data_get(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<Option<ExtensionDataValue>, M6Error>> + Send;
-    fn data_set(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        value: Vec<u8>,
-        expected: Option<Revision>,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionDataWriteResult, M6Error>> + Send;
-    fn data_delete(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        expected: Revision,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionDataWriteResult, M6Error>> + Send;
     fn prepare_instance(
         &self,
         owner: PrincipalId,
         extension_id: String,
         daemon_epoch: String,
         now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionStartContext, M6Error>> + Send;
+    ) -> impl Future<Output = Result<ExtensionInstance, M6Error>> + Send;
     fn mark_instance_running(
         &self,
-        lease: ExtensionInstanceLease,
+        instance: ExtensionInstance,
         now_ms: u64,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
     fn mark_instance_stopped(
@@ -934,14 +748,9 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         extension_id: String,
         now_ms: u64,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
-    fn renew_instance(
-        &self,
-        lease: ExtensionInstanceLease,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionInstanceLease, M6Error>> + Send;
     fn record_instance_crash(
         &self,
-        lease: ExtensionInstanceLease,
+        instance: ExtensionInstance,
         reason: String,
         now_ms: u64,
     ) -> impl Future<Output = Result<ExtensionCrashDecision, M6Error>> + Send;
@@ -950,72 +759,81 @@ pub trait M6Store: Clone + Send + Sync + 'static {
         daemon_epoch: String,
         now_ms: u64,
     ) -> impl Future<Output = Result<Vec<ExtensionRuntimeTarget>, M6Error>> + Send;
-    fn project_summary(
-        &self,
-        lease: ExtensionInstanceLease,
-        project_id: String,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<ExtensionProjectSummary, M6Error>> + Send;
+}
+
+#[derive(Serialize)]
+pub enum DirectExtensionSource {
+    Local(String),
+    Remote {
+        url: String,
+        version: String,
+        fingerprint: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+pub enum DirectExtensionAction {
+    Install {
+        enable: bool,
+    },
+    Update {
+        extension_id: String,
+        revision: Option<Revision>,
+    },
 }
 
 #[derive(Clone)]
-pub struct M6HostApplication<S: M6Store> {
-    store: S,
+pub struct DirectExtensionRequest {
+    pub update: bool,
+    pub key: IdempotencyKey,
+    pub fingerprint: [u8; 32],
 }
 
-impl<S: M6Store> M6HostApplication<S> {
-    #[must_use]
-    pub fn new(store: S) -> Self {
-        Self { store }
-    }
-
-    pub async fn project_summary(
-        &self,
-        lease: ExtensionInstanceLease,
-        project_id: String,
-        now_ms: u64,
-    ) -> Result<ExtensionProjectSummary, M6Error> {
-        self.store.project_summary(lease, project_id, now_ms).await
-    }
-
-    pub async fn data_get(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        now_ms: u64,
-    ) -> Result<Option<ExtensionDataValue>, M6Error> {
-        self.store.data_get(lease, key, now_ms).await
-    }
-
-    pub async fn data_set(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        value: Vec<u8>,
-        expected: Option<Revision>,
-        now_ms: u64,
-    ) -> Result<ExtensionDataWriteResult, M6Error> {
-        self.store
-            .data_set(lease, key, value, expected, now_ms)
-            .await
-    }
-
-    pub async fn data_delete(
-        &self,
-        lease: ExtensionInstanceLease,
-        key: String,
-        expected: Revision,
-        now_ms: u64,
-    ) -> Result<ExtensionDataWriteResult, M6Error> {
-        self.store.data_delete(lease, key, expected, now_ms).await
-    }
+pub enum ExtensionPackageSource {
+    Local(String),
+    Remote {
+        url: String,
+        version: String,
+        fingerprint: String,
+    },
 }
 
+#[derive(Default)]
+pub struct ExtensionInstallOptions {
+    pub enable: bool,
+    pub onboarding: bool,
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub update: Option<(String, Revision)>,
+}
+pub struct ExtensionEnableChange {
+    pub expected: Revision,
+    pub key: IdempotencyKey,
+    pub enabled: bool,
+    pub onboarding: bool,
+    pub recover: bool,
+}
+
+fn fingerprint(value: &impl Serialize) -> Result<[u8; 32], M6Error> {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(value)
+        .map_err(|e| M6Error::new(M6ErrorCode::InvalidInput).with_source(e))?;
+    Ok(Sha256::digest(bytes).into())
+}
+
+fn client(access: &AccessContext) -> Result<(), M6Error> {
+    access
+        .is_interactive_client()
+        .then_some(())
+        .ok_or_else(|| M6Error::new(M6ErrorCode::PermissionDenied))
+}
+
+type ScheduledRestarts = Arc<tokio::sync::Mutex<BTreeMap<String, (u64, PrincipalId)>>>;
 pub struct M6Application<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> {
     pub(crate) store: S,
     pub(crate) packages: P,
     pub(crate) runtime: R,
     locks: Arc<ResourceLockCoordinator>,
+    retries: ScheduledRestarts,
 }
 
 impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> Clone for M6Application<S, P, R> {
@@ -1025,6 +843,7 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> Clone for M6Applicati
             packages: self.packages.clone(),
             runtime: self.runtime.clone(),
             locks: Arc::clone(&self.locks),
+            retries: Arc::clone(&self.retries),
         }
     }
 }
@@ -1037,151 +856,282 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             packages,
             runtime,
             locks,
+            retries: Arc::default(),
         }
     }
 
-    pub async fn inspect_install(
-        &self,
-        access: &AccessContext,
-        source_kind: ExtensionSourceKind,
-        path: String,
-    ) -> Result<ExtensionPackageEvidence, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        self.packages.inspect(source_kind, path).await
-    }
-
-    /// Lists the installations visible to the authenticated caller.
     pub async fn list(
         &self,
         access: &AccessContext,
         cursor: Option<ExtensionCursor>,
         limit: u32,
     ) -> Result<ExtensionPage, M6Error> {
-        access
-            .require(Permission::ExtensionsRead)
-            .map_err(map_access)?;
-        if !(1..=1_000).contains(&limit) {
+        client(access)?;
+        if !(1..=1000).contains(&limit) {
             return Err(M6Error::new(M6ErrorCode::InvalidInput));
         }
         self.store
             .list_extensions(access.principal().clone(), cursor, limit)
             .await
     }
-
     pub async fn get(
         &self,
         access: &AccessContext,
-        extension_id: String,
+        id: String,
     ) -> Result<ExtensionRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsRead)
-            .map_err(map_access)?;
+        client(access)?;
         self.store
-            .get_extension(access.principal().clone(), extension_id)
+            .get_extension(access.principal().clone(), id)
             .await
     }
-
-    pub async fn list_permissions(
-        &self,
-        access: &AccessContext,
-        extension_id: String,
-        cursor: Option<ExtensionPermissionsCursor>,
-        limit: u32,
-    ) -> Result<ExtensionPermissionsPage, M6Error> {
-        access
-            .require(Permission::ExtensionsRead)
-            .map_err(map_access)?;
-        if !valid_extension_id(&extension_id)
-            || !(1..=1_000).contains(&limit)
-            || cursor
-                .as_ref()
-                .is_some_and(|value| value.extension_id != extension_id)
-        {
-            return Err(M6Error::new(M6ErrorCode::InvalidInput));
-        }
-        if let Some(value) = &cursor {
-            value.validate()?;
-        }
-        self.store
-            .list_permissions(access.principal().clone(), extension_id, cursor, limit)
-            .await
-    }
-
     pub async fn inspect_source(
         &self,
         access: &AccessContext,
         url: String,
     ) -> Result<crate::ExtensionSourcePreview, M6Error> {
-        require_remote_install_permission(access)?;
+        client(access)?;
         self.packages.inspect_source(url).await
     }
-    pub async fn plan_install_from_source(
+    pub async fn check_update(
         &self,
         access: &AccessContext,
-        url: String,
-        version: String,
-        fingerprint: String,
-        now_ms: u64,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        require_remote_install_permission(access)?;
-        let prepared = self
-            .packages
-            .prepare_source(url, version, fingerprint)
-            .await?;
-        self.plan_install(
-            access,
-            prepared.evidence,
-            None,
-            prepared.plan_fingerprint,
-            now_ms,
-        )
-        .await
+        id: String,
+    ) -> Result<crate::ExtensionSourcePreview, M6Error> {
+        let evidence = self.get(access, id.clone()).await?.evidence;
+        let source = evidence
+            .remote_source
+            .ok_or_else(|| M6Error::new(M6ErrorCode::SourceInvalid))?;
+        let index = self.inspect_source(access, source.url).await?;
+        if index.extension_id != id {
+            return Err(M6Error::new(M6ErrorCode::SourceInvalid));
+        }
+        Ok(index)
     }
-    pub async fn plan_install(
+
+    async fn check_onboarding(
         &self,
         access: &AccessContext,
-        evidence: ExtensionPackageEvidence,
-        expected_revision: Option<Revision>,
-        plan_fingerprint: [u8; 32],
-        now_ms: u64,
-    ) -> Result<ExtensionPlanRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        self.store
-            .create_install_plan(
-                access.principal().clone(),
-                ExtensionInstallPlanDraft {
-                    evidence,
-                    expected_revision,
-                    plan_fingerprint,
+        evidence: &ExtensionPackageEvidence,
+    ) -> Result<(), M6Error> {
+        if !access.is_local_owner() || !evidence.eligible_for_onboarding() {
+            return Err(M6Error::new(M6ErrorCode::InvalidInput));
+        }
+        let source = self
+            .inspect_source(access, VRCHAT_RESOURCES_SOURCE.to_owned())
+            .await?;
+        let selected = source.versions.iter().find(|item| {
+            item.api_major == 1
+                && !item
+                    .version
+                    .split('+')
+                    .next()
+                    .unwrap_or_default()
+                    .contains('-')
+        });
+        if source.extension_id != VRCHAT_RESOURCES_ID
+            || !selected.is_some_and(|v| v.version == evidence.version)
+            || !evidence
+                .remote_source
+                .as_ref()
+                .is_some_and(|v| v.source_fingerprint == source.source_fingerprint)
+        {
+            return Err(M6Error::new(M6ErrorCode::RevisionConflict));
+        }
+        Ok(())
+    }
+
+    pub async fn install_or_update(
+        &self,
+        access: &AccessContext,
+        source: DirectExtensionSource,
+        action: DirectExtensionAction,
+        data_choice: Option<ExtensionDataChoice>,
+        key: IdempotencyKey,
+    ) -> Result<ExtensionApplyOutcome, M6Error> {
+        client(access)?;
+        let owner = access.principal().clone();
+        let request = DirectExtensionRequest {
+            update: matches!(action, DirectExtensionAction::Update { .. }),
+            key,
+            fingerprint: fingerprint(&(&source, &action, data_choice))?,
+        };
+        // A retry must work even after the package or the old installation has gone.
+        if let Some(result) = self
+            .store
+            .direct_receipt(owner.clone(), request.clone())
+            .await?
+        {
+            return Ok(result);
+        }
+        let prepare = async {
+            let (enable, update) = match action {
+                DirectExtensionAction::Install { enable } => (enable, None),
+                DirectExtensionAction::Update {
+                    extension_id,
+                    revision,
+                } => {
+                    let expected = match revision {
+                        Some(revision) => revision,
+                        None => self.get(access, extension_id.clone()).await?.revision,
+                    };
+                    (false, Some((extension_id, expected)))
+                }
+            };
+            let source = match source {
+                DirectExtensionSource::Local(path) => ExtensionPackageSource::Local(path),
+                DirectExtensionSource::Remote {
+                    url,
+                    version,
+                    fingerprint,
+                } => {
+                    let fingerprint = match fingerprint {
+                        Some(value) => value,
+                        None => {
+                            self.inspect_source(access, url.clone())
+                                .await?
+                                .source_fingerprint
+                        }
+                    };
+                    ExtensionPackageSource::Remote {
+                        url,
+                        version,
+                        fingerprint,
+                    }
+                }
+            };
+            self.prepare_package(
+                access,
+                source,
+                ExtensionInstallOptions {
+                    enable,
+                    update,
+                    data_choice,
+                    onboarding: false,
                 },
-                now_ms,
             )
             .await
+        }
+        .await;
+        let draft = match prepare {
+            Ok(draft) => draft,
+            Err(error) => {
+                return self
+                    .store
+                    .direct_receipt(owner, request)
+                    .await?
+                    .ok_or(error);
+            }
+        };
+        let _guard = self
+            .locks
+            .acquire(vec![ResourceKey::Extension(
+                draft.evidence.extension_id.clone(),
+            )])
+            .await;
+        let result = self
+            .store
+            .accept_direct(owner, request, draft, m6_time_ms()?)
+            .await?;
+        if result.schedule {
+            self.schedule(result.operation_id);
+        }
+        Ok(result)
+    }
+
+    pub async fn plan_package(
+        &self,
+        access: &AccessContext,
+        source: ExtensionPackageSource,
+        options: ExtensionInstallOptions,
+        now_ms: u64,
+    ) -> Result<ExtensionPlanRecord, M6Error> {
+        let draft = self.prepare_package(access, source, options).await?;
+        self.store
+            .create_install_plan(access.principal().clone(), draft, now_ms)
+            .await
+    }
+
+    async fn prepare_package(
+        &self,
+        access: &AccessContext,
+        source: ExtensionPackageSource,
+        options: ExtensionInstallOptions,
+    ) -> Result<ExtensionInstallPlanDraft, M6Error> {
+        client(access)?;
+        let evidence = match source {
+            ExtensionPackageSource::Local(path) => {
+                self.packages
+                    .inspect(ExtensionSourceKind::LocalOwnerSelected, path)
+                    .await?
+            }
+            ExtensionPackageSource::Remote {
+                url,
+                version,
+                fingerprint,
+            } => {
+                self.packages
+                    .prepare_source(url, version, fingerprint)
+                    .await?
+                    .evidence
+            }
+        };
+        let (expected_revision, previous, enable) = if let Some((id, expected)) = options.update {
+            if id != evidence.extension_id || options.onboarding {
+                return Err(M6Error::new(M6ErrorCode::InvalidInput));
+            }
+            let old = self.get(access, id).await?;
+            if old.revision != expected {
+                return Err(M6Error::new(M6ErrorCode::RevisionConflict));
+            }
+            (
+                Some(expected),
+                Some(old.package_digest),
+                old.desired_state == ExtensionDesiredState::Enabled,
+            )
+        } else {
+            (None, None, options.enable)
+        };
+        if options.onboarding {
+            self.check_onboarding(access, &evidence).await?;
+        }
+        let plan_fingerprint = fingerprint(&(
+            access.principal(),
+            &evidence,
+            previous,
+            expected_revision,
+            enable,
+            options.data_choice,
+            options.onboarding,
+        ))?;
+        Ok(ExtensionInstallPlanDraft {
+            evidence,
+            expected_revision,
+            enable,
+            data_choice: options.data_choice,
+            onboarding: options.onboarding,
+            plan_fingerprint,
+        })
     }
 
     pub async fn plan_uninstall(
         &self,
         access: &AccessContext,
-        extension_id: String,
-        expected_revision: Revision,
+        id: String,
+        expected: Revision,
         data_disposition: ExtensionDataDisposition,
-        plan_fingerprint: [u8; 32],
         now_ms: u64,
     ) -> Result<ExtensionPlanRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        let extension = self
-            .store
-            .get_extension(access.principal().clone(), extension_id)
-            .await?;
-        if extension.revision != expected_revision {
+        let extension = self.get(access, id).await?;
+        if extension.revision != expected {
             return Err(M6Error::new(M6ErrorCode::RevisionConflict));
         }
+        let plan_fingerprint = fingerprint(&(
+            access.principal(),
+            &extension.extension_id,
+            expected,
+            extension.package_digest,
+            data_disposition,
+        ))?;
         self.store
             .create_uninstall_plan(
                 access.principal().clone(),
@@ -1195,255 +1145,18 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             .await
     }
 
-    pub async fn enable(
-        &self,
-        access: &AccessContext,
-        extension_id: String,
-        expected_revision: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionRecord, M6Error> {
-        self.enable_with_consent(access, extension_id, expected_revision, key, now_ms, None)
-            .await
-    }
-
-    pub async fn enable_with_consent(
-        &self,
-        access: &AccessContext,
-        extension_id: String,
-        expected_revision: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-        accepted_package_digest: Option<String>,
-    ) -> Result<ExtensionRecord, M6Error> {
-        use crate::ExtensionActivationConsent;
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        let current = self
-            .store
-            .get_extension(access.principal().clone(), extension_id.clone())
-            .await?;
-        let locator = self
-            .store
-            .live_package_locator(access.principal().clone(), extension_id.clone())
-            .await?;
-        let package_digest = current.package_digest;
-        let (integration, resources) = self.packages.verify_activation(current, locator).await?;
-        let owner = access.principal().clone();
-        let activation = match integration.consent_preview(package_digest) {
-            Some(ExtensionActivationConsent {
-                package_digest: expected,
-                ..
-            }) => {
-                access
-                    .require(Permission::ExtensionsPermissionsManage)
-                    .map_err(map_access)?;
-                match accepted_package_digest.as_deref() {
-                    None => return Err(M6Error::new(M6ErrorCode::PermissionDenied)),
-                    Some(digest) if digest != expected => {
-                        return Err(M6Error::new(M6ErrorCode::RevisionConflict));
-                    }
-                    Some(_) => {}
-                }
-                Some(integration.activation(package_digest))
-            }
-            None if accepted_package_digest.is_some() => {
-                return Err(M6Error::new(M6ErrorCode::InvalidInput));
-            }
-            None => None,
-        };
-        let record = self
-            .store
-            .enable_resources(
-                owner,
-                extension_id,
-                expected_revision,
-                key,
-                now_ms,
-                ExtensionEnableEvidence {
-                    package_digest,
-                    activation,
-                    resources,
-                },
-            )
-            .await?;
-        let current = self
-            .store
-            .get_extension(access.principal().clone(), record.extension_id.clone())
-            .await?;
-        if current.lifecycle_generation != record.lifecycle_generation
-            || current.desired_state != ExtensionDesiredState::Enabled
-            || matches!(
-                current.runtime_state,
-                ExtensionRuntimeState::Starting | ExtensionRuntimeState::Running
-            )
-        {
-            return Ok(current);
-        }
-        self.start_enabled(
-            access.principal().clone(),
-            record.extension_id.clone(),
-            now_ms,
-        )
-        .await?;
-        self.store
-            .get_extension(access.principal().clone(), record.extension_id)
-            .await
-    }
-
-    pub async fn disable(
-        &self,
-        access: &AccessContext,
-        extension_id: String,
-        expected_revision: Revision,
-        key: IdempotencyKey,
-        now_ms: u64,
-    ) -> Result<ExtensionRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
-        let owner = access.principal().clone();
-        let current = self
-            .store
-            .get_extension(owner.clone(), extension_id.clone())
-            .await?;
-        if current.revision == expected_revision
-            && current.desired_state == ExtensionDesiredState::Enabled
-        {
-            self.runtime
-                .clear_before_disable(extension_id.clone(), current.lifecycle_generation)
-                .await;
-        }
-        let record = self
-            .store
-            .disable(
-                access.principal().clone(),
-                extension_id,
-                expected_revision,
-                key,
-                now_ms,
-            )
-            .await?;
-        let current = self
-            .store
-            .get_extension(owner, record.extension_id.clone())
-            .await?;
-        if current.lifecycle_generation != record.lifecycle_generation {
-            return Ok(current);
-        }
-        self.runtime
-            .stop(record.extension_id.clone(), ExtensionStopReason::Disabled)
-            .await?;
-        self.store
-            .mark_instance_stopped(record.extension_id.clone(), now_ms)
-            .await?;
-        self.store
-            .get_extension(access.principal().clone(), record.extension_id)
-            .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn set_grant(
-        &self,
-        access: &AccessContext,
-        extension_id: String,
-        permission: String,
-        resource_kind: String,
-        resource_id: String,
-        expected_revision: Revision,
-        key: IdempotencyKey,
-        grant: bool,
-        now_ms: u64,
-    ) -> Result<ExtensionGrantRecord, M6Error> {
-        access
-            .require(Permission::ExtensionsPermissionsManage)
-            .map_err(map_access)?;
-        if grant && permission == crate::LOCAL_IPC_PERMISSION {
-            let owner = access.principal().clone();
-            let record = self
-                .store
-                .get_extension(owner.clone(), extension_id.clone())
-                .await?;
-            let locator = self
-                .store
-                .live_package_locator(owner, extension_id.clone())
-                .await?;
-            let integration = self.packages.verify_installed(record, locator).await?;
-            if resource_kind != crate::LOCAL_IPC_RESOURCE_KIND
-                || !integration
-                    .local_ipc_targets
-                    .iter()
-                    .any(|(id, target)| target.scope_key(id) == resource_id)
-            {
-                return Err(M6Error::new(M6ErrorCode::ScopeDenied));
-            }
-        }
-        let result = self
-            .store
-            .set_grant(
-                access.principal().clone(),
-                ExtensionGrantMutation {
-                    extension_id,
-                    permission,
-                    resource_kind,
-                    resource_id,
-                    expected_revision,
-                    grant,
-                },
-                key,
-                now_ms,
-            )
-            .await?;
-        if result.replayed {
-            return Ok(result);
-        }
-        self.runtime
-            .stop(
-                result.extension_id.clone(),
-                ExtensionStopReason::PermissionRevoked,
-            )
-            .await?;
-        self.store
-            .mark_instance_stopped(result.extension_id.clone(), now_ms)
-            .await?;
-        let extension = self
-            .store
-            .get_extension(access.principal().clone(), result.extension_id.clone())
-            .await?;
-        if extension.desired_state == ExtensionDesiredState::Enabled {
-            // The grant mutation is already durable. Runtime restart is a
-            // separate lifecycle effect and must not make a successful revoke
-            // look as though it failed.
-            let _ = self
-                .start_enabled(
-                    access.principal().clone(),
-                    result.extension_id.clone(),
-                    now_ms,
-                )
-                .await;
-        }
-        Ok(result)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub async fn apply(
         &self,
         access: &AccessContext,
         plan_id: PlanId,
         key: IdempotencyKey,
         expected_action: &str,
-        consent: Option<ExtensionInstallConsent>,
-        now_ms: u64,
+        now: u64,
     ) -> Result<ExtensionApplyOutcome, M6Error> {
-        access
-            .require(Permission::ExtensionsManage)
-            .map_err(map_access)?;
+        client(access)?;
         let plan = self.store.get_plan(plan_id).await?;
-        if expected_action == "install" && !plan.evidence.required_permissions.is_empty() {
-            access
-                .require(Permission::ExtensionsPermissionsManage)
-                .map_err(map_access)?;
+        if plan.owner != *access.principal() {
+            return Err(M6Error::new(M6ErrorCode::PermissionDenied));
         }
         if plan.action != expected_action {
             return Err(M6Error::new(M6ErrorCode::InvalidInput));
@@ -1454,197 +1167,403 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
                 plan.evidence.extension_id.clone(),
             )])
             .await;
+        let current = self.store.get_plan(plan_id).await?;
+        if current.apply_operation_id.is_none() && plan.action != "uninstall" {
+            if plan.onboarding {
+                self.check_onboarding(access, &plan.evidence).await?;
+            }
+            if let Some(remote) = &plan.evidence.remote_source {
+                let source = self.inspect_source(access, remote.url.clone()).await?;
+                if source.source_fingerprint != remote.source_fingerprint
+                    || source.extension_id != plan.evidence.extension_id
+                {
+                    return Err(M6Error::new(M6ErrorCode::PlanStale));
+                }
+            }
+            let checked = self
+                .packages
+                .inspect(
+                    plan.evidence.source_kind,
+                    plan.evidence.source_locator.clone(),
+                )
+                .await?;
+            if checked.archive_digest != plan.evidence.archive_digest
+                || checked.package_digest != plan.evidence.package_digest
+                || checked.source_identity != plan.evidence.source_identity
+            {
+                return Err(M6Error::new(M6ErrorCode::PlanStale));
+            }
+        }
+        let elapsed = m6_time_ms()?.saturating_sub(now);
         let outcome = self
             .store
-            .accept_plan(access.principal().clone(), plan_id, consent, key, now_ms)
+            .accept_plan(
+                access.principal().clone(),
+                plan_id,
+                key,
+                now.saturating_add(elapsed),
+            )
             .await?;
         if outcome.schedule {
-            self.schedule(outcome.operation_id);
+            self.schedule(outcome.operation_id)
         }
         Ok(outcome)
     }
 
-    pub async fn recover(&self, now_ms: u64) -> Result<(), M6Error> {
-        for target in self
-            .store
-            .recover_instances(self.runtime.daemon_epoch(), now_ms)
-            .await?
-        {
-            // One malformed or crashing extension must not prevent the daemon from
-            // recovering other extensions or durable Operations.
-            let _ = self
-                .start_enabled(target.owner, target.extension_id, now_ms)
-                .await;
-        }
-        for operation_id in self.store.recover_operations(now_ms).await? {
-            self.schedule(operation_id);
-        }
-        Ok(())
-    }
-
-    pub async fn maintain_runtime(&self, now_ms: u64) -> Result<(), M6Error> {
-        let poll = self.runtime.poll().await?;
-        for lease in poll.active {
-            if lease.expires_at_ms.saturating_sub(now_ms) <= 30_000 {
-                match self.store.renew_instance(lease.clone(), now_ms).await {
-                    Ok(renewed) => self.runtime.update_lease(renewed).await?,
-                    Err(error) if error.code() == M6ErrorCode::InstanceStale => {
-                        self.runtime
-                            .stop(lease.extension_id, ExtensionStopReason::PermissionRevoked)
-                            .await?;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-        for lease in poll.exited {
-            let decision = match self
-                .store
-                .record_instance_crash(lease, "host_exited".to_owned(), now_ms)
-                .await
-            {
-                Ok(decision) => decision,
-                Err(error) if error.code() == M6ErrorCode::InstanceStale => continue,
-                Err(error) => return Err(error),
-            };
-            if let Some(delay_ms) = decision.restart_delay_ms {
-                self.schedule_restart(decision.target, delay_ms);
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn shutdown_runtime(&self, installation_maintenance: bool) -> Result<(), M6Error> {
-        self.runtime.shutdown(installation_maintenance).await
-    }
-
-    pub async fn has_scoped_background_work(&self) -> Result<bool, M6Error> {
-        self.store
-            .has_scoped_background_work(self.runtime.daemon_epoch(), m6_time_ms()?)
-            .await
-    }
-
-    fn schedule(&self, operation_id: OperationId) {
-        let application = self.clone();
-        tokio::spawn(async move {
-            let _ = application.run(operation_id).await;
-        });
-    }
-
-    pub(crate) fn schedule_restart(&self, target: ExtensionRuntimeTarget, delay_ms: u64) {
-        let application = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-            let Ok(now_ms) = m6_time_ms() else {
-                return;
-            };
-            let _ = application
-                .start_enabled(target.owner, target.extension_id, now_ms)
-                .await;
-        });
-    }
-
-    async fn run(&self, operation_id: OperationId) -> Result<(), M6Error> {
-        let now_ms = m6_time_ms()?;
-        let plan = self.store.begin_apply(operation_id, now_ms).await?;
+    pub async fn set_enabled(
+        &self,
+        access: &AccessContext,
+        id: String,
+        change: ExtensionEnableChange,
+        now: u64,
+    ) -> Result<ExtensionRecord, M6Error> {
+        client(access)?;
+        let owner = access.principal().clone();
         let _guard = self
             .locks
-            .acquire(vec![ResourceKey::Extension(
-                plan.evidence.extension_id.clone(),
-            )])
+            .acquire(vec![ResourceKey::Extension(id.clone())])
             .await;
-        if plan.action == "uninstall" {
-            self.runtime
-                .stop(
-                    plan.evidence.extension_id.clone(),
-                    ExtensionStopReason::Uninstalling,
-                )
-                .await?;
-            self.store
-                .mark_instance_stopped(plan.evidence.extension_id.clone(), m6_time_ms()?)
-                .await?;
-        }
-        let action_result = match plan.action.as_str() {
-            "install" => match self.packages.install(operation_id, plan.clone()).await {
-                Ok(locator) => {
-                    self.store
-                        .finish_install(operation_id, locator, m6_time_ms()?)
-                        .await
+        let evidence = if change.enabled {
+            let record = self.get(access, id.clone()).await?;
+            if change.onboarding {
+                if change.recover {
+                    return Err(M6Error::new(M6ErrorCode::InvalidInput));
                 }
-                Err(error) => Err(error),
-            },
-            "uninstall" => match self.packages.uninstall(operation_id, plan.clone()).await {
-                Ok(()) => {
-                    self.store
-                        .finish_uninstall(operation_id, m6_time_ms()?)
-                        .await
-                }
-                Err(error) => Err(error),
-            },
-            _ => Err(M6Error::new(M6ErrorCode::Internal)),
-        };
-        if let Err(error) = action_result {
-            let (error, diagnostic_id) = error.ensure_diagnostic_id();
-            if error.code() == M6ErrorCode::RecoveryRequired {
-                return Err(error);
+                self.check_onboarding(access, &record.evidence).await?;
             }
-            crate::with_operation_log_failure(
-                operation_id,
-                crate::operation_log_error(&error, error.path()),
-                self.store
-                    .fail_operation(operation_id, error.code(), diagnostic_id, m6_time_ms()?),
-            )
-            .await?;
-            return Ok(());
-        }
-        m6_test_kill_gate("state_committed")?;
-        self.packages.cleanup(operation_id, plan).await?;
-        self.store
-            .complete_operation(operation_id, m6_time_ms()?)
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) async fn start_enabled(
-        &self,
-        owner: PrincipalId,
-        extension_id: String,
-        now_ms: u64,
-    ) -> Result<(), M6Error> {
-        if !self
-            .store
-            .has_background_authority(owner.clone(), extension_id.clone())
-            .await?
-        {
-            return Ok(());
-        }
+            let live = self
+                .store
+                .live_package_locator(owner.clone(), id.clone())
+                .await?;
+            let resources = self
+                .packages
+                .verify_activation(record.evidence, live)
+                .await?;
+            Some(ExtensionEnableEvidence {
+                package_digest: record.package_digest,
+                resources,
+                onboarding: change.onboarding,
+                recover: change.recover,
+            })
+        } else {
+            None
+        };
         let record = self
             .store
-            .get_extension(owner.clone(), extension_id.clone())
+            .set_desired(
+                owner.clone(),
+                id.clone(),
+                change.expected,
+                change.key,
+                now,
+                evidence,
+            )
             .await?;
-        let locator = self
-            .store
-            .live_package_locator(owner.clone(), extension_id.clone())
-            .await?;
-        let integration = self.packages.verify_installed(record, locator).await?;
-        let mut context = self
-            .store
-            .prepare_instance(owner, extension_id, self.runtime.daemon_epoch(), now_ms)
-            .await?;
-        context.activation_kind = ExtensionActivationKind::Background;
-        context.background_integration = integration;
-        if let Err(start_error) = self.runtime.start(context.clone()).await {
-            let decision = self
-                .store
-                .record_instance_crash(context.lease, "host_start_failed".to_owned(), m6_time_ms()?)
+        if !change.enabled {
+            self.retries.lock().await.remove(&id);
+            self.runtime
+                .stop(id.clone(), ExtensionStopReason::Disabled)
                 .await?;
-            if let Some(delay_ms) = decision.restart_delay_ms {
-                self.schedule_restart(decision.target, delay_ms);
+            self.store
+                .mark_instance_stopped(id.clone(), m6_time_ms()?)
+                .await?;
+        } else if record
+            .effective_mode()
+            .is_some_and(|mode| self.runtime.follows(mode))
+        {
+            let _ = self.start_locked(owner, record).await;
+        }
+        self.get(access, id).await
+    }
+    pub async fn ensure_started(
+        &self,
+        owner: PrincipalId,
+        id: String,
+    ) -> Result<ExtensionInstance, M6Error> {
+        let _guard = self
+            .locks
+            .acquire(vec![ResourceKey::Extension(id.clone())])
+            .await;
+        let record = self.store.get_extension(owner.clone(), id).await?;
+        self.start_locked(owner, record).await
+    }
+    async fn start_locked(
+        &self,
+        owner: PrincipalId,
+        record: ExtensionRecord,
+    ) -> Result<ExtensionInstance, M6Error> {
+        if record.quarantine_state != ExtensionQuarantineState::Clear {
+            return Err(M6Error::new(M6ErrorCode::Quarantined));
+        }
+        if record.desired_state != ExtensionDesiredState::Enabled {
+            return Err(M6Error::new(M6ErrorCode::InstanceStale));
+        }
+        let id = record.extension_id.clone();
+        if let Some(instance) = self.runtime.running(&id).await {
+            return if instance.lifecycle_generation == record.lifecycle_generation
+                && instance.package_digest == record.package_digest
+            {
+                Ok(instance)
+            } else {
+                Err(M6Error::new(M6ErrorCode::Busy))
+            };
+        }
+        // A client may have disconnected between prepare_instance and the
+        // activation commit. The per-extension lock and empty process slot
+        // guarantee that an abandoned startup cannot still be serving calls.
+        if record.runtime_state == ExtensionRuntimeState::Starting {
+            self.store
+                .mark_instance_stopped(id.clone(), m6_time_ms()?)
+                .await?;
+        }
+        if self
+            .retries
+            .lock()
+            .await
+            .get(&id)
+            .is_some_and(|(at, _)| *at > m6_time_ms().unwrap_or_default())
+        {
+            return Err(M6Error::new(M6ErrorCode::Busy));
+        }
+        let mode = record
+            .effective_mode()
+            .ok_or_else(|| M6Error::new(M6ErrorCode::InvalidInput))?;
+        let live = self
+            .store
+            .live_package_locator(owner.clone(), id.clone())
+            .await?;
+        let instance = self
+            .store
+            .prepare_instance(owner, id, self.runtime.daemon_epoch(), m6_time_ms()?)
+            .await?;
+        let result = async {
+            let data_directory = self.packages.data_directory(&record.data_directory_id)?;
+            let executable = self
+                .packages
+                .verify_installed(record, live)
+                .await?
+                .ok_or_else(|| M6Error::new(M6ErrorCode::PackageInvalid))?;
+            self.runtime
+                .start(
+                    ExtensionStartContext {
+                        instance: instance.clone(),
+                        executable,
+                        data_directory,
+                        mode,
+                    },
+                    async {
+                        self.store
+                            .mark_instance_running(instance.clone(), m6_time_ms()?)
+                            .await
+                    },
+                )
+                .await
+        }
+        .await;
+        if let Err(cause) = result {
+            self.crash(instance, "start_failed", m6_time_ms()?).await?;
+            return Err(cause);
+        }
+        Ok(instance)
+    }
+
+    async fn crash(
+        &self,
+        instance: ExtensionInstance,
+        reason: &str,
+        now: u64,
+    ) -> Result<(), M6Error> {
+        let result = self
+            .store
+            .record_instance_crash(instance, reason.to_owned(), now)
+            .await?;
+        if let Some(delay) = result.restart_delay_ms {
+            self.retries.lock().await.insert(
+                result.target.extension_id.clone(),
+                (now.saturating_add(delay), result.target.owner),
+            );
+        }
+        Ok(())
+    }
+    pub async fn recover(&self, now: u64) -> Result<(), M6Error> {
+        let targets = self
+            .store
+            .recover_instances(self.runtime.daemon_epoch(), now)
+            .await?;
+        for operation in self.store.recover_operations(now).await? {
+            self.run(operation).await?;
+        }
+        for target in targets {
+            self.start_follower(target.owner, target.extension_id).await;
+        }
+        Ok(())
+    }
+    pub async fn resume_runtime(&self, now: u64) -> Result<(), M6Error> {
+        for target in self
+            .store
+            .recover_instances(self.runtime.daemon_epoch(), now)
+            .await?
+        {
+            if self.runtime.running(&target.extension_id).await.is_none() {
+                self.store
+                    .mark_instance_stopped(target.extension_id.clone(), now)
+                    .await?;
+                self.start_follower(target.owner, target.extension_id).await;
             }
-            return Err(start_error);
+        }
+        Ok(())
+    }
+    pub async fn maintain_runtime(&self, now: u64) -> Result<(), M6Error> {
+        for (instance, reason) in self.runtime.poll().await {
+            let id = instance.extension_id.clone();
+            let _guard = self
+                .locks
+                .acquire(vec![ResourceKey::Extension(id.clone())])
+                .await;
+            if self.runtime.running(&id).await.is_some() {
+                continue;
+            }
+            if reason == ExtensionStopReason::Crashed {
+                if let Err(e) = self.crash(instance, "backend_exit", now).await
+                    && e.code() != M6ErrorCode::InstanceStale
+                {
+                    return Err(e);
+                }
+            } else {
+                self.store.mark_instance_stopped(id, now).await?
+            }
+        }
+        let due = {
+            let mut retries = self.retries.lock().await;
+            let mut due = Vec::new();
+            retries.retain(|id, (at, owner)| {
+                if *at <= now {
+                    due.push((owner.clone(), id.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+            due
+        };
+        for (owner, id) in due {
+            self.start_follower(owner, id).await;
+        }
+        Ok(())
+    }
+    pub async fn shutdown_runtime(&self, maintenance: bool) -> Result<(), M6Error> {
+        self.runtime.shutdown(maintenance).await
+    }
+    pub async fn clients_changed(&self) -> Result<(), M6Error> {
+        for target in self.store.follower_targets().await? {
+            if self.runtime.running(&target.extension_id).await.is_none() {
+                self.start_follower(target.owner, target.extension_id).await;
+            }
+        }
+        Ok(())
+    }
+    async fn start_follower(&self, owner: PrincipalId, id: String) {
+        let _guard = self
+            .locks
+            .acquire(vec![ResourceKey::Extension(id.clone())])
+            .await;
+        self.resume_follower(owner, id).await;
+    }
+    pub async fn set_run_mode(
+        &self,
+        instance: ExtensionInstance,
+        mode: ExtensionRunMode,
+    ) -> Result<(), M6Error> {
+        self.store.set_run_mode(instance, mode).await
+    }
+    fn schedule(&self, operation: OperationId) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            let _ = app.run(operation).await;
+        });
+    }
+    async fn run(&self, operation: OperationId) -> Result<(), M6Error> {
+        let plan = self.store.begin_apply(operation, m6_time_ms()?).await?;
+        let id = plan.evidence.extension_id.clone();
+        let _guard = self
+            .locks
+            .acquire(vec![ResourceKey::Extension(id.clone())])
+            .await;
+        if !self
+            .store
+            .filesystem_journal_has_phase(operation, ExtensionJournalPhase::StateCommitted)
+            .await?
+        {
+            let result = self.commit_package(operation, &plan).await;
+            if let Err(error) = result {
+                let (error, diagnostic) = error.ensure_diagnostic_id();
+                if error.code() == M6ErrorCode::RecoveryRequired {
+                    return Err(error);
+                }
+                crate::with_operation_log_failure(
+                    operation,
+                    crate::operation_log_error(&error, error.path()),
+                    self.store
+                        .fail_operation(operation, error.code(), diagnostic, m6_time_ms()?),
+                )
+                .await?;
+                if plan.action == "update" {
+                    self.resume_follower(plan.owner, id).await
+                }
+                return Ok(());
+            }
+            m6_test_kill_gate("state_committed")?;
+        }
+        self.packages.cleanup(operation, plan.clone()).await?;
+        self.store
+            .complete_operation(operation, m6_time_ms()?)
+            .await?;
+        if plan.enable {
+            self.resume_follower(plan.owner, id).await;
+        }
+        Ok(())
+    }
+    async fn resume_follower(&self, owner: PrincipalId, id: String) {
+        if let Ok(record) = self.store.get_extension(owner.clone(), id).await
+            && record
+                .effective_mode()
+                .is_some_and(|mode| self.runtime.follows(mode))
+        {
+            let _ = self.start_locked(owner, record).await;
+        }
+    }
+    async fn commit_package(
+        &self,
+        op: OperationId,
+        plan: &ExtensionPlanRecord,
+    ) -> Result<(), M6Error> {
+        let id = plan.evidence.extension_id.clone();
+        if plan.action == "uninstall" {
+            self.retries.lock().await.remove(&id);
+            self.runtime
+                .stop(id.clone(), ExtensionStopReason::Uninstalling)
+                .await?;
+            self.store.mark_instance_stopped(id, m6_time_ms()?).await?;
+            self.packages.uninstall(op, plan.clone()).await?;
+            return self.store.finish_uninstall(op, m6_time_ms()?).await;
+        }
+        let live = self.packages.install(op, plan.clone()).await?;
+        let resources = if plan.enable {
+            self.packages
+                .verify_activation(plan.evidence.clone(), live.clone())
+                .await?
+        } else {
+            ExtensionResources::default()
+        };
+        if plan.action == "update" {
+            self.retries.lock().await.remove(&id);
+            self.runtime
+                .stop(id.clone(), ExtensionStopReason::Updating)
+                .await?;
+            self.store.mark_instance_stopped(id, m6_time_ms()?).await?;
         }
         self.store
-            .mark_instance_running(context.lease, m6_time_ms()?)
+            .finish_install(op, live, resources, m6_time_ms()?)
             .await
     }
 }
@@ -1656,13 +1575,6 @@ fn m6_time_ms() -> Result<u64, M6Error> {
         .and_then(|duration| {
             u64::try_from(duration.as_millis()).map_err(|_| M6Error::new(M6ErrorCode::Internal))
         })
-}
-
-fn map_access(error: ApplicationError) -> M6Error {
-    match error {
-        ApplicationError::PermissionDenied => M6Error::new(M6ErrorCode::PermissionDenied),
-        _ => M6Error::new(M6ErrorCode::Internal),
-    }
 }
 
 fn valid_extension_id(value: &str) -> bool {
@@ -1694,10 +1606,4 @@ fn m6_test_kill_gate(checkpoint: &str) -> Result<(), M6Error> {
 #[cfg(not(feature = "test-kill-gates"))]
 fn m6_test_kill_gate(_checkpoint: &str) -> Result<(), M6Error> {
     Ok(())
-}
-
-fn require_remote_install_permission(access: &AccessContext) -> Result<(), M6Error> {
-    access
-        .require(Permission::ExtensionsManage)
-        .map_err(map_access)
 }

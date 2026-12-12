@@ -25,12 +25,10 @@ use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 mod client_registry;
 mod error_context;
 mod events;
-mod extension_ui_error;
 mod m4;
 mod m5;
 mod m5_backup;
 mod m6;
-mod m7;
 mod m7_candidate_bulk;
 mod m7_candidates;
 mod m7_candidates_types;
@@ -40,6 +38,7 @@ mod m7_official;
 mod m7_presentation;
 mod m7_unity_migration;
 mod m7_user_packages;
+mod management_error;
 mod project_vpm_initialization;
 pub use client_registry::*;
 mod desktop;
@@ -63,15 +62,11 @@ pub use error_context::*;
 pub use events::*;
 pub use m4::*;
 pub use m5::*;
-mod m9_local_ipc;
 pub use m5_backup::*;
 pub use m6::*;
-pub use m9_local_ipc::*;
 pub use project_vpm_initialization::VpmInitializationAdapter;
 mod m6_sources;
-pub use extension_ui_error::*;
 pub use m6_sources::*;
-pub use m7::*;
 pub use m7_candidates::*;
 pub use m7_candidates_types::*;
 pub use m7_copy::*;
@@ -85,6 +80,7 @@ pub use m8_tools::*;
 pub use m8_transport::*;
 pub use m8_transport_types::*;
 pub use m8_workflows::*;
+pub use management_error::*;
 pub use operation_logs::*;
 pub use project_authority::*;
 pub use project_create::*;
@@ -1267,16 +1263,7 @@ pub struct AccessContext {
     principal: PrincipalId,
     actor: String,
     permissions: HashSet<Permission>,
-    extension_ui_scopes: ExtensionUiScopes,
     mcp_identity: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-enum ExtensionUiScopes {
-    #[default]
-    None,
-    All,
-    Exact(HashSet<String>),
 }
 
 impl AccessContext {
@@ -1287,7 +1274,6 @@ impl AccessContext {
             principal,
             actor: "Core".to_owned(),
             permissions: permissions.into_iter().collect(),
-            extension_ui_scopes: ExtensionUiScopes::None,
             mcp_identity: false,
         }
     }
@@ -1308,7 +1294,7 @@ impl AccessContext {
 
     /// Business permissions shared by the GUI, CLI and authenticated MCP clients.
     pub(crate) fn interactive_client(principal: PrincipalId) -> Self {
-        let mut access = Self::new(
+        Self::new(
             principal,
             [
                 Permission::McpConnectionsRead,
@@ -1335,14 +1321,8 @@ impl AccessContext {
                 Permission::ProjectsUnityMigrate,
                 Permission::BackupsRead,
                 Permission::BackupsManage,
-                Permission::ExtensionsRead,
-                Permission::ExtensionsManage,
-                Permission::ExtensionsPermissionsManage,
-                Permission::ExtensionsUiUse,
             ],
-        );
-        access.extension_ui_scopes = ExtensionUiScopes::All;
-        access
+        )
     }
 
     pub(crate) fn with_mcp_identity(mut self) -> Self {
@@ -1387,28 +1367,6 @@ impl AccessContext {
             .contains(&permission)
             .then_some(())
             .ok_or(ApplicationError::PermissionDenied)
-    }
-
-    /// Narrows a caller to exact Portable UI extension resources.
-    #[must_use]
-    pub fn with_extension_ui_scopes(
-        mut self,
-        extension_ids: impl IntoIterator<Item = String>,
-    ) -> Self {
-        self.extension_ui_scopes = ExtensionUiScopes::Exact(extension_ids.into_iter().collect());
-        self
-    }
-
-    /// Revalidates `extensions.ui.use` for one exact ExtensionId resource.
-    pub fn require_extension_ui_scope(&self, extension_id: &str) -> Result<(), ApplicationError> {
-        self.require(Permission::ExtensionsUiUse)?;
-        match &self.extension_ui_scopes {
-            ExtensionUiScopes::All => Ok(()),
-            ExtensionUiScopes::Exact(values) if values.contains(extension_id) => Ok(()),
-            ExtensionUiScopes::None | ExtensionUiScopes::Exact(_) => {
-                Err(ApplicationError::PermissionDenied)
-            }
-        }
     }
 }
 

@@ -1,7 +1,7 @@
 #[path = "extension_management.rs"]
 mod management;
 
-use crate::{CliError, ExecutionOptions, confirm_high_impact, confirm_reviewed_plan};
+use crate::{CliError, ExecutionOptions};
 use alcomd_client::AlcomdClient;
 use alcomd_protocol::{ExtensionCliCommandsInvokeParams, ExtensionCliCommandsListParams};
 use clap::Subcommand;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 pub(super) enum Command {
     #[command(flatten)]
     Management(management::Command),
-    /// Read a page of enabled extensions' signed CLI commands.
+    /// Read a page of enabled extensions' CLI commands.
     Commands {
         #[arg(long)]
         extension_id: Option<String>,
@@ -20,7 +20,7 @@ pub(super) enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// Run one named command in its extension's sandbox.
+    /// Run one named command using its installed native backend.
     Run {
         extension_id: String,
         command: String,
@@ -28,20 +28,16 @@ pub(super) enum Command {
         arguments: Option<String>,
         #[arg(long)]
         idempotency_key: Option<String>,
-        #[arg(long, conflicts_with = "operation_id")]
-        plan_id: Option<String>,
+        /// Snapshot returned by extension commands --extension-id ID.
         #[arg(long)]
-        operation_id: Option<String>,
-        #[arg(long)]
-        expected_revision: Option<u64>,
+        catalog_fingerprint: Option<String>,
     },
 }
 impl Command {
     pub(super) fn supports_preview(&self) -> bool {
         match self {
             Self::Management(command) => command.supports_preview(),
-            Self::Run { .. } => true,
-            Self::Commands { .. } => false,
+            Self::Run { .. } | Self::Commands { .. } => false,
         }
     }
 
@@ -79,93 +75,48 @@ pub(super) async fn execute(
             command,
             arguments,
             idempotency_key,
-            plan_id,
-            operation_id,
-            expected_revision,
+            catalog_fingerprint,
         } => {
             let mut fields = match arguments {
                 None => serde_json::Map::new(),
                 Some(input) => serde_json::from_str(&input)
                     .map_err(|_| CliError::Usage("--arguments must be a JSON object"))?,
             };
-            let mut cursor = None;
-            let descriptor = loop {
-                let page = client
-                    .extension_cli_commands_list(ExtensionCliCommandsListParams {
-                        extension_id: Some(extension_id.clone()),
-                        cursor,
-                        limit: Some(32),
-                    })
-                    .await?;
-                if let Some(item) = page.commands.into_iter().find(|item| item.name == command) {
-                    break item;
-                }
-                cursor = page.next_cursor;
-                if cursor.is_none() {
-                    return Err(CliError::Usage(
-                        "this extension does not declare the requested command",
-                    ));
-                }
-            };
-            let effect = descriptor.effect.as_str();
-            if options.dry_run && effect != "plan" {
-                return Err(CliError::Usage("this command does not produce a plan"));
-            }
-            if matches!(effect, "plan" | "apply" | "cancel") {
-                let reserved: &[&str] = match effect {
-                    "apply" => &["idempotency_key", "plan_id", "expected_revision", "confirm"],
-                    "cancel" => &["idempotency_key", "operation_id", "expected_revision"],
-                    _ => &["idempotency_key"],
-                };
-                for &field in reserved {
-                    if fields.contains_key(field) {
-                        return Err(CliError::Usage("pass write controls as CLI options"));
-                    }
-                }
-                let key = idempotency_key
-                    .ok_or(CliError::Usage("this command requires --idempotency-key"))?;
-                fields.insert("idempotency_key".into(), json!(key));
-            } else if idempotency_key.is_some() {
-                return Err(CliError::Usage(
-                    "this command does not accept --idempotency-key",
-                ));
-            }
-            if (effect != "apply" && plan_id.is_some())
-                || (effect != "cancel" && operation_id.is_some())
-                || (!matches!(effect, "apply" | "cancel") && expected_revision.is_some())
+            if fields.contains_key("idempotency_key") || fields.contains_key("catalog_fingerprint")
             {
                 return Err(CliError::Usage(
-                    "the supplied controls do not match the command's effect",
+                    "pass --idempotency-key and --catalog-fingerprint separately from command arguments",
                 ));
             }
-            if effect == "apply" {
-                let id = plan_id.ok_or(CliError::Usage("this command requires --plan-id"))?;
-                let revision = expected_revision
-                    .ok_or(CliError::Usage("this command requires --expected-revision"))?;
-                confirm_reviewed_plan(options)?;
-                fields.insert("plan_id".into(), json!(id));
-                fields.insert("expected_revision".into(), json!(revision));
-                fields.insert("confirm".into(), json!(true));
-            } else if effect == "cancel" {
-                let operation =
-                    operation_id.ok_or(CliError::Usage("this command requires --operation-id"))?;
-                let revision = expected_revision
-                    .ok_or(CliError::Usage("this command requires --expected-revision"))?;
-                confirm_high_impact(options)?;
-                fields.insert("operation_id".into(), json!(operation));
-                fields.insert("expected_revision".into(), json!(revision));
+            if let Some(key) = idempotency_key {
+                fields.insert("idempotency_key".into(), json!(key));
             }
+            let fingerprint = match catalog_fingerprint {
+                Some(value) => value,
+                None => {
+                    client
+                        .extension_cli_commands_list(ExtensionCliCommandsListParams {
+                            extension_id: Some(extension_id.clone()),
+                            cursor: None,
+                            limit: Some(1),
+                        })
+                        .await?
+                        .catalog_fingerprint
+                }
+            };
             let response = client
                 .extension_cli_commands_invoke(ExtensionCliCommandsInvokeParams {
                     extension_id,
                     name: command,
                     arguments: Value::Object(fields),
+                    catalog_fingerprint: Some(fingerprint),
                 })
                 .await?;
             if let Some(code) = response.error {
                 return Err(CliError::ExtensionCommandFailed {
                     code,
-                    core_effect: response.core_effect,
+                    execution_id: response.execution_id,
+                    operation_ids: response.operation_ids,
                     replayed: response.replayed,
                 });
             }

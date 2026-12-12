@@ -322,14 +322,13 @@ fn publish_file(staging: &Path, name: &str, bytes: &[u8]) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn runtime_binaries(product: &ProductConfig) -> [&str; 7] {
+fn runtime_binaries(product: &ProductConfig) -> [&str; 6] {
     let binaries = &product.binaries;
     [
         &binaries.daemon,
         &binaries.gui,
         &binaries.cli,
         &binaries.mcp,
-        &binaries.extension_host,
         &binaries.updater,
         &binaries.importer,
     ]
@@ -439,6 +438,46 @@ mod tests {
     }
 
     #[test]
+    fn only_the_six_product_executables_are_signed_for_each_platform() -> anyhow::Result<()> {
+        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
+        let binaries = &product.binaries;
+        assert_eq!(
+            runtime_binaries(&product),
+            [
+                &binaries.daemon,
+                &binaries.gui,
+                &binaries.cli,
+                &binaries.mcp,
+                &binaries.updater,
+                &binaries.importer
+            ]
+        );
+        for target in [Target::Windows, Target::Linux, Target::MacOs] {
+            let (root, candidate) = fixture(target)?;
+            fs::remove_file(root.path().join(MANIFEST_NAME))?;
+            fs::remove_file(root.path().join(SIGNATURE_NAME))?;
+            let suffix = target.executable_suffix();
+            for name in runtime_binaries(&product) {
+                let required = root.path().join(format!("{name}{suffix}"));
+                let bytes = fs::read(&required)?;
+                fs::remove_file(&required)?;
+                assert!(prepare_fixture(root.path(), &candidate).is_err());
+                fs::write(&required, bytes)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&required, fs::Permissions::from_mode(0o755))?;
+                }
+            }
+            prepare_fixture(root.path(), &candidate)?;
+            let extra = root.path().join(format!("plugin{suffix}"));
+            fs::copy(root.path().join(format!("{}{suffix}", binaries.cli)), extra)?;
+            assert!(prepare_fixture(root.path(), &candidate).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn inno_authoring_uses_native_maintenance_and_stable_layout() -> anyhow::Result<()> {
         let (source, candidate) = fixture(Target::Windows)?;
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
@@ -472,6 +511,16 @@ mod tests {
         inno::export(layout.path(), &product, &candidate, &verified)?;
         let script = fs::read_to_string(layout.path().join("alcomd.iss"))?;
         assert!(script.contains("UsePreviousPrivileges=yes"));
+        assert!(script.contains("FindPendingBackends(Handle, 0, $80000000, Result, Probes)"));
+        assert!(script.contains(&format!(
+            "Range.OffsetHigh := {};",
+            alcomd_platform::WINDOWS_PENDING_BACKEND_RANGE
+        )));
+        assert!(script.contains(&format!(r"Path := Root + '\runtime\{MANIFEST_NAME}'")));
+        assert!(script.contains(" + PendingBackends(Root);"));
+        assert!(script.contains(
+            "function BackButtonClick(CurPageID: Integer): Boolean;\nbegin\n  ReleaseShutdown;"
+        ));
         assert!(script.contains("UsePreviousAppDir=yes"));
         assert!(script.contains("Flags: ignoreversion overwritereadonly"));
         assert!(script.contains("skipifsilent runasoriginaluser"));

@@ -1,5 +1,7 @@
 # M6 Runtime dependency evaluation (Stop A candidate)
 
+> **2026-12-12 合同替代说明。** 原组件运行时依赖和选型已退出生产。原候选的实施和验收记录只对应当时版本。现行定义见[原生扩展合同](native-extension-contract-review.md)，进度见[项目状态](../status.md)。
+
 状态：评估已获项目所有者批准并按精确配置落盘；本文件记录选择依据与最终 active graph 约束。
 
 评估日期：2026-08-24。来源：Wasmtime 官方 [release policy](https://docs.wasmtime.dev/stability-release.html)、

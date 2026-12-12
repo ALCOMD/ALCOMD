@@ -1001,7 +1001,7 @@ fn package_authentication(
     access: &AccessContext,
     authentication: Option<crate::ToolAuthentication>,
 ) -> Result<Option<crate::ToolAuthentication>, M4Error> {
-    if access.is_mcp_client() && crate::tool_invocation().is_none() {
+    if access.is_mcp_client() {
         authentication
             .map(Some)
             .ok_or_else(|| M4Error::new(M4ErrorCode::PermissionDenied))
@@ -1070,7 +1070,6 @@ where
         let result = if access.is_mcp_client() {
             let authentication = authentication
                 .cloned()
-                .or_else(|| crate::tool_invocation().map(|invocation| invocation.authentication))
                 .ok_or_else(|| M4Error::new(M4ErrorCode::PermissionDenied))?;
             crate::with_workflow_authentication(authentication, read).await
         } else {
@@ -1093,9 +1092,6 @@ where
         require(access, crate::Permission::RepositoriesRead)?;
         require(access, crate::Permission::PackagesRead)?;
         let authentication = package_authentication(access, authentication)?;
-        if crate::tool_invocation().is_some() && request.action != PlanAction::Remove {
-            return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-        }
         if request.allow_unity_incompatible
             && (!matches!(
                 request.action,
@@ -1218,11 +1214,6 @@ where
             .await?;
         let expected_content_revision = plan.project_revision;
         let authentication = package_authentication(access, authentication)?;
-        if crate::tool_invocation().is_some()
-            && (plan.action != PlanAction::Remove || !plan.source_set.is_empty())
-        {
-            return Err(M4Error::new(M4ErrorCode::PermissionDenied));
-        }
         let accept = || async {
             if let Some(authentication) = authentication.clone() {
                 self.store

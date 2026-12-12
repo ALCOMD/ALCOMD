@@ -162,12 +162,6 @@ pub(super) fn accept(
     let transaction = begin(connection)?;
     let kind = request_kind(&request);
     require_edit_access(&transaction, owner)?;
-    super::m6_resources::require_current_write(
-        &transaction,
-        owner,
-        alcomd_application::Permission::ProjectsManage,
-    )
-    .map_err(|_| ProjectCreateError::new(ProjectCreateErrorCode::PermissionDenied))?;
     let resource_owner = alcomd_application::workflow_resource_owner(owner);
     if matches!(
         &request,
