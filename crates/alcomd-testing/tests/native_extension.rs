@@ -210,6 +210,65 @@ fn prepare_desktop_text_fixture() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_clients_connect_while_a_backend_waits_to_exit() {
+    let fixture = Fixture::new();
+    let archive = text_fixture(&fixture.path);
+    let (ipc, config) = isolated_ipc(&fixture.path);
+    let data = fixture.path.join("data");
+    fs::create_dir(&data).expect("valid fixture");
+    let (stop, shutdown) = oneshot::channel::<()>();
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        ipc,
+        DataConfig::isolated(data),
+        async {
+            let _ = shutdown.await;
+        },
+    )
+    .await
+    .expect("isolated Core");
+    let mut owner = AlcomdClient::connect(config.clone()).await.expect("owner");
+    install(&mut owner, &archive, ID, 2, ExtensionRunMode::OnDemand).await;
+    let page = owner
+        .extension_pages_open(ExtensionPagesOpenParams {
+            extension_id: ID.into(),
+            page_id: "read".into(),
+            locale: "en".into(),
+        })
+        .await
+        .expect("open");
+    // No GUI client is attached, so the backend will stop once the session closes.
+    let marker = fixture.path.join("waiting");
+    owner
+        .extension_pages_dispatch(action(&page, &marker, "slow", "wait"))
+        .await
+        .expect("follow GUI");
+    owner
+        .extension_pages_close(ExtensionPagesCloseParams {
+            extension_id: ID.into(),
+            page_id: page.page_id,
+            session_id: page.session_id,
+        })
+        .await
+        .expect("release session");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("backend received shutdown");
+    let peer = tokio::time::timeout(Duration::from_secs(3), AlcomdClient::connect(config)).await;
+    fs::remove_file(marker).expect("let backend exit");
+    drop(
+        peer.expect("handshake while shutdown is blocked")
+            .expect("new client"),
+    );
+    drop(owner);
+    let _ = stop.send(());
+    daemon.await.expect("join").expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pages_commands_and_tools_share_one_native_instance() {
     let fixture = Fixture::new();
     let archive = text_fixture(&fixture.path);

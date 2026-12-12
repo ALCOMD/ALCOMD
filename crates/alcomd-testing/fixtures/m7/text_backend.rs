@@ -90,7 +90,7 @@ impl Session {
             _ => {}
         }
         let mut nodes = vec![
-            json!({"type":"form","id":"source","children":[{"type":"file","id":"path","label":choose,"value":self.path,"extensions":["txt"]},{"type":"button","id":"read","label":open,"action":"read"}]}),
+            json!({"type":"form","id":"source","children":[{"type":"file","id":"path","label":choose,"value":self.path,"extensions":["txt"]},{"type":"button","id":"read","label":open,"action":"read"},{"type":"button","id":"wait","label":"Wait on shutdown","action":"wait"}]}),
         ];
         if !self.path.is_empty() {
             if let Some(result) = lines(&self.path, self.offset) {
@@ -138,6 +138,7 @@ fn main() -> io::Result<()> {
     let mut sessions = HashMap::<String, Session>::new();
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
+    let mut shutdown_marker = None;
     while let Ok(req) = receive(&mut input) {
         let p = &req["params"];
         let session = p["sessionId"].as_str().unwrap_or_default();
@@ -167,6 +168,14 @@ fn main() -> io::Result<()> {
                         }
                     }
                 }
+                if method == "pages.dispatch" && p["action"] == "wait" {
+                    shutdown_marker = p["values"]["path"].as_str().map(std::path::PathBuf::from);
+                    send(
+                        &mut out,
+                        &json!({"id":"mode","method":"lifecycle.setMode","params":{"mode":"follow_gui"}}),
+                    )?;
+                    assert_eq!(receive(&mut input)?["result"]["mode"], "follow_gui");
+                }
                 Some(sessions.entry(session.to_owned()).or_default().render(p))
             }
             "pages.close" => {
@@ -188,6 +197,12 @@ fn main() -> io::Result<()> {
         };
         send(&mut out, &response)?;
         if method == "shutdown" {
+            if let Some(marker) = shutdown_marker {
+                std::fs::File::create_new(&marker)?;
+                while marker.exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
             break;
         }
     }

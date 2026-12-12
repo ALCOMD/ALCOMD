@@ -623,6 +623,35 @@ where
 
 type UninstallProbe<'a> = &'a (dyn Fn() -> io::Result<bool> + Send + Sync);
 
+async fn maintain_extensions(applications: &Applications) -> io::Result<()> {
+    let mut followers = [false; 3];
+    let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+    runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        runtime_tick.tick().await;
+        let connected = applications
+            .client_registry
+            .connected_clients(alcomd_platform::PRODUCT_CLIENT_NAMES);
+        if followers != connected {
+            applications
+                .m6
+                .clients_changed()
+                .await
+                .map_err(|_| io::Error::other("Extension client lifecycle failed"))?;
+            followers = connected;
+        }
+        applications
+            .m6
+            .maintain_runtime(current_time_ms().map_err(bind_as_io)?)
+            .await
+            .map_err(|_| io::Error::other("Extension runtime maintenance failed"))?;
+        applications
+            .m7
+            .maintain(current_time_ms().map_err(bind_as_io)?)
+            .await;
+    }
+}
+
 async fn run_listener_with_maintenance<F>(
     listener: &mut IpcListener,
     applications: Arc<Applications>,
@@ -640,9 +669,9 @@ where
     let mut uninstall_probe_reported = false;
     let mut uninstall_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     uninstall_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut followers = [false; 3];
-    let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
-    runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Poll one persistent maintenance future alongside IPC. A slow backend
+    // shutdown must not delay new handshakes or spawn overlapping ticks.
+    let mut runtime_maintenance = Box::pin(maintain_extensions(&applications));
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
     discovery_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let discovery_notify = applications.official_gui.project_discovery_notify();
@@ -746,19 +775,7 @@ where
                 }
             }
             _ = discovery_tasks.join_next(), if !discovery_tasks.is_empty() => {}
-            _ = runtime_tick.tick(), if !uninstalling => {
-                let connected = applications.client_registry.connected_clients(alcomd_platform::PRODUCT_CLIENT_NAMES);
-                if followers != connected {
-                    applications.m6.clients_changed().await.map_err(|_| io::Error::other("Extension client lifecycle failed"))?;
-                    followers = connected;
-                }
-                applications
-                    .m6
-                    .maintain_runtime(current_time_ms().map_err(bind_as_io)?)
-                    .await
-                    .map_err(|_| io::Error::other("Extension runtime maintenance failed"))?;
-                applications.m7.maintain(current_time_ms().map_err(bind_as_io)?).await;
-            }
+            result = &mut runtime_maintenance, if !uninstalling => return result,
         }
         if !uninstalling && discovery_requested && discovery_tasks.is_empty() {
             discovery_requested = false;
@@ -775,6 +792,7 @@ where
         }
     }
 
+    drop(runtime_maintenance);
     discovery_tasks.abort_all();
     repository_refresh_tasks.shutdown().await;
     while discovery_tasks.join_next().await.is_some() {}
