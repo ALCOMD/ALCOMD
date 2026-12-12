@@ -1,8 +1,18 @@
 # 项目状态
 
-最后更新：2026-12-12
+最后更新：2026-12-13
 
 ## 当前阶段
+
+**2026-12-13，扩展生命周期与 Core 自动退出。** 客户端、统一任务和全局后台运行设置决定 Core 空闲退出。扩展进程和重试不保活 Core。Discord 默认按需，开启状态显示后可跟随 GUI 或 Core。此处更新取代下文有关常驻的早期结论。首次发布前原位修改 State1、Config1、扩展协议和 RPC v1，仅用新资料验证，不迁移旧数据库或设置。[实施计划](exec-plans/native-extension-system.md) · [Windows 验证](testing/native-extension-system.md)
+
+**2026-12-12，扩展直接安装与更新。** GUI、CLI、MCP 与 SDK 共用单次调用的 `extensions.install` 和 `extensions.update`，无需先生成计划。可选预览保留锁定包内容的用途。已移除审批接口与存储表，属于首次发布前的破坏性变更，开发验证使用全新资料目录。见[生命周期](../specs/extensions/lifecycle-v1.md)和[实施记录](exec-plans/native-extension-system.md)。
+
+**2026-12-12，Core 意外退出恢复已在 Windows 本地验证。** GUI 订阅、CLI、MCP 和共享客户端使用统一的启动策略。完整发出且结果未知的写操作不自动重放。见[连接与验证记录](exec-plans/direct-connections.md)。
+
+**2026-12-12，原生扩展 v1 已完成本地实施，待所有者审查。** 本次按委托核定 D01 至 D09，D03 单独记录。主仓只装配原生运行路径，无扩展权限管理。纯资源包不启动进程，程序按当前系统账号运行。现有 GUI 在主窗口渲染扩展多页，CLI 和 MCP 发布同一已提交目录的命令与工具。手动更新、独立任务、跨端回执和关联日志已切换。回环 HTTP 和 HTTPS 改用本次监听的同账号凭据。**现存旧库和旧包不会自动转换，请勿把开发候选指向旧资料。** 真实资料、线上同版重发和托管发行门禁仍未处理。[实施计划](exec-plans/native-extension-system.md) · [T01–T18 验收](testing/native-extension-system.md) · [示例](../extensions/examples/unitypackage-inspector/README.md)
+
+**2026-12-12：扩展管理页已重做。** 已安装列表集中呈现扩展状态和常用操作，详情分区呈现管理动作、安装来源和运行信息，小窗口按可用宽度重排。扩展页保留原有列表、详情和小窗口布局，后续行为以原生扩展合同为准。[M7 扩展管理页](exec-plans/M7-official-gui-extension-ui.md#扩展管理页重做)
 
 **2026-12-12：VRChat 用途在原步骤内自动配置资源扩展。** 点击「下一步」后从第一方索引安装并启用无需额外同意的兼容正式版，然后进入导入页。需要审阅或连接失败时可在原步骤继续引导，重试复用原安装记录。已核对官方 0.1.0 扩展包摘要与清单。前端检查及 42 项 Chromium 引导、扩展管理和滚动回归通过。[首启合同](exec-plans/M12-full-product-distribution.md#桌面首次打开引导2026-12-11)
 
