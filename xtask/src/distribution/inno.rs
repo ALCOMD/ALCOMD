@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use alcomd_platform::{WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PRODUCT_SIDECARS};
+use alcomd_platform::{
+    WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PENDING_BACKEND_RANGE, WINDOWS_PRODUCT_SIDECARS,
+};
 use alcomd_updater::distribution::{
     Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
     format_digest,
@@ -208,6 +210,11 @@ pub(super) fn export(
         .replace("@UPDATER_FILE@", &updater)
         .replace("@UPDATER_DIGEST@", &format_digest(updater_digest))
         .replace("@UNINSTALL_REQUEST@", WINDOWS_INNO_UNINSTALL_REQUEST)
+        .replace("@PAYLOAD_MANIFEST@", MANIFEST_NAME)
+        .replace(
+            "@PENDING_BACKEND_RANGE@",
+            &WINDOWS_PENDING_BACKEND_RANGE.to_string(),
+        )
         .replace("@FILES@", files.trim_end());
     publish_file(layout, "LICENSE", include_bytes!("../../../LICENSE"))?;
     publish_file(

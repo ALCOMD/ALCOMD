@@ -78,6 +78,9 @@ function OpenWindowsFile(Name: String; Access, Share, Security, Disposition,
 function LockWindowsFile(Handle: Integer; Flags, Reserved, LowLength, HighLength: Cardinal;
   var Range: TLockRange): Boolean;
   external 'LockFileEx@kernel32.dll stdcall';
+function UnlockWindowsFile(Handle: Integer; Reserved, LowLength, HighLength: Cardinal;
+  var Range: TLockRange): Boolean;
+  external 'UnlockFileEx@kernel32.dll stdcall';
 function CloseWindowsHandle(Handle: Integer): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function ReadRegistryValueType(Root: Cardinal; Key, Name: String; Flags: Cardinal;
@@ -256,6 +259,48 @@ begin
 @CHECK_PROGRAMS@
 end;
 
+// Core holds a shared byte per pending PID beyond the signed payload. Probe
+// whole ranges first so cost depends on the backend count, not the PID values.
+// These hints are display-only. They never select a process to stop or launch.
+procedure FindPendingBackends(Handle: Integer; First, Count: Cardinal;
+  var Details: String; var Probes: Integer);
+var Range: TLockRange; Half: Cardinal;
+begin
+  if (Probes <= 0) or (Length(Details) >= 600) then Exit;
+  Probes := Probes - 1;
+  Range.Internal := 0; Range.InternalHigh := 0; Range.EventHandle := 0;
+  Range.OffsetHigh := @PENDING_BACKEND_RANGE@; Range.Offset := First;
+  if LockWindowsFile(Handle, 3, 0, Count, 0, Range) then begin
+    UnlockWindowsFile(Handle, 0, Count, 0, Range);
+    Exit;
+  end;
+  if DLLGetLastError <> LockViolation then Exit;
+  if Count = 1 then begin
+    Details := Details + #13#10 + CustomMessage('PendingExtension') + ' (PID ' + IntToStr(First) + ')';
+    Exit;
+  end;
+  Half := Count div 2;
+  FindPendingBackends(Handle, First, Half, Details, Probes);
+  FindPendingBackends(Handle, First + Half, Half, Details, Probes);
+end;
+
+function PendingBackends(Root: String): String;
+var Path: String; Handle, Probes: Integer;
+begin
+  Result := '';
+  Path := Root + '\runtime\@PAYLOAD_MANIFEST@';
+  if not PlainFile(Path) then Exit;
+  Handle := OpenWindowsFile(Path, $80000000, 7, 0, 3, $00200000, 0);
+  if Handle = -1 then Exit;
+  try
+    Probes := 1024;
+    FindPendingBackends(Handle, 0, $80000000, Result, Probes);
+    FindPendingBackends(Handle, $80000000, $80000000, Result, Probes);
+  finally
+    CloseWindowsHandle(Handle);
+  end;
+end;
+
 function ClosePrograms(Root: String): String;
 var I: Integer;
 begin
@@ -273,7 +318,7 @@ begin
     if Result = '' then Exit;
     Sleep(100);
   end;
-  Result := CustomMessage('InstallProgramsStillRunning') + Result;
+  Result := CustomMessage('InstallProgramsStillRunning') + Result + PendingBackends(Root);
 end;
 
 function SkipDirectoryNotice(Page: TWizardPage): Boolean;

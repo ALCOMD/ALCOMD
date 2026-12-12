@@ -56,18 +56,16 @@ ALCOMD/
 ├─ bin/
 │  └─ alcomd-cli.exe
 └─ runtime/
-   └─ <version>/
-      ├─ alcomd.exe
-      ├─ alcomd-gui.exe
-      ├─ alcomd-cli.exe
-      ├─ alcomd-mcp.exe
-      ├─ alcomd-extension-host.exe
-      ├─ alcomd-updater.exe
-      └─ 运行库、第一方扩展与签名清单
+   ├─ alcomd.exe
+   ├─ alcomd-gui.exe
+   ├─ alcomd-cli.exe
+   ├─ alcomd-mcp.exe
+   ├─ alcomd-updater.exe
+   ├─ alcomd-importer.exe
+   └─ 运行库、许可证与签名清单
 ```
 
-仅 `ALCOMD\bin` 加入 PATH。不得把完整安装目录加入 PATH，也不得把 `alcomd`、GUI、MCP、
-Extension Host 或 Updater 作为普通终端命令公开。
+仅 `ALCOMD\bin` 加入 PATH。其他组件留在 `runtime`。扩展程序与资料独立存放，程序维护时由 Core 协调其退出。
 
 PATH 合同：
 

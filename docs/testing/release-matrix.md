@@ -11,7 +11,7 @@
 ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri 构建。
 
 正式发行物必须包含目标平台所需的 `alcomd`、`alcomd-gui`、`alcomd-cli`、
-`alcomd-mcp`、`alcomd-extension-host`、`alcomd-updater` 和第一方扩展。
+`alcomd-mcp`、`alcomd-importer` 和 `alcomd-updater`。第一方扩展使用通用包合同独立发行。
 `tauri build` 生成的单一 GUI bundle 不是完整产品发行物。
 
 ## 三个平台、六种主要发行格式
@@ -44,8 +44,7 @@ WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。W
 | 多用户 | 用户数据与全局程序文件隔离，非安装用户不得继承错误的用户级状态 |
 | 自定义路径 | 所有写入、升级、卸载和恢复均使用解析后的真实安装根，不能退回默认路径 |
 
-安装布局必须只公开 `bin/alcomd-cli.exe`；`runtime/` 中的 daemon、GUI、MCP、扩展宿主、
-和 Updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
+安装布局必须只公开 `bin/alcomd-cli.exe`；`runtime/` 中的 daemon、GUI、MCP、Importer 和 Updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
 
 Windows 官网 EXE 的安装、修复、覆盖、升级和卸载由 Inno Setup 执行。应用内更新校验完整新版 EXE 的应用层签名和摘要，并按原安装范围和目录启动它。手动打开同一份 EXE 使用相同的部署入口。Windows 实包复验需核对双范围、由另一管理员提供 UAC 凭据时的登录用户资料、同版本异构建替换、损坏组件后的修复和卸载。Windows Authenticode 按 A-025 为可选项。
 
@@ -90,7 +89,7 @@ Ubuntu 22.04 的签名工程 DEB 已验证缺失依赖时拒绝首装及依赖�
 
 1. 构建目标平台 Rust 组件与 GUI 前端。
 2. 使用 Tauri 编译 `alcomd-gui`，但不把其 bundle 当作最终产品。
-3. 构建第一方扩展并执行 Extension 合同要求的应用层签名。
+3. 核对主产品的六个程序和独立扩展的发行边界。独立包另行验证来源、目标和摘要。
 4. 收集所有 release-blocker 组件到统一 staging 目录。
 5. 验证组件清单、版本一致性、权限、许可证与禁止旧身份。
 6. 调用 Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 打包工具链。
@@ -136,8 +135,9 @@ Inno 使用 `--format inno`，提供 ISCC 和既有的 `--webview2-bootstrapper`
 ## 并发、扩展与故障注入
 
 同时验证一个 GUI、两个 CLI、多个 MCP 客户端与多个扩展；同项目写入串行、不同项目并行，
-取消和断线可恢复。通过设置页「客户端」查看多个连接实例并断开指定实例。Discord 新用户默认禁用，升级用户迁移原状态；
-禁用或卸载 Discord 扩展立即清除 Presence。
+取消和断线可恢复。通过「客户端」页核对连接的建立、释放和重连。测试 STDIO 及带同账号监听期凭据的 HTTP 和 HTTPS。Discord 独立安装，启用后在 GUI 关闭时继续运行，停用或卸载后清除 Presence。
+
+原生扩展按 [T01 至 T18](../exec-plans/native-extension-system.md) 逐项取证。核验资源包零执行、窗口内页面、CLI 和 MCP 目录变化、受理回执、同键恢复、日志归属、维护退出及安装资料保全。
 
 每个平台和格式都要覆盖安装快照、迁移、升级、卸载与 residue audit，并在迁移、数据库提交、
-网络、包校验、签名、扩展宿主、daemon、bootstrap 和 updater 的关键阶段注入故障。
+网络、包校验、签名、扩展后端、daemon、bootstrap 和 updater 的关键阶段注入故障。

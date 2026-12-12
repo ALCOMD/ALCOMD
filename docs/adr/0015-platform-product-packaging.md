@@ -5,7 +5,7 @@
 
 ## 背景
 
-ALCOMD 由核心、GUI、CLI、MCP、扩展宿主、Updater 等运行时组件组成。只有
+ALCOMD 的六个发行程序为 Core、GUI、CLI、MCP、Updater 和 Importer。只有
 `alcomd-gui` 使用 Tauri。把 Tauri GUI bundle 当作完整产品发行物，会遗漏非 GUI 组件，并让
 Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期。
 
@@ -20,7 +20,7 @@ Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期
 1. ALCOMD 是 Rust Workspace 和多组件本地应用平台；`alcomd-gui` 是唯一使用 Tauri 构建的
    官方 GUI 子应用。
 2. 安装器和发行包安装完整 ALCOMD 产品，不是单独安装 Tauri GUI。
-   Discord 扩展独立发行，用户通过标准扩展入口安装。[ADR 0013](0013-discord-first-party-extension.md)
+   扩展独立发行。安装包内只交付产品自身程序。扩展程序从已经核验的独立安装目录启动。[原生扩展合同](../exec-plans/native-extension-contract-review.md)
 3. 正式发行由未来的 `cargo xtask dist --target <target>` 统一构建、收集、验证、签名和打包
    release-blocker 组件。这里不是全面禁止 Tauri Bundler：`tauri build`/Tauri Bundler 可以
    构建 GUI，也可以参与适合的平台打包步骤，但必须是由 ALCOMD 流水线控制的子步骤。
