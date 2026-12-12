@@ -67,7 +67,7 @@ struct Activity {
     reason: Option<Reason>,
     outstanding: usize,
     shutdown_sent: bool,
-    idle_deadline: Option<Instant>,
+    stop_deadline: Option<Instant>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -183,7 +183,7 @@ impl Process {
         }
         if reason == Reason::Idle {
             state
-                .idle_deadline
+                .stop_deadline
                 .get_or_insert_with(|| Instant::now() + CONTROL_TIMEOUT);
         }
         state.reason = Some(reason);
@@ -281,7 +281,7 @@ impl Process {
                 reason: None,
                 outstanding: 0,
                 shutdown_sent: false,
-                idle_deadline: None,
+                stop_deadline: None,
             }),
             inbound: Semaphore::new(64),
             active: Semaphore::new(8),
@@ -548,7 +548,11 @@ impl PlatformExtensionRuntime {
                 let mut state = locked(&p.activity);
                 // A delivered shutdown cannot be withdrawn. Keep the reason until
                 // poll retires the child, so the exit never counts as a crash.
-                if !state.shutdown_sent {
+                if state.shutdown_sent {
+                    state
+                        .stop_deadline
+                        .get_or_insert_with(|| Instant::now() + CONTROL_TIMEOUT);
+                } else {
                     state.reason = None;
                 }
             }
@@ -643,18 +647,20 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
                     self.finish_process(&p).await;
                 }
                 ended.push((p.instance.clone(), reason.unwrap_or(Reason::Crashed)));
-            } else if p.request_stop(Reason::Idle) || reason == Some(Reason::Idle) {
+            } else if matches!(reason, Some(Reason::Idle | Reason::Maintenance))
+                || p.request_stop(Reason::Idle)
+            {
                 // Installer maintenance may drop this poll. The original deadline
                 // belongs to the child, and ordinary polls never wait for it.
                 let expired = locked(&p.activity)
-                    .idle_deadline
+                    .stop_deadline
                     .is_some_and(|deadline| Instant::now() >= deadline);
                 if expired
                     && !self.live.maintenance.load(Ordering::Acquire)
                     && p.terminate().is_ok()
                 {
                     self.finish_process(&p).await;
-                    ended.push((p.instance.clone(), Reason::Idle));
+                    ended.push((p.instance.clone(), reason.unwrap_or(Reason::Idle)));
                 }
             } else {
                 self.notify_cancellation(&p).await;
@@ -1157,6 +1163,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_maintenance_bounds_a_hung_shutdown_without_counting_a_crash() {
+        let (runtime, p, rx) = rig();
+        p.ready.send_replace(Some(true));
+        locked(&p.activity).mode = app::ExtensionRunMode::FollowCore;
+        let pid = locked(&p.child).id();
+        assert_eq!(runtime.maintenance().await, vec![pid]);
+        rx.try_recv().expect("shutdown");
+        runtime.resume().await;
+        assert!(locked(&p.activity).stop_deadline.is_some());
+        assert!(runtime.poll().await.is_empty());
+        locked(&p.activity).stop_deadline = Some(Instant::now());
+        let ended = runtime.poll().await;
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].1, Reason::Maintenance);
+        assert!(p.exited());
+        assert!(rx.try_recv().is_err());
+        assert!(runtime.running(&p.instance.extension_id).await.is_none());
+    }
+
+    #[tokio::test]
     async fn idle_deadline_survives_installer_maintenance_and_does_not_resend_shutdown() {
         let (runtime, p, rx) = rig();
         p.ready.send_replace(Some(true));
@@ -1167,7 +1193,7 @@ mod tests {
         assert_eq!(frame["method"], "shutdown");
         let pid = locked(&p.child).id();
         assert_eq!(runtime.maintenance().await, vec![pid]);
-        locked(&p.activity).idle_deadline = Some(Instant::now());
+        locked(&p.activity).stop_deadline = Some(Instant::now());
         assert_eq!(runtime.maintenance().await, vec![pid]);
         runtime.resume().await;
         let ended = runtime.poll().await;
