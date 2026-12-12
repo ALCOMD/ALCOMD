@@ -732,6 +732,72 @@ async fn related_history_pages_only_verified_public_mcp_facts_and_hides_restrict
 }
 
 #[tokio::test]
+async fn cancelled_admission_interrupts_only_the_new_reservation() {
+    use crate::{EntryRequest, EntryStart};
+    use alcomd_application::{ExtensionEntryKind, IdempotencyKey};
+    let directory = crate::events_tests::Directory::new();
+    let store = StateStoreHandle::open(directory.database()).expect("isolated store");
+    let (gui, _) = install(&store).await;
+    let request = EntryRequest {
+        principal: gui.owner.clone(),
+        extension_id: EXTENSION.into(),
+        kind: ExtensionEntryKind::Cli,
+        name: "import".into(),
+        key: IdempotencyKey::parse("two-steps").expect("key"),
+        fingerprint: "f".repeat(64),
+        package_digest: gui.instance.package_digest,
+        generation: gui.instance.lifecycle_generation.get(),
+    };
+
+    // Let the worker commit but never poll the response. The same cancellation
+    // on a replay must leave the actual dispatch owner's reservation intact.
+    for replay in [false, true] {
+        let mut request = request.clone();
+        if replay {
+            request.key = IdempotencyKey::parse("original").expect("key");
+            assert!(matches!(
+                store.entry_begin(request.clone(), 2).await,
+                Ok(EntryStart::Dispatch { .. })
+            ));
+        }
+        {
+            let (release, resume) = std::sync::mpsc::channel();
+            let blocker = store.request_worker(
+                move |_| resume.recv().map_err(|_| ToolError::Unavailable),
+                || ToolError::Unavailable,
+            );
+            let mut blocker = std::pin::pin!(blocker);
+            let mut admission = std::pin::pin!(store.entry_begin(request.clone(), 3));
+            std::future::poll_fn(|cx| {
+                assert!(blocker.as_mut().poll(cx).is_pending());
+                assert!(admission.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            release.send(()).expect("release writer");
+            blocker.await.expect("writer released");
+            store
+                .request_worker(|_| Ok(()), || ToolError::Unavailable)
+                .await
+                .expect("writer barrier");
+        }
+        tokio::task::yield_now().await;
+        let EntryStart::Receipt(result) = store.entry_begin(request, 4).await.expect("retry")
+        else {
+            panic!("duplicate dispatch");
+        };
+        assert_eq!(
+            result.error,
+            Some(if replay {
+                ToolError::InProgress
+            } else {
+                ToolError::WriteOutcomeUnknown
+            })
+        );
+    }
+}
+
+#[tokio::test]
 async fn interrupted_entry_recovers_only_accepted_children_in_dispatch_order() {
     use crate::{EntryRequest, EntryStart, EntryStep};
     use alcomd_application::{ExtensionEntryKind, IdempotencyKey};

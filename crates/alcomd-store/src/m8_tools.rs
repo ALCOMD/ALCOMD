@@ -107,7 +107,36 @@ fn receipt(
     Ok(None)
 }
 
-fn begin(db: &mut Connection, request: &EntryRequest, now: u64) -> Result<EntryStart, E> {
+// Cancellation can drop the reply while the single writer still commits the
+// reservation. Queue cleanup behind it, scoped to this attempt (never a replay).
+struct PendingAdmission {
+    store: StateStoreHandle,
+    call_id: Option<String>,
+}
+impl Drop for PendingAdmission {
+    fn drop(&mut self) {
+        let Some(id) = self.call_id.take() else {
+            return;
+        };
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            let _ = store.request_worker(move |db| {
+                db.execute(
+                    "UPDATE extension_entry_calls SET state='interrupted' WHERE call_id=?1 AND state='running' AND instance_id IS NULL",
+                    [id],
+                ).map_err(unavailable)?;
+                Ok(())
+            }, || E::Unavailable).await;
+        });
+    }
+}
+
+fn begin(
+    db: &mut Connection,
+    request: &EntryRequest,
+    now: u64,
+    call_id: String,
+) -> Result<EntryStart, E> {
     let tx = db.transaction().map_err(unavailable)?;
     if let Some(result) = receipt(
         &tx,
@@ -120,7 +149,6 @@ fn begin(db: &mut Connection, request: &EntryRequest, now: u64) -> Result<EntryS
     )? {
         return Ok(EntryStart::Receipt(result));
     }
-    let call_id = Uuid::new_v4().to_string();
     let execution_id = Uuid::new_v4().to_string();
     let inserted=tx.execute(
         "INSERT INTO extension_entry_calls(call_id,execution_id,principal_id,entry_kind,entry_name,idempotency_key,request_fingerprint,extension_id,package_digest,version,state,created_at_ms,updated_at_ms)
@@ -177,8 +205,19 @@ impl StateStoreHandle {
     }
 
     pub async fn entry_begin(&self, request: EntryRequest, now: u64) -> Result<EntryStart, E> {
-        self.request_worker(move |db| begin(db, &request, now), || E::Unavailable)
-            .await
+        let call_id = Uuid::new_v4().to_string();
+        let mut pending = PendingAdmission {
+            store: self.clone(),
+            call_id: Some(call_id.clone()),
+        };
+        let result = self
+            .request_worker(
+                move |db| begin(db, &request, now, call_id),
+                || E::Unavailable,
+            )
+            .await;
+        pending.call_id = None;
+        result
     }
 
     pub async fn entry_bind(&self, id: String, instance: ExtensionInstance) -> Result<(), E> {
