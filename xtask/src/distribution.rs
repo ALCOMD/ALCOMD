@@ -531,6 +531,11 @@ mod tests {
             )));
         }
         assert!(script.contains("if RemoveLocalData then FinishLocalDataCleanup;"));
+        assert!(script.contains("SelectUninstallData(UninstallSilent);"));
+        assert!(script.contains("RemoveLocalData := False;\n  if Silent then Exit;"));
+        assert!(script.contains("CustomMessage('UninstallClearData'), RemoveLocalData)"));
+        assert!(script.contains("CheckBox.Checked := Checked;"));
+        assert!(script.contains("Checked := CheckBox.Checked;"));
         assert!(script.contains("if ImpersonateLoggedOnUser(Token) then"));
         for name in [WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {
             let digest = format_digest(verified.file_sha256(name).context("signed DLL")?);

@@ -25,14 +25,35 @@ Uninstallable=no
 DisableStartupPrompt=yes
 OutputBaseFilename=cleanup-test
 OutputDir=.
+[CustomMessages]
+UninstallDataTitle=Test
+UninstallDataDescription=Test
+UninstallClearData=Clear data
 [Code]
 const InvalidFileAttributes = `$FFFFFFFF;
+var RemoveLocalData, Prompted: Boolean;
+function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
+begin
+  if Checked or (CheckCaption <> 'Clear data') then RaiseException('Unexpected cleanup default');
+  Prompted := True;
+  Checked := ExpandConstant('{param:choice|keep}') = 'clear';
+  Result := True;
+end;
+$(Get-InnoFragment $cleanup 'procedure SelectUninstallData' 'procedure InitializeUninstallProgressForm')
 $(Get-InnoFragment $base 'function FileAttributes' 'function OpenWindowsFile')
 $(Get-InnoFragment $base 'function EntryIsMissing' 'function RegisteredRoot')
 $(Get-InnoFragment $cleanup 'function ManagedDataDirectory' 'function CleanLocalData')
 function InitializeSetup(): Boolean;
+var Choice: String;
 begin
-  Result := CleanProductFolders(ExpandConstant('{src}\Local'), ExpandConstant('{src}\Roaming'));
+  Choice := ExpandConstant('{param:choice|keep}');
+  SelectUninstallData(Choice = 'silent');
+  Result := (Prompted <> (Choice = 'silent')) and (RemoveLocalData = (Choice = 'clear'));
+  if Result and RemoveLocalData then begin
+    Result := CleanProductFolders(ExpandConstant('{src}\Local'), ExpandConstant('{src}\Roaming'));
+    if CleanProductFolders(ExpandConstant('{src}\Linked'), ExpandConstant('{src}\Roaming')) then
+      RaiseException('Skipped extension junction not reported');
+  end;
 end;
 "@
 $script = $script.Replace('@DATA_DIRECTORY@', 'TestProduct').Replace('@BUNDLE_IDENTIFIER@', 'test.app').
@@ -44,14 +65,18 @@ $browser = "$area/Local/test.app/EBWebView/Default"
 $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('fixture'))).ToLowerInvariant()
 $prefix = $digest.Substring(0, 2)
 $remove = @(
+    "$data/extensions/packages/com.example.first/$digest/bin/backend.exe",
+    "$data/extensions/packages/com.example.second/$digest/resources/nested/asset",
+    "$data/extensions/data/com.example.first/preferences.json",
+    "$data/extensions/data/com.example.second/cache/nested/私有数据.bin",
     "$data/state.db", "$data/config/settings.toml", "$data/client-catalog-v1.json", "$data/core-installation-v1",
     "$data/package-cache/sha256/$prefix/$digest.manifest.json", "$data/package-cache/sha256/$prefix/$digest.zip",
     "$data/extensions/source-cache/sha256/$prefix/$digest.zip", "$area/Roaming/test.app/onboarding.json",
     "$browser/Cache/Cache_Data/f_001234", "$browser/Code Cache/js/0123456789abcdef_0", "$browser/GPUCache/index"
 )
 $keep = @(
-    "$data/unrecognized.txt", "$data/templates/user.template", "$data/extensions/packages/example/file",
-    "$data/extensions/data/example/progress", "$data/backups/backup", "$browser/History",
+    "$data/unrecognized.txt", "$data/templates/user.template", "$data/extensions/custom/file",
+    "$data/extensions/backups/recovery/file", "$data/backups/backup", "$browser/History",
     "$browser/Cache/Cache_Data/notes.txt", "$data/package-cache/sha256/00/$('0' * 64).zip",
     "$area/Roaming/test.app/custom.json", "$area/outside/index"
 )
@@ -63,11 +88,20 @@ $empty = "$data/unity-migration-recovery/unity-migration"
 [IO.Directory]::CreateDirectory($empty) | Out-Null
 $junction = "$area/Local/test.app/EBWebView/ShaderCache"
 New-Item -ItemType Junction -Path $junction -Target "$area/outside" | Out-Null
+$privateLink = "$area/Linked/TestProduct/data/extensions/data/com.example.first/linked"
+[IO.Directory]::CreateDirectory((Split-Path $privateLink)) | Out-Null
+New-Item -ItemType Junction -Path $privateLink -Target "$area/outside" | Out-Null
 try {
-    foreach ($pass in 1..2) {
-        & "$area\cleanup-test.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$area\cleanup.log" | Out-Null
+    foreach ($choice in 'keep', 'silent', 'clear', 'clear') {
+        & "$area\cleanup-test.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/choice=$choice" "/LOG=$area\cleanup.log" | Out-Null
         if ($LASTEXITCODE) { throw "Cleanup failed with $LASTEXITCODE" }
-        foreach ($file in ($remove + $empty)) {
+        if ($choice -ne 'clear') {
+            foreach ($file in $remove) {
+                if ([IO.File]::ReadAllText($file) -ne 'fixture') { throw "Modified without opt-in: $file" }
+            }
+            continue
+        }
+        foreach ($file in ($remove + $empty + "$data/extensions/packages" + "$data/extensions/data")) {
             if (Test-Path -LiteralPath $file) { throw "Unexpected residue $file" }
         }
         foreach ($file in $keep) {
@@ -75,6 +109,7 @@ try {
         }
     }
 } finally {
+    [IO.Directory]::Delete($privateLink, $false)
     [IO.Directory]::Delete($junction, $false)
 }
-"Cleanup passed twice: $($remove.Count) files removed, $($keep.Count) retained, junction target preserved."
+"Keep, silent and repeated cleanup passed: $($remove.Count) files removed, $($keep.Count) retained, junction target preserved."

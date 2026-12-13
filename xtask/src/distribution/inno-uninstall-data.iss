@@ -137,16 +137,18 @@ begin
   Result := ShowUninstallStep(CustomMessage('UninstallCloseProgramsTitle'), Description, '', Unused);
 end;
 
-procedure InitializeUninstallProgressForm;
-var
-  KeepLocalData: Boolean;
+procedure SelectUninstallData(Silent: Boolean);
 begin
-  if UninstallSilent then Exit;
-  KeepLocalData := True;
+  RemoveLocalData := False;
+  if Silent then Exit;
   if not ShowUninstallStep(CustomMessage('UninstallDataTitle'), CustomMessage('UninstallDataDescription'),
-    CustomMessage('UninstallKeepData'), KeepLocalData) then
+    CustomMessage('UninstallClearData'), RemoveLocalData) then
     Abort;
-  RemoveLocalData := not KeepLocalData;
+end;
+
+procedure InitializeUninstallProgressForm;
+begin
+  SelectUninstallData(UninstallSilent);
 end;
 
 function ManagedDataDirectory(Parent, Name: String): Boolean;
@@ -234,8 +236,14 @@ function RemoveManagedData(Root, Relative: String; Browser: Boolean; var Remaini
 var
   Directory, Name: String;
   Entry: TFindRec;
+  ExtensionContent: Boolean;
 begin
   Result := False;
+  // Installed trees and private data may contain arbitrary extension-defined
+  // filenames. Never apply this policy to the parent, backups or staging.
+  ExtensionContent := not Browser and
+    ((Pos('\extensions\packages\', Relative + '\') = 1) or
+     (Pos('\extensions\data\', Relative + '\') = 1));
   Directory := Root + Relative;
   if not PlainDirectoryChain(Directory, False) or not FindFirst(Directory + '\*', Entry) then
     Exit;
@@ -249,13 +257,18 @@ begin
           Result := False;
           Exit;
         end;
-        if Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT = 0 then begin
+        if (Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0) or
+          (Copy(Name, Length(Name), 1) = '.') or (Copy(Name, Length(Name), 1) = ' ') then begin
+          // Do not follow a redirect or let Win32 normalize a different name.
+          if ExtensionContent or ((Relative = '\extensions') and
+            ((Name = 'packages') or (Name = 'data'))) then Result := False;
+        end else begin
           if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
-            if ((Browser and BrowserCacheDirectory(Relative, Name)) or
+            if (ExtensionContent or (Browser and BrowserCacheDirectory(Relative, Name)) or
               (not Browser and ManagedDataDirectory(Relative, Name))) and
               not RemoveManagedData(Root, Relative + '\' + Name, Browser, Remaining) then
               Result := False;
-          end else if ((Browser and BrowserCacheFile(Relative, Name)) or
+          end else if (ExtensionContent or (Browser and BrowserCacheFile(Relative, Name)) or
             (not Browser and ManagedDataFile(Directory, Relative, Name))) and
             (not PlainDirectoryChain(Directory, False) or
               not PlainFile(Directory + '\' + Name) or not DeleteFile(Directory + '\' + Name)) then
@@ -266,8 +279,10 @@ begin
   finally
     FindClose(Entry);
   end;
-  if PlainDirectoryChain(Directory, False) then
-    RemoveDir(Directory);
+  if PlainDirectoryChain(Directory, False) then begin
+    if not RemoveDir(Directory) and ExtensionContent then Result := False;
+  end else
+    Result := False;
 end;
 
 function CleanProductFolders(LocalBase, RoamingBase: String): Boolean;

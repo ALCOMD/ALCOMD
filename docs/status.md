@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-**2026-12-13，Windows EXE 卸载清理。** 明确选择清除资料时，增加当前账号的引导进度、Core 注册记录、包清单缓存、扩展下载缓存和 WebView2 常见缓存清理。详见[清理边界和回归](exec-plans/M12-full-product-distribution.md#2026-12-13-windows-exe-卸载清理)。
+**2026-12-13，Windows EXE 卸载清理。** 「清除数据」默认不勾选。勾选后同时清除已安装的扩展包、扩展私有数据、引导进度、Core 注册记录、包清单缓存、扩展下载缓存和 WebView2 常见缓存。详见[清理边界和回归](exec-plans/M12-full-product-distribution.md#2026-12-13-windows-exe-卸载清理)。
 
 **2026-12-13，Core 重装启动和诊断。** 缺少数据库时，Core 允许卸载后保留的已知资源目录，继续拒绝未知条目、异常链接和孤立的数据库日志。客户端区分启动阶段并提供恢复提示。[本地回归](testing/native-extension-system.md#重装后的-core-启动)
 
