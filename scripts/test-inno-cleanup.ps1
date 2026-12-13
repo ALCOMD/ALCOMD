@@ -15,6 +15,9 @@ function Get-InnoFragment([string]$Source, [string]$First, [string]$After) {
     $Source.Substring($start, $end - $start)
 }
 
+$caption = Get-Content -Encoding utf8 "$repo/xtask/src/distribution/inno-languages.iss" |
+    Where-Object { $_.StartsWith('UninstallClearData=') }
+if (@($caption).Count -ne 1) { throw 'Expected one default uninstall data caption' }
 $script = @"
 [Setup]
 AppName=Cleanup regression
@@ -28,13 +31,13 @@ OutputDir=.
 [CustomMessages]
 UninstallDataTitle=Test
 UninstallDataDescription=Test
-UninstallClearData=Clear data
+$caption
 [Code]
 const InvalidFileAttributes = `$FFFFFFFF;
 var RemoveLocalData, Prompted: Boolean;
 function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
 begin
-  if Checked or (CheckCaption <> 'Clear data') then RaiseException('Unexpected cleanup default');
+  if Checked or (CheckCaption <> 'Also delete local settings and app data') then RaiseException('Unexpected cleanup default');
   Prompted := True;
   Checked := ExpandConstant('{param:choice|keep}') = 'clear';
   Result := True;
