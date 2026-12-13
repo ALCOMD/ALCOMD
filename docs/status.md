@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**2026-12-13，Windows EXE 卸载清理。** 明确选择清除资料时，增加当前账号的引导进度、Core 注册记录、包清单缓存、扩展下载缓存和 WebView2 常见缓存清理。详见[清理边界和回归](exec-plans/M12-full-product-distribution.md#2026-12-13-windows-exe-卸载清理)。
+
 **2026-12-13，Core 重装启动和诊断。** 缺少数据库时，Core 允许卸载后保留的已知资源目录，继续拒绝未知条目、异常链接和孤立的数据库日志。客户端区分启动阶段并提供恢复提示。[本地回归](testing/native-extension-system.md#重装后的-core-启动)
 
 **2026-12-13，移除 UnityPackage 解析扩展示例。** 解析功能留待本体后续实现。扩展跨入口与桌面测试使用临时生成的文本文件和测试扩展。[验证步骤](testing/native-extension-system.md)

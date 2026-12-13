@@ -2,6 +2,7 @@ const
   ProcessQueryLimitedInformation = $1000;
   CleanupTokenAccess = $000E; // TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE
   TokenElevationClass = 20;
+  RoamingAppDataFolder = $001A;
   LocalAppDataFolder = $001C;
   FolderPathCapacity = 260; // SHGetFolderPathW requires MAX_PATH characters
 
@@ -48,15 +49,15 @@ begin
   end;
 end;
 
-function LocalProductData(Token: Integer): String;
+function CleanupBase(Token, FolderId: Integer): String;
 var Folder: String; Terminator: Integer;
 begin
   Result := '';
   SetLength(Folder, FolderPathCapacity);
-  if GetCleanupFolder(0, LocalAppDataFolder, Token, 0, Folder) <> 0 then Exit;
+  if GetCleanupFolder(0, FolderId, Token, 0, Folder) <> 0 then Exit;
   Terminator := Pos(#0, Folder);
   if Terminator > 1 then
-    Result := AddBackslash(Copy(Folder, 1, Terminator - 1)) + '@DATA_DIRECTORY@\data';
+    Result := RemoveBackslashUnlessRoot(Copy(Folder, 1, Terminator - 1));
 end;
 
 function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
@@ -152,10 +153,16 @@ function ManagedDataDirectory(Parent, Name: String): Boolean;
 begin
   Result := False;
   if Parent = '' then
-    Result := (Name = 'config') or (Name = 'package-cache') or (Name = 'templates')
-  else if Parent = '\package-cache' then
+    Result := (Name = 'config') or (Name = 'package-cache') or (Name = 'templates') or
+      (Name = 'extensions') or (Name = 'unity-migration-recovery') or (Name = 'user-package-staging')
+  else if Parent = '\extensions' then
+    Result := (Name = 'source-cache') or (Name = 'packages') or (Name = 'data') or
+      (Name = 'staging') or (Name = 'backups')
+  else if Parent = '\unity-migration-recovery' then
+    Result := Name = 'unity-migration'
+  else if (Parent = '\package-cache') or (Parent = '\extensions\source-cache') then
     Result := (Name = 'sha256') or (Name = 'incoming')
-  else if Parent = '\package-cache\sha256' then
+  else if (Parent = '\package-cache\sha256') or (Parent = '\extensions\source-cache\sha256') then
     Result := (Length(Name) = 2) and LowerDigest(Name + StringOfChar('0', 62));
 end;
 
@@ -168,7 +175,7 @@ begin
   if Parent = '' then
     Result := (Name = 'state.db') or (Name = 'state.db-wal') or
       (Name = 'state.db-shm') or (Name = 'state.db-journal') or
-      (Name = 'client-catalog-v1.json')
+      (Name = 'client-catalog-v1.json') or (Name = 'core-installation-v1')
   else if Parent = '\config' then
     Result := (Name = 'settings.toml') or (Name = 'settings.toml.new') or (Name = 'settings.toml.bak')
   else if Parent = '\templates' then
@@ -177,16 +184,53 @@ begin
       (Size > 0) and (Size <= 1024 * 1024) and
       PlainFileMatches(Directory + '\' + Name, '@BLANK_TEMPLATE_DIGEST@')
   else begin
-    CacheRoot := '\package-cache\sha256\';
-    if (Length(Parent) = Length(CacheRoot) + 2) and (Pos(CacheRoot, Parent) = 1) then begin
-      Digest := Copy(Name, 1, 64);
-      Result := LowerDigest(Digest) and (Name = Digest + '.zip') and
-        (Parent = CacheRoot + Copy(Digest, 1, 2));
-    end;
+    Digest := Copy(Name, 1, 64);
+    if not LowerDigest(Digest) then Exit;
+    CacheRoot := '\package-cache\sha256\' + Copy(Digest, 1, 2);
+    if ((Parent = CacheRoot) and ((Name = Digest + '.zip') or (Name = Digest + '.manifest.json'))) or
+      ((Parent = '\extensions\source-cache\sha256\' + Copy(Digest, 1, 2)) and (Name = Digest + '.zip')) then
+      Result := PlainFileMatches(Directory + '\' + Name, Digest);
   end;
 end;
 
-function RemoveManagedData(Root, Relative: String; var Remaining: Integer): Boolean;
+// Only visit browser cache locations, never the profile or an arbitrary subtree.
+function BrowserCacheDirectory(Parent, Name: String): Boolean;
+begin
+  Result := False;
+  if Parent = '' then
+    Result := (Name = 'Default') or (Name = 'ShaderCache') or (Name = 'GrShaderCache') or
+      (Name = 'GPUPersistentCache')
+  else if Parent = '\Default' then
+    Result := (Name = 'Cache') or (Name = 'Code Cache') or (Name = 'GPUCache') or
+      (Name = 'DawnGraphiteCache') or (Name = 'DawnWebGPUCache')
+  else if Parent = '\Default\Cache' then
+    Result := Name = 'Cache_Data'
+  else if Parent = '\Default\Code Cache' then
+    Result := (Name = 'js') or (Name = 'wasm')
+  else if (Parent = '\Default\Cache\Cache_Data') or (Parent = '\Default\Code Cache\js') or
+    (Parent = '\Default\Code Cache\wasm') then
+    Result := Name = 'index-dir';
+end;
+
+function BrowserCacheFile(Parent, Name: String): Boolean;
+var L: Integer;
+begin
+  Result := False;
+  if (Parent = '') or (Parent = '\Default') or (Parent = '\Default\Cache') or
+    (Parent = '\Default\Code Cache') then Exit;
+  if ExtractFileName(Parent) = 'index-dir' then begin
+    Result := Name = 'the-real-index';
+    Exit;
+  end;
+  L := Length(Name);
+  Result := (Name = 'index') or (Name = 'data_0') or (Name = 'data_1') or
+    (Name = 'data_2') or (Name = 'data_3') or
+    ((L = 8) and (Copy(Name, 1, 2) = 'f_') and LowerDigest(Copy(Name, 3, 6) + StringOfChar('0', 58))) or
+    ((L = 18) and (Copy(Name, 17, 1) = '_') and (Pos(Name[18], '01s') > 0) and
+      LowerDigest(Copy(Name, 1, 16) + StringOfChar('0', 48)));
+end;
+
+function RemoveManagedData(Root, Relative: String; Browser: Boolean; var Remaining: Integer): Boolean;
 var
   Directory, Name: String;
   Entry: TFindRec;
@@ -207,10 +251,12 @@ begin
         end;
         if Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT = 0 then begin
           if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
-            if ManagedDataDirectory(Relative, Name) and
-              not RemoveManagedData(Root, Relative + '\' + Name, Remaining) then
+            if ((Browser and BrowserCacheDirectory(Relative, Name)) or
+              (not Browser and ManagedDataDirectory(Relative, Name))) and
+              not RemoveManagedData(Root, Relative + '\' + Name, Browser, Remaining) then
               Result := False;
-          end else if ManagedDataFile(Directory, Relative, Name) and
+          end else if ((Browser and BrowserCacheFile(Relative, Name)) or
+            (not Browser and ManagedDataFile(Directory, Relative, Name))) and
             (not PlainDirectoryChain(Directory, False) or
               not PlainFile(Directory + '\' + Name) or not DeleteFile(Directory + '\' + Name)) then
             Result := False;
@@ -224,14 +270,36 @@ begin
     RemoveDir(Directory);
 end;
 
-function CleanLocalData(Token: Integer): Boolean;
-var Root: String; Remaining: Integer;
+function CleanProductFolders(LocalBase, RoamingBase: String): Boolean;
+var Root, Settings, Progress: String; Remaining: Integer;
 begin
   Result := False;
-  Root := LocalProductData(Token);
-  if Root = '' then Exit;
+  if (LocalBase = '') or (RoamingBase = '') then Exit;
   Remaining := 100000;
-  Result := EntryIsMissing(Root) or RemoveManagedData(Root, '', Remaining);
+  Root := LocalBase + '\@DATA_DIRECTORY@\data';
+  Result := EntryIsMissing(Root) or RemoveManagedData(Root, '', False, Remaining);
+  if PlainDirectoryChain(ExtractFileDir(Root), False) then RemoveDir(ExtractFileDir(Root));
+  Settings := RoamingBase + '\@BUNDLE_IDENTIFIER@';
+  Progress := Settings + '\onboarding.json';
+  if not EntryIsMissing(Settings) then begin
+    if not PlainDirectoryChain(Settings, False) then
+      Result := False
+    else begin
+      if not EntryIsMissing(Progress) and (not PlainFile(Progress) or not DeleteFile(Progress)) then
+        Result := False;
+      RemoveDir(Settings);
+    end;
+  end;
+  Root := LocalBase + '\@BUNDLE_IDENTIFIER@\EBWebView';
+  if not EntryIsMissing(Root) and not RemoveManagedData(Root, '', True, Remaining) then
+    Result := False;
+  if PlainDirectoryChain(ExtractFileDir(Root), False) then RemoveDir(ExtractFileDir(Root));
+end;
+
+function CleanLocalData(Token: Integer): Boolean;
+begin
+  Result := CleanProductFolders(CleanupBase(Token, LocalAppDataFolder),
+    CleanupBase(Token, RoamingAppDataFolder));
 end;
 
 procedure FinishLocalDataCleanup;

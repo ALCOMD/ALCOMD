@@ -203,6 +203,7 @@ pub(super) fn export(
         .replace("@FILE_VERSION@", &file_version)
         .replace("@FAMILY_NAME@", &product.product.family_name)
         .replace("@DATA_DIRECTORY@", &product.identity.data_directory)
+        .replace("@BUNDLE_IDENTIFIER@", &product.identity.bundle_identifier)
         .replace("@TEMPLATE_EXTENSION@", template_extension)
         .replace("@BLANK_TEMPLATE_DIGEST@", blank_template)
         .replace("@INSTALL_DIRECTORY@", &product.identity.install_directory)

@@ -1210,3 +1210,11 @@ Windows 11 Sandbox 用 `e79db74f` 的原签名运行载荷和 Inno 6.5.4 验证�
 `cargo xtask release-catalog --input inventory.json --prepare --output signing-inputs` 生成待签字节。用获批的 v4 发行密钥签署后，将小写十六进制签名填进输入资产记录，再运行 `cargo xtask release-catalog --input inventory.json --public-key <hex> --output updates`。命令验证包签名并生成 `manifest.json` 及 Sparkle appcast。签名材料由发布者单独操作。
 
 输入根包含 `stable` 和 `beta`。每条发行填 `version`、`publishedAt` 和 `assets`。每个资产填 `format`、相对于清单目录的 `file`，EXE 与 AppImage 填 `signature`。DMG 填 `sparkle` 的 `build` 与 `edSignature`。已经上传的镜像填 `mirrorUrl` 和本地匿名下载所得的 `mirrorFile`。生成器比较原包和匿名下载副本的完整摘要。发布目录对应官网 `public/api/v1/updates/`。先验证和投递当前目录，再按发布授权移除已替换的 Gitee 镜像。
+
+## 2026-12-13 Windows EXE 卸载清理
+
+沿用交互卸载的「保留本地设置和应用资料」选项，默认保留，静默卸载不清理。显式取消勾选时，清理范围限于当前桌面账号，全用户安装通过原有的桌面用户令牌解析本地和漫游目录。
+
+除状态库和设置外，清除 Core 注册文件、首次引导进度、摘要和分片路径都匹配的包及清单缓存、扩展下载缓存、已知空目录及 WebView2 的指定缓存文件。项目、备份、已安装扩展包、扩展私有数据、用户模板、恢复材料及未识别文件保留。遇到目录链接不向下遍历。清除资料后，已安装扩展的磁盘文件不会自动注册或启用。
+
+Windows 回归使用 `./scripts/test-inno-cleanup.ps1 -Compiler <ISCC.exe>` 将实际清理函数编译为隔离测试程序，在模拟的本地和漫游目录上执行两遍。验证 11 个目标文件被清除、10 个受保护文件内容不变、空迁移目录被清理以及目录链接指向的文件未被删除。此测试不修改真实账号资料，不覆盖交互卸载界面或跨账号提权。
