@@ -598,8 +598,8 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
 
     async systemStatus(): ReturnType<GuiRpcClient["systemStatus"]> {
-        if (query.has("startupSchemaError") && !this.connectionRestored) {
-            throw { code: "data_schema_unsupported", message: "private startup diagnostic fixture" };
+        if ((query.has("startupSchemaError") || query.has("startupFailure")) && !this.connectionRestored) {
+            throw { code: query.get("startupFailure") ?? "data_schema_unsupported", message: "private startup diagnostic fixture" };
         }
         if (query.has("slowStatus")) await new Promise<void>((resolve) => setTimeout(resolve, 120));
         return this.value({

@@ -624,13 +624,18 @@ fn failure_with_profile(cause: Failure, profile: Option<&str>) -> CallToolResult
             None,
             true,
         ),
-        Failure::Remote(_, _) => error(
-            "core_unavailable",
-            "The Core connection is unavailable. Reconnect with the same client identity.",
-            true,
-            None,
-            false,
-        ),
+        Failure::Remote(cause, _) => {
+            if let Some((code, message)) = cause.startup_diagnostic() {
+                return error(code, message, true, None, false);
+            }
+            error(
+                "core_unavailable",
+                "The Core connection is unavailable. Reconnect with the same client identity.",
+                true,
+                None,
+                false,
+            )
+        }
         Failure::InvalidCore => error(
             "internal_error",
             "Core returned a result this tool contract cannot safely represent.",
@@ -1037,6 +1042,17 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn startup_failure_reaches_the_tool_without_private_process_details() {
+        let failure = ClientError::StartupRejected(alcomd_client::CoreStartupFailure::Settings);
+        let value = super::failure(Failure::Remote(failure, false));
+        let wire = serde_json::to_value(value).expect("result");
+        assert_eq!(
+            wire["structuredContent"]["error"]["code"],
+            "core_settings_invalid"
+        );
+    }
+
     #[test]
     fn definitions_are_exact_and_errors_do_not_turn_unknown_writes_into_failures() {
         let names = [

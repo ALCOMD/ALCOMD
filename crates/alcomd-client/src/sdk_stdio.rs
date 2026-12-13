@@ -168,6 +168,10 @@ async fn client_error(output: &mut Stdout, id: &str, error: ClientError) -> io::
         ClientError::Transport(_) | ClientError::WriteOutcomeUnknown => "transport",
     };
     let mut view = json!({"kind": kind, "message": error.to_string()});
+    if let Some((code, message)) = error.startup_diagnostic() {
+        view["code"] = json!(code);
+        view["message"] = json!(message);
+    }
     match error {
         ClientError::WriteOutcomeUnknown => {
             view["code"] = json!(WRITE_OUTCOME_UNKNOWN);

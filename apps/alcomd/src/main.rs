@@ -64,9 +64,12 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         return Ok(alcomd::unregister_official_clients(&data).await?);
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let executable = std::env::current_exe()?;
+    let executable = std::env::current_exe().map_err(|_| CoreStartupFailure::Installation)?;
     #[cfg(windows)]
-    if alcomd_platform::windows_managed_installation(&executable)?.is_some() {
+    if alcomd_platform::windows_managed_installation(&executable)
+        .map_err(|_| CoreStartupFailure::Installation)?
+        .is_some()
+    {
         anyhow::ensure!(
             arguments.data_dir.is_none()
                 && arguments.runtime_dir.is_none()
@@ -78,16 +81,17 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
     let installed = arguments.command.is_none()
         && arguments.data_dir.is_none()
         && arguments.runtime_dir.is_none()
-        && alcomd_updater::verify_core_installation(&executable)?;
+        && alcomd_updater::verify_core_installation(&executable)
+            .map_err(|_| CoreStartupFailure::Installation)?;
     #[cfg(windows)]
     let installation_lease = alcomd_platform::hold_windows_installation(&executable)
-        .context("installed product is unavailable or undergoing maintenance")?;
+        .map_err(|_| CoreStartupFailure::Maintenance)?;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if installed {
         #[cfg(windows)]
         let uninstall_watch = if installation_lease.is_some() {
             alcomd_platform::windows_inno_uninstall_watch(&executable)
-                .context("could not monitor installed product maintenance")?
+                .map_err(|_| CoreStartupFailure::Maintenance)?
         } else {
             None
         };
@@ -164,7 +168,7 @@ fn startup_failure(error: &anyhow::Error) -> Option<CoreStartupFailure> {
             });
         }
         if cause.is::<alcomd_application::ConfigStoreError>() {
-            return Some(CoreStartupFailure::StoreUnavailable);
+            return Some(CoreStartupFailure::Settings);
         }
         cause.downcast_ref::<CoreStartupFailure>().copied()
     })
@@ -185,6 +189,75 @@ mod tests {
         // This also runs when Cargo unifies the initializer feature into the package build.
         for command in ["import", "check", "initialize", "verify"] {
             assert!(Arguments::try_parse_from(["alcomd", command]).is_err());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn reinstall_accepts_retained_assets_without_trusting_or_deleting_them() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().canonicalize()?.join(format!(
+            "alcomd-reinstall-{}",
+            alcomd_application::OperationId::new()
+        ));
+        std::fs::create_dir(&root)?;
+        let data = alcomd_platform::DataConfig::isolated(root.clone());
+        for name in [
+            "extensions",
+            "templates",
+            "package-cache",
+            "unity-migration-recovery",
+            "backups",
+            "user-package-staging",
+        ] {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir)?;
+            std::fs::write(dir.join("retained"), b"untouched")?;
+        }
+        let marker = alcomd_platform::core_installation_registration(&data)?;
+        std::fs::write(&marker, b"not a trusted executable")?;
+        alcomd::check_installation_data(&data)?;
+        assert_eq!(std::fs::read(&marker)?, b"not a trusted executable");
+        assert_eq!(
+            std::fs::read(root.join("extensions/retained"))?,
+            b"untouched"
+        );
+        assert!(!root.join("state.db").exists());
+        let unknown = root.join("unrecognized.txt");
+        std::fs::write(&unknown, b"private")?;
+        let check = |expected| {
+            let error = alcomd::check_installation_data(&data).expect_err("must reject");
+            let error = anyhow::Error::from(alcomd_platform::BindError::from(error));
+            assert_eq!(startup_failure(&error), Some(expected));
+            assert!(!root.join("state.db").exists());
+        };
+        check(CoreStartupFailure::DataLayout);
+        assert_eq!(std::fs::read(&unknown)?, b"private");
+        std::fs::remove_file(unknown)?;
+        std::fs::remove_file(&marker)?;
+        std::fs::create_dir(&marker)?;
+        check(CoreStartupFailure::DataPath);
+        std::fs::remove_dir(marker)?;
+        std::fs::create_dir(root.join("config"))?;
+        std::fs::write(root.join("config/settings.toml"), b"invalid = [")?;
+        check(CoreStartupFailure::Settings);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn startup_codes_survive_wrapping_and_leave_competing_launches_retryable() {
+        assert_eq!(
+            startup_failure(&alcomd_platform::BindError::AlreadyRunning.into()),
+            None
+        );
+        for code in 40..=56 {
+            let failure = CoreStartupFailure::from_exit_code(code).expect("reserved code");
+            assert_eq!(failure.exit_code(), code);
+            let wrapped = alcomd_platform::BindError::Io(io::Error::other(failure));
+            assert_eq!(
+                startup_failure(&anyhow::Error::from(wrapped).context("daemon stopped")),
+                Some(failure)
+            );
         }
     }
 

@@ -16,8 +16,28 @@ export function normalizeRequestError(caught: unknown): RpcError {
     }
 }
 
+const startupMessages = new Map<string, string>([
+    ["data_layout_invalid", "Core found unexpected files in the data directory without a database. Check the directory before retrying."],
+    ["core_settings_invalid", "Core could not load the settings. Check settings.toml and its access permissions."],
+    ["core_data_path", "Core cannot access its data directory. Check permissions, links and available space."],
+    ["core_installation_invalid", "Core could not verify the installation. Repair the installed application."],
+    ["core_installation_busy", "Core cannot open the installed runtime. Finish installation or maintenance and retry."],
+    ["core_ipc_failed", "Core could not open the local IPC endpoint. Check account access and retry."],
+    ["core_task_recovery", "Core could not recover unfinished tasks. Check the state database and available space."],
+    ["core_packages_failed", "Core could not initialize packages or recover package changes. Check package storage."],
+    ["core_projects_failed", "Core could not initialize projects or recover project changes. Check project and template storage."],
+    ["core_migration_failed", "Core could not initialize or recover Unity migration. Check the migration recovery directory."],
+    ["core_extensions_failed", "Core could not initialize or recover extensions. Check extension storage and access permissions."],
+    ["core_backups_failed", "Core could not initialize or recover backups. Check backup storage and access permissions."],
+    ["core_tools_failed", "Core could not initialize tools or recover tool calls. Check local storage and retry."],
+    ["core_credentials_failed", "Core could not recover repository credentials. Check the account credential store."],
+    ["core_clock_invalid", "Core cannot read a valid system time. Check the system clock."],
+    ["core_launch_failed", "Core could not be launched. Check the installation and executable permissions."],
+    ["core_exited", "Core exited before opening a connection. Check the system application log and retry."],
+]);
+
 export function isCoreStartupError(code: string): boolean {
-    return code === "data_schema_unsupported" || code === "store_unavailable" || code === "daemon_start_timeout";
+    return startupMessages.has(code) || code === "data_schema_unsupported" || code === "store_unavailable" || code === "daemon_start_timeout";
 }
 
 export function writeRecoveryError(error: RpcError, recovering?: boolean): RpcError {
@@ -30,6 +50,8 @@ export function writeRecoveryError(error: RpcError, recovering?: boolean): RpcEr
 
 /** Finite mappings to authored translation keys, without guessing from prefixes. */
 export function requestErrorMessage(code: string): string {
+    const startup = startupMessages.get(code);
+    if (startup) return startup;
     switch (code) {
         case "invalid_request":
         case "invalid_params":

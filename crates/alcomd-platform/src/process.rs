@@ -13,40 +13,65 @@ const ARGUMENT_COUNT_LIMIT: usize = 256;
 const ARGUMENT_ITEM_BYTE_LIMIT: usize = 4_096;
 const ARGUMENT_TOTAL_BYTE_LIMIT: usize = 65_536;
 
-/// Private process exit contract between Core, Updater and native clients.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(i32)]
-pub enum CoreStartupFailure {
-    /// The current Core cannot open the data schema on disk.
-    DataSchemaUnsupported = 40,
-    /// Core could not open its local store.
-    StoreUnavailable = 41,
+// The child exit status crosses the process boundary. Keep every public-facing
+// diagnostic static: never forward paths, provider messages or raw stderr.
+macro_rules! startup_failures {
+    ($($name:ident = $exit:literal, $code:literal, $message:literal;)+) => {
+        /// Private process exit contract between Core, Updater and native clients.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[repr(i32)]
+        pub enum CoreStartupFailure {
+            $(#[doc = $message] $name = $exit,)+
+        }
+        impl CoreStartupFailure {
+            /// Returns the reserved process exit code.
+            #[must_use]
+            pub const fn exit_code(self) -> i32 { self as i32 }
+
+            /// Recognize only Core startup failures.
+            #[must_use]
+            pub const fn from_exit_code(code: i32) -> Option<Self> {
+                match code { $($exit => Some(Self::$name),)+ _ => None }
+            }
+
+            /// Stable, non-sensitive diagnostic identifier.
+            #[must_use]
+            pub const fn code(self) -> &'static str {
+                match self { $(Self::$name => $code,)+ }
+            }
+
+            /// Bounded text for clients without a localization layer.
+            #[must_use]
+            pub const fn message(self) -> &'static str {
+                match self { $(Self::$name => $message,)+ }
+            }
+        }
+    };
 }
 
-impl CoreStartupFailure {
-    /// Returns the known startup exit code without any local data details.
-    #[must_use]
-    pub const fn exit_code(self) -> i32 {
-        self as i32
-    }
-
-    /// Recognizes only the exit codes reserved by the Core startup contract.
-    #[must_use]
-    pub const fn from_exit_code(code: i32) -> Option<Self> {
-        match code {
-            40 => Some(Self::DataSchemaUnsupported),
-            41 => Some(Self::StoreUnavailable),
-            _ => None,
-        }
-    }
+startup_failures! {
+    DataSchemaUnsupported = 40, "data_schema_unsupported", "Core does not support the local data schema";
+    StoreUnavailable = 41, "store_unavailable", "Core could not open its local store";
+    DataLayout = 42, "data_layout_invalid", "Core found unexpected files in the data directory without a database. Check the directory before retrying.";
+    Settings = 43, "core_settings_invalid", "Core could not load the settings. Check settings.toml and its access permissions.";
+    DataPath = 44, "core_data_path", "Core cannot access its data directory. Check permissions, links and available space.";
+    Installation = 45, "core_installation_invalid", "Core could not verify the installation. Repair the installed application.";
+    Maintenance = 46, "core_installation_busy", "Core cannot open the installed runtime. Finish installation or maintenance and retry.";
+    Endpoint = 47, "core_ipc_failed", "Core could not open the local IPC endpoint. Check account access and retry.";
+    Tasks = 48, "core_task_recovery", "Core could not recover unfinished tasks. Check the state database and available space.";
+    Packages = 49, "core_packages_failed", "Core could not initialize packages or recover package changes. Check package storage.";
+    Projects = 50, "core_projects_failed", "Core could not initialize projects or recover project changes. Check project and template storage.";
+    Migration = 51, "core_migration_failed", "Core could not initialize or recover Unity migration. Check the migration recovery directory.";
+    Extensions = 52, "core_extensions_failed", "Core could not initialize or recover extensions. Check extension storage and access permissions.";
+    Backups = 53, "core_backups_failed", "Core could not initialize or recover backups. Check backup storage and access permissions.";
+    Tools = 54, "core_tools_failed", "Core could not initialize tools or recover tool calls. Check local storage and retry.";
+    Credentials = 55, "core_credentials_failed", "Core could not recover repository credentials. Check the account credential store.";
+    Clock = 56, "core_clock_invalid", "Core cannot read a valid system time. Check the system clock.";
 }
 
 impl fmt::Display for CoreStartupFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::DataSchemaUnsupported => "Core does not support the local data schema",
-            Self::StoreUnavailable => "Core could not open its local store",
-        })
+        f.write_str(self.message())
     }
 }
 

@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**2026-12-13，Core 重装启动和诊断。** 缺少数据库时，Core 允许卸载后保留的已知资源目录，继续拒绝未知条目、异常链接和孤立的数据库日志。客户端区分启动阶段并提供恢复提示。[本地回归](testing/native-extension-system.md#重装后的-core-启动)
+
 **2026-12-13，移除 UnityPackage 解析扩展示例。** 解析功能留待本体后续实现。扩展跨入口与桌面测试使用临时生成的文本文件和测试扩展。[验证步骤](testing/native-extension-system.md)
 
 **2026-12-13，扩展生命周期与 Core 自动退出。** 客户端、统一任务和全局后台运行设置决定 Core 空闲退出。扩展进程和重试不保活 Core。Discord 默认按需，开启状态显示后可跟随 GUI 或 Core。此处更新取代下文有关常驻的早期结论。首次发布前原位修改 State1、Config1、扩展协议和 RPC v1，仅用新资料验证，不迁移旧数据库或设置。[实施计划](exec-plans/native-extension-system.md) · [Windows 验证](testing/native-extension-system.md)

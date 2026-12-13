@@ -788,6 +788,39 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reinstall_startup_keeps_retained_files_and_serves_ipc() {
+        let fixture = Fixture::new();
+        let data = fixture.directory.0.join("data");
+        for name in [
+            "package-cache",
+            "templates",
+            "extensions",
+            "unity-migration-recovery",
+        ] {
+            let directory = data.join(name);
+            fs::create_dir_all(&directory).expect("retained directory");
+            fs::write(directory.join("retained.txt"), b"retained").expect("retained file");
+        }
+        let config = DataConfig::isolated(data.clone());
+        let marker =
+            alcomd_platform::core_installation_registration(&config).expect("registration");
+        fs::write(&marker, b"not an executable").expect("retained marker");
+        let mut daemon = start_lifecycle_daemon(&fixture).await;
+        let stream = connect_lifecycle_client(&fixture.ipc).await;
+        assert!(data.join("state.db").is_file());
+        assert_eq!(
+            fs::read(data.join("extensions/retained.txt")).expect("preserved"),
+            b"retained"
+        );
+        assert_eq!(
+            fs::read(marker).expect("preserved marker"),
+            b"not an executable"
+        );
+        drop(stream);
+        assert_idle_stopped(&mut daemon).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn occupied_endpoint_fails_before_initializing_test_data() {
         let _serial = IPC_TEST_LOCK.lock().await;
         let fixture = Fixture::new();
@@ -941,7 +974,12 @@ mod tests {
             #[cfg(unix)]
             let ipc = IpcConfig::isolated(directory.0.join("runtime"));
             #[cfg(windows)]
-            let ipc = IpcConfig::default();
+            let ipc = {
+                // Never bind the signed-in user's installed Core endpoint.
+                let mut token = [0u8; 16];
+                getrandom::fill(&mut token).expect("isolated IPC token");
+                IpcConfig::isolated(format!("{:032x}", u128::from_le_bytes(token)).into())
+            };
             Self { directory, ipc }
         }
     }

@@ -329,10 +329,7 @@ impl std::fmt::Display for BindError {
             Self::AlreadyRunning => {
                 formatter.write_str("another ALCOMD daemon instance is running")
             }
-            Self::Io(error) => write!(
-                formatter,
-                "failed to prepare the ALCOMD IPC endpoint: {error}"
-            ),
+            Self::Io(error) => write!(formatter, "ALCOMD Core failed: {error}"),
         }
     }
 }

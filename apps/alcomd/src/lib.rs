@@ -15,6 +15,7 @@ use alcomd_application::{
     OperationRecord, OperationState as DomainState, ResourceLockCoordinator, Revision, StateStore,
     StoreErrorKind, UserPackageApplication as UserPackageService,
 };
+use alcomd_platform::CoreStartupFailure as Startup;
 use alcomd_platform::{BindError, DaemonInstance, DataConfig, IpcConfig, IpcListener, IpcStream};
 use alcomd_protocol::{
     CAPABILITY_EVENTS_REPLAY_V1, CAPABILITY_OPERATIONS_V1, CAPABILITY_STATE_CHECK_V1,
@@ -44,6 +45,7 @@ async fn prune_repository_preferences(settings: &M7OfficialApplication, store: &
 }
 
 fn preflight_data_layout(database: &Path) -> io::Result<()> {
+    let path_error = |_: io::Error| io::Error::other(Startup::DataPath);
     let directory = database
         .parent()
         .ok_or_else(|| io::Error::other("state path has no parent"))?;
@@ -51,37 +53,55 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
     for path in [directory, config.as_path()] {
         match std::fs::symlink_metadata(path) {
             Ok(_) => {
-                alcomd_platform::resolve_plain_storage_directory(path)?;
+                alcomd_platform::resolve_plain_storage_directory(path).map_err(path_error)?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+            Err(_) => return Err(io::Error::other(Startup::DataPath)),
         }
     }
     alcomd_store::preflight_state_database(database).map_err(io::Error::other)?;
     alcomd_store::preflight_config(&config.join("settings.toml")).map_err(io::Error::other)?;
-    if !database.try_exists()? && directory.try_exists()? {
+    if !database.try_exists().map_err(path_error)? && directory.try_exists().map_err(path_error)? {
         let data = DataConfig::isolated(directory.to_owned());
-        let registration = alcomd_platform::core_installation_registration(&data)?;
-        for entry in std::fs::read_dir(directory)? {
-            let entry = entry?;
+        let registration =
+            alcomd_platform::core_installation_registration(&data).map_err(path_error)?;
+        for entry in std::fs::read_dir(directory).map_err(path_error)? {
+            let entry = entry.map_err(path_error)?;
             if entry.file_name() == "config" {
                 continue;
             }
-            if entry.path() == registration
-                && alcomd_platform::registered_core_executable(&data)?.is_some()
-            {
+            // Uninstall deliberately preserves user assets. Only accept plain
+            // directories owned by current services. No registration is executed
+            // and no package is enabled merely because it exists on disk.
+            if matches!(
+                entry.file_name().to_str(),
+                Some(
+                    "extensions"
+                        | "templates"
+                        | "package-cache"
+                        | "backups"
+                        | "unity-migration-recovery"
+                        | "user-package-staging"
+                )
+            ) {
+                alcomd_platform::resolve_plain_storage_directory(&entry.path())
+                    .map_err(path_error)?;
                 continue;
             }
-            return Err(io::Error::other("unrecognized state directory contents"));
+            if entry.path() == registration {
+                alcomd_platform::open_plain_file(&entry.path()).map_err(path_error)?;
+                continue;
+            }
+            return Err(io::Error::other(Startup::DataLayout));
         }
-        if config.try_exists()? {
-            for entry in std::fs::read_dir(&config)? {
-                let name = entry?.file_name();
+        if config.try_exists().map_err(path_error)? {
+            for entry in std::fs::read_dir(&config).map_err(path_error)? {
+                let name = entry.map_err(path_error)?.file_name();
                 if name != "settings.toml"
                     && name != "settings.toml.new"
                     && name != "settings.toml.bak"
                 {
-                    return Err(io::Error::other("unrecognized config directory contents"));
+                    return Err(io::Error::other(Startup::Settings));
                 }
             }
         }
@@ -92,7 +112,10 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
 /// Checks the current user's persistent data before selecting a new runtime.
 #[cfg(any(windows, target_os = "linux"))]
 pub fn check_installation_data(data: &DataConfig) -> io::Result<()> {
-    preflight_data_layout(&alcomd_platform::state_database_location(data)?)
+    preflight_data_layout(
+        &alcomd_platform::state_database_location(data)
+            .map_err(|_| io::Error::other(Startup::DataPath))?,
+    )
 }
 
 mod client_catalog;
@@ -277,11 +300,14 @@ where
 {
     let executable = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
-    alcomd_platform::linux_installation_runtime(&executable, &data)?;
+    alcomd_platform::linux_installation_runtime(&executable, &data)
+        .map_err(|_| io::Error::other(Startup::Installation))?;
     #[cfg(target_os = "macos")]
-    alcomd_platform::macos_installation_runtime(&executable)?;
+    alcomd_platform::macos_installation_runtime(&executable)
+        .map_err(|_| io::Error::other(Startup::Installation))?;
     #[cfg(windows)]
-    alcomd_platform::windows_installation_runtime(&executable)?;
+    alcomd_platform::windows_installation_runtime(&executable)
+        .map_err(|_| io::Error::other(Startup::Installation))?;
     let (listener, applications) = initialize_daemon_with_directories(
         IpcConfig::default(),
         data.clone(),
@@ -335,11 +361,7 @@ async fn recover_startup_credentials(applications: &Applications) -> Result<(), 
         .m3
         .recover_repository_credentials()
         .await
-        .map_err(|_| {
-            BindError::Io(io::Error::other(
-                "repository credential recovery unavailable",
-            ))
-        })
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Credentials)))
 }
 
 async fn initialize_daemon_with_directories(
@@ -366,10 +388,18 @@ async fn initialize_daemon_with_adapters(
 
     #[cfg(feature = "test-kill-gates")] vpm_reader: Option<alcomd_vpm::VpmReader>,
 ) -> Result<(IpcListener, Arc<Applications>), BindError> {
-    let instance = DaemonInstance::acquire(&ipc)?;
-    let candidate = alcomd_platform::state_database_location(&data)?;
+    let endpoint_error = |error| match error {
+        // Another starter may be about to publish the endpoint. Let clients
+        // wait for it rather than reporting a failed startup.
+        BindError::AlreadyRunning => BindError::AlreadyRunning,
+        BindError::Io(_) => BindError::Io(io::Error::other(Startup::Endpoint)),
+    };
+    let instance = DaemonInstance::acquire(&ipc).map_err(endpoint_error)?;
+    let candidate = alcomd_platform::state_database_location(&data)
+        .map_err(|_| io::Error::other(Startup::DataPath))?;
     preflight_data_layout(&candidate)?;
-    let database = alcomd_platform::state_database_path(&data)?;
+    let database = alcomd_platform::state_database_path(&data)
+        .map_err(|_| io::Error::other(Startup::DataPath))?;
     let data_root = database
         .parent()
         .ok_or_else(|| BindError::Io(io::Error::other("state path has no parent")))?
@@ -380,7 +410,7 @@ async fn initialize_daemon_with_adapters(
     let m2 = M2Application::new(store.clone());
     m2.recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Operation recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Tasks)))?;
     let official_gui = M7OfficialApplication::new(
         Arc::new(alcomd_store::FileConfigStore::new(settings_path)),
         Arc::new(hub_platform::PlatformUnityHubAdapter),
@@ -390,7 +420,7 @@ async fn initialize_daemon_with_adapters(
     official_gui
         .initialize_settings()
         .await
-        .map_err(|_| io::Error::other(alcomd_platform::CoreStartupFailure::StoreUnavailable))?;
+        .map_err(|_| io::Error::other(Startup::Settings))?;
     #[cfg(not(feature = "test-kill-gates"))]
     let vpm_reader: Option<alcomd_vpm::VpmReader> = None;
     let reader = vpm_reader
@@ -398,14 +428,14 @@ async fn initialize_daemon_with_adapters(
             || alcomd_vpm::VpmReader::with_settings(official_gui.clone()),
             Ok,
         )
-        .map_err(|_| BindError::Io(io::Error::other("M3 reader initialization failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Packages)))?;
     let engine = alcomd_vpm::PackageEngine::new(store.clone(), reader.clone(), cache_root.clone())
-        .map_err(|_| BindError::Io(io::Error::other("M4 package engine initialization failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Packages)))?;
     let locks = Arc::new(ResourceLockCoordinator::default());
     let m4 = M4PackageApplication::with_locks(store.clone(), engine, Arc::clone(&locks));
     m4.recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("package transaction recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Packages)))?;
     let unity = M5Application::new(
         store.clone(),
         m5_platform::PlatformUnityAdapter,
@@ -417,7 +447,7 @@ async fn initialize_daemon_with_adapters(
         cache_root.clone(),
         data_root.join("unity-migration-recovery"),
     )
-    .map_err(|_| BindError::Io(io::Error::other("Unity migration initialization failed")))?;
+    .map_err(|_| BindError::Io(io::Error::other(Startup::Migration)))?;
     let unity_migration = UnityMigrationService::with_locks(
         store.clone(),
         unity_migration_engine,
@@ -427,14 +457,10 @@ async fn initialize_daemon_with_adapters(
     unity_migration
         .recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Unity migration recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Migration)))?;
     let project_create_engine =
         alcomd_vpm::ProjectCreateEngine::new(store.clone(), reader.clone(), cache_root.clone())
-            .map_err(|_| {
-                BindError::Io(io::Error::other(
-                    "Project create engine initialization failed",
-                ))
-            })?;
+            .map_err(|_| BindError::Io(io::Error::other(Startup::Projects)))?;
     let project_create = alcomd_application::ProjectCreateApplication::with_locks(
         store.clone(),
         project_create_engine.clone(),
@@ -443,11 +469,11 @@ async fn initialize_daemon_with_adapters(
     project_create
         .seed_builtin_templates()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Project template initialization failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Projects)))?;
     project_create
         .recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Project creation recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Projects)))?;
     let project_copy = ProjectCopyService::with_locks(
         store.clone(),
         alcomd_vpm::ProjectCopyEngine,
@@ -457,7 +483,7 @@ async fn initialize_daemon_with_adapters(
     project_copy
         .recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Project Copy recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Projects)))?;
     let project_delete = ProjectDeleteService::with_locks(
         store.clone(),
         alcomd_vpm::ProjectDeleteEngine,
@@ -467,19 +493,19 @@ async fn initialize_daemon_with_adapters(
     project_delete
         .recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Project Delete recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Projects)))?;
     let user_packages = UserPackageService::new(
         store.clone(),
         alcomd_vpm::UserPackageEngine::new(
             cache_root.clone(),
             data_root.join("user-package-staging"),
         )
-        .map_err(|_| BindError::Io(io::Error::other("User Package initialization failed")))?,
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Packages)))?,
     );
     let extension_runtime = m6_runtime::PlatformExtensionRuntime::new();
     let extension_engine =
         alcomd_extensions::ExtensionEngine::new(store.clone(), data_root.join("extensions"))
-            .map_err(|_| BindError::Io(io::Error::other("Extension engine initialization failed")))?
+            .map_err(|_| BindError::Io(io::Error::other(Startup::Extensions)))?
             .with_template_importer(project_create.template_archive_write_lock(), move |bytes| {
                 project_create_engine.prepare_extension_template(bytes)
             })
@@ -490,9 +516,7 @@ async fn initialize_daemon_with_adapters(
                         data_root.join("extensions/source-cache"),
                         Some(official_gui.clone()),
                     )
-                    .map_err(|_| {
-                        BindError::Io(io::Error::other("Extension source initialization failed"))
-                    })?,
+                    .map_err(|_| BindError::Io(io::Error::other(Startup::Extensions)))?,
                 ),
             });
     let m6 = M6Application::new(
@@ -516,7 +540,7 @@ async fn initialize_daemon_with_adapters(
     let backups = BackupService::with_locks(
         store.clone(),
         alcomd_vpm::BackupEngine::new(data_root.join("backups"))
-            .map_err(|_| BindError::Io(io::Error::other("Backup engine initialization failed")))?,
+            .map_err(|_| BindError::Io(io::Error::other(Startup::Backups)))?,
         unity.clone(),
         Arc::clone(&locks),
     )
@@ -526,7 +550,7 @@ async fn initialize_daemon_with_adapters(
     backups
         .recover()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Backup recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Backups)))?;
     let candidates = ProjectCandidateApplication::new(
         store.clone(),
         alcomd_vpm::ProjectCandidateEngine,
@@ -539,11 +563,11 @@ async fn initialize_daemon_with_adapters(
         alcomd_application::RepositoryAutoRefresh::new(m3.clone(), official_gui.clone());
     let mut tools_cursor_key = [0u8; 32];
     getrandom::fill(&mut tools_cursor_key)
-        .map_err(|_| BindError::Io(io::Error::other("Tool cursor key initialization failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Tools)))?;
     store
         .tool_recover_startup()
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Tool recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Tools)))?;
     let applications = Arc::new(Applications {
         #[cfg(feature = "test-kill-gates")]
         desktop_driver: std::sync::OnceLock::new(),
@@ -594,11 +618,11 @@ async fn initialize_daemon_with_adapters(
         .attach(Arc::downgrade(&applications));
     applications
         .m6
-        .recover(current_time_ms()?)
+        .recover(current_time_ms().map_err(|_| io::Error::other(Startup::Clock))?)
         .await
-        .map_err(|_| BindError::Io(io::Error::other("Extension recovery failed")))?;
+        .map_err(|_| BindError::Io(io::Error::other(Startup::Extensions)))?;
 
-    let listener = instance.bind()?;
+    let listener = instance.bind().map_err(endpoint_error)?;
     Ok((listener, applications))
 }
 

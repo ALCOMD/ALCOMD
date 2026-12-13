@@ -1819,6 +1819,27 @@ pub enum ClientError {
 }
 
 impl ClientError {
+    /// Native launch failures are reported without paths, stderr or secrets.
+    #[must_use]
+    pub fn startup_diagnostic(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::StartupRejected(reason) => Some((reason.code(), reason.message())),
+            Self::StartTimeout => Some((
+                "daemon_start_timeout",
+                "Core did not become ready within five seconds.",
+            )),
+            Self::DaemonPathUnavailable | Self::StartDaemon(_) => Some((
+                "core_launch_failed",
+                "Core could not be launched. Check the installation and executable permissions.",
+            )),
+            Self::DaemonExited => Some((
+                "core_exited",
+                "Core exited before opening a connection. Check the system application log and retry.",
+            )),
+            _ => None,
+        }
+    }
+
     /// Only transient transport/start failures may restart a live subscription.
     #[must_use]
     pub fn is_retryable(&self) -> bool {

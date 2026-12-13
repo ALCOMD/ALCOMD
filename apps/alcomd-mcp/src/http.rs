@@ -443,7 +443,8 @@ impl State {
         let mut core =
             match tokio::time::timeout_at(deadline, AlcomdClient::connect(config.clone())).await {
                 Ok(Ok(core)) => core,
-                _ => return rejected(StatusCode::SERVICE_UNAVAILABLE),
+                Ok(Err(error)) => return core_unavailable(&error),
+                Err(_) => return rejected(StatusCode::SERVICE_UNAVAILABLE),
             };
         let observed_request = observed
             .as_ref()
@@ -498,7 +499,8 @@ impl State {
                         .await
                     {
                         Ok(Ok(value)) => value,
-                        _ => return rejected(StatusCode::SERVICE_UNAVAILABLE),
+                        Ok(Err(error)) => return core_unavailable(&error),
+                        Err(_) => return rejected(StatusCode::SERVICE_UNAVAILABLE),
                     };
                 (
                     None,
@@ -635,6 +637,17 @@ fn accepts_both(headers: &hyper::HeaderMap) -> bool {
     };
     accepts("application/json") && accepts("text/event-stream")
 }
+// Only authenticated requests reach Core. Keep other HTTP rejections opaque.
+fn core_unavailable(error: &alcomd_client::ClientError) -> Response<GuardedBody> {
+    let mut response = rejected(StatusCode::SERVICE_UNAVAILABLE);
+    if let Some((code, message)) = error.startup_diagnostic() {
+        let bytes = serde_json::to_vec(&json!({"error": format!("{code}: {message}")}))
+            .expect("static startup message");
+        *response.body_mut() = GuardedBody::new(Full::new(Bytes::from(bytes)).boxed(), None, None);
+    }
+    response
+}
+
 fn rejected(status: StatusCode) -> Response<GuardedBody> {
     let mut response = Response::new(GuardedBody::new(
         Full::new(Bytes::from_static(b"{\"error\":\"HTTP request rejected\"}")).boxed(),

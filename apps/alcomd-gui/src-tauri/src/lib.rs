@@ -1876,29 +1876,19 @@ fn finish_call<T>(
 }
 
 fn client_error(error: ClientError) -> RpcError {
+    if let Some((code, message)) = error.startup_diagnostic() {
+        return RpcError {
+            code: code.into(),
+            message: message.into(),
+            diagnostic_id: None,
+            data: None,
+        };
+    }
     match error {
         ClientError::Remote(error) => error,
         ClientError::WriteOutcomeUnknown => {
             RpcError::extension(alcomd_client::WRITE_OUTCOME_UNKNOWN)
         }
-        ClientError::StartupRejected(alcomd_client::CoreStartupFailure::DataSchemaUnsupported) => {
-            RpcError {
-                code: "data_schema_unsupported".into(),
-                message: "This version of Core does not support the local state data version."
-                    .into(),
-                diagnostic_id: None,
-                data: None,
-            }
-        }
-        ClientError::StartupRejected(alcomd_client::CoreStartupFailure::StoreUnavailable) => {
-            RpcError::store_unavailable()
-        }
-        ClientError::StartTimeout => RpcError {
-            code: "daemon_start_timeout".into(),
-            message: "Core did not become ready within five seconds.".into(),
-            diagnostic_id: None,
-            data: None,
-        },
         _ => daemon_unavailable(),
     }
 }
@@ -2141,7 +2131,16 @@ mod tests {
                 "store_unavailable",
             ),
             (ClientError::StartTimeout, "daemon_start_timeout"),
-            (ClientError::DaemonExited, "daemon_unavailable"),
+            (ClientError::DaemonExited, "core_exited"),
+            (ClientError::DaemonPathUnavailable, "core_launch_failed"),
+            (
+                ClientError::StartupRejected(CoreStartupFailure::DataLayout),
+                "data_layout_invalid",
+            ),
+            (
+                ClientError::StartupRejected(CoreStartupFailure::Extensions),
+                "core_extensions_failed",
+            ),
         ] {
             assert_eq!(client_error(error).code, code);
         }

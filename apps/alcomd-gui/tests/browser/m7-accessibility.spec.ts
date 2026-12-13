@@ -134,6 +134,17 @@ test("same-route reconnect refreshes negotiated capabilities before restoring ac
     expect(new URL(page.url()).pathname).toBe("/projects");
 });
 
+test("startup failures identify the failed stage and keep private diagnostics out of the UI", async ({ page }) => {
+    for (const code of ["data_layout_invalid", "core_settings_invalid", "core_extensions_failed", "core_launch_failed", "core_exited"]) {
+        await page.goto("/browser-harness.html?route=%2Fprojects&startupFailure=" + code);
+        const alert = page.getByRole("alert");
+        await expectRequestError(alert, code);
+        await expect(alert).not.toContainText("private startup diagnostic fixture");
+        await expect(alert).not.toContainText("unrecognized reason");
+        await expect(page.getByRole("button", { name: "Reconnect and retry" })).toBeVisible();
+    }
+});
+
 test("a local state schema startup rejection survives through the first project read and offers a reconnect", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fprojects&startupSchemaError=1");
     const alert = page.getByRole("alert");

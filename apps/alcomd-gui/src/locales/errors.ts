@@ -1,6 +1,23 @@
 import type { TranslationTable } from "../i18n-types";
 
 export const errorMessages: TranslationTable = {
+    "Core found unexpected files in the data directory without a database. Check the directory before retrying.": { "zh-CN": "数据目录中没有数据库，但存在无法识别的文件。请检查数据目录后重试。", "ja-JP": "データベースがなく、データフォルダーに不明なファイルがあります。内容を確認してください。" },
+    "Core could not load the settings. Check settings.toml and its access permissions.": { "zh-CN": "Core 无法加载设置。请检查 settings.toml 的内容和读写权限。", "ja-JP": "設定を読み込めません。settings.toml の内容とアクセス権を確認してください。" },
+    "Core cannot access its data directory. Check permissions, links and available space.": { "zh-CN": "Core 无法访问数据目录。请检查访问权限、目录链接和剩余空间。", "ja-JP": "データフォルダーにアクセスできません。権限、リンク、空き容量を確認してください。" },
+    "Core could not verify the installation. Repair the installed application.": { "zh-CN": "Core 无法验证安装文件。请修复当前安装。", "ja-JP": "インストールを検証できません。アプリを修復してください。" },
+    "Core cannot open the installed runtime. Finish installation or maintenance and retry.": { "zh-CN": "Core 无法打开已安装的运行程序。请等待安装或维护结束后重试。", "ja-JP": "インストールまたは保守の完了後に再試行してください。" },
+    "Core could not open the local IPC endpoint. Check account access and retry.": { "zh-CN": "Core 无法建立本地 IPC 连接。请检查当前账户权限后重试。", "ja-JP": "ローカル IPC を開けません。アカウントの権限を確認してください。" },
+    "Core could not recover unfinished tasks. Check the state database and available space.": { "zh-CN": "Core 无法恢复未完成的任务。请检查状态数据库和剩余空间。", "ja-JP": "未完了のタスクを復元できません。データベースと空き容量を確認してください。" },
+    "Core could not initialize packages or recover package changes. Check package storage.": { "zh-CN": "Core 无法初始化包服务或恢复包变更。请检查包存储目录。", "ja-JP": "パッケージの初期化または変更の復元に失敗しました。保存先を確認してください。" },
+    "Core could not initialize projects or recover project changes. Check project and template storage.": { "zh-CN": "Core 无法初始化项目服务或恢复项目变更。请检查项目和模板目录。", "ja-JP": "プロジェクトの初期化または復元に失敗しました。プロジェクトとテンプレートの保存先を確認してください。" },
+    "Core could not initialize or recover Unity migration. Check the migration recovery directory.": { "zh-CN": "Core 无法初始化或恢复 Unity 迁移。请检查迁移恢复目录。", "ja-JP": "Unity 移行の初期化または復元に失敗しました。復元フォルダーを確認してください。" },
+    "Core could not initialize or recover extensions. Check extension storage and access permissions.": { "zh-CN": "Core 无法初始化或恢复扩展。请检查扩展目录和访问权限。", "ja-JP": "拡張機能の初期化または復元に失敗しました。保存先と権限を確認してください。" },
+    "Core could not initialize or recover backups. Check backup storage and access permissions.": { "zh-CN": "Core 无法初始化或恢复备份。请检查备份目录和访问权限。", "ja-JP": "バックアップの初期化または復元に失敗しました。保存先と権限を確認してください。" },
+    "Core could not initialize tools or recover tool calls. Check local storage and retry.": { "zh-CN": "Core 无法初始化工具或恢复工具调用。请检查本地存储后重试。", "ja-JP": "ツールの初期化または呼び出しの復元に失敗しました。ストレージを確認してください。" },
+    "Core could not recover repository credentials. Check the account credential store.": { "zh-CN": "Core 无法恢复仓库凭据。请检查当前账户的凭据存储。", "ja-JP": "リポジトリの認証情報を復元できません。資格情報ストアを確認してください。" },
+    "Core cannot read a valid system time. Check the system clock.": { "zh-CN": "Core 无法读取有效时间。请检查系统时钟。", "ja-JP": "システム時刻が無効です。時計を確認してください。" },
+    "Core could not be launched. Check the installation and executable permissions.": { "zh-CN": "无法启动 Core。请检查安装文件和程序执行权限。", "ja-JP": "Core を起動できません。インストールと実行権限を確認してください。" },
+    "Core exited before opening a connection. Check the system application log and retry.": { "zh-CN": "Core 在建立连接前意外退出。请查看系统应用程序日志后重试。", "ja-JP": "接続前に Core が終了しました。システムのアプリケーションログを確認してください。" },
     "The project folder does not exist. Check the project's path before deleting.": { "zh-CN": "项目文件夹不存在，请检查项目路径后再删除。", "ja-JP": "プロジェクトフォルダーが存在しません。削除するプロジェクトのパスを確認してください。" },
     "The source project folder does not exist. Check the source project's path before copying.": { "zh-CN": "源项目文件夹不存在，请检查源项目路径后再复制。", "ja-JP": "コピー元のプロジェクトフォルダーが存在しません。コピー元のパスを確認してください。" },
     "Some repository configuration could not be applied. Completed changes are kept. Review the repository list before importing again.": {"zh-CN":"部分存储库配置未能应用，已完成的更改会保留。请检查存储库列表后再导入。", "ja-JP":"一部のリポジトリ設定を適用できませんでした。完了した変更は保持されます。再度インポートする前に一覧を確認してください。"},

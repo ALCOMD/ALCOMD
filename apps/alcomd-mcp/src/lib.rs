@@ -65,8 +65,20 @@ where
     let config = core_configuration(config);
     let core = alcomd_client::AlcomdClient::connect(config.clone())
         .await
-        .map_err(|_| anyhow::anyhow!("MCP Core connection is unavailable"))?;
+        .map_err(|error| match error.startup_diagnostic() {
+            Some((code, message)) => anyhow::anyhow!("{code}: {message}"),
+            None => anyhow::anyhow!("MCP Core connection is unavailable"),
+        })?;
     serve_stdio_with_client(input, output, Some(core), Some(config), shutdown).await
+}
+
+fn core_connection_error(error: alcomd_client::ClientError) -> ErrorData {
+    match error.startup_diagnostic() {
+        Some((code, message)) => {
+            ErrorData::internal_error(message, Some(serde_json::json!({"code":code})))
+        }
+        None => ErrorData::internal_error("Core connection is unavailable", None),
+    }
 }
 
 fn core_configuration(config: alcomd_client::ClientConfig) -> alcomd_client::ClientConfig {
@@ -164,9 +176,7 @@ impl ProtocolService {
             *guard = Some(
                 alcomd_client::AlcomdClient::connect(config.clone())
                     .await
-                    .map_err(|_| {
-                        ErrorData::internal_error("Core connection is unavailable", None)
-                    })?,
+                    .map_err(core_connection_error)?,
             );
         }
         Ok(guard)
@@ -174,9 +184,7 @@ impl ProtocolService {
 
     async fn ensure_current(&self) -> Result<(), ErrorData> {
         if let Some(core) = self.core_client().await?.as_mut() {
-            core.system_status()
-                .await
-                .map_err(|_| ErrorData::internal_error("Core connection is unavailable", None))?;
+            core.system_status().await.map_err(core_connection_error)?;
         }
         Ok(())
     }

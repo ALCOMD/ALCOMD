@@ -34,7 +34,10 @@ impl From<alcomd_client::ClientError> for CliError {
 impl std::fmt::Display for CliError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Client(error) => error.fmt(formatter),
+            Self::Client(error) => match error.startup_diagnostic() {
+                Some((code, message)) => write!(formatter, "{code}: {message}"),
+                None => error.fmt(formatter),
+            },
             Self::ConfirmationRequired => formatter.write_str("confirmation is required"),
             Self::ExtensionCommandFailed { code, .. } => {
                 write!(formatter, "extension command failed: {code}")
@@ -2725,26 +2728,6 @@ fn write_error(
                 "invalid_response",
                 "the daemon returned an invalid RPC response",
             ),
-            CliError::Client(alcomd_client::ClientError::StartTimeout) => (
-                "daemon_start_timeout",
-                "the daemon did not become ready within five seconds",
-            ),
-            CliError::Client(alcomd_client::ClientError::StartupRejected(
-                alcomd_client::CoreStartupFailure::DataSchemaUnsupported,
-            )) => (
-                "data_schema_unsupported",
-                "this version of Core does not support the local state data version",
-            ),
-            CliError::Client(alcomd_client::ClientError::StartupRejected(
-                alcomd_client::CoreStartupFailure::StoreUnavailable,
-            )) => (
-                "store_unavailable",
-                "Core could not open its local state or settings",
-            ),
-            CliError::Client(alcomd_client::ClientError::DaemonExited) => (
-                "daemon_unavailable",
-                "the daemon exited before it was ready",
-            ),
             CliError::Client(alcomd_client::ClientError::ReadTimeout) => (
                 "daemon_unavailable",
                 "the daemon read did not finish within its deadline",
@@ -2753,11 +2736,9 @@ fn write_error(
                 alcomd_client::WRITE_OUTCOME_UNKNOWN,
                 "The write result is unknown. Recover with the original request and idempotency key when supported.",
             ),
-            CliError::Client(
-                alcomd_client::ClientError::Transport(_)
-                | alcomd_client::ClientError::StartDaemon(_)
-                | alcomd_client::ClientError::DaemonPathUnavailable,
-            ) => ("daemon_unavailable", "the daemon is unavailable"),
+            CliError::Client(error) => error
+                .startup_diagnostic()
+                .unwrap_or(("daemon_unavailable", "the daemon is unavailable")),
         };
         let document = serde_json::json!({
             "type": "error",
