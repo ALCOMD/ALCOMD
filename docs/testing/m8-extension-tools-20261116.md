@@ -1,5 +1,7 @@
 # 扩展 MCP 工具本地候选（2026-11-16）
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 代码候选：`54ba42fd47b7228d1a7be08dff9d468a6d31821e`。所有者已批准设计并要求实施；标准目录/main、真实 Windows 用户本地提交。M8 仍为 IN_PROGRESS，未推送，没有本批 Hosted CI / CodeQL；不使用此前 36a782c 的远端结果替代。
 
 ## 实际完成

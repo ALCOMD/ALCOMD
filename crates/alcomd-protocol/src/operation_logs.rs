@@ -45,8 +45,26 @@ pub enum OperationLogType {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogFilter {
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source: Option<LogSource>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub extension_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub related_execution_id: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::deserialize_optional_non_null",
@@ -82,6 +100,25 @@ pub enum LogOutcome {
     Failed,
     Cancelled,
     Waiting,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    CoreExecution,
+    CoreObservation,
+    ExtensionReport,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogExtension {
+    pub extension_id: String,
+    pub version: String,
+    pub package_digest: String,
+    pub display_name: String,
+    pub localized_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -102,6 +139,12 @@ pub struct OperationLogEntry {
     pub sequence: u64,
     pub entry_id: String,
     pub execution_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_execution_id: Option<String>,
+    pub principal_id: String,
+    pub source: LogSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension: Option<LogExtension>,
     pub actor: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
@@ -120,6 +163,7 @@ pub struct OperationLogEntry {
 pub struct LogsReadResult {
     pub entries: Vec<OperationLogEntry>,
     pub actors: Vec<String>,
+    pub extension_ids: Vec<String>,
     pub high_watermark: u64,
     pub has_more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

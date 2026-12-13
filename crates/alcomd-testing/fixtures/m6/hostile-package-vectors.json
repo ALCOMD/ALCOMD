@@ -1,26 +1,26 @@
 {
     "profile": "alcomd-extension-package-v1",
     "accepted": [
-        {"name": "minimal-stored", "paths": ["package.json", "component/extension.wasm"]},
-        {"name": "minimal-deflate", "paths": ["package.json", "component/extension.wasm"]}
+        {"name": "minimal-stored", "paths": ["package.json", "resources/catalog.json"]},
+        {"name": "minimal-deflate", "paths": ["package.json", "resources/catalog.json"]}
     ],
     "rejected": [
         {"name": "traversal", "path": "../escape"},
         {"name": "absolute", "path": "/root"},
         {"name": "windows-device", "path": "C:/device"},
         {"name": "unc", "path": "//server/share"},
-        {"name": "symlink", "path": "component/link"},
-        {"name": "reparse", "path": "component/junction"},
-        {"name": "duplicate", "paths": ["component/a", "component/a"]},
-        {"name": "case-collision", "paths": ["component/A", "component/a"]},
-        {"name": "unicode-collision", "paths": ["component/é", "component/é"]},
-        {"name": "file-directory-collision", "paths": ["component/a", "component/a/b"]},
-        {"name": "special-entry", "path": "component/device"},
+        {"name": "symlink", "path": "bin/linux-x86_64/link"},
+        {"name": "reparse", "path": "bin/linux-x86_64/junction"},
+        {"name": "duplicate", "paths": ["bin/linux-x86_64/a", "bin/linux-x86_64/a"]},
+        {"name": "case-collision", "paths": ["bin/linux-x86_64/A", "bin/linux-x86_64/a"]},
+        {"name": "unicode-collision", "paths": ["bin/linux-x86_64/é", "bin/linux-x86_64/é"]},
+        {"name": "file-directory-collision", "paths": ["bin/linux-x86_64/a", "bin/linux-x86_64/a/b"]},
+        {"name": "special-entry", "path": "bin/linux-x86_64/device"},
         {"name": "unsupported-codec", "codec": "zstd"},
         {"name": "encrypted", "encrypted": true},
         {"name": "too-many-entries", "entries": 1025},
         {"name": "too-deep", "depth": 17},
         {"name": "path-too-long", "normalizedUtf8Bytes": 513},
-        {"name": "ratio-too-large", "ratio": 101}
+        {"name": "ratio-too-large", "ratio": 1001}
     ]
 }

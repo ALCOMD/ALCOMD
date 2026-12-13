@@ -54,8 +54,8 @@ async fn standard_initialize_uses_the_same_tools_across_stdio_http_and_https() {
         .expect("standard STDIO handshake");
     let http = HttpFixture::start(&core).await;
     let https = direct_https::HttpsFixture::start(&root, &core).await;
-    let ordinary = reqwest::Client::builder()
-        .no_proxy()
+    let ordinary = loopback_client(&http.url)
+        .await
         .build()
         .expect("loopback HTTP client");
     let connect = |client, url: String| {
@@ -157,6 +157,7 @@ async fn codex_app_server_lists_and_calls_tools_on_stdio_and_http() {
     .await
     .expect("isolated Core");
     let http = HttpFixture::start(&core).await;
+    let header = authorization(&http.url).await;
     let mut command = tokio::process::Command::new(executable);
     command
         .env_clear()
@@ -175,6 +176,8 @@ async fn codex_app_server_lists_and_calls_tools_on_stdio_and_http() {
         ])
         .arg("-c")
         .arg(format!("mcp_servers.alcomd_http.url={}", json!(http.url)))
+        .args(["-c", "mcp_servers.alcomd_http.bearer_token_env_var=\"ALCOMD_MCP_BEARER_TOKEN\""])
+        .env("ALCOMD_MCP_BEARER_TOKEN", header.to_str().expect("header text").strip_prefix("Bearer ").expect("bearer"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

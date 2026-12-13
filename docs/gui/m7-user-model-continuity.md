@@ -1,5 +1,7 @@
 # M7 user-model continuity and minimum-change IA proposal
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：项目所有者已批准为 M7 official GUI product IA baseline，并批准 H0/H1 production；H1 后必须停止在 Visual Gate 1。
 
 本文以用户实际看到、理解和完成的任务为轴，而不是以 Rust crate、RPC namespace、State table 或内部 authority 为轴。默认

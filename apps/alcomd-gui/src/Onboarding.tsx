@@ -221,7 +221,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
                     if (value?.operationId) setInstallOperation(value.operationId);
                     await persist((previous) => ({ ...previous, pendingInstall: value }));
                 },
-                enable: (extension) => write("extensionEnable", extension.extensionId, extension.revision, undefined),
+                enable: (extension) => write("extensionEnable", extension.extensionId, extension.revision, { onboarding: true }),
             });
             await persist((previous) => finishVrchatChoice({ ...previous, pendingInstall: null }));
             if (!attempt.signal.aborted) setStep("import");

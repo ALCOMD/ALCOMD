@@ -1,18 +1,13 @@
 //! Ephemeral Core IPC observations; never a credential, session or Operation owner.
-use crate::{
-    AccessContext, ExtensionInstanceLease, ExtensionUiInvocationAuthority, ManagementError,
-    ManagementErrorCode as E, OperationId, Permission,
-};
+use crate::{AccessContext, ManagementError, ManagementErrorCode as E, OperationId, Permission};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    future::Future,
     sync::{Arc, Mutex},
 };
 
 pub const MCP_RUNTIME_BYTES: usize = 65_536;
 pub const MCP_RUNTIME_CONNECTION_LIMIT: usize = 4096;
-pub const MCP_RUNTIME_INTERFACE: &str = "alcomd:mcp-runtime/observations@1.0.0";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -130,14 +125,6 @@ pub struct RuntimeSnapshot {
     pub connections: Option<RuntimeRows<RuntimeConnection>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requests: Option<RuntimeRows<RuntimeCall>>,
-}
-pub trait McpRuntimeAuthorityStore: Clone + Send + Sync + 'static {
-    fn mcp_runtime_access(
-        &self,
-        lease: ExtensionInstanceLease,
-        authority: ExtensionUiInvocationAuthority,
-        now_ms: u64,
-    ) -> impl Future<Output = Result<RuntimeReadAccess, ManagementError>> + Send;
 }
 
 #[derive(Clone)]

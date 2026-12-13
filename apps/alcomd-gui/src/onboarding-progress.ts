@@ -1,11 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { ExtensionInstallConsent } from "@alcomd/sdk";
 
 export type OnboardingPurpose = "general" | "vrchat";
 export type OnboardingStep = "appearance" | "purpose" | "import" | "unityHub" | "directories" | "finish";
 
-export interface PendingOnboardingInstall extends ExtensionInstallConsent {
+export interface PendingOnboardingInstall {
     planId: string;
+    planFingerprint: string;
     operationId: string | null;
 }
 

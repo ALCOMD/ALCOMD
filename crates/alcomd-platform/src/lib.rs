@@ -30,8 +30,9 @@ mod unity_registration;
 pub use core_installation::{
     CORE_EXECUTABLE_NAME, PRODUCT_CLIENT_NAMES, PRODUCT_MCP_CLIENT_NAME,
     PRODUCT_PAYLOAD_MANIFEST_NAME, WINDOWS_CRT_FILE, WINDOWS_INNO_UNINSTALL_REQUEST,
-    WINDOWS_PRODUCT_SIDECARS, core_installation_registration, open_owned_installation_record,
-    registered_core_executable, validate_installation_record_parent,
+    WINDOWS_PENDING_BACKEND_RANGE, WINDOWS_PRODUCT_SIDECARS, core_installation_registration,
+    open_owned_installation_record, registered_core_executable,
+    validate_installation_record_parent,
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
@@ -50,9 +51,10 @@ pub use core_installation::{
     WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
     WindowsInnoInstallation, WindowsInnoUninstallWatch, WindowsInstalledProcess,
     ensure_windows_installation_available, hold_windows_installation,
-    wait_for_windows_inno_shutdown, windows_inno_uninstall_watch, windows_installation_core,
-    windows_installation_directory_has_files, windows_installation_runtime,
-    windows_installed_executables, windows_managed_installation, windows_native_inno_installation,
+    report_windows_pending_backends, wait_for_windows_inno_shutdown, windows_inno_uninstall_watch,
+    windows_installation_core, windows_installation_directory_has_files,
+    windows_installation_runtime, windows_installed_executables, windows_managed_installation,
+    windows_native_inno_installation,
 };
 #[cfg(target_os = "macos")]
 pub use macos_updates::start_macos_updates;
@@ -114,8 +116,6 @@ pub use unity::{
 
 #[cfg(unix)]
 mod unix;
-#[cfg(unix)]
-mod unix_local_ipc;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -159,16 +159,15 @@ pub use windows_url_handler::{
 #[cfg(unix)]
 pub use unix::{
     DaemonInstance, IpcListener, IpcStream, connect, endpoint_display, file_identity_key,
-    state_database_path,
+    mcp_credentials, state_database_path,
 };
-#[cfg(unix)]
-pub use unix_local_ipc::{UnixIpcIdentity, connect_verified_local_socket};
 #[cfg(windows)]
 pub use windows::{
     CoreProcess, CoreStartupGuard, DaemonInstance, IpcListener, IpcStream, WindowsFileIdentity,
-    connect, connect_verified_local_pipe, endpoint_display, file_identity, file_link_count,
-    local_app_data_directory, spawn_core_process, spawn_packaged_core_process, start_core_process,
-    start_packaged_core_process, state_database_path, windows_current_account_sid,
+    bind_extension_process, connect, endpoint_display, file_identity, file_link_count,
+    local_app_data_directory, mcp_credentials, spawn_core_process, spawn_packaged_core_process,
+    start_core_process, start_packaged_core_process, state_database_path,
+    windows_current_account_sid,
 };
 #[cfg(windows)]
 pub use windows::{

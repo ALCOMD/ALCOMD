@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{M2Application, M6ExtensionApplication};
+use crate::Applications;
 
 pub(super) const STARTUP_GRACE: Duration = Duration::from_secs(5);
 pub(super) const DISCONNECTED_GRACE: Duration = Duration::from_secs(1);
@@ -8,21 +8,32 @@ pub(super) const DISCONNECTED_GRACE: Duration = Duration::from_secs(1);
 /// This future is only polled with no connection handlers, and replaced when
 /// the last handler ends. It never infers completion from one client's view.
 pub(super) async fn wait(
-    application: &M2Application,
-    extensions: &M6ExtensionApplication,
+    applications: &Applications,
     grace: Duration,
     installation_maintenance: bool,
 ) {
     tokio::time::sleep(grace).await;
     let mut reported_error = false;
     loop {
-        let active_work = match application.has_unfinished_operations().await {
-            Ok(false) if !installation_maintenance => extensions
-                .has_scoped_background_work()
+        let active_work = if installation_maintenance {
+            // Independent backend work drains as part of the shutdown handshake.
+            // Waiting for it here could prevent the backend receiving shutdown.
+            applications
+                .store
+                .has_unfinished_non_extension_tasks()
                 .await
-                .map_err(|error| error.to_string()),
-            Ok(active) => Ok(active),
-            Err(error) => Err(error.to_string()),
+                .map_err(|e| format!("{e:?}"))
+        } else {
+            match applications.m2.has_unfinished_operations().await {
+                Ok(false) => applications
+                    .official_gui
+                    .candidate_settings()
+                    .await
+                    .map(|config| config.settings.window.run_in_background)
+                    .map_err(|error| format!("{error:?}")),
+                Ok(true) => Ok(true),
+                Err(e) => Err(e.to_string()),
+            }
         };
         match active_work {
             Ok(false) => return,

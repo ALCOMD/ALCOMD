@@ -6,7 +6,7 @@
 
 ## 首发合同修正
 
-ALCOMD 自有合同首次发布前只有一份有效定义，版本号始终为 1，破坏性变更也原位修订。输入只按现行结构校验；相同结构具有相同语义。禁止旧合同专属识别、别名、迁移、回退或拒绝分支。GUI、CLI、MCP 具备相同业务权限，Core 检查业务调用身份和资源归属。扩展遵守自己的沙箱、授权与撤销合同。验收以现行定义为准，覆盖合规输入成功、违反定义的输入正常报错，并检查实现中没有旧合同专属路径。
+ALCOMD 自有合同首次发布前只有一份有效定义，版本号始终为 1，破坏性变更也原位修订。输入只按现行结构校验；相同结构具有相同语义。禁止旧合同专属识别、别名、迁移、回退或拒绝分支。GUI、CLI、MCP 具备相同业务权限，Core 检查业务调用身份和资源归属。原生扩展按当前系统账号运行。Core 绑定受管调用的原主体、实例和任务。验收以现行定义为准，覆盖合规输入成功、违反定义的输入正常报错，并检查实现中没有旧合同专属路径。
 
 ## 1. M1 合同范围
 
@@ -159,7 +159,7 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
 }
 ```
 
-握手返回协商结果、已就绪的数据库与配置合同编号，以及宿主提供的扩展 ABI 信息。
+握手返回协商结果、已就绪的数据库与配置合同编号，以及Core 提供的扩展 API 与原生进程协议版本。
 
 ```json
 {
@@ -170,7 +170,7 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
         "capabilities": [],
         "dataSchema": 1,
         "configSchema": 1,
-        "extensionApi": {"major": 1, "world": "alcomd:extension/extension-v1@1.0.0"}
+        "extensionApi": {"major": 1, "protocol": 1}
     }
 }
 ```
@@ -235,12 +235,13 @@ M1 结果：
   证据。本锁只拥有 daemon 生命周期，不是 M2 业务 Resource Lock。
 - Unix stale socket 只有在已取得唯一实例锁、`lstat` 确认为 Unix socket、所有者为当前用户且
   位于已验证 runtime directory 后才能删除。
-- `alcomd-cli system status` 在 endpoint not found 或 connection refused 时默认启动 sibling
-  `alcomd`，总等待和重试上限为 5 秒。
+- GUI、CLI、MCP 和原生客户端在端点不存在或拒绝连接时，默认按原安装定位与数据目录启动 Core，启动等待和重试上限为 5 秒。
+- GUI 的事件订阅按退避策略重连，重新同步视图。CLI 在调用时连接，MCP 的 STDIO 会话可以在下一次业务请求时恢复，回环入口按请求连接。重连重新握手，保留客户端名称和角色，不复用旧 Core 的连接 ID。
+- 存量连接出现断管、连接重置或意外 EOF 时，已知读请求在原截止时间内至多重试一次。写请求只允许在未发完请求帧时重试一次。已发完写帧但未获得可靠响应时返回 `write_outcome_unknown`，不得自动重发。
 - permission denied、协议版本或其他错误不得触发自动启动来掩盖问题。
 - 并发 CLI 可以竞争启动，但最终只有一个 daemon 获得权威实例；daemon 与某个 CLI 进程独立，关闭单个客户端不直接停止 daemon。
-- 所有 IPC 连接（包括事件订阅）关闭后，经1秒交接缓冲并确认全局没有非终态 Operation 时，daemon 正常退出；新连接取消旧空闲判断。启动后尚无连接时留5秒首次连接窗口。状态读取失败不视为空闲，等待输入、interrupted 和 recovering 均为未完成；只有 succeeded、failed、cancelled 为完成。不新增退出 RPC，也不自动取消任务。
-- 未来 MCP/API 适配器须在服务客户端期间保持实际 IPC 连接，上游客户端全部关闭后释放相应连接；后台扩展租约本身不保持 daemon 常驻，随 daemon 正常停止。在途启动同步、发现及仓库刷新完成后再退出。
+- 所有 IPC 连接（包括事件订阅）关闭后，经1秒交接缓冲并确认未开启全局后台运行、没有非终态 Operation（含扩展任务）或 Core 内部在途工作时，daemon 正常退出；新连接取消旧空闲判断。启动后尚无连接时留5秒首次连接窗口。状态读取失败不视为空闲，等待输入、interrupted 和 recovering 均为未完成；只有 succeeded、failed、cancelled 为完成。不新增退出 RPC，也不自动取消任务。
+- MCP 适配器服务客户端期间保持实际 IPC 连接，上游客户端关闭后释放相应连接。扩展进程及其运行条件不阻止空闲退出。用户可通过 settings.update 设置 window.runInBackground，默认为 false。Core 等待启动同步、发现和仓库刷新完成。维护时协调扩展进程退出。
 - `--no-start-daemon` 禁止自动启动，供脚本、诊断和测试使用。
 - M1 不建立 daemon supervisor、system service、插件式 launcher 或正式安装布局；M12 再验证
   完整产品中的启动与生命周期。
@@ -263,7 +264,7 @@ Core 完成持久化初始化后接受握手。`dataSchema` 和 `configSchema` �
 
 ## 10. M2 Principal 与 permission
 
-GUI 和 CLI 使用受平台保护的同账号端点，对应 `builtin:local-owner`。MCP 公开工具共用 `mcp:local`。三端使用同一组业务权限，每个用例检查资源归属、可见性与权限。扩展沿用各自授权及宿主沙箱。客户端元数据和操作 ID 不能指定调用者身份。
+GUI 和 CLI 使用受平台保护的同账号端点，对应 `builtin:local-owner`。MCP 公开工具共用 `mcp:local`。三端使用同一组业务权限，每个用例检查资源归属、可见性与权限。扩展以当前系统账号运行，普通原生连接使用该连接的身份。客户端元数据和操作 ID 不能指定调用者身份。
 
 ## 11. M2 method
 
@@ -350,7 +351,7 @@ events.batch 包含订阅/实例关联、递增 batchId、sequence 升序事件�
 字节界限时分为较小批次，游标只推进到已包含记录，不丢弃剩余事件。单条超限明确失败。
 
 游标另含必填 `resourcesRevision`，批次必含 `invalidatedScopes`。本轮唯一失效类别为
-`extensions`：M6 已提交的 desired/grant 修订变化没有对应持久 Event，故由实际写入边界
+`extensions`：扩展安装、更新、启停和隔离的修订变化没有对应持久 Event，故由实际写入边界
 推进此独立内存水位，不伪造 Event、不改变数据库聚合约束、不新增活动记录。无变化、回滚
 和幂等重放不推进。资源水位非递减，推进时必须带相应失效类别；类别数组最多一项。
 
@@ -814,65 +815,21 @@ successful restore task returns `projectId` and `targetName`. Filesystem identit
 and no-replace publication run in Core. Ordinary responses and errors expose bounded result fields.
 [ZIP RPC Schema](zip-backup.schema.json)
 
-## 22. M6 兼容增加：Extension Runtime
+## 22. 原生扩展的安装、更新和运行
 
-M6 在 RPC major 1 上实现生命周期与授权变更；M7 H4 兼容增加只读授权 capability：
+[生命周期 RPC](m6-extension-runtime.schema.json)与[原生 SDK 方法表](native-sdk-v1.methods.json)定义调用结构。所有同账号客户端通过 Core 管理相同的安装目录。没有扩展权限目录。
 
-| capability | method | permission |
-|---|---|---|
-| `extensions.lifecycle.v1` | `extensions.list/get/planInstall/applyInstall/enable/disable/planUninstall/applyUninstall` | read 使用 `extensions.read`；mutation 使用 `extensions.manage` |
-| `extensions.permissions.v1` | `extensions.setGrant/revokeGrant` | `extensions.permissions.manage` |
-| `extensions.permissions.read.v1` | `extensions.permissions.list` | `extensions.read`，且当前 Principal 拥有目标 ExtensionId |
+- 通过 extensions.lifecycle.v1 使用 extensions.list、extensions.get、extensions.install、extensions.update、extensions.planInstall、extensions.planUpdate、extensions.planUninstall、extensions.applyInstall、extensions.applyUpdate、extensions.applyUninstall、extensions.enable 和 extensions.disable。
+- 通过 extensions.remote-install.v1 使用 extensions.inspectSource、extensions.checkUpdate 和 extensions.planInstallFromSource。冻结来源指纹、版本、目标、条款、资料选项和包摘要。受理前验证内容变化。失配时需重新预览。
+- extensions.install 和 extensions.update 接收 packagePath 或 url 与 version，加 idempotencyKey。更新还需 extensionId。远程指纹与更新修订可省略，Core 会在执行中解析。受理后按原输入与原键重试直接读取回执，不需要原文件或在线源仍可用。
+- 预演是可选操作。仅选择提交预演结果时，由预演主体提交 planId 与 idempotencyKey。相同输入可重取回执。默认安装后停用。首次引导仅能自动启用核准来源且不含程序、条款或交互声明的 VRChat 资源包。
+- unity.sessions.current 使用 unity.read.v1，提供当前 Unity 会话和编辑器数。扩展可通过普通原生客户端调用公开业务合同。
 
-完整 DTO 与 bounds 由 `m6-extension-runtime.schema.json` 冻结。install/uninstall 先创建永久 immutable Plan；Apply
-复验扩展 ID、包摘要、来源与修订 并返回 OperationId，不重新 Plan。uninstall 默认
-`retain_data`；`delete_data` 必须在 immutable Plan 中显式选择。
-Plan 的 `requiredPermissions` / `optionalPermissions` 直接投影冻结 evidence，每组最多 64 项、每项最多 128 字符；
-不从当前源文件、GUI 输入或已授权 scope 推断声明，不自动授权。
+## 23. 主窗口语义页面和入口
 
-`extensions.permissions.list({extensionId,cursor?,limit?})` 返回
-`{extensionId,grantRevision,availablePermissions,requiredPermissions,optionalPermissions,grants,nextCursor?}`，其中 active `grants` 只含
-`{permission,resourceKind,resourceId}`。默认 limit 100、允许 1–1000；三字段按二进制顺序 keyset 分页。
-声明来自与当前安装身份匹配且已有 `state_committed` 证据的已应用 install Plan；一个只读事务同时取得当前记录、
-冻结声明及有效授权，不读取撤销历史、凭据、Host 身份或扩展数据，也不创建持久查询会话。
-`nextCursor` 是最多 4096 字符的版本化 opaque 字符串，绑定 ExtensionId、grantRevision、record revision、
-package/manifest/component 摘要、安装时间与对应 install Plan。授权或包/记录快照改变时后续页返回
-`revision_conflict`，要求重读；无效或跨 ExtensionId 游标返回 `invalid_request`。调用方不得拼接不同快照的页。
+各 GUI 按[渲染合同](../gui/extension-page-renderer-v1.md)在主窗口自行渲染[页面结构](extension-pages.schema.json)。页面使用 extensions.pages.v1，extensions.pages.open 创建会话，refresh 刷新快照，dispatch 带页面修订和幂等键提交表单，close 释放会话。连接中断后需重新打开。页面包含不支持的控件时只有该页面不可用。客户端不执行包中界面脚本。
 
-enable/disable 是 revisioned、永久幂等的窄 lifecycle command，不创建 Operation kind。enable 在
-package/API/grant 重验后创建 daemon-owned `ExtensionInstanceLease`；disable/revoke 的 durable grant revision commit
-是 authority linearization point。扩展安装与卸载使用 `extensions.install` 与 `extensions.uninstall` 两个 Operation kind。
-Host/guest 不能自报 PrincipalId、ExtensionId、first-party status 或 scope。desired state 与 runtime
-state 分离，公开 record 不返回 PID、Host pipe、lease nonce、安装路径、trap/backtrace 或 extension data。
-
-`extensions.setGrant/revokeGrant` 遵从[可授予扩展的权限目录](../extensions/permissions-v1.md)。
-`background.run` 的范围是当前扩展 ID，其余可授予权限的范围是 `Global/*`。更新检查预期授权修订和幂等键。
-
-扩展安装支持 `local_owner_selected`、`first_party_packaged` 和 `remote_extension_source`。在线安装使用[单扩展来源合同](../extensions/source-v1.md)读取清单和验证包。留存数据按 ExtensionId 归属。卸载撤销全部 grants/lease/session/handle。重装同 ID 扩展可接入留存数据，权限按新安装计划确认。
-
-握手必填的 `extensionApi` 报告运行实例的 ABI 主版本和基础 WIT world。扩展宿主加载组件时按照 [ABI 首发规范](../extensions/abi-compatibility-v1.json) 校验 WIT world。
-
-M6 stable errors 由 `rpc-error.schema.json` 冻结。普通 error 只返回安全 code、opaque ID/revision 与必要 subreason，
-不返回 package/source/data 完整路径、credential、Host protocol、trap、WIT parser debug、
-SQLite 或 OS debug。未知错误仍为 `internal_error + diagnosticId`。
-
-## 23. M7 兼容增加：Portable Extension UI
-
-M7 在 RPC major 1 上兼容增加 `extensions.ui.portable.v1` 与四个 method：
-
-| method | params | result | client authority |
-|---|---|---|---|
-| `extensions.ui.open` | `extensionId`, `locale` | `session`, `snapshot` | `extensions.read` + `extensions.ui.use` scoped exact ExtensionId |
-| `extensions.ui.refresh` | `sessionId`, `expectedSnapshotRevision` | `snapshot` | 每次重验当前 Session owner 与上述双权限 |
-| `extensions.ui.dispatch` | `sessionId`, `expectedSnapshotRevision`, `sequence`, `requestId`, `action` | `snapshot`, `replayed` | 每次重验当前 Session owner 与上述双权限 |
-| `extensions.ui.close` | `sessionId` | `closed` | 当前 Session owner best-effort close |
-
-完整闭合 DTO、tagged unions、bounds、replay、revision、Session coordination 与安全错误由
-`m7-portable-ui.schema.json`、`../extensions/portable-ui-v1.schema.json` 和
-`../extensions/portable-ui-v1.md` 冻结。没有 `listSurfaces`、surface identity、filesystem locator、Host PID、pipe、
-lease secret、InvocationContextId、private Principal metadata 或 raw Wasmtime error。
-
-`extensions` 与不可变的扩展安装计划记录可选的 UI 协议。UI Session、Snapshot、action、replay 与渲染状态由当次会话维护。客户端可协商 `extensions.ui.portable.v1`。
+extensions.cliCommands.list 和 extensions.cliCommands.invoke 提供[命令](extension-cli-commands-v1.schema.json)。MCP 使用 mcp.tools.catalog 和 extensions.mcpTools.call 提供[工具](m8-extension-tools-v1.schema.json)。已提交的版本、启用意图和隔离状态决定目录。按照方法表协商能力。客户端可以提交已见目录指纹，指纹过期时须重新查询。每次业务入口调用拥有独立执行号与多个受理任务标识。实际效果无法证实时原键只能找回记录。
 
 ## 24. M7：Official GUI settings
 
@@ -977,8 +934,7 @@ M7 在 RPC major 1 上实现并广告 `projects.delete.v1`：
 | `projects.planDeleteDirectory` | ProjectId、expected Project revision、idempotency key | immutable bounded Delete Plan、`replayed` | `projects.read + projects.delete` |
 | `projects.applyDeleteDirectory` | PlanId、可选项目修订、idempotency key | durable OperationId、ProjectId、`replayed` | `projects.delete` |
 
-调用只接受 `ProjectId`，不接受路径。Core 以实际调用主体执行受权的文件操作；Permission
-`projects.delete` 不授予 extension。Plan 有效期固定为 900000ms，只冻结 canonical root/parent、filesystem identity、
+调用只接受 `ProjectId`，不接受路径。Core 按实际调用主体校验 `projects.delete` 及原计划归属。Plan 有效期固定为 900000ms，只冻结 canonical root/parent、filesystem identity、
 leaf、ProjectVersion marker、writer evidence、profile 与 fingerprint，不保存 recursive inventory。Apply 必须重新校验当前状态，并返回 `projects.delete-directory` Operation。省略 `expectedRevision` 时使用原计划绑定的登记修订，显式提供时须与原计划修订一致。
 
 Operation phase 固定为 `accepted`、`preflight_complete`、`quarantine_intent`、`root_quarantined`、
@@ -1134,13 +1090,15 @@ VCC TXT 导入继续使用追加语义。
 
 范围和存储以`docs/exec-plans/M7-official-gui-extension-ui.md`的“单页业务操作日志”为准。这是向RPC v1新增只读方法和经能力协商的失效范围，不恢复diagnostics/activity接口。
 
-- 新增`logs.read`，能力`logs.read.v1`，经认证并具备`operations.read`权限，按owner隔离，无公开写入方法。
+- `logs.read` 由 `logs.read.v1` 协商，要求 `operations.read`，仅供查询。调用者可读本人记录。本机所有者还可读同账号、经核心验证的 MCP 扩展调用和相关任务的必要摘要。此投影隐藏具体客户端名、任务 ID、目标、明细、内部阶段和扩展报告的动作与步骤。MCP 不能读本机所有者记录。先确定可见内容再搜索、统计和分页。关联编号不赋予查询其他主体任务、取消或重提的权利。
+- 每条记录含实际主体 `principalId` 和 `source`。来源为 `core_execution`、`core_observation` 或 `extension_report`。中断时无法确认外部作用的结果用 `unknown`，`request_cancel` 表达已请求取消。后续核实的事实另行追加。有关联的记录包含 `parentExecutionId` 和扩展快照 `extension`，其中含 ID、版本、包摘要、显示名及多语言名称，卸载后仍可读取。
+- `filter.source` 与 `filter.extensionId` 可与其他条件组合。`filter.relatedExecutionId` 在可见记录中找到对应根执行，限定其关联历史，未命中返回空集。搜索同时匹配可见的扩展名称、扩展 ID、来源、实际主体和父执行编号。
 - params：可选`beforeSequence`、`afterSequence`互斥，limit默认100、最大200；无位置读最近记录，before向旧、after向新。所有位置为非负JSON安全整数。
 - 可选`filter`将`actor`、`outcome`、`type`和`search`组合为交集，由Core在游标范围内筛选后分页。`type`由Core根据操作与发起入口判定，分类为`read`、`write`、`passive`、`open`或`maintenance`。`search`最长256字符，忽略首尾空白和大小写，匹配已保存的发起入口、操作和步骤标识、状态、Core操作类型、执行 ID、目标名称和路径及详情。GUI本地化标签不参与搜索。
 - result：`entries`始终sequence升序；`highWatermark`为同一数据库读取快照中该owner的最新日志sequence；`hasMore`及有剩余时的`nextSequence`支持内部续读。before的next为本批最小sequence，after的next为最大sequence；无位置按before处理。单条512KiB、帧4MiB，按完整条目编码大小控制批次，不截断或跳过剩余条目。
-- result 的 `actors` 从同一快照内该 owner 的日志选取最近记录过的 256 个发起来源，按二进制字序排列，独立于当前筛选、游标和分页。精确筛选及搜索仍可检索全部日志。
+- `actors` 和 `extensionIds` 从当前可见范围或指定关联历史选取最近记录的各 256 个发起来源和扩展 ID，按二进制字序排列，独立于其他条件、游标和分页。`highWatermark` 也只统计该范围。精确筛选和搜索仍可检索全部可见历史。
 - 每行保存稳定`action`/`step`、实际发生时的`outcome`、目标快照、真实必要详情，GUI负责标签本地化。sequence和entryId跨重启保持；不从RPC响应、事件投影或GUI提示生成日志。
-- 包变更、项目复制、项目目录删除、Unity 迁移、扩展安装及扩展卸载计划在提交时，将当次预演的业务细节一并写入 `step: "planned"` 行的 `details`，并将计划 ID 用作该行的 `executionId`。成功生成仓库登记预览时，同类日志行记录预览 ID、仓库声明的 ID 和名称。
+- 包变更、项目复制、项目目录删除、Unity 迁移、扩展安装、更新及卸载计划在提交时，将当次预演的业务细节一并写入 `step: "planned"` 行的 `details`，并将计划 ID 用作该行的 `executionId`。成功生成仓库登记预览时，同类日志行记录预览 ID、仓库声明的 ID 和名称。
 - 计划详情通过 `details` 字符串提供缩进后的 JSON 文本。详情最多 64 KiB UTF-8，超限处显示省略号，客户端应按文本展示。凭据、源 URL、身份令牌和内部校验证据不进入计划详情。路径仍受既有日志目标字段约束。日志内容沿用 `logs.read` 的权限、归属和查询范围。没有保存计划详情的既有行显示原有步骤。
 - `actor` 记录发起来源。原生及 MCP 连接使用 `system.hello` 中的客户端名称生成 `Local IPC · <名称>` 或 `MCP · <名称>`。名称缺失或包含控制字符、路径、URL 或凭据分隔符，或者生成的名称超过 64 字节时，只记录连接类别。Core 自主触发时记录 `Core`。客户端名称只用于日志展示和筛选，任务执行及恢复沿用原发起来源，取消请求记录发出取消的来源。
 - 既有`events.batch.invalidatedScopes`拟增加`operation-log`；由Store提交后的日志水位变化唤醒，共用订阅/ACK/取消和重连，不新增计时轮询或第二条页面通知连接。失效不包含日志正文、不授予读取权限。
@@ -1171,11 +1129,15 @@ owner仅为内部归属，不在条目中暴露；operationId仅关联已接受�
 
 ## 只读连接与 MCP 适配器
 
-软件连接使用同账号 IPC。可选的 `connectionRole` 在受保护的端点内选择受限本机 MCP 调用者或只读传输报告角色。`clients.connections.list` 在 `clients.connections.v1` 返回当前原生连接。MCP 运行时和传输快照单独展示实际活动。显示名称不参与授权。见[直连合同](../../docs/exec-plans/direct-connections.md)。
+软件连接使用同账号 IPC。可选的 `connectionRole` 在受保护的端点内选择受限本机 MCP 调用者或只读传输报告角色。`clients.connections.list` 在 `clients.connections.v1` 返回当前原生连接。MCP 运行时和传输快照单独展示实际活动。显示名称不参与授权。HTTP 与 HTTPS 每次请求还需验证同账号通道发放的监听期凭据。见[直连合同](../../docs/exec-plans/direct-connections.md)。
 
-## M8 单扩展源在线安装补充
+## 在线来源
 
-新增 `extensions.inspectSource`、`extensions.planInstallFromSource`，以 `extensions.remote-install.v1` 协商；调用方须经认证并具备 extensions.manage，Host 遵守扩展沙箱。字段见 [M6 runtime Schema](m6-extension-runtime.schema.json)，来源JSON及安全边界见 [单扩展源 v1](../extensions/source-v1.md)。只创建新安装Plan，沿用原两步同意及Apply，变化即revision_conflict，不静默重规划。Plan sourceKind新增remote_extension_source，Plan/extension详情增加可选installationSource（url/version）；来源完整证据冻结于State1，不从可变远端补装详情。新增extension_source_invalid/extension_source_unavailable，摘要及大小沿用已有package错误。Config、权限名称、WIT和原本地入口不变。
+[单扩展来源](../extensions/source-v1.md)同时用于安装和手动更新。预览不会运行程序。来源信息来自冻结索引和验证过的归档，详情查询不依赖网络。
+
+更新计划的 `updateReview` 绑定原安装版本记录。它给出前一版本、来源、运行模式、新旧作者联系方式与发生变化的页面、CLI、MCP、仓库 URL 和模板键。仓库改源时显示受影响的旧、新地址。模板按键和归档摘要比较，同名内容变化也会列出。确认和稍后恢复查看同一冻结快照。缺少 previousSource 表示原包来自本地文件。
+
+程序独立工作使用[后端协议](../extensions/native-protocol-v1.md)的 task.start 登记为 `extensions.invoke` 任务。使用 operations.get、operations.list、operations.cancel 查询或请求取消。任务结果中的 progress 是 0–100 的整数百分比。扩展完成报告使用 extension_report。进程中断后由 Core 确认的未知外部效果使用 core_observation 与 write_outcome_unknown。
 
 ## M8 directory subscriptions and transport observations
 

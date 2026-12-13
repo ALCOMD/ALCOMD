@@ -3,7 +3,10 @@
     "title": "ALCOMD intrinsic resources v1",
     "type": "object",
     "additionalProperties": false,
-    "required": ["repositories", "templates"],
+    "required": [
+        "repositories",
+        "templates"
+    ],
     "properties": {
         "repositories": {
             "type": "array",
@@ -11,10 +14,20 @@
             "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["key", "url"],
+                "required": [
+                    "key",
+                    "url"
+                ],
                 "properties": {
-                    "key": {"$ref": "#/$defs/key"},
-                    "url": {"type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048}
+                    "key": {
+                        "$ref": "#/$defs/key"
+                    },
+                    "url": {
+                        "type": "string",
+                        "format": "uri",
+                        "pattern": "^https://[^/?#@\\u0000-\\u001F\\u007F]+(?:[/?][^#\\u0000-\\u001F\\u007F]*)?$",
+                        "maxLength": 2048
+                    }
                 }
             }
         },
@@ -24,15 +37,28 @@
             "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["key", "archive"],
+                "required": [
+                    "key",
+                    "archive"
+                ],
                 "properties": {
-                    "key": {"$ref": "#/$defs/key"},
-                    "archive": {"type": "string", "pattern": "^component/templates/[a-z][a-z0-9-]{0,63}\\.alcomdtemplate$"}
+                    "key": {
+                        "$ref": "#/$defs/key"
+                    },
+                    "archive": {
+                        "type": "string",
+                        "pattern": "^resources/templates/[a-z][a-z0-9-]{0,63}\\.alcomdtemplate$"
+                    }
                 }
             }
         }
     },
     "$defs": {
-        "key": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"}
-    }
+        "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        }
+    },
+    "$id": "https://schemas.alcomd.dev/extensions/resources-v1.schema.json",
+    "$comment": "Keys are unique within each array. The catalog is limited to 65536 UTF-8 bytes. Core resolves repository URLs and validates the actual template archives."
 }

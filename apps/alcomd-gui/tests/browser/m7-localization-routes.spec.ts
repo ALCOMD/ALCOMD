@@ -188,7 +188,7 @@ async function assertExternalFixtureText(page: Page, path: string) {
         await expect(page.getByRole("table")).toContainText("2022.3.22f1");
         await expect(page.getByRole("table")).toContainText("<private-editor>");
     } else if (path === "/extensions") {
-        await expect(page.locator(".extension-card h4").filter({ hasText: /^com\.vrclearn\.discord$/ })).toBeVisible();
+        await expect(page.locator(".extension-list-item h3").filter({ hasText: /^com\.vrclearn\.discord$/ })).toBeVisible();
     } else if (path === "/about") {
         await expect(page.locator(".detail-grid dd").filter({ hasText: /^ALCOMD$/ })).toBeVisible();
         await expect(page.getByText("THIRD_PARTY_NOTICES.md", { exact: true })).toBeVisible();

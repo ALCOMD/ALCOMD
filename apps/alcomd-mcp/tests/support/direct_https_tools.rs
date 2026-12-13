@@ -754,12 +754,12 @@ pub(super) async fn extension_provider_https(
         .expect("valid isolated HTTPS provider fixture")
         .project;
     let plan=super::extension_tools_flow::ext(&sa,"plan_remove",json!({"project_id":registered.project_id,"expected_revision":registered.content_revision,"package_id":"com.example.fixture","idempotency_key":"https-provider-plan"})).await.structured_content.expect("valid isolated HTTPS provider fixture");
-    let plan = &plan["coreEffect"];
-    let applied=super::extension_tools_flow::ext(&sa,"apply",json!({"plan_id":plan["planId"],"expected_revision":plan["projectRevision"],"idempotency_key":"https-provider-apply","confirm":true})).await;
+    let plan = &plan["data"];
+    let applied=super::extension_tools_flow::ext(&sa,"apply",json!({"plan_id":plan["planId"],"expected_revision":plan["contentRevision"],"idempotency_key":"https-provider-apply","confirm":true})).await;
     assert_ne!(applied.is_error, Some(true));
     let operation = applied
         .structured_content
-        .expect("valid isolated HTTPS provider fixture")["coreEffect"]["operationId"]
+        .expect("valid isolated HTTPS provider fixture")["operationIds"][0]
         .as_str()
         .expect("valid isolated HTTPS provider fixture")
         .to_owned();

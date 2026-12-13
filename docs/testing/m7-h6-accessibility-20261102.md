@@ -1,5 +1,7 @@
 # M7 H6 Responsive / Accessibility / Playwright Regression
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：**STAGE_ACCEPTED_WITH_FOLLOWUPS**，2026-11-02。项目所有者已阶段性人工签收 H6，保留已记录的非阻塞体验问题；H2–H5 原签收保持。
 本记录保存 H6 的实际证据与边界，不表示体验完善或 M7 整体完成。所有者已批准既有 H7，当前范围见 `docs/status.md`；不新增推送授权。
 

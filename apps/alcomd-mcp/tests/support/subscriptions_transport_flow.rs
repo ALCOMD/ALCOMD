@@ -154,8 +154,8 @@ real_core_test! {
 async fn http_subscription_capacity_and_paused_reader_isolate_business() {
     let core = CoreConfiguration::new();
     let (daemon, mut owner, http) = start_http_subscription_check(&core).await;
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    let client = loopback_client(&http.url)
+        .await
         .pool_max_idle_per_host(0)
         .connect_timeout(Duration::from_secs(3))
         .build()

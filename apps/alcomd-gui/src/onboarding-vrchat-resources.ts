@@ -64,21 +64,18 @@ export async function setupVrchatResources({ client, events, pendingInstall, sav
             const version = stableInstallVersions(source)[0];
             if (source.extensionId !== extensionId || source.url !== officialSource || version === undefined) throw { code: "extension_source_invalid" };
             signal.throwIfAborted();
-            const { plan } = await client.extensionPlanInstallFromSource(source.url, version.version, source.sourceFingerprint);
+            const { plan } = await client.extensionPlanInstallFromSource(source.url, version.version, source.sourceFingerprint, { onboarding: true, enable: true });
             if (plan.extensionId !== extensionId || plan.version !== version.version || plan.installationSource?.url !== officialSource) throw { code: "extension_source_invalid" };
-            if (plan.installationTerms !== undefined || plan.requiredPermissions.length > 0) throw { code: "onboarding_extension_review_required" };
+            if (plan.installationTerms !== undefined || plan.runMode !== "resource" || !plan.enable) throw { code: "onboarding_extension_review_required" };
             pending = {
                 planId: plan.planId, planFingerprint: plan.planFingerprint, operationId: null,
-                installationTermsAccepted: false, requiredPermissionsAccepted: false,
             };
             signal.throwIfAborted();
             await savePending(pending);
         }
-        const { planId, planFingerprint, installationTermsAccepted, requiredPermissionsAccepted } = pending;
-        if (installationTermsAccepted || requiredPermissionsAccepted) throw { code: "onboarding_extension_review_required" };
+        const { planId } = pending;
         signal.throwIfAborted();
-        const accepted = await client.extensionApplyInstall(planId,
-            { planFingerprint, installationTermsAccepted, requiredPermissionsAccepted }, planId).catch(async (caught: unknown) => {
+        const accepted = await client.extensionApplyInstall(planId, planId).catch(async (caught: unknown) => {
             const error = writeRecoveryError(normalizeRequestError(caught), pendingInstall !== null);
             if (!operationRequestOutcomeUnknown(error) && !signal.aborted) await savePending(null);
             throw error;
@@ -100,9 +97,10 @@ export async function setupVrchatResources({ client, events, pendingInstall, sav
     signal.throwIfAborted();
     if (installation === null) throw { code: "extension_not_installed" };
     const { extension } = installation;
-    if (extension.quarantineState === "clear" && extension.desiredState === "enabled") return;
+    if (extension.quarantineState === "clear" && extension.desiredState === "enabled"
+        && installation.installationSource?.url === officialSource && extension.runMode === "resource") return;
     if (installation.installationSource?.url !== officialSource || extension.quarantineState !== "clear"
-        || extension.desiredState !== "installed_disabled" || installation.activationConsent !== undefined) {
+        || extension.desiredState !== "installed_disabled" || extension.runMode !== "resource") {
         throw { code: "onboarding_extension_review_required" };
     }
     await enable(extension);

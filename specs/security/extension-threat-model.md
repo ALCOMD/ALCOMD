@@ -1,133 +1,34 @@
-# Extension Runtime threat model v1
+# 原生扩展与页面威胁模型 v1
 
-状态：M6 contract-first Stop A candidate；engineering vectors 已冻结，production sandbox 尚未实现。
+现行范围由[信任边界](../../docs/adr/0007-native-extension-trust.md)和[实施合同](../../docs/exec-plans/native-extension-contract-review.md)规定。本文列出实现和验证要求，实际验收状态见[项目状态](../../docs/status.md)。
 
-## Assets 与 trust boundaries
+## 信任决定与范围
 
-- authority：ExtensionId/Principal/grant/scope/revision、受控安装来源、Operation/Plan authority；
-- confidentiality：project/private path、extension-owned data、credential、argv/environment、Host internal channel；
-- integrity：`.alcomdextension` content、Manifest/WIT/component、state.db、Project files、registry、journal；
-- availability：daemon unique writer、其他 Extension Host、bounded CPU/memory/storage/call capacity。
+用户确认安装含程序的扩展，即决定信任它以当前系统账号运行。该程序能自行读写此账号可访问的文件、调用系统工具、访问网络、连接外部服务和本机 IPC。它能在没有 GUI 的情况下运行。ALCOMD 不设扩展权限列表、授予、撤销或逐文件授权。来自同账号的恶意程序、秘密外传及自主写入造成的数据损坏不在 Core 的隔离和回滚保证内。停用或卸载无法撤销已经发生的外部操作。
 
-Boundaries：untrusted ZIP/publisher、untrusted Component、isolated UI origin、per-ExtensionId Host OS process、private
-Host pipe、daemon/application authority、SQLite/object store。第一方 package 在进入 runtime 后不获得更高 trust boundary。
+Core 独占 ALCOMD 权威数据和受管项目事务。官方与第三方扩展使用相同的声明、原生协议、业务入口及生命周期。客户端名称、包作者、页面文字、扩展报告和连接观测都不能充当身份或安装决定。
 
-## Threats 与 mandatory mitigations
+## 安装、运行与恢复
 
-| threat | mitigation | negative evidence |
-|---|---|---|
-| traversal/absolute/device/UNC/link/collision/special ZIP entry | Extension-specific preflight quota、existing hostile path stack、staging、no convenience extract | hostile package vectors |
-| package replacement / Manifest says first-party | canonical content SHA-256、online ZIP SHA-256、source identity binding、Apply revalidation | digest/source vectors |
-| owner assumes installation authenticates a publisher | owner chooses the package or HTTPS source and approves the current plan; permissions remain Core-owned | install-consent and source tests |
-| guest imports ambient OS authority | no inherit env/argv/stdio/network/preopen; exact WIT linker allowlist; no WASI imports in first slice | import-set golden |
-| guest forges Principal/Extension/scope | daemon-created lease bound to spawned pipe session; guest authority metadata ignored | stale/forged lease vectors |
-| revoke race / cached authorization | durable grant revision commit linearizes; every call rechecks; queue/session/handle cancellation | revoke-in-flight matrix |
-| guest reads project files/DB | only extension-safe Project summary application use case | capability and target-identity vectors |
-| cross-extension data read | lease-selected namespace, no ExtensionId argument, transaction/quota constraints | cross-read vectors |
-| retained extension data | namespace attaches to the installed ExtensionId under a current lease; install confirmation gates access and recreates grants | same-ID reinstall and different-ID isolation |
-| infinite loop/memory/table/call flood | exact fuel+epoch/wall/memory/table/instance/concurrency/rate limits | resource-limit vectors |
-| Host crash/hang/OOM affects core/peer | one ExtensionId per Host process, bounded stop, crash-loop quarantine | topology/crash vectors |
-| phantom running after restart | desired/runtime split, daemon epoch + live child handle required | lifecycle recovery vectors |
-| quarantine erases user intent | desired/quarantine/runtime are independent; crash loop changes quarantine only | lifecycle recovery vectors |
-| install/uninstall half commit | immutable Plan, resource lock, staging/backup, append-only journal, forward recovery | phase kill matrix |
-| malicious UI origin/replay/flood/private channel | isolated origin/session, sequence/request ID, revoke, exact limits, no Tauri/DOM/Node | headless UI vectors |
-| logs leak data | stable safe errors, diagnostic ID, no raw path/argv/trap/token/value | redaction tests |
-| first-party hidden API | same package/WIT/permission/Host/quota; repository scan and parity fixture | first/third parity test |
+| 风险 | 控制措施 | 核验场景 |
+| --- | --- | --- |
+| 不可信来源或预览时执行 | [包预检](../extensions/package-content-v1.md)只解析数据。检查名称、路径、链接、归档预算、平台目标、文件声明和摘要。纯资源包仅允许声明的资源与元数据。 | 非法归档、缺失目标、未声明程序、无启动的目录发现。 |
+| 计划确认后替换内容 | 冻结来源和版本、归档及内容摘要、目标、条款、启用意图和资料选择。应用前复核。来源或内容变化需重新审阅。完整性摘要无法证明作者可信。 | 换包、同版本冲突、来源变更、过期请求。 |
+| 自动化绕过确认或抢占任务 | GUI 或交互终端审阅冻结计划。MCP 只可申请、查询、取消自己的请求和提交已批准的计划。原业务主体提交并一次消费确认。首次引导仅对核准来源的无程序、无条款纯资源包采用特定流程。 | 非交互输入、重复决定、交叉请求、取消和重连提交。 |
+| 越过安装或资料边界 | 代码和资料目录分开管理。资料按来源确认接续或保留副本。卸载默认留存，显式删除只针对当前资料。遇到链接、锁冲突或无法证实的文件身份时停止。 | 同源重装、更换来源、链接、保留副本、维护中断。 |
+| 错绑实例、超时、队列拥塞 | Core 按账号和扩展只启动一个后端，核对实例、包摘要、生命周期代次和执行号。按[运行时限额](../extensions/runtime-limits-v1.json)限制协议帧、并发、排队和超时。控制消息独立分派。 | 并发冷启动、重启、迟到响应、背压和取消。 |
+| 失败后留下可调用入口 | 已提交版本、启用意图、隔离和运行状态分开保存。连续异常触发退避和隔离并撤下入口。维护时等待实际退出，允许重试或取消。 | 第三次崩溃、重开、手动恢复、未退出时取消维护。 |
+| 重放写请求或丢失子任务 | 受管调用绑定原业务主体、入口、包摘要、请求指纹与键。子步骤的受理、任务引用及回执在同一事务记录。恢复查询禁止再次分派。 | 回包丢失、同键异参、只受理首项、受理多项后中断。 |
 
-## Revocation boundary
+## 页面和工具
 
-grant revision durable update 是 authority linearization point。之后尚未被 `alcomd-application` 接受的调用失败，
-Host queue 取消，session/handle 失效。已经正式接受并获得 OperationId 的高影响 Operation 继续遵循既有 recovery，
-但不能进行任何新的 Host Capability call。
+- [页面渲染](../gui/extension-page-renderer-v1.md)只消费封闭结构。每个 GUI 在主窗口使用自己的控件，扩展文字按纯文本展示。禁止执行网页、脚本、样式或任意框架代码。扩展提供的提示不得代替 GUI 的安装、来源、冲突或操作确认。
+- 会话关联原连接、扩展和页面。校验修订、动作、输入类型和请求键。跨会话、过期快照、未知组件或越界载荷不能导致其他页面、任务或资料被错误更新。保护草稿，避免重连后自动提交。文件选择只传递用户选择的路径，不改变程序已有的系统访问能力。
+- CLI 与 [MCP 工具](../mcp/extension-tools-v1.md)使用已提交目录。Core 检查声明和冲突，校验提供的目录指纹及当前实例。工具描述和返回文本均为扩展提供的内容，不能替代用户意图。参数和输出仍须通过对应入口的结构校验。扩展执行中断或输出无效时保留原任务引用。
+- [MCP 回环传输](../mcp/http-loopback-v1.md)对内置和扩展工具统一验证监听期凭据。凭据只证明持有者取得了当前监听的访问能力，不能代替安装确认。防护范围及同账号转交风险见[本机连接模型](local-client-threat-model.md)。
 
-## Explicitly absent authority
+## 历史与隐私
 
-M6 first slice 没有 network、filesystem、clipboard、notification、Discord、raw socket、shell/process control、
-daemon RPC socket、Host listener、OS credential store、M7 product placement 或 native library。测试只用 synthetic/local
-fixture，不执行攻击性公网、真实 credential 或凭据传播测试。
+[操作日志](../rpc/alcomd-rpc-v1.md)区分 Core 执行、Core 观察和扩展报告。实际任务以 Core 状态为准。未经 Core 且未上报的外部操作可能没有记录。对无法证实的外部效果标记结果未知。
 
-## M7 Portable UI proposal（尚未成为 production contract）
-
-旧 iframe/managed-child WebView 设计已在 production 前拒绝，其 evidence 保留于 `specs/gui/m7-stop-a.md`。M7 Stop A
-不再加载 extension HTML/CSS/JavaScript、asset、origin 或 Tauri capability。当前完整 proposal threat model 位于
-`specs/security/extension-portable-ui-threat-model.md`，覆盖 daemon-owned session/revision、Client/Extension dual
-authority、InvocationContext、防 replay、resource/Unicode limits、host-owned chrome、malformed guest fail-closed 与
-first/third-party parity。
-
-该 proposal 未接入 active Manifest/WIT/Host/RPC/Permission/State 或 renderer。只有项目所有者批准 Stop A 后才能开始
-production replacement；M6 backend runtime 已验收的 sandbox、lease、data 与 crash isolation 保持有效。
-
-
-## Extension MCP tools (owner-approved 2026-11-16)
-
-- A provider catalogue is untrusted data. Host-only JSON Schema validation rejects external/dynamic/circular references and header mappings; a deny retriever prevents network/file resolution. Preflight type-checks the provider ABI without guest execution. Native schema work, compilation and guest calls run in the supervised Host process with existing quotas and deadlines.
-- Core alone canonicalizes public names and derives business permissions/effect from the closed typed Host operations. Validated CLI and MCP declarations are discoverable after enablement. Core revalidates the declared business operations, current extension grants, caller and lease at execution.
-- Every Host call checks the shared MCP invocation context, extension grants, package and lease. Writes recheck in their acceptance transaction. A guest cannot choose a Core RPC, change captured Apply or cancel targets, or confirm for the caller.
-- Core-owned effect evidence cannot be forged by guest data. One persistent action is recorded atomically with business acceptance; lost replies, traps and protocol cancellation do not cancel or repeat accepted Operations. Explicit same-key recovery checks current caller/business authority and restores original evidence only; it never invokes a removed or revoked provider.
-- Catalogue continuations bind current authentication, client revision, provider packages/grant revisions and position. HTTP resolves Core effect metadata before calling; reserved write controls conservatively preserve unknown-write semantics across source changes. No new listener/session or credential forwarding to Wasm is introduced.
-- Native schema dependencies include third-party SIMD/unsafe code. Disabling default resolver features is not a claim of zero unsafe; dependency and feature evidence is recorded in M8.
-
-
-## M8 Core observation read boundary (approved 2026-11-17)
-
-The additive observations@1.0.0 Host interface exposes only the Core-generated
-connection/call projection. The authoritative registry is in Core memory and is
-populated after real MCP authentication; clientInfo, adapter text and guest input
-cannot select a Principal or create a row. Method names come from the static Core
-allowlist. Parameters, responses, credentials/hashes, headers, request IDs, paths
-and URLs are excluded by construction, including diagnostic/Portable UI output.
-
-The two optional Global/* read permissions reveal cross-client activity metadata
-and must be explicitly granted. Each Host read validates both
-interactive Client and Extension authority plus declaration, scope, current lease,
-grant/lifecycle state, UI state and deadline; canRead flags are presentation only.
-Grant revocation must invalidate the previous UI result, never preserve it as live.
-
-The4096-connection tracking budget and64KiB projections cannot reject business.
-Overflow/truncation is explicit; read errors cannot masquerade as zero activity.
-Drop/restart clears ephemeral records and changes the Core instance binding.
-A displayed IPC connection is not a current-authorization or online assertion;
-HTTP sockets, adapter queues and protocol subscriptions remain unobserved.
-Observation cleanup and request cancellation never cancel accepted Operations.
-Observation requires a current grant.
-
-## Install consent and complete permission catalogue
-
-Manifest declarations are disclosure and startup requirements, not a grant ceiling. Explicit owner-controlled grants may include any currently grantable undeclared extension permission. No owner-only permission, missing WIT interface or tool declaration is synthesized. Each Host request still checks the calling Client, Extension, lease, lifecycle and current grant revision. Required tool publication is allowed only with valid tool declarations; it does not grant invoking MCP clients business authority.
-
-Author terms are bounded plain text, frozen with the Plan and shown as untrusted text. GUI consent order has no separate persisted workflow; Core validates one final consent against the exact Plan fingerprint and caller grant authority. Denial cannot submit Apply. Durable consent is part of the existing idempotent Operation request, not a publisher trust decision. Install registry and initial required grants commit together; crash recovery uses the accepted evidence and must not restore grants revoked after state_committed. Missing, false or changed consent is rejected before Operation acceptance. Existing installations receive no implicit new authority.
-
-## 单扩展源在线准备
-
-清单及下载地址均不可信。Core 要求实际调用主体拥有 extensions.manage；扩展 Host 和来源自报的身份不构成授权。匿名HTTPS策略禁止凭据、Referer、用户信息及降级重定向；合法query保持但不记入错误链或日志。索引实际1MiB/256版本/唯一ID、包实际64MiB、已有代理/全局下载并发与GUI独立2连接池限制资源；清单只是来源证据，不是授权。签名/内容树、ZIP SHA及扩展ID/版本/发布者同时匹配；版本变动在下载前以revision_conflict拒绝，Apply再次验证固定包。来源证据受Plan不可变触发器保护并在重启后保留。取消准备仅丢弃GUI结果，不制造回滚，关闭动画期间也不得自动Apply。测试TLS根限test-kill-gates构造器，不提供生产命令行或环境变量旁路。
-
-## Read-only transport observation bridge
-
-The independent alcomd:mcp-transport/observations@1.0.0 interface exposes only
-Core's bounded adapterReported projection. It cannot report, bind identities,
-issue tickets, change clients or obtain credentials. Both interactive Client and
-Extension permissions are checked in Core on every render/action against the
-current ownership, active invocation, deadline, lease, lifecycle and grant revision.
-Each unreadable group is omitted; none allowed returns permission_denied. Revocation
-invalidates old UI authority and does not turn stale data into successful empty data.
-The new subscription-stream read is Global/* and may be required or optional, with
-existing explicit consent. An explicit grant is required.
-MCP business connections cannot read administrative projections.
-
-## M9 local IPC and session projection
-
-Only the background integration world can link the imports. Core checks the active background invocation and lease before reading Unity sessions or selecting a local IPC target. The Unity capability returns a selected registered project ID, start time and count. The invoking guest receives no path, argv or Unity process handle.
-
-On Windows Core builds local pipe names from the declared target's literal basename set and opens them with identification-only quality of service. It checks the connected server PID, current user SID, login session, executable basename and trusted Authenticode signer organization before sending any byte. Trust verification uses the system verifier with cached retrieval. Guest input supplies a signed target ID or an opaque channel ID, never an OS address. Each instance gets at most one channel. Actual read/write size is capped at 64 KiB, and a write that times out closes the channel to prevent reusing a stream with an unknown prefix. Host messages and diagnostic errors exclude endpoint paths and payloads.
-
-On Unix the address is a non-symlink filesystem socket in the selected Core runtime directory. The kernel provides peer UID and PID. macOS validates the running process against the signed bundle identifier and Team ID under Apple's signing anchor. Linux requires the peer's loaded executable inode to match the declared canonical system path, with every ancestor root-owned and without group or other write access. Per-user and sandbox-container installations outside the declared Linux system path are unsupported. All three platforms fail closed on missing or mismatched identity evidence.
-
-An in-flight IPC operation holds its verified access until it finishes or times out. The Store orders durable revoke, disable and uninstall mutations after that operation, even if the mutation request caller disconnects. A revoked lease cannot use an old handle, and process disposal closes the channel. The single-action activation flow remains follow-up work.
-
-## Ordinary repository and template writes
-
-- The package must negotiate the resource import. Install preflight and runtime linking use the same opt-in. Core independently checks the active host and dispatches these methods only for `guest-ui.dispatch`. Render, polling, lifecycle and MCP/CLI business entries have no resource write authority.
-- Core checks the actual UI client, current session, scope, deadline, lease and the extension's explicit Global grant for the requested permission. Repository registration and template-job acceptance validate the same authority in the write transaction. SQLite acceptance and durable grant revocation are ordered by the same Store. Accepted template work uses frozen archive content and the regular task recovery path.
-- The repository method accepts an anonymous HTTPS URL. The template method selects the exact resource path from the active package after content digest verification. These calls lack parameters for credentials, arbitrary host paths, user identity, idempotency key or intrinsic origin. Returned data is bounded to the ordinary repository or task ID and replay status.
-
-The loopback MCP listener accepts compatible clients on this host, including other local system accounts. It is started explicitly and checks Host, Origin and transport resource limits. Native IPC remains scoped by the operating system to the account running Core. Connection observations never grant authority.
+报告由 Core 绑定实例、时间、主体和名称快照。只接受有界的动作、步骤和文本摘要。对事件编号去重，异参报冲突，限制频率。不得上报秘密、完整输入、任意文件内容或凭据。作者仍有责任避免在正常文字中混入敏感信息。受限主体先做可见字段投影，再计算检索、筛选、关联和分页结果。额外可见的 MCP 摘要不赋予代为读取私有任务、取消或重提的能力。

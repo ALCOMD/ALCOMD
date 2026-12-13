@@ -1,5 +1,7 @@
 # M7 ALCOMD3 v3 -> ALCOMD v4 user-model mapping
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：项目所有者已批准的 minimum-change IA mapping；授权 H0/H1，H1 后停止在 Visual Gate 1。
 
 权威综合说明位于 `docs/gui/m7-user-model-continuity.md`。此前 Candidate A/B/C 已降为 historical exploration，不再是下一轮

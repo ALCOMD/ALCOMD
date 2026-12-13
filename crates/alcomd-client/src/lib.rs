@@ -64,6 +64,16 @@ impl Default for ClientConfig {
 }
 
 impl ClientConfig {
+    /// First-party entry points can pin debug launches to one development database.
+    #[must_use]
+    pub fn for_application() -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("ALCOMD_DEV_DATA_DIR") {
+            return Self::default().with_data_directory(path.into());
+        }
+        Self::default()
+    }
+
     /// Connects to the current user's Core, starting a verified installation if needed.
     /// The installed Core can initialize this account on the first connection.
     #[must_use]
@@ -135,6 +145,7 @@ impl ClientConfig {
 pub struct AlcomdClient {
     hello_result: HelloResult,
     stream: IpcStream,
+    reconnect: Option<ClientConfig>,
     next_request_id: u64,
     usable: bool,
     dispatched_write: bool,
@@ -226,6 +237,7 @@ impl AlcomdClient {
         let mut client = Self {
             hello_result: HelloResult::ready(Vec::new(), 1),
             stream,
+            reconnect: None,
             next_request_id: 1,
             usable: true,
             dispatched_write: false,
@@ -233,6 +245,7 @@ impl AlcomdClient {
         client
             .hello(&config.client_name, config.connection_role)
             .await?;
+        client.reconnect = config.start_daemon.then_some(config);
         Ok(client)
     }
 
@@ -360,12 +373,17 @@ impl AlcomdClient {
                 alcomd_protocol::CAPABILITY_BACKUPS_RESTORE_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_EXTENSIONS_LIFECYCLE_V1.to_owned(),
                 alcomd_protocol::CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_PERMISSIONS_READ_V1.to_owned(),
-                alcomd_protocol::CAPABILITY_EXTENSIONS_UI_PORTABLE_V1.to_owned(),
+                alcomd_protocol::CAPABILITY_EXTENSIONS_PAGES_V1.to_owned(),
             ],
         };
-        let mut hello: HelloResult = self.call(METHOD_SYSTEM_HELLO, &params).await?;
+        let mut hello: HelloResult = self
+            .call_once(
+                METHOD_SYSTEM_HELLO,
+                &params,
+                read_deadline(METHOD_SYSTEM_HELLO),
+                false,
+            )
+            .await?;
         if hello.rpc_version != params.rpc_version || hello.validate().is_err() {
             self.usable = false;
             return Err(ClientError::InvalidResponse);
@@ -501,14 +519,6 @@ impl AlcomdClient {
         .await
     }
 
-    pub async fn extension_permissions_list(
-        &mut self,
-        params: alcomd_protocol::ExtensionPermissionsListParams,
-    ) -> Result<alcomd_protocol::ExtensionPermissionsListResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_PERMISSIONS_LIST, params)
-            .await
-    }
-
     pub async fn extension_inspect_source(
         &mut self,
         params: alcomd_protocol::ExtensionInspectSourceParams,
@@ -534,6 +544,22 @@ impl AlcomdClient {
             .await
     }
 
+    pub async fn extension_install(
+        &mut self,
+        params: alcomd_protocol::ExtensionInstallParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_INSTALL, params)
+            .await
+    }
+
+    pub async fn extension_update(
+        &mut self,
+        params: alcomd_protocol::ExtensionUpdateParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_UPDATE, params)
+            .await
+    }
+
     pub async fn extension_apply_install(
         &mut self,
         params: alcomd_protocol::ExtensionInstallApplyParams,
@@ -543,14 +569,6 @@ impl AlcomdClient {
     }
 
     pub async fn extension_enable(
-        &mut self,
-        params: alcomd_protocol::ExtensionLifecycleParams,
-    ) -> Result<alcomd_protocol::ExtensionResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_ENABLE, params)
-            .await
-    }
-
-    pub async fn extension_enable_with_consent(
         &mut self,
         params: alcomd_protocol::ExtensionEnableParams,
     ) -> Result<alcomd_protocol::ExtensionResult, ClientError> {
@@ -582,51 +600,67 @@ impl AlcomdClient {
             .await
     }
 
-    pub async fn extension_set_grant(
+    pub async fn extension_check_update(
         &mut self,
-        params: alcomd_protocol::ExtensionGrantParams,
-    ) -> Result<alcomd_protocol::ExtensionGrantResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_SET_GRANT, params)
+        params: alcomd_protocol::ExtensionIdParams,
+    ) -> Result<alcomd_protocol::ExtensionSourcePreview, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_CHECK_UPDATE, params)
             .await
     }
 
-    pub async fn extension_revoke_grant(
+    pub async fn extension_plan_update(
         &mut self,
-        params: alcomd_protocol::ExtensionGrantParams,
-    ) -> Result<alcomd_protocol::ExtensionGrantResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_REVOKE_GRANT, params)
+        params: alcomd_protocol::ExtensionPlanUpdateParams,
+    ) -> Result<alcomd_protocol::ExtensionPlanResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PLAN_UPDATE, params)
             .await
     }
 
-    pub async fn extension_ui_open(
+    pub async fn extension_apply_update(
         &mut self,
-        params: alcomd_protocol::ExtensionUiOpenParams,
-    ) -> Result<alcomd_protocol::ExtensionUiOpenResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_OPEN, params)
+        params: alcomd_protocol::ExtensionInstallApplyParams,
+    ) -> Result<alcomd_protocol::ExtensionOperationResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_APPLY_UPDATE, params)
             .await
     }
 
-    pub async fn extension_ui_refresh(
+    pub async fn extension_pages_open(
         &mut self,
-        params: alcomd_protocol::ExtensionUiRefreshParams,
-    ) -> Result<alcomd_protocol::ExtensionUiSnapshotResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_REFRESH, params)
+        params: alcomd_protocol::ExtensionPagesOpenParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_OPEN, params)
             .await
     }
 
-    pub async fn extension_ui_dispatch(
+    pub async fn extension_pages_refresh(
         &mut self,
-        params: alcomd_protocol::ExtensionUiDispatchParams,
-    ) -> Result<alcomd_protocol::ExtensionUiDispatchResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_DISPATCH, params)
+        params: alcomd_protocol::ExtensionPagesRefreshParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_REFRESH, params)
             .await
     }
 
-    pub async fn extension_ui_close(
+    pub async fn extension_pages_dispatch(
         &mut self,
-        params: alcomd_protocol::ExtensionUiCloseParams,
-    ) -> Result<alcomd_protocol::ExtensionUiCloseResult, ClientError> {
-        self.call(alcomd_protocol::METHOD_EXTENSIONS_UI_CLOSE, params)
+        params: alcomd_protocol::ExtensionPagesDispatchParams,
+    ) -> Result<alcomd_protocol::ExtensionPageResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_DISPATCH, params)
+            .await
+    }
+
+    pub async fn extension_pages_close(
+        &mut self,
+        params: alcomd_protocol::ExtensionPagesCloseParams,
+    ) -> Result<alcomd_protocol::ExtensionPagesCloseResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_EXTENSIONS_PAGES_CLOSE, params)
+            .await
+    }
+
+    pub async fn unity_sessions_current(
+        &mut self,
+        params: alcomd_protocol::UnitySessionsCurrentParams,
+    ) -> Result<alcomd_protocol::UnitySessionsCurrentResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_UNITY_SESSIONS_CURRENT, params)
             .await
     }
 
@@ -1359,6 +1393,49 @@ impl AlcomdClient {
         deadline: Option<Duration>,
         writes: bool,
     ) -> Result<T, ClientError> {
+        let started = Instant::now();
+        let result = self.call_once(method, &params, deadline, writes).await;
+        // A fully transmitted mutation loses its reply as WriteOutcomeUnknown,
+        // never Transport. Never replay it, or an unclassified extension call.
+        let Err(ClientError::Transport(error)) = &result else {
+            return result;
+        };
+        if !matches!(
+            error.kind(),
+            io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::NotConnected
+        ) || !(writes || method_catalog::kind(method) == Some(MethodKind::Read))
+        {
+            return result;
+        }
+        let Some(config) = self.reconnect.clone() else {
+            return result;
+        };
+        let remaining = deadline.map(|limit| limit.saturating_sub(started.elapsed()));
+        let reconnect = async {
+            let mut fresh = Self::connect(config).await?;
+            fresh.dispatched_write |= self.dispatched_write;
+            *self = fresh;
+            self.call_once(method, params, None, writes).await
+        };
+        match remaining {
+            Some(limit) => tokio::time::timeout(limit, reconnect)
+                .await
+                .unwrap_or(Err(ClientError::ReadTimeout)),
+            None => reconnect.await,
+        }
+    }
+
+    async fn call_once<P: Serialize, T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: P,
+        deadline: Option<Duration>,
+        writes: bool,
+    ) -> Result<T, ClientError> {
         if !self.usable {
             return Err(ClientError::InvalidResponse);
         }
@@ -1839,6 +1916,7 @@ mod connection_reuse_tests {
         AlcomdClient {
             hello_result: HelloResult::ready(Vec::new(), 1),
             stream,
+            reconnect: None,
             next_request_id: 1,
             usable: true,
             dispatched_write: false,
@@ -1871,7 +1949,7 @@ mod connection_reuse_tests {
                 "capabilities": [CAPABILITY_OPERATIONS_V1, "future.capability.v1"],
                 "dataSchema": 1,
                 "configSchema": 1,
-                "extensionApi": {"major":1,"world":"alcomd:extension/extension-v1@1.0.0"},
+                "extensionApi": {"major":1,"protocol":1},
                 "futureOptional": true
             }),
         ));
@@ -1969,6 +2047,10 @@ mod connection_reuse_tests {
     async fn a_write_only_reports_uncertainty_after_a_complete_request_was_sent() {
         let (stream, mut server) = pair().await;
         let mut client = client(stream);
+        client.reconnect = Some(
+            ClientConfig::default()
+                .with_daemon_path(std::env::temp_dir().join("nonexistent-alcomd-test-core")),
+        );
         let task = tokio::spawn(async move {
             let request: serde_json::Value =
                 serde_json::from_slice(&read_frame(&mut server).await.expect("request frame"))

@@ -1,9 +1,90 @@
-//! Real signed Provider -> frozen SDK -> STDIO/HTTP -> real Core transactions.
+//! Real native backend -> frozen SDK -> STDIO/HTTP -> real Core transactions.
 use super::*;
-#[path = "../../../../crates/alcomd-testing/fixtures/m8/entry_package.rs"]
-mod signed_entries;
-pub(super) use signed_entries::package_with_install_requirements;
-use signed_entries::{ID, declarations};
+#[path = "../../../../crates/alcomd-testing/fixtures/m8/mcp_package.rs"]
+mod native_entries;
+pub(super) use native_entries::package;
+use native_entries::{ID, declarations};
+
+real_core_test! {
+async fn mcp_installs_directly_and_recovers_its_original_receipt() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/mcp-direct-install")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).expect("isolated workspace");
+    let root = root.canonicalize().expect("fixture directory");
+    let path = root.join("package.alcomdextension");
+    package(&path, true);
+    let core = CoreConfiguration::new();
+    let (signal, stopped) = tokio::sync::oneshot::channel();
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        core.ipc.clone(),
+        DataConfig::isolated(root.join("data")),
+        async {
+            let _ = stopped.await;
+        },
+    )
+    .await
+    .expect("isolated Core");
+    let mut owner = AlcomdClient::connect(core.client.clone())
+        .await
+        .expect("native client");
+    let client = sdk(None, &core).await;
+    let mut trace = vec![];
+    let tools = client.list_all_tools().await.expect("management catalogue");
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool.name == "alcomd_apply_extension_install")
+    );
+    assert!(tools.iter().any(|tool|tool.name=="alcomd_install_extension"));
+    assert!(tools.iter().any(|tool|tool.name=="alcomd_update_extension"));
+    let submit = json!({"package_path":path,"idempotency_key":"direct-install"});
+    let accepted = data(
+        call(
+            &client,
+            &mut trace,
+            "install_extension",
+            submit.clone(),
+        )
+        .await
+        .expect("install package"),
+    );
+    let replay = data(
+        call(&client, &mut trace, "install_extension", submit)
+            .await
+            .expect("recover original task"),
+    );
+    assert_eq!(replay["operation_id"], accepted["operation_id"]);
+    assert_eq!(replay["replayed"], true);
+    let mut principal = AlcomdClient::connect(core.client.clone().with_mcp_local())
+        .await
+        .expect("MCP principal");
+    wait(
+        &mut principal,
+        accepted["operation_id"].as_str().expect("operation"),
+    )
+    .await;
+    assert_eq!(
+        owner
+            .extension_get(ID.into())
+            .await
+            .expect("installed")
+            .extension
+            .desired_state,
+        ExtensionDesiredState::InstalledDisabled
+    );
+    let update = json!({"extension_id":ID,"package_path":path,"data_choice":"reuse","idempotency_key":"direct-update"});
+    let updated = data(call(&client,&mut trace,"update_extension",update.clone()).await.expect("direct update"));
+    wait(&mut principal,updated["operation_id"].as_str().expect("update operation")).await;
+    let replay = data(call(&client,&mut trace,"update_extension",update).await.expect("retry update"));
+    assert_eq!(updated["operation_id"],replay["operation_id"]);
+    assert_eq!(replay["replayed"],true);
+    stop(client).await;
+    drop((owner, principal));
+    signal.send(()).expect("shutdown");
+    daemon.await.expect("join").expect("shutdown Core");
+}
+}
 fn public(local: &str) -> String {
     alcomd_application::tool_public_name(ID, local)
 }
@@ -42,36 +123,28 @@ async fn wait(owner: &mut AlcomdClient, id: &str) {
     }
     panic!("operation deadline")
 }
-async fn permission(owner: &mut AlcomdClient, name: &str, revoke: bool, key: &str) {
-    let revision = owner
-        .extension_get(ID.into())
-        .await
-        .expect("valid isolated Provider fixture")
-        .extension
-        .grant_revision;
-    let params = ExtensionGrantParams {
-        extension_id: ID.into(),
-        permission: name.into(),
-        resource_kind: "Global".into(),
-        resource_id: "*".into(),
-        expected_grant_revision: revision,
-        idempotency_key: key.into(),
-    };
-    if revoke {
-        owner
-            .extension_revoke_grant(params)
-            .await
-            .expect("valid isolated Provider fixture");
-    } else {
-        owner
-            .extension_set_grant(params)
-            .await
-            .expect("valid isolated Provider fixture");
-    }
+async fn wait_for_crash(owner: &mut AlcomdClient, quarantined: bool) {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let record = owner
+                .extension_get(ID.into())
+                .await
+                .expect("runtime state")
+                .extension;
+            if (quarantined && record.quarantine_state == ExtensionQuarantineState::Quarantined)
+                || (!quarantined && record.runtime_state != ExtensionRuntimeState::Running)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("record process exit");
 }
 
 real_core_test! {
-async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
+async fn frozen_sdk_extension_tools_real_native_backend_and_core_receipts() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/m8-extension-provider-tests")
         .join(uuid::Uuid::new_v4().to_string());
@@ -93,27 +166,27 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .await
         .expect("valid isolated Provider fixture");
     let path = root.join("provider.alcomdextension");
-    package_with_install_requirements(&path, false);
+    package(&path, false);
     let request = ExtensionPlanInstallParams {
         source_kind: ExtensionSourceKind::LocalOwnerSelected,
         package_path: path.to_string_lossy().into_owned(),
         expected_revision: 0,
+        enable: false,
+        data_choice: None,
     };
     let plan = owner
         .extension_plan_install(request)
         .await
-        .expect("normal signed plan")
+        .expect("native plan")
         .plan;
-    assert_eq!(plan.mcp_tools.len(), 13);
-    assert_eq!(plan.cli_commands.len(), 13);
-    assert!(plan.required_permissions.is_empty());
+    let count = declarations()["tools"]
+        .as_array()
+        .expect("declarations")
+        .len();
+    assert_eq!(plan.mcp_tools.len(), count);
+    assert_eq!(plan.cli_commands.len(), count);
     let install = owner
         .extension_apply_install(alcomd_protocol::ExtensionInstallApplyParams {
-            consent: alcomd_protocol::ExtensionInstallConsent {
-                plan_fingerprint: plan.plan_fingerprint.clone(),
-                installation_terms_accepted: plan.installation_terms.is_some(),
-                required_permissions_accepted: !plan.required_permissions.is_empty(),
-            },
             plan_id: plan.plan_id,
             idempotency_key: "install-provider".into(),
         })
@@ -175,7 +248,9 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .await
         .expect("catalogue subscription before publication");
     let enabled = operator_b
-        .extension_enable(ExtensionLifecycleParams {
+        .extension_enable(ExtensionEnableParams {
+            recover: false,
+            onboarding: false,
             extension_id: ID.into(),
             expected_revision: record.revision,
             idempotency_key: "enable-no-background".into(),
@@ -206,21 +281,31 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .cancel()
         .await
         .expect("close only the subscription");
+    let stale = ext(&sa, "echo", json!({"text":"before rediscovery"})).await;
+    error(stale, "revision_conflict");
     let visible = sa
         .list_all_tools()
         .await
         .expect("valid isolated Provider fixture");
-    assert!(visible.iter().any(|t| t.name == public("echo")));
+    let echo_schema = &visible
+        .iter()
+        .find(|t| t.name == public("echo"))
+        .expect("echo registered")
+        .input_schema;
+    let catalog = echo_schema["properties"]["catalog_fingerprint"]["const"]
+        .as_str()
+        .expect("catalogue snapshot");
+    assert_eq!(catalog.len(), 64);
     assert!(visible.iter().any(|t| t.name == public("projects")));
-    let unauthorized = ext(&sa, "projects", json!({})).await;
-    assert_eq!(unauthorized.is_error, Some(true));
+    let projects = ext(&sa, "projects", json!({})).await;
+    assert_ne!(projects.is_error, Some(true));
     let cli_commands = owner
         .extension_cli_commands_list(alcomd_protocol::ExtensionCliCommandsListParams {
             extension_id: Some(ID.into()),
             ..Default::default()
         })
         .await
-        .expect("discover CLI commands without business grants");
+        .expect("discover native CLI commands");
     assert!(
         cli_commands
             .commands
@@ -230,45 +315,62 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
     let call_cli =
         |name: &str, arguments: Value| alcomd_protocol::ExtensionCliCommandsInvokeParams {
             extension_id: ID.into(),
+            catalog_fingerprint: Some(cli_commands.catalog_fingerprint.clone()),
             name: name.into(),
             arguments,
         };
     let command = owner
-        .extension_cli_commands_invoke(call_cli("echo", json!({"text":"actual Wasm"})))
+        .extension_cli_commands_invoke(call_cli("echo", json!({"text":"actual native code"})))
         .await
-        .expect("CLI-only guest export");
-    assert_eq!(command.data, json!({"cli":"actual Wasm"}));
-    let rejected = owner
-        .extension_cli_commands_invoke(call_cli("projects", json!({})))
-        .await;
-    assert!(
-        matches!(&rejected, Err(alcomd_client::ClientError::Remote(e)) if e.code=="permission_denied")
-            || matches!(rejected,Ok(value) if value.error.as_deref()==Some("permission_denied"))
-    );
-    let echo = ext(&sa, "echo", json!({"text":"actual Wasm"})).await;
+        .expect("CLI dispatch");
+    assert_eq!(command.data, json!({"cli":"actual native code"}));
+    let job = owner.extension_cli_commands_invoke(call_cli("job",json!({"idempotency_key":"independent-job"})))
+        .await.expect("independent native job");
+    assert_eq!(job.error,None);
+    assert_eq!(job.operation_ids.len(),1);
+    assert_eq!(job.data["operationId"],job.operation_ids[0]);
+    let operation = owner.operation_get(job.operation_ids[0].clone()).await.expect("task receipt");
+    assert_eq!(operation.kind,"extensions.invoke");
+    assert_eq!(operation.state,alcomd_protocol::OperationState::Succeeded);
+    assert_eq!(operation.result.expect("reported by backend")["source"],"extension_report");
+    let echo = ext(&sa, "echo", json!({"text":"actual native code"})).await;
     assert_ne!(echo.is_error, Some(true));
     let echo = echo
         .structured_content
         .expect("valid isolated Provider fixture");
-    assert_eq!(echo["data"]["text"], "actual Wasm");
-    assert!(echo["coreEffect"].is_null());
+    assert_eq!(echo["data"]["text"], "actual native code");
+    assert!(
+        echo["operationIds"]
+            .as_array()
+            .expect("operation IDs")
+            .is_empty()
+    );
+    let execution_id = echo["executionId"].as_str().expect("execution ID");
+    let summary = owner
+        .logs_read(LogsReadParams {
+            filter: Some(LogFilter {
+                related_execution_id: Some(execution_id.to_owned()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("associated history");
+    assert_eq!(summary.entries.len(), 3);
+    assert_eq!(summary.entries[1].source, LogSource::ExtensionReport);
+    assert!(
+        summary
+            .entries
+            .iter()
+            .all(|e| e.details.is_none() && e.principal_id == "mcp:local")
+    );
     let invalid = ext(&sa, "echo", json!({"text":42})).await;
     assert_eq!(invalid.is_error, Some(true));
-    for name in [
-        "projects.read",
-        "repositories.read",
-        "packages.read",
-        "packages.manage",
-        "operations.read",
-        "operations.cancel",
-    ] {
-        permission(&mut owner, name, false, &format!("grant-{name}")).await;
-    }
     assert!(
         owner
             .extension_cli_commands_invoke(call_cli("projects", json!({})))
             .await
-            .expect("authorized CLI command")
+            .expect("native CLI command")
             .error
             .is_none()
     );
@@ -325,26 +427,28 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .is_ok(),
         "another MCP connection uses the same caller"
     );
-    permission(&mut owner, "packages.manage", true, "revoke-mid-page").await;
-    assert!(
-        sa.list_tools(Some(
-            rmcp::model::PaginatedRequestParams::default().with_cursor(Some(next))
-        ))
-        .await
-        .is_ok(),
-        "grant changes leave the signed catalogue unchanged"
-    );
-    permission(&mut owner, "packages.manage", false, "restore-manage").await;
     let denied = ext(
         &sa,
-        "unauthorized_read",
+        "project",
         json!({"project_id":uuid::Uuid::new_v4().to_string()}),
     )
     .await;
     assert_eq!(denied.is_error, Some(true));
     let http = HttpFixture::start(&core).await;
     let http_sdk = sdk(Some(&http.url), &core).await;
-    let http_echo = ext(&http_sdk, "echo", json!({"text":"HTTP provider"})).await;
+    let stale = ext(
+        &http_sdk,
+        "echo",
+        json!({"text":"stale","catalog_fingerprint":"f".repeat(64)}),
+    )
+    .await;
+    error(stale, "revision_conflict");
+    let http_echo = ext(
+        &http_sdk,
+        "echo",
+        json!({"text":"HTTP provider","catalog_fingerprint":catalog}),
+    )
+    .await;
     assert_ne!(http_echo.is_error, Some(true));
     let mut operations = Vec::new();
     let mut recovery_args = None;
@@ -388,8 +492,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         );
         assert!(details.get("rootPath").is_none());
         let planned=ext(&sa,"plan_remove",json!({"project_id":project_id,"expected_revision":details["contentRevision"],"package_id":"com.example.fixture","idempotency_key":format!("fault-plan-{fault}")})).await.structured_content.expect("valid isolated Provider fixture");
-        let plan = &planned["coreEffect"];
-        let args = json!({"plan_id":plan["planId"],"expected_revision":plan["projectRevision"],"idempotency_key":format!("fault-apply-{fault}"),"confirm":true});
+        let plan = &planned["data"];
+        let args = json!({"plan_id":plan["planId"],"expected_revision":plan["contentRevision"],"idempotency_key":format!("fault-apply-{fault}"),"confirm":true});
         let risk_sdk = sdk(None, &core).await;
         let gate = daemon.hold_next_mcp_apply_response(fault).await;
         let mut pending = risk_sdk
@@ -438,7 +542,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         let restored = restored
             .structured_content
             .expect("valid isolated Provider fixture");
-        assert_eq!(restored["coreEffect"]["operationId"], accepted.operation_id);
+        assert_eq!(restored["operationIds"][0], accepted.operation_id);
         assert_eq!(restored["replayed"], true);
         let mut trace = vec![];
         assert_eq!(
@@ -455,8 +559,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         "apply",
         "apply_twice",
         "bad_after_apply",
-        "trap_after_apply",
-        "loop_after_apply",
+        "apply_pair",
+        "crash_after_apply",
     ]
     .into_iter()
     .enumerate()
@@ -474,16 +578,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             .expect("valid isolated Provider fixture")
             .project;
         let args = json!({"project_id":record.project_id,"expected_revision":record.content_revision,"package_id":"com.example.fixture","idempotency_key":format!("plan-{index}")});
-        let planned = ext(
-            &sa,
-            if index == 1 {
-                "plan_twice"
-            } else {
-                "plan_remove"
-            },
-            args.clone(),
-        )
-        .await;
+        let planned = ext(&sa, "plan_remove", args.clone()).await;
         assert_ne!(
             planned.is_error,
             Some(true),
@@ -498,43 +593,59 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         let planned = planned
             .structured_content
             .expect("valid isolated Provider fixture");
-        let effect = &planned["coreEffect"];
-        assert_eq!(effect["kind"], "plan");
-        assert_eq!(effect["source"]["extensionId"], ID);
-        assert_eq!(effect["plan"]["action"], "remove");
+        let effect = &planned["data"];
+        assert_eq!(effect["action"], "remove");
+        assert!(planned["executionId"].is_string());
         if index == 0 {
             let mut same_caller = AlcomdClient::connect(core.client.clone().with_mcp_local())
                 .await
                 .expect("same authenticated caller through native command RPC");
-            let input = call_cli("plan_remove", args.clone());
+            let mut input = call_cli("plan_remove", args.clone());
+            input.catalog_fingerprint = None;
             let original = same_caller
                 .extension_cli_commands_invoke(input.clone())
                 .await
                 .expect("independent CLI plan");
-            let independent = original.core_effect.expect("accepted CLI effect");
+            let independent = original.data;
             assert_ne!(independent["planId"], effect["planId"]);
             let restored = same_caller
                 .extension_cli_commands_invoke(input)
                 .await
                 .expect("CLI replay");
             assert!(restored.replayed);
-            assert_eq!(restored.core_effect.as_ref(), Some(&independent));
+            assert_eq!(restored.data, independent);
         }
-        let plan_replay = ext(
-            &sa,
-            if index == 1 {
-                "plan_twice"
-            } else {
-                "plan_remove"
-            },
-            args,
-        )
-        .await
-        .structured_content
-        .expect("valid isolated Provider fixture");
-        assert_eq!(plan_replay["coreEffect"]["planId"], effect["planId"]);
+        let plan_replay = ext(&sa, "plan_remove", args)
+            .await
+            .structured_content
+            .expect("valid isolated Provider fixture");
+        assert_eq!(plan_replay["data"]["planId"], effect["planId"]);
         assert_eq!(plan_replay["replayed"], true);
-        let args = json!({"plan_id":effect["planId"],"expected_revision":effect["projectRevision"],"idempotency_key":format!("apply-{index}"),"confirm":true});
+        let mut args = json!({"plan_id":effect["planId"],"expected_revision":effect["contentRevision"],"idempotency_key":format!("apply-{index}"),"confirm":true});
+        let paired = root.join("Second-child");
+        if apply == "apply_pair" {
+            project(&paired, false);
+            let second = owner
+                .project_register(ProjectRegisterParams {
+                    source: ProjectSource::Absolute {
+                        path: paired.to_string_lossy().into_owned(),
+                    },
+                    idempotency_key: "pair-project".into(),
+                })
+                .await
+                .expect("second child project")
+                .project;
+            let plan = ext(
+                &sa,
+                "plan_remove",
+                json!({"project_id":second.project_id,"expected_revision":second.content_revision,
+                "package_id":"com.example.fixture","idempotency_key":"pair-plan"}),
+            )
+            .await
+            .structured_content
+            .expect("second plan");
+            args["second_plan_id"] = plan["data"]["planId"].clone();
+        }
         recovery_args = Some(args.clone());
         let transport = match index {
             0 => &http_sdk,
@@ -542,11 +653,30 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             _ => &sa,
         };
         let applied = ext(transport, apply, args.clone()).await;
-        assert_eq!(applied.is_error == Some(true), index >= 2);
+        assert_eq!(applied.is_error == Some(true), matches!(index, 2 | 4));
         let applied = applied
             .structured_content
             .expect("valid isolated Provider fixture");
-        let operation = applied["coreEffect"]["operationId"]
+        assert_eq!(
+            applied["operationIds"]
+                .as_array()
+                .expect("accepted operations")
+                .len(),
+            if index == 3 { 2 } else { 1 }
+        );
+        if index == 3 {
+            let second = applied["operationIds"][1]
+                .as_str()
+                .expect("second operation");
+            let mut trace = vec![];
+            assert_eq!(
+                terminal(&sa, &mut trace, second).await["state"],
+                "succeeded"
+            );
+            assert!(!paired.join("Packages/com.example.fixture").exists());
+            operations.push(second.to_string());
+        }
+        let operation = applied["operationIds"][0]
             .as_str()
             .expect("authoritative accepted operation")
             .to_owned();
@@ -555,7 +685,8 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
                 .await
                 .structured_content
                 .expect("valid isolated Provider fixture");
-            assert_eq!(replay["coreEffect"]["operationId"], operation);
+            assert_eq!(replay["operationIds"], applied["operationIds"]);
+            assert_eq!(replay["executionId"], applied["executionId"]);
             assert_eq!(replay["replayed"], true);
         }
         let mut trace = vec![];
@@ -563,6 +694,18 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         assert_eq!(result["state"], "succeeded");
         assert!(!p.join("Packages/com.example.fixture").exists());
         if index == 4 {
+            wait_for_crash(&mut owner, false).await;
+            let restored = ext(&sb, apply, args.clone())
+                .await
+                .structured_content
+                .expect("recover crash");
+            assert_eq!(restored["operationIds"], applied["operationIds"]);
+            assert_eq!(restored["replayed"], true);
+            for last in [false, true] {
+                let failed = ext(&sb, "crash", json!({})).await;
+                assert_eq!(failed.is_error, Some(true));
+                wait_for_crash(&mut owner, last).await;
+            }
             assert_eq!(
                 owner
                     .extension_get(ID.into())
@@ -610,7 +753,7 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
             |r| r.get(0),
         )
         .expect("valid isolated Provider fixture");
-    assert_eq!(count, 8, "no repeated Core Apply");
+    assert_eq!(count, 9, "no repeated Core Apply");
     let owners: i64 = db
         .query_row(
             "SELECT count(*) FROM projects WHERE owner_principal_id<>'builtin:local-owner'",
@@ -639,25 +782,54 @@ async fn frozen_sdk_extension_tools_real_signed_provider_and_core_effects() {
         .expect("connect as the original caller");
     let replay = authenticated
         .extension_mcp_tools_call(alcomd_protocol::ExtensionMcpToolsCallParams {
-            name: public("loop_after_apply"),
+            name: public("crash_after_apply"),
+            catalog_fingerprint: Some(catalog.to_owned()),
             arguments: stale_args.clone(),
         })
-        .await;
-    assert!(
-        matches!(replay, Err(alcomd_client::ClientError::Remote(error)) if error.code == "permission_denied"),
-        "Core must withhold a disabled provider's receipt from the original caller"
+        .await
+        .expect("receipt persists after quarantine and disablement");
+    assert!(replay.replayed);
+    assert_eq!(
+        replay.operation_ids.as_slice(),
+        &operations[operations.len() - 1..]
     );
     drop(authenticated);
-    assert!(
-        sa.call_tool_once(
-            CallToolRequestParams::new(public("loop_after_apply"))
-                .with_arguments(stale_args.as_object().expect("arguments").clone())
-        )
-        .await
-        .is_err(),
-        "disabled extension cannot replay a previous write"
+    // The first connection has already refreshed its directory, the second
+    // still holds the previous one and HTTP carries no session state.
+    for client in [&sa, &sb, &http_sdk] {
+        let mut requested = stale_args.clone();
+        requested["catalog_fingerprint"] = json!(catalog);
+        let restored = ext(client, "crash_after_apply", requested.clone())
+            .await
+            .structured_content
+            .expect("disabled tool returns original receipt");
+        assert_eq!(restored["replayed"], true);
+        assert_eq!(restored["executionId"], replay.execution_id);
+        assert_eq!(restored["operationIds"], json!(replay.operation_ids));
+        requested["plan_id"] = json!(uuid::Uuid::new_v4().to_string());
+        error(
+            ext(client, "crash_after_apply", requested).await,
+            "idempotency_conflict",
+        );
+    }
+    let mut new_call = stale_args.clone();
+    new_call["idempotency_key"] = json!("after-disable");
+    error(
+        ext(&http_sdk, "crash_after_apply", new_call.clone()).await,
+        "mcp_tool_provider_unavailable",
     );
-    std::fs::write(root.join("summary.json"),serde_json::to_vec_pretty(&json!({"operations":operations,"signedProvider":ID,"caller":"mcp:local","stdio":true,"http":true})).expect("valid isolated Provider fixture")).expect("valid isolated Provider fixture");
+    new_call["catalog_fingerprint"] = json!(catalog);
+    error(
+        ext(&sa, "crash_after_apply", new_call).await,
+        "revision_conflict",
+    );
+    let receipt = ext(&sa, "crash_after_apply", stale_args)
+        .await
+        .structured_content
+        .expect("same key");
+    assert_eq!(receipt["executionId"], replay.execution_id);
+    assert_eq!(receipt["replayed"], true);
+    std::fs::write(root.join("summary.json"),serde_json::to_vec_pretty(&json!({"operations":operations,"nativeBackend":ID,"caller":"mcp:local","stdio":true,"http":true})).expect("valid isolated Provider fixture")).expect("valid isolated Provider fixture");
     stop(http_sdk).await;
     http.finish().await;
     stop(sa).await;

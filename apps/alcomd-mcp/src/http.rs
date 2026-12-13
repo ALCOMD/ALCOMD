@@ -46,19 +46,24 @@ const CORE_TIME: Duration = Duration::from_secs(60);
 const OUTPUT_TIME: Duration = Duration::from_secs(10);
 const SUBSCRIPTION_FINAL_FRAME_RESERVE: Duration = Duration::from_secs(1);
 type Sdk = StreamableHttpService<HttpHandler, NeverSessionManager>;
+mod credentials;
+pub use credentials::loopback_authorization;
 mod tls;
 mod write_bound;
 
 pub struct HttpServer {
     listener: TcpListener,
+    credentials: credentials::Channel,
     config: ClientConfig,
     tls: Option<Arc<rustls::ServerConfig>>,
 }
 impl HttpServer {
     /// The address is deliberately not a parameter: non-loopback is unsupported.
     pub async fn bind(port: u16, config: ClientConfig) -> io::Result<Self> {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         Ok(Self {
-            listener: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?,
+            credentials: credentials::Channel::bind(listener.local_addr()?.port())?,
+            listener,
             config,
             tls: None,
         })
@@ -71,11 +76,9 @@ impl HttpServer {
         key: std::path::PathBuf,
     ) -> io::Result<Self> {
         let tls = tls::server_config(&cert, &key)?;
-        Ok(Self {
-            listener: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?,
-            config,
-            tls: Some(Arc::new(tls)),
-        })
+        let mut server = Self::bind(port, config).await?;
+        server.tls = Some(Arc::new(tls));
+        Ok(server)
     }
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
@@ -112,6 +115,7 @@ impl HttpServer {
         );
         let state = Arc::new(State {
             observations,
+            token: self.credentials.token.clone(),
             authority,
             config: self.config,
             requests: Arc::new(Semaphore::new(16)),
@@ -123,10 +127,12 @@ impl HttpServer {
         let (stop, _) = watch::channel(false);
         let mut tasks = tokio::task::JoinSet::new();
         tokio::pin!(shutdown);
+        let mut credentials = Box::pin(self.credentials.serve());
         loop {
             tokio::select! {
                 biased;
                 () = &mut shutdown => break,
+                result = &mut credentials => return result,
                 accepted = self.listener.accept() => {
                     let (stream, _) = accepted?;
                     let Ok(permit) = connections.clone().try_acquire_owned() else { drop(stream); continue; };
@@ -149,6 +155,9 @@ impl HttpServer {
                 _ = tasks.join_next(), if !tasks.is_empty() => {},
             }
         }
+        state.token.revoke();
+        drop(credentials);
+        drop(self.listener);
         let _ = stop.send(true);
         sdk_shutdown.cancel();
         if tokio::time::timeout(Duration::from_secs(5), async {
@@ -222,6 +231,7 @@ async fn finish_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 
 struct State {
     observations: observations::Tracker,
+    token: Arc<credentials::Token>,
     authority: String,
     config: ClientConfig,
     requests: Arc<Semaphore>,
@@ -292,6 +302,14 @@ impl State {
                 .insert(header::ALLOW, header::HeaderValue::from_static("POST"));
             return response;
         }
+        if !self.token.accepts(headers) {
+            let mut response = rejected(StatusCode::UNAUTHORIZED);
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_static("Bearer"),
+            );
+            return response;
+        }
         // Unlike the SDK's Mcp-Method/Name helper, its protocol-version
         // lookup reads a single value. Reject ambiguous versions up front.
         let Ok(protocol_header) = unique(headers, "mcp-protocol-version") else {
@@ -327,7 +345,7 @@ impl State {
             } else {
                 CORE_TIME
             };
-        // Unrelated headers must not enter MCP request context or tracing.
+        // The local credential and unrelated headers never enter SDK context or tracing.
         parts.headers.remove(header::AUTHORIZATION);
         parts.headers.remove(header::COOKIE);
         parts.headers.remove("baggage");
@@ -437,6 +455,12 @@ impl State {
         // Resolve tool metadata after reading the body but before the SDK can
         // send SSE headers.
         let call_writes = match (method, value["params"]["name"].as_str()) {
+            ("tools/call", Some(name))
+                if tools::keyed_extension(name, value["params"]["arguments"].as_object()) =>
+            {
+                // The live catalogue may no longer include a recoverable call.
+                Ok(Some(true))
+            }
             ("tools/call", Some(name)) => {
                 match tokio::time::timeout_at(deadline, tools::descriptor(&mut core, name)).await {
                     Ok(Ok(tool)) => Ok(tool.as_ref().map(tools::descriptor_writes)),
@@ -485,6 +509,9 @@ impl State {
             };
         let service = Arc::new(ProtocolService {
             core: Mutex::new(core),
+            // HTTP has no persistent MCP session. A client can return the
+            // catalog_fingerprint advertised by its own tools/list response.
+            listed_catalog: Default::default(),
             bound: true,
             events_config: Some(config),
             configuration: None,
@@ -841,14 +868,6 @@ impl ServerHandler for HttpHandler {
         // Conservatively retain unknown-write semantics when reserved write controls exist.
         let writing = match bound.call_writes.clone()? {
             Some(writes) => writes,
-            None if params.name.starts_with("alcomd_ext_")
-                && params
-                    .arguments
-                    .as_ref()
-                    .is_some_and(|a| a.contains_key("idempotency_key")) =>
-            {
-                true
-            }
             None => {
                 let builtin = tools::builtin_definition(params.name.as_ref())?
                     .ok_or_else(super::unsupported_method)?;

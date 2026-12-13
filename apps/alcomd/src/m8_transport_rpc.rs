@@ -72,7 +72,7 @@ pub(super) fn dispatch(
         Err(error) => error_action(
             Some(request.id),
             match error.code {
-                E::PermissionDenied | E::ScopeDenied => RpcError::permission_denied(),
+                E::PermissionDenied => RpcError::permission_denied(),
                 E::RevisionConflict => RpcError::revision_conflict(),
                 E::InvalidArgument | E::ResourceLimit => RpcError::invalid_request(),
                 E::Unavailable => RpcError::store_unavailable(),

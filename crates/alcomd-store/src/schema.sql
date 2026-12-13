@@ -198,24 +198,56 @@ CREATE TABLE idempotency_records (
     )
 ) STRICT;
 
-CREATE TABLE extensions (
-    extension_id TEXT PRIMARY KEY CHECK (length(extension_id) BETWEEN 3 AND 255),
+-- Version evidence outlives uninstallation. Reinstalling a package can select a
+-- different source without mutating the earlier install receipt.
+CREATE TABLE extension_versions (
+    version_id TEXT PRIMARY KEY CHECK (length(version_id) = 36),
+    extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
     version TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
-    api_major INTEGER NOT NULL CHECK (api_major = 1),
     package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
-    manifest_digest BLOB NOT NULL CHECK (length(manifest_digest) = 32),
-    component_digest BLOB NOT NULL CHECK (length(component_digest) = 32),
-    principal_id TEXT NOT NULL CHECK (length(principal_id) BETWEEN 1 AND 128),
+    archive_digest BLOB NOT NULL CHECK (length(archive_digest) = 32),
     live_package_locator TEXT NOT NULL CHECK (length(live_package_locator) BETWEEN 1 AND 32768),
-    presentation_json TEXT NOT NULL CHECK (json_valid(presentation_json) AND json_type(presentation_json) = 'object' AND length(CAST(presentation_json AS BLOB)) <= 32768),
+    evidence_json TEXT NOT NULL CHECK (
+        json_valid(evidence_json) AND json_type(evidence_json) = 'object'
+        AND length(CAST(evidence_json AS BLOB)) <= 16777216
+        AND json_extract(evidence_json,'$.extensionId') IS extension_id
+        AND json_extract(evidence_json,'$.version') IS version
+    ),
+    installed_at_ms INTEGER NOT NULL CHECK (installed_at_ms >= 0),
+    UNIQUE (extension_id, version_id, package_digest)
+) STRICT;
+
+-- The latest data slot remains known after uninstall. Older slots are retained
+-- separately when the user chooses fresh data for a new source.
+CREATE TABLE extension_data_directories (
+    directory_id TEXT PRIMARY KEY CHECK (length(directory_id) = 36),
+    extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
+    source_url TEXT CHECK (source_url IS NULL OR length(source_url) BETWEEN 1 AND 32768),
+    current INTEGER NOT NULL CHECK (current IN (0,1)),
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    UNIQUE (extension_id, directory_id)
+) STRICT;
+
+CREATE UNIQUE INDEX extension_current_directory
+    ON extension_data_directories(extension_id) WHERE current=1;
+
+CREATE TABLE extensions (
+    mode_override TEXT CHECK (mode_override IN ('on_demand','follow_core','follow_gui','follow_cli','follow_mcp')),
+    extension_id TEXT PRIMARY KEY CHECK (length(extension_id) BETWEEN 3 AND 255),
+    version_id TEXT NOT NULL CHECK (length(version_id) = 36),
+    package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
+    data_directory_id TEXT NOT NULL CHECK (length(data_directory_id) = 36),
+    principal_id TEXT NOT NULL CHECK (length(principal_id) BETWEEN 1 AND 128),
     desired_state TEXT NOT NULL CHECK (desired_state IN ('installed_disabled', 'enabled', 'uninstalling')),
     quarantine_state TEXT NOT NULL CHECK (quarantine_state IN ('clear', 'quarantined')),
-    grant_revision INTEGER NOT NULL CHECK (grant_revision BETWEEN 1 AND 9223372036854775807),
-    lifecycle_generation INTEGER NOT NULL CHECK (lifecycle_generation BETWEEN 1 AND 9223372036854775807),
-    revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 9223372036854775807),
-    installed_at_ms INTEGER NOT NULL CHECK (installed_at_ms BETWEEN 0 AND 9223372036854775807),
-    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807),
-    ui_protocol TEXT CHECK (ui_protocol IS NULL OR ui_protocol = 'portable-v1')
+    lifecycle_generation INTEGER NOT NULL CHECK (lifecycle_generation >= 1),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    installed_at_ms INTEGER NOT NULL CHECK (installed_at_ms >= 0),
+    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0),
+    FOREIGN KEY (extension_id, version_id, package_digest)
+        REFERENCES extension_versions(extension_id, version_id, package_digest),
+    FOREIGN KEY (extension_id, data_directory_id)
+        REFERENCES extension_data_directories(extension_id, directory_id)
 ) STRICT;
 
 CREATE VIEW visible_repositories AS
@@ -228,15 +260,12 @@ CREATE VIEW visible_repositories AS
 CREATE TABLE extension_instances (
     extension_id TEXT PRIMARY KEY REFERENCES extensions(extension_id) ON DELETE CASCADE,
     instance_id TEXT NOT NULL UNIQUE CHECK (length(instance_id) = 36),
-    principal_id TEXT NOT NULL CHECK (length(principal_id) BETWEEN 1 AND 128),
-    bound_grant_revision INTEGER NOT NULL CHECK (bound_grant_revision BETWEEN 1 AND 9223372036854775807),
-    lifecycle_generation INTEGER NOT NULL CHECK (lifecycle_generation BETWEEN 1 AND 9223372036854775807),
+    lifecycle_generation INTEGER NOT NULL CHECK (lifecycle_generation >= 1),
+    package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
     daemon_epoch TEXT NOT NULL CHECK (length(daemon_epoch) = 36),
     runtime_state TEXT NOT NULL CHECK (runtime_state IN ('stopped', 'starting', 'running', 'stopping', 'crashed')),
-    lease_expires_at_ms INTEGER NOT NULL CHECK (lease_expires_at_ms BETWEEN 0 AND 9223372036854775807),
-    lease_cancelled INTEGER NOT NULL CHECK (lease_cancelled IN (0, 1)),
-    started_at_ms INTEGER CHECK (started_at_ms IS NULL OR started_at_ms BETWEEN 0 AND 9223372036854775807),
-    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807)
+    started_at_ms INTEGER CHECK (started_at_ms IS NULL OR started_at_ms >= 0),
+    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
 ) STRICT;
 
 CREATE TABLE extension_crashes (
@@ -252,11 +281,11 @@ CREATE TABLE extension_filesystem_journal (
     step INTEGER NOT NULL CHECK (step BETWEEN 1 AND 9223372036854775807),
     plan_id TEXT NOT NULL REFERENCES extension_plans(plan_id),
     extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
-    action TEXT NOT NULL CHECK (action IN ('install', 'uninstall')),
+    action TEXT NOT NULL CHECK (action IN ('install', 'update', 'uninstall')),
     phase TEXT NOT NULL CHECK (phase IN (
         'accepted', 'source_verified', 'archive_verified', 'staging_complete',
-        'publish_intent', 'package_published', 'grants_revoked', 'lease_revoked',
-        'host_stopped', 'package_backup_intent', 'package_moved_to_backup',
+        'publish_intent', 'package_published', 'draining', 'entries_withdrawn',
+        'backend_stopped', 'package_backup_intent', 'package_moved_to_backup',
         'data_delete_intent', 'data_deleted', 'state_commit_intent',
         'state_committed', 'cleanup_complete'
     )),
@@ -269,25 +298,6 @@ CREATE TABLE extension_filesystem_journal (
     PRIMARY KEY (operation_id, step)
 ) STRICT;
 
-CREATE TABLE extension_data_namespaces (
-    extension_id TEXT PRIMARY KEY CHECK (length(extension_id) BETWEEN 3 AND 255),
-    revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 9223372036854775807),
-    key_count INTEGER NOT NULL CHECK (key_count BETWEEN 0 AND 1024),
-    total_value_bytes INTEGER NOT NULL CHECK (total_value_bytes BETWEEN 0 AND 4194304),
-    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9223372036854775807)
-) STRICT;
-
-CREATE TABLE extension_data_items (
-    extension_id TEXT NOT NULL REFERENCES extension_data_namespaces(extension_id) ON DELETE CASCADE,
-    key TEXT NOT NULL CHECK (
-        length(CAST(key AS BLOB)) BETWEEN 1 AND 128
-        AND key = lower(key) AND instr(key, char(0)) = 0
-        AND instr(key, '//') = 0 AND instr(key, '/../') = 0
-    ),
-    value BLOB NOT NULL CHECK (length(value) <= 65536),
-    key_revision INTEGER NOT NULL CHECK (key_revision BETWEEN 1 AND 9223372036854775807),
-    PRIMARY KEY (extension_id, key)
-) STRICT;
 
 CREATE TABLE user_package_sources (
     user_package_id TEXT PRIMARY KEY CHECK (length(user_package_id) = 36),
@@ -671,14 +681,28 @@ CREATE TABLE operation_log_entries (
     entry_id TEXT NOT NULL UNIQUE CHECK(length(entry_id) = 36),
     owner TEXT NOT NULL,
     execution_id TEXT NOT NULL CHECK(length(execution_id) = 36),
+    parent_execution_id TEXT CHECK(parent_execution_id IS NULL OR (length(parent_execution_id)=36 AND parent_execution_id<>execution_id)),
+    root_execution_id TEXT NOT NULL CHECK(length(root_execution_id)=36),
+    source TEXT NOT NULL CHECK(source IN ('core_execution','core_observation','extension_report')),
+    extension_id TEXT CHECK(extension_id IS NULL OR length(extension_id) BETWEEN 3 AND 255),
+    extension_json TEXT CHECK(extension_json IS NULL OR (json_valid(extension_json)
+        AND json_extract(extension_json,'$.extensionId') IS extension_id
+        AND length(json_extract(extension_json,'$.packageDigest')) = 64)),
+    verified_call_id TEXT CHECK(verified_call_id IS NULL OR length(verified_call_id)=36),
+    report_event_id TEXT CHECK(report_event_id IS NULL OR length(report_event_id) BETWEEN 1 AND 64),
+    report_fingerprint TEXT CHECK(report_fingerprint IS NULL OR length(report_fingerprint)=64),
     actor TEXT NOT NULL CHECK(length(CAST(actor AS BLOB)) BETWEEN 1 AND 64),
     operation_id TEXT,
     occurred_at_ms INTEGER NOT NULL CHECK(occurred_at_ms >= 0),
     action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128),
     step TEXT NOT NULL CHECK(length(step) BETWEEN 1 AND 128),
-    outcome TEXT NOT NULL CHECK(outcome IN ('started', 'succeeded', 'failed', 'cancelled', 'waiting')),
+    outcome TEXT NOT NULL CHECK(outcome IN ('started', 'succeeded', 'failed', 'cancelled', 'waiting', 'unknown')),
     target_json TEXT NOT NULL CHECK(json_valid(target_json)),
-    details TEXT CHECK(details IS NULL OR length(CAST(details AS BLOB)) <= 262144)
+    details TEXT CHECK(details IS NULL OR length(CAST(details AS BLOB)) <= 262144),
+    CHECK((extension_id IS NULL) = (extension_json IS NULL)),
+    CHECK(extension_id IS NOT NULL OR (source='core_execution' AND verified_call_id IS NULL)),
+    CHECK((source='extension_report') = (report_event_id IS NOT NULL)),
+    CHECK((report_event_id IS NULL) = (report_fingerprint IS NULL))
 );
 
 CREATE TABLE project_template_revision (
@@ -734,8 +758,9 @@ CREATE TABLE project_templates (
     locked INTEGER NOT NULL CHECK (locked IN (0, 1)),
     extension_id TEXT REFERENCES extensions(extension_id) ON DELETE CASCADE,
     declaration_key TEXT,
-    CHECK ((extension_id IS NULL AND declaration_key IS NULL)
-        OR (locked = 1 AND extension_id IS NOT NULL AND declaration_key IS NOT NULL
+    registration_sequence INTEGER CHECK (registration_sequence IS NULL OR registration_sequence BETWEEN 1 AND 9007199254740991),
+    CHECK ((extension_id IS NULL AND declaration_key IS NULL AND registration_sequence IS NULL)
+        OR (locked = 1 AND extension_id IS NOT NULL AND declaration_key IS NOT NULL AND registration_sequence IS NOT NULL
             AND length(declaration_key) BETWEEN 1 AND 64)),
     PRIMARY KEY (aggregate_id)
 ) STRICT;
@@ -751,7 +776,7 @@ CREATE TABLE operations (
     kind TEXT NOT NULL CHECK (kind IN (
         'state.check', 'packages.apply',
         'backups.create', 'backups.restore',
-        'extensions.install', 'extensions.uninstall',
+        'extensions.install', 'extensions.update', 'extensions.uninstall', 'extensions.invoke',
         'projects.create', 'projects.copy', 'projects.delete-directory', 'projects.unity-migration',
         'projectTemplates.save', 'projectTemplates.export',
         'desktop.focusProjectUnity', 'desktop.openProjectDirectory', 'desktop.openUnityHubDownload',
@@ -780,69 +805,92 @@ CREATE TABLE operations (
     )
 ) STRICT;
 
+
 CREATE TABLE extension_entry_calls (
-    call_id TEXT PRIMARY KEY CHECK(length(call_id)=36),
-    principal_id TEXT NOT NULL CHECK(length(principal_id) BETWEEN 5 AND 128 AND (principal_id='mcp:local' OR principal_id='builtin:local-owner')),
-    entry_kind TEXT NOT NULL CHECK(entry_kind IN ('cli','mcp')),
-    entry_name TEXT NOT NULL CHECK(length(entry_name) BETWEEN 1 AND 32),
-    idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) BETWEEN 1 AND 128),
-    request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
-    extension_id TEXT NOT NULL CHECK(length(extension_id) BETWEEN 3 AND 255),
-    package_digest TEXT NOT NULL CHECK(length(package_digest)=64),
-    permissions_json TEXT NOT NULL CHECK(json_valid(permissions_json) AND length(permissions_json)<=4096),
-    effect_kind TEXT NOT NULL CHECK(effect_kind IN ('plan','apply','cancel')),
-    state TEXT NOT NULL CHECK(state IN ('running','finished','interrupted')),
-    core_effect_json TEXT CHECK(core_effect_json IS NULL OR (json_valid(core_effect_json) AND length(core_effect_json)<=65536)),
-    created_at_ms INTEGER NOT NULL CHECK(created_at_ms>=0),
-    updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms>=created_at_ms),
+    call_id TEXT PRIMARY KEY CHECK (length(call_id)=36),
+    execution_id TEXT NOT NULL UNIQUE CHECK (length(execution_id)=36),
+    principal_id TEXT NOT NULL CHECK (principal_id IN ('mcp:local','builtin:local-owner')),
+    entry_kind TEXT NOT NULL CHECK (entry_kind IN ('cli','mcp','page')),
+    entry_name TEXT NOT NULL CHECK (length(entry_name) BETWEEN 1 AND 128),
+    idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+    request_fingerprint TEXT NOT NULL CHECK (length(request_fingerprint)=64),
+    extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
+    package_digest BLOB NOT NULL CHECK (length(package_digest)=32),
+    version TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
+    instance_id TEXT CHECK (instance_id IS NULL OR length(instance_id)=36),
+    state TEXT NOT NULL CHECK (state IN ('running','finished','interrupted')),
+    result_json TEXT CHECK (result_json IS NULL OR (json_valid(result_json) AND length(CAST(result_json AS BLOB))<=1048576)),
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms>=0),
+    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms>=created_at_ms),
     UNIQUE(principal_id,extension_id,entry_kind,entry_name,idempotency_key)
 ) STRICT;
 
-CREATE TABLE "extension_plans" (
+CREATE TABLE extension_entry_steps (
+    call_id TEXT NOT NULL REFERENCES extension_entry_calls(call_id),
+    step_id TEXT NOT NULL CHECK(length(step_id) BETWEEN 1 AND 128),
+    principal_id TEXT NOT NULL CHECK(principal_id IN ('mcp:local','builtin:local-owner')),
+    method TEXT NOT NULL CHECK(length(method) BETWEEN 1 AND 128),
+    idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) BETWEEN 1 AND 128),
+    request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
+    operation_id TEXT REFERENCES operations(operation_id),
+    receipt_json TEXT CHECK(receipt_json IS NULL OR json_valid(receipt_json)),
+    PRIMARY KEY (call_id, step_id),
+    UNIQUE (principal_id,method,idempotency_key)
+) STRICT;
+
+-- A child request reserves a Core-generated, call-specific key before dispatch.
+-- The original acceptance transaction therefore publishes both receipts or neither.
+CREATE TRIGGER extension_step_accepted
+AFTER INSERT ON idempotency_records
+BEGIN
+    UPDATE extension_entry_steps SET operation_id=NEW.operation_id,receipt_json=NEW.response_json
+    WHERE principal_id=NEW.principal_id AND method=NEW.method AND idempotency_key=NEW.idempotency_key;
+END;
+
+CREATE TRIGGER extension_step_completed
+AFTER UPDATE OF response_json ON idempotency_records
+BEGIN
+    UPDATE extension_entry_steps SET receipt_json=NEW.response_json
+    WHERE principal_id=NEW.principal_id AND method=NEW.method AND idempotency_key=NEW.idempotency_key
+      AND operation_id IS NEW.operation_id AND receipt_json IS NULL;
+END;
+
+CREATE TABLE extension_plans (
     plan_id TEXT PRIMARY KEY CHECK (length(plan_id) = 36),
     owner_principal_id TEXT NOT NULL CHECK (length(owner_principal_id) BETWEEN 1 AND 128),
-    action TEXT NOT NULL CHECK (action IN ('install', 'uninstall')),
+    action TEXT NOT NULL CHECK (action IN ('install', 'update', 'uninstall')),
     state TEXT NOT NULL CHECK (state IN ('unapplied', 'applied')),
     extension_id TEXT NOT NULL CHECK (length(extension_id) BETWEEN 3 AND 255),
     version TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 128),
-    api_major INTEGER NOT NULL CHECK (api_major = 1),
-    profile_version INTEGER NOT NULL CHECK (profile_version = 1),
-    expected_revision INTEGER CHECK (expected_revision IS NULL OR expected_revision BETWEEN 1 AND 9223372036854775807),
-    source_kind TEXT NOT NULL CHECK (source_kind IN ('not_applicable', 'local_owner_selected', 'first_party_packaged', 'remote_extension_source')),
-    source_locator TEXT CHECK (source_locator IS NULL OR length(source_locator) BETWEEN 1 AND 32768),
-    source_identity BLOB CHECK (source_identity IS NULL OR length(source_identity) BETWEEN 1 AND 128),
+    expected_revision INTEGER CHECK (expected_revision IS NULL OR expected_revision >= 1),
+    previous_version_id TEXT CHECK (previous_version_id IS NULL OR length(previous_version_id) = 36),
+    previous_package_digest BLOB CHECK (previous_package_digest IS NULL OR length(previous_package_digest) = 32),
     package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),
-    manifest_digest BLOB NOT NULL CHECK (length(manifest_digest) = 32),
-    component_digest BLOB NOT NULL CHECK (length(component_digest) = 32),
-    requested_permissions_json TEXT NOT NULL CHECK (json_valid(requested_permissions_json)),
-    requested_interfaces_json TEXT NOT NULL CHECK (json_valid(requested_interfaces_json)),
-    data_disposition TEXT NOT NULL CHECK (data_disposition IN ('not_applicable', 'retain_data', 'delete_data')),
+    archive_digest BLOB NOT NULL CHECK (length(archive_digest) = 32),
+    evidence_json TEXT NOT NULL CHECK (
+        json_valid(evidence_json) AND json_type(evidence_json) = 'object'
+        AND length(CAST(evidence_json AS BLOB)) <= 16777216
+        AND json_extract(evidence_json,'$.extensionId') IS extension_id
+        AND json_extract(evidence_json,'$.version') IS version
+    ),
+    data_disposition TEXT CHECK (data_disposition IN ('retain_data', 'delete_data')),
+    data_choice TEXT CHECK (data_choice IN ('reuse', 'fresh')),
+    data_directory_id TEXT NOT NULL CHECK (length(data_directory_id) = 36),
+    previous_directory_id TEXT CHECK (previous_directory_id IS NULL OR length(previous_directory_id) = 36),
+    enable INTEGER NOT NULL CHECK (enable IN (0,1)),
+    onboarding INTEGER NOT NULL CHECK (onboarding IN (0,1)),
     plan_fingerprint BLOB NOT NULL CHECK (length(plan_fingerprint) = 32),
     apply_operation_id TEXT UNIQUE REFERENCES operations(operation_id),
-    created_at_ms INTEGER NOT NULL CHECK (created_at_ms BETWEEN 0 AND 9223372036854775807),
-    ui_protocol TEXT CHECK (ui_protocol IS NULL OR ui_protocol = 'portable-v1'),
-    installation_terms_json TEXT CHECK(installation_terms_json IS NULL OR (json_valid(installation_terms_json) AND length(CAST(installation_terms_json AS BLOB)) <= 100000)),
-    remote_source_json TEXT CHECK(remote_source_json IS NULL OR (json_valid(remote_source_json) AND length(CAST(remote_source_json AS BLOB)) <= 65536)),
-    presentation_json TEXT NOT NULL CHECK (json_valid(presentation_json) AND json_type(presentation_json) = 'object' AND length(CAST(presentation_json AS BLOB)) <= 32768),
-    CHECK ((source_kind='remote_extension_source') = (remote_source_json IS NOT NULL)),
-    CHECK (
-        (state = 'unapplied' AND apply_operation_id IS NULL)
-        OR (state = 'applied' AND apply_operation_id IS NOT NULL)
-    )
-) STRICT;
-
-CREATE TABLE "extension_grants" (
-    extension_id TEXT NOT NULL REFERENCES extensions(extension_id) ON DELETE CASCADE,
-    permission_name TEXT NOT NULL CHECK(permission_name IN ('background.run','projects.read','projects.manage','repositories.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read','local-ipc.connect')),
-    resource_kind TEXT NOT NULL CHECK(resource_kind IN ('Extension','Global','LocalIpcTarget')),
-    resource_id TEXT NOT NULL CHECK(length(resource_id) BETWEEN 1 AND 255),
-    state TEXT NOT NULL CHECK(state IN ('granted','revoked')),
-    grant_revision INTEGER NOT NULL CHECK(grant_revision BETWEEN 1 AND 9223372036854775807),
-    updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms BETWEEN 0 AND 9223372036854775807),
-    PRIMARY KEY(extension_id,permission_name,resource_kind,resource_id),
-    CHECK((permission_name='background.run' AND resource_kind='Extension' AND resource_id=extension_id)
- OR (permission_name IN ('projects.read','projects.manage','repositories.manage','repositories.read','packages.read','packages.manage','operations.read','operations.cancel','mcp.connections.read','mcp.requests.read','mcp.subscription-streams.read','unity.sessions.read') AND resource_kind='Global' AND resource_id='*')
- OR (permission_name='local-ipc.connect' AND resource_kind='LocalIpcTarget' AND length(resource_id)=64 AND resource_id NOT GLOB '*[^0-9a-f]*'))
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    CHECK ((action='install') = (expected_revision IS NULL)),
+    CHECK ((action='install') = (previous_version_id IS NULL)),
+    CHECK ((action='install') = (previous_package_digest IS NULL)),
+    FOREIGN KEY (extension_id, previous_version_id, previous_package_digest)
+        REFERENCES extension_versions(extension_id, version_id, package_digest),
+    CHECK ((action='uninstall') = (data_disposition IS NOT NULL)),
+    CHECK (action<>'uninstall' OR (enable=0 AND data_choice IS NULL)),
+    CHECK (onboarding=0 OR action='install'),
+    CHECK ((state='unapplied') = (apply_operation_id IS NULL))
 ) STRICT;
 
 CREATE INDEX projects_owner_page
@@ -898,6 +946,11 @@ CREATE INDEX project_unity_migration_plans_owner_project
     ON project_unity_migration_plans(owner_principal_id, project_id, created_at_ms DESC);
 
 CREATE INDEX operation_logs_owner_sequence ON operation_log_entries(owner, sequence);
+CREATE INDEX operation_logs_root ON operation_log_entries(root_execution_id, owner, sequence);
+CREATE INDEX operation_logs_extension ON operation_log_entries(extension_id, source, occurred_at_ms) WHERE extension_id IS NOT NULL;
+CREATE UNIQUE INDEX operation_logs_report_event ON operation_log_entries(
+    extension_id, json_extract(extension_json,'$.packageDigest'), report_event_id
+) WHERE report_event_id IS NOT NULL;
 
 CREATE INDEX operation_logs_execution ON operation_log_entries(owner, execution_id, sequence);
 
@@ -916,12 +969,28 @@ CREATE INDEX operations_owner_page
 CREATE INDEX operations_recovery
     ON operations(state, created_at_ms ASC, operation_id ASC);
 
+CREATE UNIQUE INDEX extension_tasks_instance_task
+    ON operations(json_extract(request_json, '$.instanceId'), json_extract(request_json, '$.taskId'))
+    WHERE kind='extensions.invoke';
+
 CREATE INDEX extension_plans_owner_created
     ON extension_plans(owner_principal_id, created_at_ms DESC, plan_id DESC);
 
-CREATE INDEX extension_installed_release_plans
-    ON extension_plans(extension_id, version)
-    WHERE action='install' AND state='applied';
+CREATE INDEX extension_release_plans
+    ON extension_plans(extension_id, version) WHERE action IN ('install', 'update') AND state='applied';
+
+CREATE INDEX extension_version_evidence ON extension_versions(extension_id, version);
+
+
+CREATE TRIGGER extension_versions_immutable BEFORE UPDATE ON extension_versions
+BEGIN
+    SELECT RAISE(ABORT, 'committed extension versions are immutable');
+END;
+
+CREATE TRIGGER extension_versions_durable BEFORE DELETE ON extension_versions
+BEGIN
+    SELECT RAISE(ABORT, 'committed extension versions are durable');
+END;
 
 CREATE TRIGGER extension_filesystem_journal_validate_insert
 BEFORE INSERT ON extension_filesystem_journal
@@ -1147,26 +1216,19 @@ END;
 CREATE TRIGGER extension_plans_immutable
 BEFORE UPDATE ON extension_plans
 WHEN NOT (
-    OLD.state = 'unapplied' AND NEW.state = 'applied'
+    OLD.state='unapplied' AND NEW.state='applied'
     AND OLD.apply_operation_id IS NULL AND NEW.apply_operation_id IS NOT NULL
-    AND OLD.plan_id = NEW.plan_id AND OLD.owner_principal_id = NEW.owner_principal_id
-    AND OLD.action = NEW.action AND OLD.extension_id = NEW.extension_id
-    AND OLD.version = NEW.version AND OLD.api_major = NEW.api_major
-    AND OLD.profile_version = NEW.profile_version
-    AND OLD.expected_revision IS NEW.expected_revision AND OLD.source_kind = NEW.source_kind
-    AND OLD.source_locator IS NEW.source_locator AND OLD.source_identity IS NEW.source_identity
-    AND OLD.package_digest = NEW.package_digest AND OLD.manifest_digest = NEW.manifest_digest
-    AND OLD.component_digest = NEW.component_digest
-    AND OLD.remote_source_json IS NEW.remote_source_json
-    AND OLD.installation_terms_json IS NEW.installation_terms_json
-    AND OLD.presentation_json = NEW.presentation_json
-    AND OLD.requested_permissions_json = NEW.requested_permissions_json
-    AND OLD.requested_interfaces_json = NEW.requested_interfaces_json
-    AND OLD.data_disposition = NEW.data_disposition AND OLD.plan_fingerprint = NEW.plan_fingerprint
-    AND OLD.ui_protocol IS NEW.ui_protocol
-    AND OLD.created_at_ms = NEW.created_at_ms
-    AND (SELECT kind FROM operations WHERE operation_id = NEW.apply_operation_id) =
-        CASE NEW.action WHEN 'install' THEN 'extensions.install' ELSE 'extensions.uninstall' END
+    AND OLD.plan_id=NEW.plan_id AND OLD.owner_principal_id=NEW.owner_principal_id
+    AND OLD.action=NEW.action AND OLD.extension_id=NEW.extension_id AND OLD.version=NEW.version
+    AND OLD.previous_version_id IS NEW.previous_version_id
+    AND OLD.expected_revision IS NEW.expected_revision AND OLD.previous_package_digest IS NEW.previous_package_digest
+    AND OLD.package_digest=NEW.package_digest AND OLD.archive_digest=NEW.archive_digest
+    AND OLD.evidence_json=NEW.evidence_json AND OLD.plan_fingerprint=NEW.plan_fingerprint
+    AND OLD.data_disposition IS NEW.data_disposition AND OLD.data_choice IS NEW.data_choice
+    AND OLD.previous_directory_id IS NEW.previous_directory_id AND OLD.data_directory_id=NEW.data_directory_id
+    AND OLD.enable=NEW.enable AND OLD.onboarding=NEW.onboarding AND OLD.created_at_ms=NEW.created_at_ms
+    AND EXISTS (SELECT 1 FROM operations WHERE operation_id=NEW.apply_operation_id
+        AND owner_principal_id=NEW.owner_principal_id AND kind='extensions.' || NEW.action)
 )
 BEGIN
     SELECT RAISE(ABORT, 'extension plan is immutable');

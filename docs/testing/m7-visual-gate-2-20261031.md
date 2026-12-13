@@ -1,5 +1,7 @@
 # M7 H2-A Visual Gate 2：真实桌面验收与签收材料
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 状态：**H2-A ACCEPTED / Visual Gate 2 PASS；项目所有者于 2026-10-31 签收**。
 本报告只覆盖已批准的 H2-A 与既有页面基础交互，不开始 H2-B、H3-H7 或后续里程碑。
 

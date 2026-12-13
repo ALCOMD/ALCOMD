@@ -26,11 +26,6 @@ export const actionMessages: TranslationTable = {
     "Refreshing all projects": { "zh-CN": "正在刷新全部项目", "ja-JP": "すべてのプロジェクトを更新中" },
     "Refresh failed": { "zh-CN": "刷新失败", "ja-JP": "更新に失敗しました" },
     "Enable extension": { "zh-CN": "启用扩展", "ja-JP": "拡張機能を有効化" },
-    "Read active Unity sessions": { "zh-CN": "读取正在运行的 Unity 会话", "ja-JP": "実行中の Unity セッションを読み取る" },
-    "Observe which registered projects are open in Unity.": { "zh-CN": "读取已在 Unity 中打开的登记项目。", "ja-JP": "Unity で開いている登録済みプロジェクトを確認します。" },
-    "Connect to local applications": { "zh-CN": "连接本机应用", "ja-JP": "ローカルアプリへの接続" },
-    "Local application access": { "zh-CN": "本机应用访问", "ja-JP": "ローカルアプリへのアクセス" },
-    "Connect only to the local applications approved when enabling this extension.": { "zh-CN": "只连接启用扩展时已批准的本机应用。", "ja-JP": "拡張機能の有効化時に許可したローカルアプリだけに接続します。" },
     "Attachments": { "zh-CN": "附件", "ja-JP": "添付ファイル" },
     "No attachments": { "zh-CN": "没有附件", "ja-JP": "添付ファイルはありません" },
     "Remove {name}": { "zh-CN": "移除 {name}", "ja-JP": "{name} を削除" },
@@ -38,25 +33,8 @@ export const actionMessages: TranslationTable = {
     "Path in template": { "zh-CN": "模板内路径", "ja-JP": "テンプレート内のパス" },
     "Remove attachment": { "zh-CN": "移除附件", "ja-JP": "添付ファイルを削除" },
     "Add attachment": { "zh-CN": "添加附件", "ja-JP": "添付ファイルを追加" },
-    "Read MCP subscription streams": { "zh-CN": "读取 MCP 订阅流", "ja-JP": "MCP サブスクリプションの読み取り" },
-    "View adapter-reported MCP notification streams.": { "zh-CN": "查看适配器上报的 MCP 通知订阅流。", "ja-JP": "アダプターが報告する MCP 通知ストリームを表示します。" },
     "Declared CLI commands": {"zh-CN": "声明的 CLI 命令", "ja-JP": "宣言された CLI コマンド"},
     "Declared MCP tools": {"zh-CN":"声明的 MCP 工具","ja-JP":"宣言された MCP ツール"},
-    "Read or compute": {"zh-CN":"读取或计算","ja-JP":"読み取りまたは計算"},
-    "Creates a review plan": {"zh-CN":"生成待审阅计划","ja-JP":"確認用の計画を作成"},
-    "Applies the confirmed plan": {"zh-CN":"应用已确认的计划","ja-JP":"確認済みの計画を適用"},
-    "Requests task cancellation": {"zh-CN":"请求取消任务","ja-JP":"タスクのキャンセルを要求"},
-    "Read repositories": {"zh-CN": "读取仓库", "ja-JP": "リポジトリの読み取り"},
-    "Read package information": {"zh-CN": "读取软件包信息", "ja-JP": "パッケージ情報の読み取り"},
-    "Change project packages": {"zh-CN": "修改项目软件包", "ja-JP": "プロジェクトのパッケージを変更"},
-    "Read operation results": {"zh-CN": "读取任务结果", "ja-JP": "タスク結果の読み取り"},
-    "Cancel operations": {"zh-CN": "取消任务", "ja-JP": "タスクをキャンセル"},
-    "Read repository and package source information.": {"zh-CN": "读取仓库和软件包来源信息。", "ja-JP": "リポジトリとパッケージの参照元情報を読み取ります。"},
-    "Read available packages and prepare package change plans.": {"zh-CN": "读取可用软件包并生成软件包变更计划。", "ja-JP": "利用可能なパッケージを読み取り、変更計画を作成します。"},
-    "Apply explicitly confirmed package change plans to current and future projects.": {"zh-CN": "对当前及以后登记的项目应用明确确认的软件包变更计划。", "ja-JP": "現在および今後登録されるプロジェクトに、明示的に確認された変更計画を適用します。"},
-    "Read the invoking client’s operation status and results.": {"zh-CN": "读取调用客户端自己的任务状态和结果。", "ja-JP": "呼び出したクライアント自身のタスク状態と結果を読み取ります。"},
-    "Request cancellation of the invoking client’s operations.": {"zh-CN": "请求取消调用客户端自己的任务。", "ja-JP": "呼び出したクライアント自身のタスクのキャンセルを要求します。"},
-
     "Manually select": { "zh-CN": "手动选择", "ja-JP": "手動で選択" },
     "Searching for Unity installations…": { "zh-CN": "正在查找 Unity 安装…", "ja-JP": "Unity のインストールを検索中…" },
     "Selecting Unity Editor…": { "zh-CN": "正在选择 Unity Editor…", "ja-JP": "Unity Editor を選択中…" },
@@ -192,41 +170,10 @@ export const actionMessages: TranslationTable = {
     "Remove package": { "zh-CN": "移除软件包", "ja-JP": "パッケージを削除" },
     "The selected template changed. Select it again.": { "zh-CN": "所选模板已变化，请重新选择。", "ja-JP": "選択したテンプレートが変更されました。選び直してください。" },
     "Retry with the same details to recover the original creation request.": { "zh-CN": "使用相同信息重试，可找回原创建请求。", "ja-JP": "元の作成リクエストを取得するには、同じ内容で再試行してください。" },
-    "Publisher confirmation required": { "zh-CN": "请确认扩展发布者", "ja-JP": "拡張機能の発行元を確認してください" },
     "Error code": { "zh-CN": "错误标识", "ja-JP": "エラーコード" },
-    "Requested permissions": { "zh-CN": "申请的权限", "ja-JP": "要求する権限" },
-    "Required permissions": { "zh-CN": "必需权限", "ja-JP": "必須の権限" },
-    "Optional permissions": { "zh-CN": "可选权限", "ja-JP": "任意の権限" },
-    "Allowed permissions": { "zh-CN": "已允许的权限", "ja-JP": "許可済みの権限" },
-    "No permissions requested": { "zh-CN": "未申请权限", "ja-JP": "要求する権限はありません" },
-    "No permissions granted": { "zh-CN": "尚未授予权限", "ja-JP": "許可済みの権限はありません" },
-    "Run in background": { "zh-CN": "后台运行", "ja-JP": "バックグラウンドで実行" },
-    "Read projects": { "zh-CN": "读取项目", "ja-JP": "プロジェクトの読み取り" },
-    "Save project templates": { "zh-CN": "保存项目模板", "ja-JP": "プロジェクトテンプレートの保存" },
-    "Add repositories": { "zh-CN": "添加仓库", "ja-JP": "リポジトリの追加" },
-    "Read MCP Core connections": { "zh-CN": "读取 MCP 的 Core 连接", "ja-JP": "MCP の Core 接続を読み取る" },
-    "Read MCP Core calls": { "zh-CN": "读取 MCP 的 Core 调用", "ja-JP": "MCP の Core 呼び出しを読み取る" },
-    "View all MCP clients’ connections to Core.": { "zh-CN": "查看所有 MCP 客户端连接 Core 的情况。", "ja-JP": "すべての MCP クライアントの Core 接続を表示します。" },
-    "View Core calls currently executing for all MCP clients.": { "zh-CN": "查看所有 MCP 客户端正在执行的 Core 调用。", "ja-JP": "すべての MCP クライアントが実行中の Core 呼び出しを表示します。" },
-    "Allowed": { "zh-CN": "已允许", "ja-JP": "許可済み" },
-    "Not allowed": { "zh-CN": "未允许", "ja-JP": "未許可" },
-    "Allow": { "zh-CN": "允许", "ja-JP": "許可" },
-    "Required to enable": { "zh-CN": "启用前需要允许此项", "ja-JP": "有効化にはこの許可が必要です" },
-    "Run background tasks when this extension's page is closed.": { "zh-CN": "关闭扩展页面后，仍可运行后台任务。", "ja-JP": "拡張機能のページを閉じてもバックグラウンドで実行します。" },
-    "View basic information about all current and future projects.": { "zh-CN": "查看所有现有及以后新建项目的基本信息。", "ja-JP": "現在および今後作成するすべてのプロジェクトの基本情報を表示します。" },
-    "Save templates from this extension to your project template library.": { "zh-CN": "将此扩展中的模板保存到你的项目模板库。", "ja-JP": "この拡張機能のテンプレートをプロジェクトテンプレートライブラリに保存します。" },
-    "Add repositories that you can manage in ALCOMD.": { "zh-CN": "添加可由你在 ALCOMD 中管理的仓库。", "ja-JP": "ALCOMD で自分で管理できるリポジトリを追加します。" },
-    "This app cannot grant this permission.": { "zh-CN": "当前应用不支持授予此权限。", "ja-JP": "このアプリではこの権限を付与できません。" },
-    "All MCP clients": { "zh-CN": "全部 MCP 客户端", "ja-JP": "すべての MCP クライアント" },
-    "This permission can change grants and permanently revoke any MCP client.": { "zh-CN": "此权限允许修改授权及永久撤销任意 MCP 客户端。", "ja-JP": "この権限では、すべての MCP クライアントの許可を変更し、永久に失効させることができます。" },
-    "Unknown permission: {permission}": { "zh-CN": "未知权限：{permission}", "ja-JP": "不明な権限：{permission}" },
-    "This extension": { "zh-CN": "此扩展", "ja-JP": "この拡張機能" },
     "Select project": { "zh-CN": "选择项目", "ja-JP": "プロジェクトを選択" },
     "Project {id}": { "zh-CN": "项目 {id}", "ja-JP": "プロジェクト {id}" },
-    "Permission details are unavailable from this Core.": { "zh-CN": "当前 Core 无法提供权限详情。", "ja-JP": "現在のCoreから権限の詳細を取得できません。" },
-    "The permission change may have completed.": { "zh-CN": "权限变更可能已完成。", "ja-JP": "権限の変更は完了している可能性があります。" },
     "Recover extension": { "zh-CN": "恢复扩展", "ja-JP": "拡張機能を復旧" },
-    "This extension is quarantined. Recovery rechecks its package and permissions before enabling it.": { "zh-CN": "此扩展已被隔离。恢复时会重新验证扩展包与权限，然后启用。", "ja-JP": "この拡張機能は隔離されています。復旧時にパッケージと権限を再検証してから有効にします。" },
     "Operation failed": { "zh-CN": "任务失败", "ja-JP": "操作に失敗しました" },
     "Open project": { "zh-CN": "打开项目", "ja-JP": "プロジェクトを開く" },
     "New list file name": { "zh-CN": "新列表文件名", "ja-JP": "新しい一覧ファイル名" },
@@ -538,10 +485,6 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "扩展包",
         "ja-JP": "拡張機能パッケージ"
     },
-    "Extension permissions": {
-        "zh-CN": "扩展权限",
-        "ja-JP": "拡張機能の権限"
-    },
     "Extension uninstall accepted.": {
         "zh-CN": "已接受扩展卸载请求。",
         "ja-JP": "拡張機能のアンインストールを受け付けました。"
@@ -569,10 +512,6 @@ export const actionMessages: TranslationTable = {
     "Go back": {
         "zh-CN": "返回",
         "ja-JP": "戻る"
-    },
-    "Grant": {
-        "zh-CN": "授予",
-        "ja-JP": "付与"
     },
     "import": {
         "zh-CN": "导入",
@@ -613,10 +552,6 @@ export const actionMessages: TranslationTable = {
     "major upgrade": {
         "zh-CN": "主版本升级",
         "ja-JP": "メジャーバージョンの更新"
-    },
-    "Manage permissions": {
-        "zh-CN": "管理权限",
-        "ja-JP": "権限を管理"
     },
     "Maximum": {
         "zh-CN": "最大压缩",
@@ -741,18 +676,6 @@ export const actionMessages: TranslationTable = {
     "patch or minor upgrade": {
         "zh-CN": "补丁或次版本升级",
         "ja-JP": "パッチまたはマイナーバージョンの更新"
-    },
-    "Permission": {
-        "zh-CN": "权限",
-        "ja-JP": "権限"
-    },
-    "Permission granted.": {
-        "zh-CN": "已授予权限。",
-        "ja-JP": "権限を付与しました。"
-    },
-    "Permission revoked.": {
-        "zh-CN": "已撤销权限。",
-        "ja-JP": "権限を取り消しました。"
     },
     "Plan fingerprint:": {
         "zh-CN": "计划指纹：",
@@ -894,9 +817,9 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "确认恢复备份",
         "ja-JP": "バックアップの復元内容を確認"
     },
-    "Review extension install": {
-        "zh-CN": "确认扩展安装",
-        "ja-JP": "拡張機能のインストールを確認"
+    "Preview extension": {
+        "zh-CN": "预览扩展",
+        "ja-JP": "拡張機能をプレビュー"
     },
     "Review extension uninstall": {
         "zh-CN": "确认扩展卸载",
@@ -938,10 +861,6 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "确认 Unity 迁移",
         "ja-JP": "Unityの移行内容を確認"
     },
-    "Revoke": {
-        "zh-CN": "撤销",
-        "ja-JP": "取り消し"
-    },
     "same version": {
         "zh-CN": "相同版本",
         "ja-JP": "同じバージョン"
@@ -957,10 +876,6 @@ export const actionMessages: TranslationTable = {
     "Source type": {
         "zh-CN": "来源类型",
         "ja-JP": "ソースの種類"
-    },
-    "Specify the exact permission and resource scope. Changes take effect only after Grant or Revoke.": {
-        "zh-CN": "请填写准确的权限名称和资源范围。仅在点击授予或撤销后生效。",
-        "ja-JP": "正確な権限とリソース範囲を指定してください。「付与」または「取り消し」を実行した後に変更が有効になります。"
     },
     "Store": {
         "zh-CN": "不压缩",
@@ -1154,12 +1069,6 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "恢复后需要单独解析 VPM 软件包依赖。",
         "ja-JP": "復元後にVPMパッケージの依存関係を別途解決する必要があります。"
     },
-    "Other permissions": { "zh-CN": "其他权限", "ja-JP": "その他の権限" },
     "Extension terms": { "zh-CN": "扩展使用条款", "ja-JP": "拡張機能の利用条件" },
     "Decline": { "zh-CN": "拒绝", "ja-JP": "拒否" },
-    "Agree and continue": { "zh-CN": "同意并继续", "ja-JP": "同意して次へ" },
-    "Agree and install": { "zh-CN": "同意并安装", "ja-JP": "同意してインストール" },
-    "Installation not completed: the terms were declined.": { "zh-CN": "安装未完成：已拒绝使用条款。", "ja-JP": "利用条件が拒否されたため、インストールは完了していません。" },
-    "Installation not completed: the required permissions were declined.": { "zh-CN": "安装未完成：已拒绝必需权限。", "ja-JP": "必須の権限が拒否されたため、インストールは完了していません。" },
-    "You cannot approve extension permissions with this connection.": { "zh-CN": "当前连接无权批准扩展权限。", "ja-JP": "この接続では拡張機能の権限を承認できません。" },
 };

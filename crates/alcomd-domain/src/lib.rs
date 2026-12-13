@@ -516,27 +516,12 @@ pub enum Permission {
     /// Create managed native Backup archives.
     #[serde(rename = "backups.manage")]
     BackupsManage,
-    /// Read installed extension metadata.
-    #[serde(rename = "extensions.read")]
-    ExtensionsRead,
-    /// Manage extension install and lifecycle.
-    #[serde(rename = "extensions.manage")]
-    ExtensionsManage,
-    /// Grant and revoke scoped extension permissions.
-    #[serde(rename = "extensions.permissions.manage")]
-    ExtensionsPermissionsManage,
-    /// Open and interact with one explicitly scoped extension Portable UI.
-    #[serde(rename = "extensions.ui.use")]
-    ExtensionsUiUse,
     #[serde(rename = "mcp.connections.read")]
     McpConnectionsRead,
     #[serde(rename = "mcp.requests.read")]
     McpRequestsRead,
     #[serde(rename = "mcp.subscription-streams.read")]
     McpSubscriptionStreamsRead,
-    /// Permit a verified extension Component to run in its Host.
-    #[serde(rename = "background.run")]
-    BackgroundRun,
 }
 
 impl Permission {
@@ -565,14 +550,9 @@ impl Permission {
             Self::ProjectsUnityMigrate => "projects.unity-migrate",
             Self::BackupsRead => "backups.read",
             Self::BackupsManage => "backups.manage",
-            Self::ExtensionsRead => "extensions.read",
-            Self::ExtensionsManage => "extensions.manage",
-            Self::ExtensionsPermissionsManage => "extensions.permissions.manage",
-            Self::ExtensionsUiUse => "extensions.ui.use",
             Self::McpConnectionsRead => "mcp.connections.read",
             Self::McpRequestsRead => "mcp.requests.read",
             Self::McpSubscriptionStreamsRead => "mcp.subscription-streams.read",
-            Self::BackgroundRun => "background.run",
         }
     }
 }

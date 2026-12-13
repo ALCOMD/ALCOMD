@@ -8,7 +8,6 @@ readonly EXPECTED_BINARIES=(
     alcomd
     alcomd-api
     alcomd-cli
-    alcomd-extension-host
     alcomd-gui
     alcomd-mcp
     alcomd-importer

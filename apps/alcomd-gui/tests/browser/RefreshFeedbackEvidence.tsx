@@ -38,7 +38,7 @@ export function RefreshFeedbackEvidence() {
         <div className="action-row">
             <LoadingButton data-testid="text-refresh" onClick={immediate}>Discover and refresh</LoadingButton>
             <LoadingButton data-testid="held-text-refresh" onClick={held}>Refresh repositories</LoadingButton>
-            <LoadingButton data-testid="failed-refresh" variant="text" onClick={failure}>Refresh permissions</LoadingButton>
+            <LoadingButton data-testid="failed-refresh" variant="text" onClick={failure}>Refresh requests</LoadingButton>
             <Button onClick={() => release.current?.()}>Complete refresh</Button>
             <Button onClick={() => setVisible((value) => !value)}>Toggle refresh control</Button>
         </div>

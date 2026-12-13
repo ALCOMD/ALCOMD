@@ -111,7 +111,7 @@ async fn client_catalog_keeps_named_handshakes_and_respects_uninstall_declaratio
 
     let http = HttpFixture::start(&configuration).await;
     let https = direct_https::HttpsFixture::start(&root, &configuration).await;
-    let plain = reqwest::Client::builder().no_proxy().build().expect("loopback HTTP");
+    let plain = loopback_client(&http.url).await.build().expect("loopback HTTP");
     for (client, url, name) in [
         (&plain, &http.url, "HTTP declaration"),
         (&https.client, &https.server.url, "HTTPS declaration"),
@@ -193,7 +193,7 @@ async fn mcp_operation_logs_distinguish_reported_clients_without_reusing_names()
 
     let http = HttpFixture::start(&configuration).await;
     let https = direct_https::HttpsFixture::start(&root, &configuration).await;
-    let plain = reqwest::Client::builder().no_proxy().build().expect("loopback HTTP");
+    let plain = loopback_client(&http.url).await.build().expect("loopback HTTP");
     for (client, url, key, name, actor, discovery) in [
         (&plain, &http.url, "http-named", Some("HTTP desktop"), "MCP · HTTP desktop", true),
         (&plain, &http.url, "http-unnamed", None, "MCP", false),

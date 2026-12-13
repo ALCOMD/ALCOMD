@@ -19,7 +19,7 @@ M1 冻结的 RPC v1 基础合同为：`u32` little-endian 长度前缀、最大 
 framing error（零长度、超限、截断或无法形成完整 payload）直接关闭连接且不生成 RPC 响应；
 完整 payload 的 JSON、envelope 或 params 错误返回结构化 `invalid_request`。
 
-每条连接以 `system.hello` 开始，客户端 metadata 仅用于诊断。Core 协商 RPC major 1，并按当前握手 Schema 返回 `dataSchema`、`configSchema`、扩展 ABI 主版本与基础 WIT world（`extensionApi`）以及实际可用能力。未协商的能力不能用于调用。
+每条连接以 `system.hello` 开始，客户端 metadata 仅用于诊断。Core 协商 RPC major 1，并按当前握手 Schema 返回 `dataSchema`、`configSchema`、扩展 API 主版本与原生进程协议版本（`extensionApi`）以及实际可用能力。未协商的能力不能用于调用。
 
 首发前所有 RPC 变更直接修订版本 1。字段的必填性、扩展性和校验错误按 `specs/rpc/alcomd-rpc-v1.md` 和对应 JSON Schema 执行。
 

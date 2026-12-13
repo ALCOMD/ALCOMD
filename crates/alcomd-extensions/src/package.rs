@@ -1,28 +1,36 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use alcomd_application::package_archive_limits::{
     MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES, MAX_EXPANSION_RATIO, MAX_TOTAL_UNCOMPRESSED_BYTES,
 };
 use alcomd_application::{
-    ExtensionLocalization, LinuxLocalIpcTarget, LocalIpcTarget, MacLocalIpcTarget,
-    WindowsLocalIpcTarget,
+    ExtensionBackend, ExtensionLocalization, ExtensionPageDeclaration, PAGES_PATH,
 };
 use semver::Version;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 use zip::{CompressionMethod, ZipArchive};
 
-use crate::json::{Object, UniqueMap, object, optional_object};
+use crate::json::{Object, object, optional_object};
 use crate::localization::{localizations, optional_text, valid_description, valid_display_name};
 
 const MANIFEST_PATH: &str = "package.json";
 const LICENSE_PATH: &str = "LICENSE.md";
-const COMPONENT_PATH: &str = "component/extension.wasm";
+const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
+pub const CURRENT_TARGET: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    "windows-x86_64"
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "linux-x86_64"
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "macos-aarch64"
+} else {
+    // Resource-only packages have no architecture requirement.
+    ""
+};
 const MAX_ENTRIES: usize = 1_024;
 const MAX_RESOURCE_ENTRIES: usize = 256;
 const MAX_RESOURCE_CATALOG_BYTES: u64 = 65_536;
@@ -108,8 +116,8 @@ pub struct ExtensionManifest {
     pub licenses_url: Option<String>,
     #[serde(default)]
     pub keywords: Vec<String>,
-    #[serde(deserialize_with = "object")]
-    pub entrypoints: ManifestEntrypoints,
+    #[serde(default, deserialize_with = "optional_object")]
+    pub backend: Option<ExtensionBackend>,
     #[serde(default, deserialize_with = "optional_object")]
     pub ui: Option<ManifestUi>,
     #[serde(default, deserialize_with = "optional_object")]
@@ -118,85 +126,7 @@ pub struct ExtensionManifest {
     pub cli: Option<ManifestCli>,
     #[serde(default, deserialize_with = "optional_object")]
     pub resources: Option<ManifestResources>,
-    #[serde(deserialize_with = "object")]
-    pub interfaces: ManifestRequirements,
-    #[serde(deserialize_with = "object")]
-    pub permissions: ManifestRequirements,
-    #[serde(default, deserialize_with = "manifest_local_ipc_targets")]
-    pub local_ipc_targets: BTreeMap<String, LocalIpcTarget>,
 }
-
-fn manifest_local_ipc_targets<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, LocalIpcTarget>, D::Error> {
-    // Decode optional platform declarations as JSON objects while preserving the
-    // application type's separate serialization contract.
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Target {
-        label: String,
-        #[serde(default, deserialize_with = "optional_object")]
-        windows: Option<WindowsLocalIpcTarget>,
-        #[serde(default, deserialize_with = "optional_object")]
-        macos: Option<MacLocalIpcTarget>,
-        #[serde(default, deserialize_with = "optional_object")]
-        linux: Option<LinuxLocalIpcTarget>,
-    }
-
-    let UniqueMap(targets) = UniqueMap::<Object<Target>>::deserialize(deserializer)?;
-    Ok(targets
-        .into_iter()
-        .map(|(id, Object(target))| {
-            let Target {
-                label,
-                windows,
-                macos,
-                linux,
-            } = target;
-            (
-                id,
-                LocalIpcTarget {
-                    label,
-                    windows,
-                    macos,
-                    linux,
-                },
-            )
-        })
-        .collect())
-}
-
-impl ExtensionManifest {
-    pub fn host_resources(&self) -> bool {
-        self.interfaces
-            .required
-            .iter()
-            .chain(&self.interfaces.optional)
-            .any(|interface| interface == "alcomd:extension/host-resources@1.0.0")
-    }
-
-    pub fn background_integration(&self) -> alcomd_application::ExtensionBackgroundIntegration {
-        alcomd_application::ExtensionBackgroundIntegration {
-            enabled: alcomd_application::BACKGROUND_INTEGRATION_INTERFACES
-                .iter()
-                .all(|&interface| {
-                    self.interfaces
-                        .required
-                        .iter()
-                        .any(|value| value == interface)
-                }),
-            local_ipc_targets: self.local_ipc_targets.clone(),
-            host_resources: self.host_resources(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ManifestEntrypoints {
-    pub component: String,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestMcp {
@@ -209,7 +139,7 @@ pub struct ManifestCli {
     pub commands: String,
 }
 
-pub const RESOURCES_PATH: &str = "component/resources.json";
+pub const RESOURCES_PATH: &str = "resources/catalog.json";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -241,14 +171,13 @@ pub struct ResourceTemplate {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestUi {
-    pub protocol: String,
+    pub pages: String,
 }
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ManifestRequirements {
-    pub required: Vec<String>,
-    pub optional: Vec<String>,
+struct PageCatalog {
+    version: u32,
+    pages: Vec<ExtensionPageDeclaration>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -258,10 +187,9 @@ pub struct VerifiedExtensionPackage {
     pub(crate) resource_archive_digests: ResourceArchiveDigests,
     pub mcp_tools: Vec<alcomd_application::ToolDeclaration>,
     pub cli_commands: Vec<alcomd_application::ToolDeclaration>,
-    pub component_bytes: Arc<Vec<u8>>,
+    pub pages: Vec<ExtensionPageDeclaration>,
     pub package_digest: [u8; 32],
     pub manifest_digest: [u8; 32],
-    pub component_digest: [u8; 32],
 }
 
 #[derive(Clone, Debug)]
@@ -272,10 +200,10 @@ struct EntryPlan {
 }
 
 pub fn inspect_extension_package(path: &Path) -> Result<VerifiedExtensionPackage, PackageError> {
-    inspect_archive(open_archive(path)?, path)
+    inspect_archive(open_archive(path)?)
 }
 
-fn open_archive(path: &Path) -> Result<File, PackageError> {
+fn open_archive(path: &Path) -> Result<ZipArchive<File>, PackageError> {
     let metadata = std::fs::metadata(path).map_err(|cause| {
         error(PackageErrorCode::Io)
             .with_source(cause)
@@ -284,35 +212,67 @@ fn open_archive(path: &Path) -> Result<File, PackageError> {
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ARCHIVE_BYTES {
         return Err(error(PackageErrorCode::ArchiveLimitExceeded));
     }
-    File::open(path).map_err(|cause| {
+    let mut reader = File::open(path).map_err(|cause| {
         error(PackageErrorCode::Io)
             .with_source(cause)
             .with_path(path.display().to_string())
-    })
-}
-
-fn inspect_archive(
-    reader: impl Read + Seek,
-    path: &Path,
-) -> Result<VerifiedExtensionPackage, PackageError> {
-    let mut archive = ZipArchive::new(reader).map_err(|cause| {
-        error(PackageErrorCode::InvalidArchive)
+    })?;
+    // The ZIP reader also accepts appended bytes. Bind its selected central directory
+    // and comment to the exact end of this single-disk, non-ZIP64 package.
+    const FOOTER: usize = 22;
+    let invalid = || error(PackageErrorCode::InvalidArchive);
+    let size = reader
+        .seek(SeekFrom::End(0))
+        .map_err(|cause| invalid().with_source(cause))?;
+    if size > MAX_ARCHIVE_BYTES {
+        return Err(error(PackageErrorCode::ArchiveLimitExceeded));
+    }
+    let tail_size = size.min((FOOTER + usize::from(u16::MAX)) as u64);
+    let mut tail = vec![0; usize::try_from(tail_size).map_err(|_| invalid())?];
+    reader
+        .seek(SeekFrom::Start(size - tail_size))
+        .and_then(|_| reader.read_exact(&mut tail))
+        .map_err(|cause| invalid().with_source(cause))?;
+    let archive = ZipArchive::new(reader).map_err(|cause| {
+        invalid()
             .with_source(cause)
             .with_path(path.display().to_string())
     })?;
+    let offset = tail
+        .len()
+        .checked_sub(FOOTER + archive.comment().len())
+        .ok_or_else(invalid)?;
+    let end = &tail[offset..];
+    let count = u16::from_le_bytes([end[10], end[11]]);
+    let central_size = u32::from_le_bytes(end[12..16].try_into().map_err(|_| invalid())?);
+    let central_offset = u32::from_le_bytes(end[16..20].try_into().map_err(|_| invalid())?);
+    if !end.starts_with(b"PK\x05\x06\0\0\0\0")
+        || end[8..10] != count.to_le_bytes()
+        || usize::from(count) != archive.len()
+        || archive.raw_zip64_extensible_data_sector().is_some()
+        || archive.offset() != 0
+        || u64::from(central_offset) != archive.central_directory_start()
+        || u64::from(central_offset) + u64::from(central_size) != size - end.len() as u64
+        || usize::from(u16::from_le_bytes([end[20], end[21]])) != archive.comment().len()
+        || &end[FOOTER..] != archive.comment()
+    {
+        return Err(invalid());
+    }
+    Ok(archive)
+}
+
+fn inspect_archive(
+    mut archive: ZipArchive<File>,
+) -> Result<VerifiedExtensionPackage, PackageError> {
     let plans = preflight(&mut archive)?;
-    let manifest_bytes = read_named(&mut archive, &plans, MANIFEST_PATH, MAX_ENTRY_BYTES)?;
+    let manifest_bytes = read_named(&mut archive, &plans, MANIFEST_PATH, MAX_MANIFEST_BYTES)?;
     let manifest = parse_package_manifest(
         &manifest_bytes,
         plans.iter().any(|entry| entry.path == LICENSE_PATH),
     )?;
     let manifest_digest = Sha256::digest(&manifest_bytes).into();
-    let component_bytes = read_named(&mut archive, &plans, COMPONENT_PATH, MAX_ENTRY_BYTES)?;
-    let component_digest = Sha256::digest(&component_bytes).into();
-    let mut captured = BTreeMap::from([
-        (MANIFEST_PATH.to_owned(), manifest_bytes),
-        (COMPONENT_PATH.to_owned(), component_bytes),
-    ]);
+
+    let mut captured = BTreeMap::from([(MANIFEST_PATH.to_owned(), manifest_bytes)]);
     let resources = capture_resource_files(&manifest, &mut captured, |path, limit| {
         read_named(&mut archive, &plans, path, limit)
     })?;
@@ -329,17 +289,20 @@ fn inspect_archive(
     let (package_digest, resource_archive_digests) =
         canonical_digest(&mut archive, &plans, &captured)?;
     validate_resource_archives(&resources, &resource_archive_digests)?;
-    let component_bytes = take_component(&mut captured)?;
+    validate_layout(
+        &manifest,
+        &resources,
+        plans.iter().map(|entry| entry.path.as_str()),
+    )?;
     Ok(VerifiedExtensionPackage {
         manifest,
         resources,
         resource_archive_digests,
         mcp_tools: declarations.tools,
         cli_commands: declarations.commands,
-        component_bytes,
+        pages: declarations.pages,
         package_digest,
         manifest_digest,
-        component_digest,
     })
 }
 
@@ -358,6 +321,13 @@ pub fn extract_extension_package(
         if extracted.package_digest != expected_digest {
             return Err(error(PackageErrorCode::InvalidArchive));
         }
+        #[cfg(unix)]
+        if let Some(backend) = &extracted.manifest.backend {
+            use std::os::unix::fs::PermissionsExt;
+            let entry = safe_target(destination, &backend.targets[CURRENT_TARGET])?;
+            std::fs::set_permissions(entry, std::fs::Permissions::from_mode(0o700))
+                .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
+        }
         Ok(extracted)
     });
     if result.is_err() {
@@ -367,6 +337,11 @@ pub fn extract_extension_package(
 }
 
 pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPackage, PackageError> {
+    let metadata = std::fs::symlink_metadata(root)
+        .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
+    if !metadata.is_dir() || link_or_reparse(&metadata) {
+        return Err(error(PackageErrorCode::UnsupportedEntry));
+    }
     let mut files = BTreeMap::new();
     let mut remaining = MAX_TOTAL_UNCOMPRESSED_BYTES;
     collect_directory(root, root, 0, &mut files, &mut remaining)?;
@@ -377,20 +352,12 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
         files
             .get(MANIFEST_PATH)
             .ok_or_else(|| error(PackageErrorCode::InvalidArchive))?,
-        MAX_ENTRY_BYTES,
-    )?;
-    let component_bytes = read_bounded_file(
-        files
-            .get(COMPONENT_PATH)
-            .ok_or_else(|| error(PackageErrorCode::InvalidArchive))?,
-        MAX_ENTRY_BYTES,
+        MAX_MANIFEST_BYTES,
     )?;
     let manifest = parse_package_manifest(&manifest_bytes, files.contains_key(LICENSE_PATH))?;
     let manifest_digest = Sha256::digest(&manifest_bytes).into();
-    let mut captured = BTreeMap::from([
-        (MANIFEST_PATH.to_owned(), manifest_bytes),
-        (COMPONENT_PATH.to_owned(), component_bytes),
-    ]);
+
+    let mut captured = BTreeMap::from([(MANIFEST_PATH.to_owned(), manifest_bytes)]);
     let resources = capture_resource_files(&manifest, &mut captured, |path, limit| {
         read_bounded_file(
             files
@@ -411,19 +378,28 @@ pub fn inspect_extension_directory(root: &Path) -> Result<VerifiedExtensionPacka
     })?;
     let (package_digest, resource_archive_digests) = directory_digest(&files, &captured)?;
     validate_resource_archives(&resources, &resource_archive_digests)?;
-    let component_bytes = take_component(&mut captured)?;
-    let component_digest = Sha256::digest(component_bytes.as_slice()).into();
+    validate_layout(&manifest, &resources, files.keys().map(String::as_str))?;
     Ok(VerifiedExtensionPackage {
         manifest,
         resources,
         resource_archive_digests,
         mcp_tools: declarations.tools,
         cli_commands: declarations.commands,
-        component_bytes,
+        pages: declarations.pages,
         package_digest,
         manifest_digest,
-        component_digest,
     })
+}
+
+fn link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
 }
 
 fn collect_directory(
@@ -438,11 +414,12 @@ fn collect_directory(
     }
     let entries = std::fs::read_dir(directory)
         .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
+    let mut siblings = std::collections::HashSet::new();
     for entry in entries {
         let entry = entry.map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
         let metadata = std::fs::symlink_metadata(entry.path())
             .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
-        if metadata.file_type().is_symlink() {
+        if link_or_reparse(&metadata) {
             return Err(error(PackageErrorCode::UnsupportedEntry));
         }
         let relative = entry
@@ -459,7 +436,7 @@ fn collect_directory(
             .collect::<Result<Vec<_>, _>>()?
             .join("/");
         let (normalized, collision) = normalize_path(&relative)?;
-        if normalized != relative || files.keys().any(|path| collision_key(path) == collision) {
+        if normalized != relative || !siblings.insert(collision) {
             return Err(error(PackageErrorCode::PathCollision));
         }
         validate_allowed_root(&normalized, metadata.is_dir())?;
@@ -480,17 +457,13 @@ fn collect_directory(
     Ok(())
 }
 
-fn collision_key(path: &str) -> String {
-    path.chars().flat_map(char::to_lowercase).collect()
-}
-
 fn read_bounded_file(path: &Path, maximum: u64) -> Result<Vec<u8>, PackageError> {
     let metadata = std::fs::symlink_metadata(path).map_err(|cause| {
         error(PackageErrorCode::Io)
             .with_source(cause)
             .with_path(path.display().to_string())
     })?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > maximum {
+    if !metadata.is_file() || link_or_reparse(&metadata) || metadata.len() > maximum {
         return Err(error(PackageErrorCode::ArchiveLimitExceeded));
     }
     let io_error = |cause| {
@@ -575,10 +548,7 @@ fn directory_digest(
 }
 
 fn extract_into(source: &Path, destination: &Path) -> Result<(), PackageError> {
-    let file =
-        File::open(source).map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|cause| error(PackageErrorCode::InvalidArchive).with_source(cause))?;
+    let mut archive = open_archive(source)?;
     let plans = preflight(&mut archive)?;
     let mut buffer = [0_u8; 64 * 1024];
     for plan in plans {
@@ -645,6 +615,10 @@ fn preflight<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<EntryPla
             .by_index(index)
             .map_err(|cause| error(PackageErrorCode::InvalidArchive).with_source(cause))?;
         if entry.encrypted()
+            || entry.external_attributes() & 0x440 != 0
+            || entry
+                .extra_data_fields()
+                .any(|field| matches!(field, zip::ExtraField::Zip64ExtendedInformation(_)))
             || !matches!(
                 entry.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated
@@ -674,7 +648,10 @@ fn preflight<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<EntryPla
             return Err(error(PackageErrorCode::UnsafePath));
         }
         let (path, collision) = normalize_path(raw)?;
-        let directory = entry.is_dir() || (path == LICENSE_PATH && declared_directory);
+        let directory = entry.is_dir();
+        if declared_directory && !directory || directory && entry.size() != 0 {
+            return Err(error(PackageErrorCode::UnsupportedEntry));
+        }
         validate_collision(&path, &collision, directory, &paths)?;
         if paths.insert(collision, directory).is_some() {
             return Err(error(PackageErrorCode::PathCollision));
@@ -696,10 +673,9 @@ fn preflight<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<EntryPla
             plans.push(EntryPlan { index, path, size });
         }
     }
-    for required in [MANIFEST_PATH, COMPONENT_PATH] {
-        if plans.iter().filter(|entry| entry.path == required).count() != 1 {
-            return Err(error(PackageErrorCode::InvalidArchive));
-        }
+
+    if !plans.iter().any(|entry| entry.path == MANIFEST_PATH) {
+        return Err(error(PackageErrorCode::InvalidArchive));
     }
     Ok(plans)
 }
@@ -760,10 +736,15 @@ fn is_windows_device_name(segments: &[&str]) -> bool {
 }
 
 fn validate_allowed_root(path: &str, directory: bool) -> Result<(), PackageError> {
-    if (directory && path == "component")
-        || path == MANIFEST_PATH
-        || (!directory && path == LICENSE_PATH)
-        || path.starts_with("component/")
+    if !directory && matches!(path, MANIFEST_PATH | LICENSE_PATH)
+        || ["resources", "bin", "cli", "mcp", "ui"]
+            .into_iter()
+            .any(|root| {
+                (directory && path == root)
+                    || path
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
     {
         Ok(())
     } else {
@@ -771,6 +752,54 @@ fn validate_allowed_root(path: &str, directory: bool) -> Result<(), PackageError
     }
 }
 
+fn validate_layout<'a>(
+    manifest: &ExtensionManifest,
+    resources: &ExtensionResourceCatalog,
+    paths: impl Iterator<Item = &'a str>,
+) -> Result<(), PackageError> {
+    let files = paths.collect::<std::collections::HashSet<_>>();
+    let invalid = || error(PackageErrorCode::ManifestInvalid);
+    if let Some(backend) = &manifest.backend {
+        if !backend.targets.contains_key(CURRENT_TARGET)
+            || backend.targets.iter().any(|(target, entry)| {
+                !matches!(
+                    target.as_str(),
+                    "windows-x86_64" | "linux-x86_64" | "macos-aarch64"
+                ) || !entry.starts_with(&format!("bin/{target}/"))
+                    || !files.contains(entry.as_str())
+                    || (target == "windows-x86_64" && !entry.to_ascii_lowercase().ends_with(".exe"))
+            })
+        {
+            return Err(invalid());
+        }
+    } else if manifest.ui.is_some()
+        || manifest.cli.is_some()
+        || manifest.mcp.is_some()
+        || (resources.repositories.is_empty() && resources.templates.is_empty())
+    {
+        return Err(invalid());
+    }
+    for path in files {
+        let valid = match path {
+            MANIFEST_PATH | LICENSE_PATH => true,
+            RESOURCES_PATH => manifest.resources.is_some(),
+            PAGES_PATH => manifest.ui.is_some(),
+            alcomd_application::CLI_COMMANDS_PATH => manifest.cli.is_some(),
+            alcomd_application::MCP_TOOLS_PATH => manifest.mcp.is_some(),
+            _ if path.starts_with("bin/") => manifest.backend.as_ref().is_some_and(|b| {
+                path.split('/')
+                    .nth(1)
+                    .is_some_and(|target| b.targets.contains_key(target))
+                    && path.split('/').count() >= 3
+            }),
+            _ => resources.templates.iter().any(|t| t.archive == path),
+        };
+        if !valid {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
 fn validate_collision(
     path: &str,
     collision: &str,
@@ -936,7 +965,62 @@ fn parse_package_manifest(
     Ok(manifest)
 }
 
+// Maps and arbitrary JSON Schema objects would otherwise silently keep the last duplicate.
+// Validate the bounded document before any conversion to serde_json::Value or BTreeMap.
+fn check_json_keys(bytes: &[u8]) -> Result<(), PackageError> {
+    use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+    struct Unique;
+    impl<'de> Deserialize<'de> for Unique {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(Unique)
+        }
+    }
+    impl<'de> Visitor<'de> for Unique {
+        type Value = Self;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON value with unique object keys")
+        }
+        fn visit_unit<E>(self) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut values: S) -> Result<Self, S::Error> {
+            while values.next_element::<Self>()?.is_some() {}
+            Ok(self)
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut values: M) -> Result<Self, M::Error> {
+            let mut keys = std::collections::HashSet::new();
+            while let Some(key) = values.next_key::<String>()? {
+                if !keys.insert(key) {
+                    return Err(M::Error::custom("duplicate JSON key"));
+                }
+                values.next_value::<Self>()?;
+            }
+            Ok(self)
+        }
+    }
+    serde_json::from_slice::<Object<Unique>>(bytes)
+        .map(|_| ())
+        .map_err(|cause| error(PackageErrorCode::ManifestInvalid).with_source(cause))
+}
+
 fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
+    check_json_keys(bytes)?;
     let text = std::str::from_utf8(bytes)
         .map_err(|cause| error(PackageErrorCode::ManifestInvalid).with_source(cause))?;
     if text.starts_with('\u{feff}') || text.bytes().any(|byte| byte == 0) {
@@ -944,34 +1028,10 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
     }
     let Object(manifest) = serde_json::from_str::<Object<ExtensionManifest>>(text)
         .map_err(|cause| error(PackageErrorCode::ManifestInvalid).with_source(cause))?;
-    use alcomd_application::{
-        BACKGROUND_INTEGRATION_INTERFACES, LOCAL_IPC_PERMISSION, UNITY_SESSION_PERMISSION,
-    };
-    let integration_count = manifest
-        .interfaces
-        .required
-        .iter()
-        .filter(|id| BACKGROUND_INTEGRATION_INTERFACES.contains(&id.as_str()))
-        .count();
-    let declares_targets = manifest
-        .permissions
-        .optional
-        .iter()
-        .any(|name| name == LOCAL_IPC_PERMISSION);
-    let declares_activation_permissions =
-        ["background.run", "projects.read", UNITY_SESSION_PERMISSION]
-            .iter()
-            .all(|permission| {
-                manifest
-                    .permissions
-                    .required
-                    .iter()
-                    .chain(&manifest.permissions.optional)
-                    .any(|name| name == permission)
-            });
     if manifest.schema != 1
         || manifest.api != 1
         || !valid_extension_id(&manifest.id)
+        || manifest.version.len() > 128
         || Version::parse(&manifest.version).is_err()
         || !valid_display_name(&manifest.name)
         || manifest
@@ -997,7 +1057,6 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
             .license
             .as_deref()
             .is_some_and(|value| !valid_metadata_text(value))
-        || manifest.entrypoints.component != COMPONENT_PATH
         || manifest
             .resources
             .as_ref()
@@ -1005,31 +1064,11 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
         || manifest
             .ui
             .as_ref()
-            .is_some_and(|ui| ui.protocol != "portable-v1")
+            .is_some_and(|ui| ui.pages != PAGES_PATH)
         || manifest
             .installation_terms
             .as_ref()
             .is_some_and(|terms| !terms.valid())
-        || !valid_requirements(&manifest.interfaces, 32, valid_interface)
-        || !valid_requirements(&manifest.permissions, 64, valid_permission)
-        || (integration_count != 0 && integration_count != BACKGROUND_INTEGRATION_INTERFACES.len())
-        || manifest
-            .interfaces
-            .optional
-            .iter()
-            .any(|id| BACKGROUND_INTEGRATION_INTERFACES.contains(&id.as_str()))
-        || manifest
-            .permissions
-            .required
-            .iter()
-            .any(|name| name == LOCAL_IPC_PERMISSION)
-        || declares_targets == manifest.local_ipc_targets.is_empty()
-        || (declares_targets && !declares_activation_permissions)
-        || manifest.local_ipc_targets.len() > 8
-        || manifest
-            .local_ipc_targets
-            .iter()
-            .any(|(id, target)| integration_count == 0 || !target.valid(id))
     {
         return Err(error(PackageErrorCode::ManifestInvalid));
     }
@@ -1038,13 +1077,6 @@ fn parse_manifest(bytes: &[u8]) -> Result<ExtensionManifest, PackageError> {
 
 type ResourceArchiveDigests = BTreeMap<String, [u8; 32]>;
 type PackageDigests = ([u8; 32], ResourceArchiveDigests);
-
-fn take_component(captured: &mut BTreeMap<String, Vec<u8>>) -> Result<Arc<Vec<u8>>, PackageError> {
-    captured
-        .remove(COMPONENT_PATH)
-        .map(Arc::new)
-        .ok_or_else(|| error(PackageErrorCode::InvalidArchive))
-}
 
 fn validate_resource_archives(
     catalog: &ExtensionResourceCatalog,
@@ -1119,7 +1151,7 @@ fn capture_file(
 }
 
 pub fn valid_resource_archive_path(path: &str) -> bool {
-    path.strip_prefix("component/templates/")
+    path.strip_prefix("resources/templates/")
         .and_then(|filename| filename.strip_suffix(".alcomdtemplate"))
         .is_some_and(alcomd_application::valid_extension_resource_key)
 }
@@ -1136,8 +1168,7 @@ pub(crate) struct ResourceArchiveReader(ResourceArchiveSource);
 
 impl ResourceArchiveReader {
     pub(crate) fn from_archive(path: &Path) -> Result<Self, PackageError> {
-        let mut archive = ZipArchive::new(open_archive(path)?)
-            .map_err(|cause| error(PackageErrorCode::InvalidArchive).with_source(cause))?;
+        let mut archive = open_archive(path)?;
         let plans = preflight(&mut archive)?;
         Ok(Self(ResourceArchiveSource::Zip { archive, plans }))
     }
@@ -1179,7 +1210,13 @@ pub fn open_verified_ordinary_archive(
         return Err(error(PackageErrorCode::UnsafePath));
     }
     let package = inspect_extension_directory(directory)?;
-    if &package.package_digest != package_digest || !package.manifest.host_resources() {
+    if &package.package_digest != package_digest
+        || !package
+            .resources
+            .templates
+            .iter()
+            .any(|template| template.archive == archive)
+    {
         return Err(error(PackageErrorCode::InvalidArchive));
     }
     let digest = *package
@@ -1203,41 +1240,6 @@ pub fn valid_extension_id(value: &str) -> bool {
         })
 }
 
-fn valid_requirements(
-    values: &ManifestRequirements,
-    maximum: usize,
-    validate: fn(&str) -> bool,
-) -> bool {
-    for list in [&values.required, &values.optional] {
-        if list.len() > maximum
-            || !list.windows(2).all(|pair| pair[0] < pair[1])
-            || !list.iter().all(|value| validate(value))
-        {
-            return false;
-        }
-    }
-    values
-        .required
-        .iter()
-        .all(|value| !values.optional.contains(value))
-}
-
-fn valid_interface(value: &str) -> bool {
-    value.len() <= 128
-        && value.contains(':')
-        && value.contains('/')
-        && value.rsplit_once('@').is_some_and(|(_, version)| {
-            Version::parse(version).is_ok() && version.split('.').count() == 3
-        })
-}
-
-fn valid_permission(value: &str) -> bool {
-    (3..=128).contains(&value.len())
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
-        })
-}
-
 fn error(code: PackageErrorCode) -> PackageError {
     PackageError {
         code,
@@ -1248,6 +1250,8 @@ fn error(code: PackageErrorCode) -> PackageError {
 struct EntryDeclarations {
     tools: Vec<alcomd_application::ToolDeclaration>,
     commands: Vec<alcomd_application::ToolDeclaration>,
+
+    pages: Vec<ExtensionPageDeclaration>,
 }
 fn read_entry_declarations(
     manifest: &ExtensionManifest,
@@ -1257,6 +1261,11 @@ fn read_entry_declarations(
         CLI_COMMANDS_PATH, CliCommandDeclarations, MCP_TOOLS_PATH, ToolDeclarations,
     };
     let invalid = || error(PackageErrorCode::ManifestInvalid);
+    let mut read = |path: &str| {
+        let bytes = read(path)?;
+        check_json_keys(&bytes)?;
+        Ok::<_, PackageError>(bytes)
+    };
     let tools = if let Some(mcp) = &manifest.mcp {
         if mcp.tools != MCP_TOOLS_PATH {
             return Err(invalid());
@@ -1273,20 +1282,41 @@ fn read_entry_declarations(
     } else {
         Vec::new()
     };
-    for tool in tools.iter().chain(&commands) {
-        for permission in tool.permissions() {
-            if !manifest
-                .permissions
-                .required
-                .iter()
-                .chain(&manifest.permissions.optional)
-                .any(|p| p == &permission)
-            {
-                return Err(invalid());
-            }
+
+    let pages = if manifest.ui.is_some() {
+        let catalog: PageCatalog =
+            serde_json::from_slice(&read(PAGES_PATH)?).map_err(|_| invalid())?;
+        let mut ids = std::collections::HashSet::new();
+        if catalog.version != 1
+            || catalog.pages.is_empty()
+            || catalog.pages.len() > 32
+            || catalog.pages.iter().any(|p| {
+                !ids.insert(&p.id)
+                    || !alcomd_application::valid_entry_name(&p.id)
+                    || !valid_display_name(&p.title)
+                    || p.components.is_empty()
+                    || p.components.len() > 64
+                    || p.components
+                        .iter()
+                        .any(|name| !alcomd_application::valid_entry_name(name))
+                    || p.components
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        != p.components.len()
+            })
+        {
+            return Err(invalid());
         }
-    }
-    Ok(EntryDeclarations { tools, commands })
+        catalog.pages
+    } else {
+        vec![]
+    };
+    Ok(EntryDeclarations {
+        tools,
+        commands,
+        pages,
+    })
 }
 
 #[cfg(test)]
@@ -1300,6 +1330,14 @@ mod tests {
 
     static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
 
+    const TEST_PROGRAM: &str = if cfg!(windows) {
+        "bin/windows-x86_64/fixture.exe"
+    } else if cfg!(target_os = "macos") {
+        "bin/macos-aarch64/fixture"
+    } else {
+        "bin/linux-x86_64/fixture"
+    };
+    const PROGRAM_BYTES: &[u8] = b"fixture backend bytes";
     fn temporary_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "alcomd-m6-extension-{name}-{}-{}",
@@ -1336,7 +1374,7 @@ mod tests {
 
     #[test]
     fn resources_require_anonymous_https_and_an_archive_in_the_content_tree() {
-        let archive = "component/templates/sample.alcomdtemplate";
+        let archive = "resources/templates/sample.alcomdtemplate";
         let manifest = |value: &mut Value| value["resources"] = json!({"catalog": RESOURCES_PATH});
         let catalog = |url: &str| {
             serde_json::to_vec(&serde_json::json!({
@@ -1411,12 +1449,7 @@ mod tests {
             "api": 1,
             "author": {"name": "Fixture Publisher", "email": "author@example.test"},
             "license": "MIT",
-            "entrypoints": {"component": COMPONENT_PATH},
-            "interfaces": {
-                "required": ["alcomd:extension/host-data@1.0.0", "alcomd:extension/host-projects@1.0.0"],
-                "optional": []
-            },
-            "permissions": {"required": ["background.run", "projects.read"], "optional": []}
+            "backend": {"mode":"on_demand","targets":{(CURRENT_TARGET):TEST_PROGRAM}}
         })
     }
 
@@ -1510,7 +1543,7 @@ mod tests {
         let manifest = serde_json::to_vec(&manifest).expect("fixture manifest");
         let mut entries = vec![
             (MANIFEST_PATH, manifest.as_slice()),
-            (COMPONENT_PATH, b"\0asm\x0d\0\x01\0".as_slice()),
+            (TEST_PROGRAM, PROGRAM_BYTES),
         ];
         entries.extend_from_slice(extra);
         package_with_entries(&entries)
@@ -1535,7 +1568,10 @@ mod tests {
 
     #[test]
     fn package_content_digest_covers_every_file_and_survives_extraction() {
-        let path = fixture_package(&[("component/payload.bin", b"other content")]);
+        let path = fixture_package(&[(
+            &format!("bin/{CURRENT_TARGET}/payload.bin"),
+            b"other content",
+        )]);
         let package = inspect_extension_package(&path).expect("verify package");
         assert_eq!(package.manifest.id, "dev.example.fixture");
         assert_eq!(package.manifest.version, "1.0.0");
@@ -1545,13 +1581,19 @@ mod tests {
         let manifest = std::fs::read(extracted.join(MANIFEST_PATH)).expect("manifest");
         let entries = [
             (MANIFEST_PATH, manifest.as_slice()),
-            (COMPONENT_PATH, package.component_bytes.as_slice()),
-            ("component/payload.bin", b"other content".as_slice()),
+            (TEST_PROGRAM, PROGRAM_BYTES),
+            (
+                &format!("bin/{CURRENT_TARGET}/payload.bin"),
+                b"other content".as_slice(),
+            ),
         ];
         assert_eq!(package.package_digest, canonical_for(&entries));
         assert_eq!(from_directory, package);
-        std::fs::write(extracted.join("component/payload.bin"), b"changed content")
-            .expect("change payload");
+        std::fs::write(
+            extracted.join(format!("bin/{CURRENT_TARGET}/payload.bin")),
+            b"changed content",
+        )
+        .expect("change payload");
         let changed = inspect_extension_directory(&extracted).expect("verify changed package");
         assert_ne!(changed.package_digest, package.package_digest);
         assert_eq!(changed.manifest, package.manifest);
@@ -1561,16 +1603,15 @@ mod tests {
 
     #[test]
     fn package_accepts_entries_between_the_old_and_shared_expansion_ratios() {
-        let payload = "component/compressible.txt";
+        let payload = &format!("bin/{CURRENT_TARGET}/compressible.txt");
         let path = temporary_path("package-expansion-ratio");
         let mut zip = zip::ZipWriter::new(File::create(&path).expect("create archive"));
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
         zip.start_file(MANIFEST_PATH, stored).expect("manifest");
         zip.write_all(fixture_manifest().to_string().as_bytes())
             .expect("manifest bytes");
-        zip.start_file(COMPONENT_PATH, stored).expect("component");
-        zip.write_all(b"\0asm\x0d\0\x01\0")
-            .expect("component bytes");
+        zip.start_file(TEST_PROGRAM, stored).expect("component");
+        zip.write_all(PROGRAM_BYTES).expect("component bytes");
         zip.start_file(
             payload,
             stored.compression_method(CompressionMethod::Deflated),
@@ -1590,7 +1631,7 @@ mod tests {
 
     #[test]
     fn package_uses_the_aggregate_budget_for_regular_files() {
-        let payload_path = "component/payload.bin";
+        let payload_path = &format!("bin/{CURRENT_TARGET}/payload.bin");
         let payload_size = 32 * 1024 * 1024 + 1;
         let license = "MIT ".repeat(20_000);
         let path = package_with_manifest(&[(payload_path, &vec![0; payload_size])], |manifest| {
@@ -1657,7 +1698,11 @@ mod tests {
 
         for extra in [
             [].as_slice(),
-            [("component/LICENSE.md", b"License text".as_slice())].as_slice(),
+            [(
+                format!("bin/{CURRENT_TARGET}/LICENSE.md").as_str(),
+                b"License text".as_slice(),
+            )]
+            .as_slice(),
         ] {
             let path = package_with_manifest(extra, omit_license);
             assert_eq!(
@@ -1679,7 +1724,7 @@ mod tests {
 
     #[test]
     fn non_utf8_member_name_fails_preflight() {
-        let name = "component/a";
+        let name = &format!("bin/{CURRENT_TARGET}/a");
         let path = fixture_package(&[(name, b"fixture")]);
         let mut bytes = std::fs::read(&path).expect("package bytes");
         let (local_name, central_name) = {
@@ -1712,7 +1757,7 @@ mod tests {
             (0o120777, Some(PackageErrorCode::UnsupportedEntry)),
             (0o010600, Some(PackageErrorCode::UnsupportedEntry)),
         ] {
-            let name = "component/member";
+            let name = &format!("bin/{CURRENT_TARGET}/member");
             let path = fixture_package(&[(name, b"fixture")]);
             let mut bytes = std::fs::read(&path).expect("package bytes");
             let central = {
@@ -1744,57 +1789,22 @@ mod tests {
     }
 
     #[test]
-    fn portable_ui_manifest_is_optional_and_old_web_shape_fails_closed() {
-        let mut manifest = fixture_manifest();
-        let backend = parse_manifest(manifest.to_string().as_bytes()).expect("backend");
-        assert!(backend.ui.is_none());
-
-        manifest["ui"] = json!({"protocol": "portable-v1"});
-        let portable = parse_manifest(manifest.to_string().as_bytes()).expect("portable UI");
-        assert_eq!(portable.ui.expect("UI declaration").protocol, "portable-v1");
-
-        manifest["entrypoints"] = json!({"background_component": COMPONENT_PATH});
-        assert_eq!(
-            parse_manifest(manifest.to_string().as_bytes())
-                .expect_err("old background field")
-                .code(),
-            PackageErrorCode::ManifestInvalid
-        );
-        manifest["entrypoints"] = json!({"component": COMPONENT_PATH, "ui_entry": "ui/index.html"});
-        assert_eq!(
-            parse_manifest(manifest.to_string().as_bytes())
-                .expect_err("old UI field")
-                .code(),
-            PackageErrorCode::ManifestInvalid
-        );
-        assert_eq!(
-            validate_allowed_root("ui/index.html", false)
-                .expect_err("static UI root")
-                .code(),
-            PackageErrorCode::UnsafePath
-        );
-    }
-
-    #[test]
     fn manifest_rejects_invalid_json_encoding_and_object_shape() {
         let base = fixture_manifest();
         let base_text = base.to_string();
         let mut unknown = base.clone();
-        unknown["interfaces"]["unexpected"] = json!([]);
+        unknown["backend"]["unexpected"] = json!([]);
         let mut null = base.clone();
         null["ui"] = Value::Null;
         let mut array = base.clone();
-        array["entrypoints"] = json!([COMPONENT_PATH]);
+        array["backend"] = json!([TEST_PROGRAM]);
         for invalid in [
             b"\xff".to_vec(),
             format!("\u{feff}{base_text}").into_bytes(),
             format!("{base_text}\n{{}}").into_bytes(),
             format!(r#"{{"schema":1,{}"#, &base_text[1..]).into_bytes(),
             base_text
-                .replace(
-                    "\"component\":",
-                    r#""component":"component/extension.wasm","comp\u006fnent":"#,
-                )
+                .replace("\"mode\":", r#""mode":"follow_core","m\u006fde":"#)
                 .into_bytes(),
             unknown.to_string().into_bytes(),
             null.to_string().into_bytes(),
@@ -1811,7 +1821,7 @@ mod tests {
 
     #[test]
     fn zip_package_requires_a_root_package_json_with_json_content() {
-        let component = (COMPONENT_PATH, b"\0asm\x0d\0\x01\0".as_slice());
+        let component = (TEST_PROGRAM, PROGRAM_BYTES);
         let toml = b"schema = 1\nid = \"dev.example.fixture\"\n";
         for (name, expected_error) in [
             ("alcomd-extension.toml", PackageErrorCode::UnsafePath),
@@ -1830,7 +1840,10 @@ mod tests {
 
     #[test]
     fn hostile_paths_and_unsupported_roots_fail_closed() {
-        for name in ["component/../escape", "other-root/data"] {
+        for name in [
+            &format!("bin/{CURRENT_TARGET}/../escape"),
+            "other-root/data",
+        ] {
             let path = fixture_package(&[(name, b"bad")]);
             assert_eq!(
                 inspect_extension_package(&path)
@@ -1845,8 +1858,8 @@ mod tests {
     #[test]
     fn case_collision_and_link_entries_fail_closed() {
         let collision = fixture_package(&[
-            ("component/Panel.bin", b"first"),
-            ("component/panel.bin", b"second"),
+            (&format!("bin/{CURRENT_TARGET}/Panel.bin"), b"first"),
+            (&format!("bin/{CURRENT_TARGET}/panel.bin"), b"second"),
         ]);
         assert_eq!(
             inspect_extension_package(&collision)
@@ -1861,7 +1874,7 @@ mod tests {
         let mut writer = zip::ZipWriter::new(file);
         for (name, content) in [
             (MANIFEST_PATH, b"invalid".as_slice()),
-            (COMPONENT_PATH, b"component".as_slice()),
+            (TEST_PROGRAM, b"component".as_slice()),
         ] {
             writer
                 .start_file(name, SimpleFileOptions::default())
@@ -1869,7 +1882,11 @@ mod tests {
             writer.write_all(content).expect("required content");
         }
         writer
-            .add_symlink("component/link", "target", SimpleFileOptions::default())
+            .add_symlink(
+                format!("bin/{CURRENT_TARGET}/link"),
+                "target",
+                SimpleFileOptions::default(),
+            )
             .expect("link entry");
         writer.finish().expect("finish link package");
         assert_eq!(
@@ -1902,138 +1919,170 @@ mod tests {
         let changed = inspect_extension_package(&changed_path).expect("changed installation terms");
         assert_ne!(changed.package_digest, verified.package_digest);
         assert_ne!(changed.manifest_digest, verified.manifest_digest);
-        assert_eq!(changed.component_digest, verified.component_digest);
+        assert_eq!(changed.manifest.backend, verified.manifest.backend);
         std::fs::remove_file(path).expect("remove installation terms fixture");
         std::fs::remove_file(changed_path).expect("remove changed installation terms fixture");
     }
 
     #[test]
-    fn unscoped_permissions_can_be_required_or_optional_and_terms_are_bounded() {
-        for permission in alcomd_application::EXTENSION_PERMISSIONS {
-            for required in [false, true] {
-                let mut manifest = fixture_manifest();
-                manifest["permissions"] = if required {
-                    json!({"required": [permission], "optional": []})
-                } else {
-                    json!({"required": [], "optional": [permission]})
-                };
-                let expected = *permission != alcomd_application::LOCAL_IPC_PERMISSION;
-                assert_eq!(
-                    parse_manifest(manifest.to_string().as_bytes()).is_ok(),
-                    expected,
-                    "{permission}"
-                );
-                manifest["installation_terms"] =
-                    json!({"title": "Terms", "text": "Acknowledge before installing."});
-                assert_eq!(
-                    parse_manifest(manifest.to_string().as_bytes()).is_ok(),
-                    expected,
-                    "{permission}"
-                );
-            }
-        }
-        let valid = alcomd_application::ExtensionInstallationTerms {
-            title: "条".repeat(128),
-            text: "a".repeat(16384),
-        };
-        assert!(valid.valid());
-        assert!(
-            !alcomd_application::ExtensionInstallationTerms {
-                title: "条".repeat(129),
-                ..valid.clone()
-            }
-            .valid()
-        );
-        assert!(
-            !alcomd_application::ExtensionInstallationTerms {
-                text: "条".repeat(5462),
-                ..valid.clone()
-            }
-            .valid()
-        );
-        assert!(
-            !alcomd_application::ExtensionInstallationTerms {
-                text: "bad\u{0000}text".into(),
-                ..valid
-            }
-            .valid()
-        );
-    }
-
-    #[test]
-    fn local_ipc_requires_a_target_and_all_activation_permissions() {
-        let text =
-            include_str!("../../../extensions/first-party/alcomd-extension-discord/package.json");
-        assert!(parse_manifest(text.as_bytes()).is_ok());
-        let mut manifest: Value = serde_json::from_str(text).expect("Discord fixture");
-        for permission in ["background.run", "projects.read", "unity.sessions.read"] {
-            let mut missing = manifest.clone();
-            for mode in ["required", "optional"] {
-                missing["permissions"][mode]
-                    .as_array_mut()
-                    .expect("permissions")
-                    .retain(|value| value != permission);
-            }
-            assert_eq!(
-                parse_manifest(missing.to_string().as_bytes())
-                    .expect_err(permission)
-                    .code(),
-                PackageErrorCode::ManifestInvalid
-            );
-        }
+    fn pure_resources_exclude_program_files_and_dynamic_entries() {
+        let mut manifest = fixture_manifest();
         manifest
             .as_object_mut()
             .expect("manifest")
-            .remove("local_ipc_targets");
-        assert_eq!(
-            parse_manifest(manifest.to_string().as_bytes())
-                .expect_err("missing target")
-                .code(),
-            PackageErrorCode::ManifestInvalid
+            .remove("backend");
+        manifest["resources"] = json!({"catalog":RESOURCES_PATH});
+        let bytes = serde_json::to_vec(&manifest).expect("encode");
+        let catalog=br#"{"repositories":[{"key":"main","url":"https://example.test/index.json"}],"templates":[]}"#;
+        let mut entries = vec![
+            (MANIFEST_PATH, bytes.as_slice()),
+            (RESOURCES_PATH, catalog.as_slice()),
+        ];
+        let path = package_with_entries(&entries);
+        assert!(
+            inspect_extension_package(&path)
+                .expect("pure resource")
+                .manifest
+                .backend
+                .is_none()
         );
+        std::fs::remove_file(path).expect("remove");
+        entries.push((TEST_PROGRAM, PROGRAM_BYTES));
+        let path = package_with_entries(&entries);
+        assert!(inspect_extension_package(&path).is_err());
+        std::fs::remove_file(path).expect("remove");
     }
 
     #[test]
-    fn local_ipc_manifest_rejects_duplicate_keys_and_null_platforms() {
-        let text =
-            include_str!("../../../extensions/first-party/alcomd-extension-discord/package.json");
-        let mut manifest: Value = serde_json::from_str(text).expect("Discord fixture");
-        let target = manifest["local_ipc_targets"]["discord"].to_string();
-        let original = manifest.to_string();
-        let duplicate_key = original.replace(
-            &format!("\"discord\":{target}"),
-            &format!("\"discord\":{target},\"discord\":{target}"),
-        );
-        assert_ne!(original, duplicate_key);
-        manifest["local_ipc_targets"]["discord"]["linux"] = Value::Null;
-        for invalid in [duplicate_key, manifest.to_string()] {
-            assert_eq!(
-                parse_manifest(invalid.as_bytes())
-                    .expect_err("invalid local IPC declaration")
-                    .code(),
-                PackageErrorCode::ManifestInvalid
-            );
+    fn native_package_requires_declared_current_target_and_strict_pages() {
+        for change in [
+            json!({}),
+            json!({"unknown":"bin/unknown/a"}),
+            json!({(CURRENT_TARGET):"bin/../outside"}),
+        ] {
+            let path = package_with_manifest(&[], |m| m["backend"]["targets"] = change);
+            assert!(inspect_extension_package(&path).is_err());
+            std::fs::remove_file(path).expect("remove");
+        }
+        let page = json!({"id":"inspect","title":"Inspect","components":["file","table"]});
+        for (pages, ok) in [
+            (json!([page]), true),
+            (json!([page, page]), false),
+            (json!([]), false),
+        ] {
+            let bytes = serde_json::to_vec(&json!({"version":1,"pages":pages})).expect("encode");
+            let path = package_with_manifest(&[(PAGES_PATH, &bytes)], |m| {
+                m["ui"] = json!({"pages":PAGES_PATH})
+            });
+            assert_eq!(inspect_extension_package(&path).is_ok(), ok);
+            std::fs::remove_file(path).expect("remove");
         }
     }
 
     #[test]
-    fn tool_provider_uses_its_declared_catalogue() {
-        let catalogue=br#"{"version":1,"tools":[{"name":"echo","title":"Echo","description":"Pure echo","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"outputSchema":{"type":"object","properties":{},"additionalProperties":false},"uses":[]}]}"#;
-        let add_mcp = |manifest: &mut Value| {
-            manifest["mcp"] = json!({"tools": alcomd_application::MCP_TOOLS_PATH});
+    fn archive_end_and_regular_entries_are_checked_before_installation() {
+        let path = fixture_package(&[]);
+        let original = std::fs::read(&path).expect("archive");
+        let mut bytes = original.clone();
+        bytes.extend(b"appended data");
+        std::fs::write(&path, bytes).expect("trailing bytes");
+        assert!(inspect_extension_package(&path).is_err());
+        // A normal comment is part of the archive and remains accepted.
+        let mut bytes = original.clone();
+        let end = bytes.len();
+        bytes[end - 2..].copy_from_slice(&3_u16.to_le_bytes());
+        bytes.extend(b"zip");
+        std::fs::write(&path, bytes).expect("valid comment");
+        inspect_extension_package(&path).expect("package with comment");
+        let mut bytes = original;
+        let central = {
+            let mut zip = ZipArchive::new(std::io::Cursor::new(&bytes)).expect("archive");
+            usize::try_from(
+                zip.by_name(TEST_PROGRAM)
+                    .expect("program")
+                    .central_header_start(),
+            )
+            .expect("central directory offset")
         };
-        let path =
-            package_with_manifest(&[(alcomd_application::MCP_TOOLS_PATH, catalogue)], add_mcp);
+        bytes[central + 39] |= 4; // FILE_ATTRIBUTE_REPARSE_POINT
+        std::fs::write(&path, bytes).expect("reparse point");
         assert_eq!(
             inspect_extension_package(&path)
-                .expect("tool provider")
-                .mcp_tools
-                .len(),
-            1
+                .expect_err("reparse entry")
+                .code(),
+            PackageErrorCode::UnsupportedEntry
         );
-        std::fs::remove_file(path).expect("remove fixture");
-        let missing = package_with_manifest(&[], add_mcp);
-        assert!(inspect_extension_package(&missing).is_err());
-        std::fs::remove_file(missing).expect("remove fixture");
+        let file = File::create(&path).expect("zip64 archive");
+        let mut writer = zip::ZipWriter::new(file);
+        writer.set_raw_zip64_extensible_data_sector(vec![0; 8].into_boxed_slice());
+        for (name, value) in [
+            (MANIFEST_PATH, fixture_manifest().to_string().as_bytes()),
+            (TEST_PROGRAM, PROGRAM_BYTES),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .expect("entry");
+            writer.write_all(value).expect("contents");
+        }
+        writer.finish().expect("archive");
+        assert!(inspect_extension_package(&path).is_err());
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    #[test]
+    fn duplicate_backend_targets_and_nested_tool_schema_keys_are_rejected() {
+        let target = format!(r#""{CURRENT_TARGET}":"{TEST_PROGRAM}""#);
+        let raw = fixture_manifest()
+            .to_string()
+            .replace(&target, &format!("{target},{target}"));
+        assert_eq!(
+            parse_manifest(raw.as_bytes())
+                .expect_err("duplicate target")
+                .code(),
+            PackageErrorCode::ManifestInvalid
+        );
+        for (kind, key, path) in [
+            ("cli", "commands", alcomd_application::CLI_COMMANDS_PATH),
+            ("mcp", "tools", alcomd_application::MCP_TOOLS_PATH),
+        ] {
+            for field in ["inputSchema", "outputSchema"] {
+                let mut entry = json!({"name":"inspect","title":"Inspect","description":"Inspect package",
+                    "inputSchema":{"type":"object"},"outputSchema":{"type":"object"}});
+                entry[field] = json!({"type":"object", "properties":{"name":{"type":"string"}}});
+                let raw = json!({"version":1,(key):[entry]}).to_string().replace(
+                    r#""type":"string""#,
+                    r#""type":"number","t\u0079pe":"string""#,
+                );
+                let archive = package_with_manifest(&[(path, raw.as_bytes())], |manifest| {
+                    manifest[kind] = json!({(key):path});
+                });
+                assert_eq!(
+                    inspect_extension_package(&archive)
+                        .expect_err("duplicate child key")
+                        .code(),
+                    PackageErrorCode::ManifestInvalid
+                );
+                std::fs::remove_file(archive).expect("remove");
+            }
+        }
+    }
+
+    #[test]
+    fn declarations_share_a_handler_but_are_registered_independently() {
+        let entry = json!({"name":"inspect","handler":"parse","title":"Inspect","description":"Read a package",
+            "inputSchema":{"type":"object"},"outputSchema":{"type":"object"}});
+        let cli = serde_json::to_vec(&json!({"version":1,"commands":[entry]})).expect("cli");
+        let mcp = serde_json::to_vec(&json!({"version":1,"tools":[entry]})).expect("tools");
+        let path = package_with_manifest(
+            &[("cli/commands.json", &cli), ("mcp/tools.json", &mcp)],
+            |m| {
+                m["cli"] = json!({"commands":"cli/commands.json"});
+                m["mcp"] = json!({"tools":"mcp/tools.json"});
+            },
+        );
+        let verified = inspect_extension_package(&path).expect("verified");
+        assert_eq!(verified.mcp_tools, verified.cli_commands);
+        assert_eq!(verified.mcp_tools[0].handler.as_deref(), Some("parse"));
+        std::fs::remove_file(path).expect("remove");
     }
 }

@@ -92,8 +92,7 @@ Operation kind: projects.delete-directory
 - Plan permission：`projects.read + projects.delete`；Apply permission：`projects.delete`。
 - 新 `projects.delete` 不由 `projects.manage` 隐式包含；外部 filesystem mutation还必须满足
   `PrincipalId == builtin:local-owner`。
-- 4.0.0 不允许把 `projects.delete` grant给 Extension Principal；Manifest permission catalog、WIT、Host capability 与 Portable UI
-  均不新增删除入口。public local RPC capability不等于 Extension capability。
+- 按[同账号信任边界](../adr/0007-native-extension-trust.md)，受管调用继续校验原业务主体及此项操作的确认。系统账号下原生程序自行操作文件不属于 Core 的删除事务。
 
 ## Bounded Plan
 

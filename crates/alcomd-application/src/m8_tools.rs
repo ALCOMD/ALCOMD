@@ -1,54 +1,13 @@
-//! Core-owned extension tool declarations and invocation authority.
-use crate::{AccessContext, ExtensionInstanceLease, Permission, PrincipalId};
+//! Shared static extension declarations and native tool catalog.
+use crate::{AccessContext, Permission};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
 pub const MCP_TOOLS_BYTES: usize = 65_536;
-pub const CLI_COMMANDS_PATH: &str = "component/cli-commands.json";
-pub const MCP_TOOLS_PATH: &str = "component/mcp-tools.json";
-pub const MCP_TOOLS_PROVIDER: &str = "alcomd:mcp-tools/provider@1.0.0";
-pub const EXTENSION_HOST_OPERATIONS: &str = "alcomd:extension/host-operations@1.0.0";
+pub const CLI_COMMANDS_PATH: &str = "cli/commands.json";
+pub const MCP_TOOLS_PATH: &str = "mcp/tools.json";
+pub const PAGES_PATH: &str = "ui/pages.json";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-pub enum ToolOperation {
-    #[serde(rename = "projects.list")]
-    ProjectsList,
-    #[serde(rename = "projects.get")]
-    ProjectsGet,
-    #[serde(rename = "packages.planUninstall")]
-    PlanUninstall,
-    #[serde(rename = "packages.applyPlan")]
-    ApplyPlan,
-    #[serde(rename = "operations.get")]
-    OperationGet,
-    #[serde(rename = "operations.cancel")]
-    OperationCancel,
-}
-impl ToolOperation {
-    pub fn permissions(self) -> &'static [Permission] {
-        use Permission::*;
-        match self {
-            Self::ProjectsList | Self::ProjectsGet => &[ProjectsRead],
-            Self::PlanUninstall => &[ProjectsRead, RepositoriesRead, PackagesRead],
-            Self::ApplyPlan => &[ProjectsRead, RepositoriesRead, PackagesRead, PackagesManage],
-            Self::OperationGet => &[OperationsRead],
-            Self::OperationCancel => &[OperationsCancel],
-        }
-    }
-    pub fn effect(self) -> ToolEffect {
-        match self {
-            Self::PlanUninstall => ToolEffect::Plan,
-            Self::ApplyPlan => ToolEffect::Apply,
-            Self::OperationCancel => ToolEffect::Cancel,
-            _ => ToolEffect::Read,
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolEffect {
@@ -82,43 +41,26 @@ pub struct ToolDeclaration {
     pub description: String,
     pub input_schema: Value,
     pub output_schema: Value,
-    pub uses: Vec<ToolOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler: Option<String>,
 }
+
+pub fn valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_lowercase() || (i > 0 && (b.is_ascii_digit() || b == b'_')))
+}
+
 impl ToolDeclaration {
-    pub fn effect(&self) -> Result<ToolEffect, ToolError> {
-        let mut effect = if self.uses.is_empty() {
-            ToolEffect::Pure
-        } else {
-            ToolEffect::Read
-        };
-        for op in &self.uses {
-            let next = op.effect();
-            if next.writes() {
-                if effect.writes() && effect != next {
-                    return Err(ToolError::InvalidInput);
-                }
-                effect = next;
-            }
-        }
-        Ok(effect)
-    }
-    pub fn permissions(&self) -> Vec<String> {
-        let mut items = self
-            .uses
-            .iter()
-            .flat_map(|op| op.permissions())
-            .map(|p| p.as_str().to_owned())
-            .collect::<Vec<_>>();
-        items.sort();
-        items.dedup();
-        items
-    }
     pub fn validate(&self) -> Result<(), ToolError> {
-        if self.name.is_empty()
-            || self.name.len() > 32
-            || !self.name.bytes().enumerate().all(|(i, b)| {
-                b.is_ascii_lowercase() || (i > 0 && (b.is_ascii_digit() || b == b'_'))
-            })
+        if !valid_entry_name(&self.name)
+            || self
+                .handler
+                .as_deref()
+                .is_some_and(|v| !valid_entry_name(v))
             || self.title.trim().is_empty()
             || self.title.len() > 256
             || self.description.len() > 2048
@@ -127,96 +69,147 @@ impl ToolDeclaration {
                 .chars()
                 .chain(self.description.chars())
                 .any(char::is_control)
-            || !self.input_schema.is_object()
-            || !self.output_schema.is_object()
-            || self.uses.len() > 6
-        {
-            return Err(ToolError::InvalidInput);
-        }
-        let mut unique = self.uses.clone();
-        unique.sort();
-        unique.dedup();
-        if unique.len() != self.uses.len() {
-            return Err(ToolError::InvalidInput);
-        }
-        let effect = self.effect()?;
-        if effect.writes()
-            && (self.input_schema["type"] != "object"
-                || self.input_schema.as_object().is_none_or(|o| {
-                    o.keys().any(|k| {
-                        ![
-                            "type",
-                            "properties",
-                            "required",
-                            "additionalProperties",
-                            "$defs",
-                            "$schema",
-                            "title",
-                            "description",
-                        ]
-                        .contains(&k.as_str())
-                    })
-                }))
-        {
-            return Err(ToolError::InvalidInput);
-        }
-
-        let reserved: &[&str] = match effect {
-            ToolEffect::Plan => &["idempotency_key"],
-            ToolEffect::Apply => &["idempotency_key", "plan_id", "expected_revision", "confirm"],
-            ToolEffect::Cancel => &["idempotency_key", "operation_id", "expected_revision"],
-            _ => &[],
-        };
-        if reserved
-            .iter()
-            .any(|name| self.input_schema["properties"].get(*name).is_some())
+            || self.input_schema["type"] != "object"
+            || self.output_schema["type"] != "object"
+            || self.input_schema["properties"]
+                .get("catalog_fingerprint")
+                .is_some()
+            || self.input_schema["properties"]
+                .get("idempotency_key")
+                .is_some()
+            || !valid_entry_schema(&self.input_schema, 0)
+            || !valid_entry_schema(&self.output_schema, 0)
         {
             return Err(ToolError::InvalidInput);
         }
         Ok(())
     }
+
     pub fn public_input_schema(&self) -> Value {
         let mut schema = self.input_schema.clone();
-        let Ok(effect) = self.effect() else {
-            return schema;
-        };
-        if !effect.writes() {
-            return schema;
-        }
-        let mut properties = schema["properties"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        properties.insert(
-            "idempotency_key".into(),
-            json!({"type":"string","minLength":1,"maxLength":128}),
-        );
-        let mut required = schema["required"].as_array().cloned().unwrap_or_default();
-        required.push(json!("idempotency_key"));
-        if effect == ToolEffect::Apply || effect == ToolEffect::Cancel {
-            let field = if effect == ToolEffect::Apply {
-                "plan_id"
-            } else {
-                "operation_id"
-            };
-            properties.insert(field.into(), json!({"type":"string","format":"uuid"}));
-            required.push(json!(field));
-            properties.insert(
-                "expected_revision".into(),
-                json!({"type":"integer","minimum":1,"maximum":9_007_199_254_740_991_u64}),
-            );
-            required.push(json!("expected_revision"));
-        }
-        if effect == ToolEffect::Apply {
-            properties.insert("confirm".into(), json!({"const":true}));
-            required.push(json!("confirm"));
-        }
-        schema["type"] = json!("object");
-        schema["properties"] = json!(properties);
-        schema["required"] = json!(required);
+        schema["properties"]["idempotency_key"] =
+            json!({"type":"string","minLength":1,"maxLength":128});
         schema
     }
 }
+
+/// A closed, non-recursive-reference subset. Unsupported constraints must not silently disappear.
+fn valid_entry_schema(schema: &Value, depth: usize) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    let Some(kind) = schema["type"].as_str() else {
+        return false;
+    };
+    if depth > 12
+        || obj.keys().any(|k| match k.as_str() {
+            "type" | "enum" => false,
+            "title" | "description" => !schema[k].is_string(),
+            "properties" | "additionalProperties" | "required" => kind != "object",
+            "items" | "minItems" | "maxItems" => kind != "array",
+            "minLength" | "maxLength" => kind != "string",
+            "minimum" | "maximum" => !matches!(kind, "integer" | "number"),
+            _ => true,
+        })
+        || [
+            ("minimum", "maximum"),
+            ("minItems", "maxItems"),
+            ("minLength", "maxLength"),
+        ]
+        .iter()
+        .any(|&(min, max)| {
+            schema[min]
+                .as_f64()
+                .zip(schema[max].as_f64())
+                .is_some_and(|(a, b)| a > b)
+        })
+    {
+        return false;
+    }
+    if ["minItems", "maxItems", "minLength", "maxLength"]
+        .iter()
+        .any(|&k| obj.get(k).is_some_and(|v| v.as_u64().is_none()))
+        || ["minimum", "maximum"]
+            .iter()
+            .any(|&k| obj.get(k).is_some_and(|v| !v.is_number()))
+        || obj
+            .get("enum")
+            .is_some_and(|v| v.as_array().is_none_or(Vec::is_empty))
+    {
+        return false;
+    }
+    match schema["type"].as_str() {
+        Some("object") => {
+            let props = schema["properties"].as_object();
+            obj.get("additionalProperties")
+                .is_none_or(Value::is_boolean)
+                && obj.get("properties").is_none_or(|_| {
+                    props.is_some_and(|p| {
+                        p.len() <= 128 && p.values().all(|v| valid_entry_schema(v, depth + 1))
+                    })
+                })
+                && obj.get("required").is_none_or(|v| {
+                    v.as_array().is_some_and(|items| {
+                        let mut names = std::collections::HashSet::new();
+                        items.iter().all(|k| {
+                            if !names.insert(k) {
+                                return false;
+                            }
+                            k.as_str()
+                                .is_some_and(|name| props.is_some_and(|p| p.contains_key(name)))
+                        })
+                    })
+                })
+        }
+        Some("array") => valid_entry_schema(&schema["items"], depth + 1),
+        Some("string" | "integer" | "number" | "boolean" | "null") => true,
+        _ => false,
+    }
+}
+
+pub fn entry_value_matches(schema: &Value, value: &Value) -> bool {
+    if schema["enum"]
+        .as_array()
+        .is_some_and(|set| !set.contains(value))
+    {
+        return false;
+    }
+    let length_ok = |n: usize, min: &str, max: &str| {
+        schema[min].as_u64().is_none_or(|v| n as u64 >= v)
+            && schema[max].as_u64().is_none_or(|v| n as u64 <= v)
+    };
+    match schema["type"].as_str() {
+        Some("object") => value.as_object().is_some_and(|map| {
+            schema["required"].as_array().is_none_or(|keys| {
+                keys.iter()
+                    .all(|k| k.as_str().is_some_and(|n| map.contains_key(n)))
+            }) && map.iter().all(|(k, v)| {
+                schema["properties"].get(k).map_or_else(
+                    || schema["additionalProperties"] != false,
+                    |child| entry_value_matches(child, v),
+                )
+            })
+        }),
+        Some("array") => value.as_array().is_some_and(|items| {
+            length_ok(items.len(), "minItems", "maxItems")
+                && items
+                    .iter()
+                    .all(|v| entry_value_matches(&schema["items"], v))
+        }),
+        Some("string") => value
+            .as_str()
+            .is_some_and(|s| length_ok(s.chars().count(), "minLength", "maxLength")),
+        Some("integer" | "number") => value.as_f64().is_some_and(|n| {
+            (schema["type"] == "number" || value.is_i64() || value.is_u64())
+                && schema["minimum"].as_f64().is_none_or(|m| n >= m)
+                && schema["maximum"].as_f64().is_none_or(|m| n <= m)
+        }),
+        Some("boolean") => value.is_boolean(),
+        Some("null") => value.is_null(),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolDeclarations {
@@ -293,19 +286,22 @@ pub struct ToolDescriptor {
     pub input_schema: Value,
     pub output_schema: Value,
     pub effect: ToolEffect,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_permissions: Vec<String>,
     pub origin: Option<ToolOrigin>,
 }
+
 impl ToolDescriptor {
     pub fn extension(origin: ToolOrigin, tool: &ToolDeclaration) -> Result<Self, ToolError> {
+        tool.validate()?;
         Ok(Self {
             name: tool_public_name(&origin.extension_id, &tool.name),
             title: format!("{} · {}", origin.extension_id, tool.title),
             description: tool.description.clone(),
             input_schema: tool.public_input_schema(),
-            output_schema: json!({"type":"object","properties":{"data":{"anyOf":[tool.output_schema,{"type":"null"}]},"coreEffect":{"type":["object","null"]},"replayed":{"type":"boolean"},"error":{"type":["object","null"]}},"required":["data","coreEffect","replayed","error"],"additionalProperties":false}),
-            effect: tool.effect()?,
-            required_permissions: tool.permissions(),
+            output_schema: json!({"type":"object","properties":{"data":{"anyOf":[tool.output_schema,{"type":"null"}]},"executionId":{"type":"string"},"operationIds":{"type":"array","items":{"type":"string"}},"replayed":{"type":"boolean"},"error":{"type":["string","null"]}},"additionalProperties":false}),
+            effect: ToolEffect::Apply,
+            required_permissions: Vec::new(),
             origin: Some(origin),
         })
     }
@@ -329,12 +325,15 @@ pub struct ToolCatalogPage {
 pub struct ToolCallRequest {
     pub name: String,
     pub arguments: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_fingerprint: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallResult {
     pub data: Value,
-    pub core_effect: Option<Value>,
+    pub execution_id: String,
+    pub operation_ids: Vec<String>,
     pub replayed: bool,
     pub error: Option<ToolError>,
 }
@@ -370,48 +369,16 @@ pub enum ToolAuthentication {
 pub enum ExtensionEntryKind {
     Mcp,
     Cli,
+    Page,
 }
 impl ExtensionEntryKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Mcp => "mcp",
             Self::Cli => "cli",
+            Self::Page => "page",
         }
     }
-}
-#[derive(Clone)]
-pub struct ToolInvocation {
-    pub kind: ExtensionEntryKind,
-    pub call_id: String,
-    pub principal: PrincipalId,
-    pub origin: ToolOrigin,
-    pub declaration: ToolDeclaration,
-    pub authentication: ToolAuthentication,
-    pub lease: Option<ExtensionInstanceLease>,
-    pub control: Value,
-    pub active: Arc<AtomicBool>,
-    pub deadline_ms: u64,
-}
-impl ToolInvocation {
-    pub fn is_current(&self, now: u64) -> bool {
-        self.active.load(Ordering::Acquire) && now < self.deadline_ms
-    }
-    pub fn cancel(&self) {
-        self.active.store(false, Ordering::Release);
-    }
-    pub fn allows(&self, op: ToolOperation) -> bool {
-        self.declaration.uses.contains(&op)
-    }
-}
-tokio::task_local! {static TOOL_INVOCATION: ToolInvocation;}
-pub async fn with_tool_invocation<T>(
-    authority: ToolInvocation,
-    future: impl std::future::Future<Output = T>,
-) -> T {
-    TOOL_INVOCATION.scope(authority, future).await
-}
-pub fn tool_invocation() -> Option<ToolInvocation> {
-    TOOL_INVOCATION.try_with(Clone::clone).ok()
 }
 pub fn require_tool_permissions(
     access: &AccessContext,
@@ -451,38 +418,6 @@ pub fn tool_cursor_mac(key: &[u8; 32], message: &[u8]) -> String {
     mac.update(message);
     encode_hex(&mac.finalize().into_bytes())
 }
-#[derive(Clone, Debug)]
-pub struct ToolProvider {
-    pub record: crate::ExtensionRecord,
-    pub owner: PrincipalId,
-    pub locator: String,
-}
-#[derive(Clone)]
-pub struct ToolStoreSnapshot {
-    pub principal: PrincipalId,
-    pub providers: Vec<ToolProvider>,
-}
-/// Private trusted Host reply. This envelope is constructed by native Host code,
-/// not deserialized from guest data; it contains no authority or credentials.
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ToolProviderOutcome {
-    pub data: Value,
-    pub error: Option<ToolError>,
-    pub fault: bool,
-}
-
-#[derive(Clone)]
-pub struct ToolWriteAdmission {
-    pub kind: ExtensionEntryKind,
-    pub origin: ToolOrigin,
-    pub name: String,
-    pub key: String,
-    pub fingerprint: String,
-    pub permissions: Vec<String>,
-    pub effect: ToolEffect,
-}
-
 pub fn tool_request_fingerprint(name: &str, arguments: &Value) -> Result<String, ToolError> {
     fn canonical(value: &Value) -> Value {
         match value {
@@ -508,72 +443,40 @@ pub fn tool_request_fingerprint(name: &str, arguments: &Value) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn tool(uses: Vec<ToolOperation>) -> ToolDeclaration {
-        ToolDeclaration {
-            name: "example".into(),
-            title: "Example".into(),
-            description: "A declared tool".into(),
-            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
-            output_schema: json!({"type":"object"}),
-            uses,
+
+    #[test]
+    fn tables_validate_both_directions_and_reject_unknown_keywords() {
+        let schema = json!({"type":"object","required":["rows"],"properties":{"rows":{"type":"array","maxItems":2,"items":{"type":"integer","minimum":0}}},"additionalProperties":false});
+        for invalid in [
+            json!({"type":"integer","maxLength":1}),
+            json!({"type":"string","minLength":10,"maxLength":2}),
+            json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a","a"]}),
+            json!({"type":"null","title":1}),
+        ] {
+            assert!(!valid_entry_schema(&invalid, 0));
         }
-    }
-    #[test]
-    fn argument_digest_ignores_object_order_but_not_input_changes() {
-        let a: Value = serde_json::from_str(r#"{"b":{"x":1,"y":2},"a":0}"#).expect("args");
-        let b: Value = serde_json::from_str(r#"{"a":0,"b":{"y":2,"x":1}}"#).expect("args");
-        assert_eq!(
-            tool_request_fingerprint("x", &a),
-            tool_request_fingerprint("x", &b)
-        );
+        assert!(valid_entry_schema(&schema, 0));
+        assert!(entry_value_matches(&schema, &json!({"rows":[1,2]})));
+        for invalid in [
+            json!({}),
+            json!({"rows":[-1]}),
+            json!({"rows":[0,0,0]}),
+            json!({"rows":[],"bad":true}),
+        ] {
+            assert!(!entry_value_matches(&schema, &invalid));
+        }
+        assert!(!valid_entry_schema(
+            &json!({"type":"string","unknown":1}),
+            0
+        ));
         assert_ne!(
-            tool_request_fingerprint("x", &a),
-            tool_request_fingerprint("y", &a)
+            tool_public_name("dev.example.a", "read"),
+            tool_public_name("dev.example.b", "read")
         );
-    }
-    #[test]
-    fn names_are_stable_bounded_and_extension_isolated() {
-        let a = tool_public_name("dev.example.a", "x");
-        assert_ne!(a, tool_public_name("dev.example.b", "x"));
-        assert_eq!(a, tool_public_name("dev.example.a", "x"));
         assert!(tool_public_name("dev.example.a", &"x".repeat(32)).len() <= 64);
-    }
-    #[test]
-    fn one_persistent_effect_and_reserved_controls() {
-        assert!(
-            tool(vec![ToolOperation::PlanUninstall, ToolOperation::ApplyPlan])
-                .validate()
-                .is_err()
-        );
-        let mut value = tool(vec![ToolOperation::ApplyPlan]);
-        assert!(value.validate().is_ok());
-        value.input_schema["properties"]["confirm"] = json!({"const":false});
-        assert!(value.validate().is_err());
-    }
-    #[test]
-    fn core_supplies_confirmation_and_keeps_custom_fields() {
-        let mut value = tool(vec![ToolOperation::ApplyPlan]);
-        value.input_schema["properties"]["reason"] = json!({"type":"string"});
-        let public = value.public_input_schema();
-        assert_eq!(public["properties"]["confirm"]["const"], true);
-        assert_eq!(public["properties"]["reason"]["type"], "string");
-        assert!(
-            public["required"]
-                .as_array()
-                .expect("valid generated tool contract")
-                .contains(&json!("plan_id"))
-        );
-    }
-    #[test]
-    fn declarations_are_not_grants_and_cannot_add_operations() {
-        assert!(tool(vec![]).permissions().is_empty());
-        let value = tool(vec![ToolOperation::ApplyPlan]);
-        assert!(value.permissions().contains(&"packages.manage".to_owned()));
-        assert!(serde_json::from_value::<ToolOperation>(json!("rpc.anything")).is_err());
-        let access = AccessContext::new(PrincipalId::local_owner(), []);
         assert_eq!(
-            require_tool_permissions(&access, &value.permissions()),
-            Err(ToolError::PermissionDenied)
+            tool_request_fingerprint("x", &json!({"a":1,"b":2})),
+            tool_request_fingerprint("x", &json!({"b":2,"a":1}))
         );
     }
 }

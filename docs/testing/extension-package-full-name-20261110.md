@@ -1,5 +1,7 @@
 # 扩展包后缀完整拼写（2026-11-10）
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 ## 实施
 
 按所有者要求，扩展包后缀统一为 `.alcomdextension`。更新产品元数据、原生文件选择器、当前包 Profile/Manifest/签名/安全规范、架构说明、测试计划、相关夹具和 Git 二进制文件规则。现有源码的调整只替换后缀文本，保留此前所有未提交修改；逐文件前后摘要见 target/m7-extension-package-name-20261110/rename-inputs.json。

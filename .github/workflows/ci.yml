@@ -68,8 +68,7 @@ jobs:
         run: |
           git diff --exit-code -- `
             Cargo.lock `
-            package-lock.json `
-            crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock
+            package-lock.json
       - name: Verify final diff
         run: git diff --check
       - name: Install Playwright Chromium
@@ -147,8 +146,7 @@ jobs:
         run: |
           git diff --exit-code -- \
             Cargo.lock \
-            package-lock.json \
-            crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock
+            package-lock.json
       - name: Verify final diff
         run: git diff --check
       - name: Install Playwright Chromium and system test dependencies
@@ -218,8 +216,7 @@ jobs:
         run: |
           git diff --exit-code -- \
             Cargo.lock \
-            package-lock.json \
-            crates/alcomd-testing/fixtures/m8/runtime-guest-source/Cargo.lock
+            package-lock.json
       - name: Verify final diff
         run: git diff --check
       - name: Install Playwright Chromium

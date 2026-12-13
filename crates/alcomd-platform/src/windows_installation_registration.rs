@@ -203,6 +203,36 @@ pub fn hold_windows_installation(executable: &Path) -> io::Result<Option<File>> 
     Ok(Some(file))
 }
 
+/// Report live extension processes without writing to the installation or exposing
+/// user paths to an elevated installer. Keep the returned file until the set changes.
+/// Dropping it, including on a crash, withdraws this Core's report. The installer
+/// can release its separate shutdown marker at any time to cancel maintenance.
+pub fn report_windows_pending_backends(
+    executable: &Path,
+    process_ids: &[u32],
+) -> io::Result<Option<File>> {
+    if process_ids.is_empty() {
+        return Ok(None);
+    }
+    let Some(entry) = native_entry_registration(executable)? else {
+        return Ok(None);
+    };
+    if !entry.shutdown_watch()?.requested()? {
+        return Ok(None);
+    }
+    let manifest = entry.runtime()?.join(PRODUCT_PAYLOAD_MANIFEST_NAME);
+    report_pending_backends(&manifest, process_ids).map(Some)
+}
+
+fn report_pending_backends(manifest: &Path, process_ids: &[u32]) -> io::Result<File> {
+    let file = open_maintenance_manifest(manifest)?;
+    for &pid in process_ids {
+        let offset = (u64::from(super::WINDOWS_PENDING_BACKEND_RANGE) << 32) | u64::from(pid);
+        lock_file_byte(&file, offset, false)?;
+    }
+    Ok(file)
+}
+
 pub struct WindowsInnoUninstallWatch {
     request: PathBuf,
 }
@@ -374,6 +404,46 @@ mod tests {
                 .any(|process| process.process_id == std::process::id())
         );
         Ok(())
+    }
+
+    #[test]
+    fn maintenance_reports_only_pending_backend_pids_without_touching_payload() -> io::Result<()> {
+        use std::io::Write;
+        use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
+
+        let path = std::env::temp_dir().join(format!(
+            "alcomd-maintenance-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos()
+        ));
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?
+            .write_all(b"signed bytes")?;
+        let offset = u64::from(crate::WINDOWS_PENDING_BACKEND_RANGE) << 32;
+        let pending = |pid: u32| -> io::Result<bool> {
+            let probe = open_maintenance_manifest(&path)?;
+            match lock_file_byte(&probe, offset | u64::from(pid), true) {
+                Ok(()) => Ok(false),
+                Err(error) if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) => Ok(true),
+                Err(error) => Err(error),
+            }
+        };
+        let report = report_pending_backends(&path, &[17, 39])?;
+        let other = report_pending_backends(&path, &[875])?;
+        assert!(pending(17)? && pending(39)? && !pending(40)? && pending(875)?);
+        let reduced = report_pending_backends(&path, &[39])?;
+        drop(report);
+        assert!(!pending(17)? && pending(39)? && pending(875)?);
+        drop(reduced);
+        drop(other);
+        assert!(!pending(39)? && !pending(875)?);
+        assert_eq!(fs::read(&path)?, b"signed bytes");
+        fs::remove_file(&path)
     }
 
     #[test]

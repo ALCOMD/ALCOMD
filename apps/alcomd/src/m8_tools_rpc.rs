@@ -1,12 +1,10 @@
-//! Extension tools use the authenticated MCP caller and the existing six Core use cases.
+//! Commands and tools are projections of the same committed extension declarations.
 use super::{Applications, ConnectionState, DispatchAction, error_action, success_action};
 use alcomd_application::{self as app, ExtensionEntryKind, ToolError as E};
 use alcomd_protocol as rpc;
+use alcomd_store::{EntryRequest, EntryStart};
 use serde_json::{Value, json};
-use std::{
-    collections::HashSet,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::collections::HashSet;
 
 fn now() -> Result<u64, E> {
     super::current_time_ms().map_err(|_| E::Unavailable)
@@ -28,11 +26,11 @@ fn failure(id: String, error: E) -> DispatchAction {
 #[derive(Clone)]
 struct Entry {
     descriptor: app::ToolDescriptor,
-    provider: Option<app::ToolProvider>,
+    provider: Option<app::ExtensionRecord>,
     declaration: Option<app::ToolDeclaration>,
 }
 fn builtin() -> Result<Vec<Entry>, E> {
-    use app::ToolOperation as O;
+    use app::ToolEffect as Effect;
     let root: Value = serde_json::from_str(include_str!(
         "../../../specs/mcp/package-removal-v1.schema.json"
     ))
@@ -43,13 +41,25 @@ fn builtin() -> Result<Vec<Entry>, E> {
         .iter()
         .map(|item| {
             let name = item["name"].as_str().ok_or(E::Unavailable)?;
-            let op = match name {
-                "alcomd_list_projects" => O::ProjectsList,
-                "alcomd_get_project" => O::ProjectsGet,
-                "alcomd_plan_package_remove" => O::PlanUninstall,
-                "alcomd_apply_package_changes" => O::ApplyPlan,
-                "alcomd_get_operation" | "alcomd_list_operations" => O::OperationGet,
-                "alcomd_cancel_operation" => O::OperationCancel,
+            let (effect, required_permissions): (_, &[&str]) = match name {
+                "alcomd_list_projects" | "alcomd_get_project" => (Effect::Read, &["projects.read"]),
+                "alcomd_plan_package_remove" => (
+                    Effect::Plan,
+                    &["projects.read", "repositories.read", "packages.read"],
+                ),
+                "alcomd_apply_package_changes" => (
+                    Effect::Apply,
+                    &[
+                        "projects.read",
+                        "repositories.read",
+                        "packages.read",
+                        "packages.manage",
+                    ],
+                ),
+                "alcomd_get_operation" | "alcomd_list_operations" => {
+                    (Effect::Read, &["operations.read"])
+                }
+                "alcomd_cancel_operation" => (Effect::Cancel, &["operations.cancel"]),
                 _ => return Err(E::Unavailable),
             };
             let input = rpc::mcp_tool_schema(&item["inputSchema"], &root);
@@ -61,11 +71,10 @@ fn builtin() -> Result<Vec<Entry>, E> {
                     description: item["description"].as_str().ok_or(E::Unavailable)?.into(),
                     input_schema: input,
                     output_schema: output,
-                    effect: op.effect(),
-                    required_permissions: op
-                        .permissions()
+                    effect,
+                    required_permissions: required_permissions
                         .iter()
-                        .map(|p| p.as_str().into())
+                        .map(|p| (*p).to_owned())
                         .collect(),
                     origin: None,
                 },
@@ -80,9 +89,9 @@ fn append_builtin_tools(entries: &mut Vec<Entry>, contract: &str) -> Result<(), 
     for entry in schema["x-alcomd-tools"].as_array().ok_or(E::Unavailable)? {
         let field = |key: &str| entry[key].as_str().map(str::to_owned).ok_or(E::Unavailable);
         let effect = match field("effect")?.as_str() {
-            "read" => app::ToolOperation::ProjectsList.effect(),
-            "plan" => app::ToolOperation::PlanUninstall.effect(),
-            "apply" => app::ToolOperation::ApplyPlan.effect(),
+            "read" => app::ToolEffect::Read,
+            "plan" => app::ToolEffect::Plan,
+            "apply" => app::ToolEffect::Apply,
             _ => return Err(E::Unavailable),
         };
         let schema_field = |key: &str| rpc::mcp_tool_schema(&entry[key], &schema);
@@ -94,8 +103,13 @@ fn append_builtin_tools(entries: &mut Vec<Entry>, contract: &str) -> Result<(), 
                 input_schema: schema_field("inputSchema"),
                 output_schema: schema_field("outputSchema"),
                 effect,
-                required_permissions: serde_json::from_value(entry["requiredPermissions"].clone())
-                    .map_err(|_| E::Unavailable)?,
+                required_permissions: serde_json::from_value(
+                    entry
+                        .get("requiredPermissions")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                )
+                .map_err(|_| E::Unavailable)?,
                 origin: None,
             },
             provider: None,
@@ -179,43 +193,46 @@ async fn entries(
     kind: ExtensionEntryKind,
     extension: Option<&str>,
 ) -> Result<(Vec<Entry>, String), E> {
-    let snapshot = apps
-        .store
-        .tool_snapshot(authentication.clone(), kind)
-        .await?;
+    let mut providers = Vec::new();
+    let access = authentication.access();
+    let mut cursor = None;
+    loop {
+        let page = apps
+            .m6
+            .list(&access, cursor, 100)
+            .await
+            .map_err(|_| E::Unavailable)?;
+        providers.extend(page.extensions.into_iter().filter(|r| {
+            r.desired_state == app::ExtensionDesiredState::Enabled
+                && r.quarantine_state == app::ExtensionQuarantineState::Clear
+        }));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
     let mut evidence = json!({"auth":authentication.binding(),"kind":kind,"extension":extension});
     let mut entries = if kind == ExtensionEntryKind::Mcp {
         builtin_entries(capabilities)?
     } else {
         Vec::new()
     };
-    for provider in snapshot.providers {
-        if extension.is_some_and(|id| id != provider.record.extension_id) {
+    for provider in providers {
+        if extension.is_some_and(|id| id != provider.extension_id) {
             continue;
         }
-        let path = std::path::PathBuf::from(&provider.locator);
-        let verified = tokio::task::spawn_blocking(move || {
-            alcomd_extensions::inspect_extension_directory(&path)
-        })
-        .await
-        .map_err(|_| E::Unavailable)?
-        .map_err(|_| E::ProviderUnavailable)?;
-        if verified.package_digest != provider.record.package_digest
-            || verified.manifest.id != provider.record.extension_id
-        {
-            return Err(E::ProviderUnavailable);
-        }
         let origin = app::ToolOrigin {
-            extension_id: provider.record.extension_id.clone(),
-            package_digest: app::encode_hex(&provider.record.package_digest),
-            version: provider.record.version.clone(),
+            extension_id: provider.extension_id.clone(),
+            package_digest: app::encode_hex(&provider.package_digest),
+            version: provider.version.clone(),
         };
         let declarations = match kind {
-            ExtensionEntryKind::Mcp => verified.mcp_tools,
-            ExtensionEntryKind::Cli => verified.cli_commands,
+            ExtensionEntryKind::Mcp => &provider.evidence.mcp_tools,
+            ExtensionEntryKind::Cli => &provider.evidence.cli_commands,
+            ExtensionEntryKind::Page => return Err(E::InvalidInput),
         };
         for declaration in declarations {
-            let mut descriptor = app::ToolDescriptor::extension(origin.clone(), &declaration)?;
+            let mut descriptor = app::ToolDescriptor::extension(origin.clone(), declaration)?;
             if kind == ExtensionEntryKind::Cli {
                 descriptor.name.clone_from(&declaration.name);
                 descriptor.title.clone_from(&declaration.title);
@@ -226,7 +243,7 @@ async fn entries(
             entries.push(Entry {
                 descriptor,
                 provider: Some(provider.clone()),
-                declaration: Some(declaration),
+                declaration: Some(declaration.clone()),
             });
         }
     }
@@ -313,19 +330,210 @@ fn catalog(
         catalog_fingerprint: fingerprint,
     })
 }
-struct CancelOnDrop(Arc<AtomicBool>);
-impl Drop for CancelOnDrop {
+
+/// Admission and completion share one durable receipt for all three front ends.
+/// Dropping the requester cannot make an externally dispatched action safe to retry.
+struct Interrupted {
+    store: alcomd_store::StateStoreHandle,
+    call_id: Option<String>,
+    execution_id: String,
+    context: Option<app::ExtensionLogContext>,
+}
+impl Drop for Interrupted {
     fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::Release);
+        let Some(id) = self.call_id.take() else {
+            return;
+        };
+        let store = self.store.clone();
+        let execution_id = self.execution_id.clone();
+        let context = self.context.take();
+        tokio::spawn(async move {
+            if let Some(ctx) = context {
+                let _ = store
+                    .record_extension_observation(
+                        ctx,
+                        "interrupted".into(),
+                        app::LogOutcome::Unknown,
+                    )
+                    .await;
+            }
+            let result = app::ToolCallResult {
+                data: Value::Null,
+                execution_id,
+                operation_ids: Vec::new(),
+                replayed: false,
+                error: Some(E::WriteOutcomeUnknown),
+            };
+            let _ = store
+                .entry_finish(id, result, now().unwrap_or_default())
+                .await;
+        });
     }
+}
+
+pub(super) struct Invocation<'a> {
+    pub provider: &'a app::ExtensionRecord,
+    pub kind: ExtensionEntryKind,
+    pub name: &'a str,
+    pub key: app::IdempotencyKey,
+    pub fingerprint: String,
+    pub params: Value,
+    pub schema: Option<&'a Value>,
+    pub session: Option<&'a app::ExtensionInstance>,
+}
+pub(super) async fn invoke(
+    apps: &Applications,
+    access: &app::AccessContext,
+    mut request: Invocation<'_>,
+) -> Result<app::ToolCallResult, E> {
+    let record = request.provider;
+    let principal = access.principal().clone();
+    let (call_id, execution_id) = match apps
+        .store
+        .entry_begin(
+            EntryRequest {
+                principal: principal.clone(),
+                extension_id: record.extension_id.clone(),
+                kind: request.kind,
+                name: request.name.into(),
+                key: request.key,
+                fingerprint: request.fingerprint,
+                package_digest: record.package_digest,
+                generation: record.lifecycle_generation.get(),
+            },
+            now()?,
+        )
+        .await?
+    {
+        EntryStart::Receipt(result) => return Ok(result),
+        EntryStart::Dispatch {
+            call_id,
+            execution_id,
+        } => (call_id, execution_id),
+    };
+    let mut interruption = Interrupted {
+        store: apps.store.clone(),
+        call_id: Some(call_id.clone()),
+        execution_id: execution_id.clone(),
+        context: None,
+    };
+    let result = async {
+        let instance = if let Some(session) = request.session {
+            session.clone()
+        } else {
+            apps.m6
+                .ensure_started(principal.clone(), record.extension_id.clone())
+                .await
+                .map_err(|_| E::ProviderUnavailable)?
+        };
+        if instance.package_digest != record.package_digest
+            || instance.lifecycle_generation != record.lifecycle_generation
+        {
+            return Err(E::RevisionConflict);
+        }
+        apps.store
+            .entry_bind(call_id.clone(), instance.clone())
+            .await?;
+        let ctx = app::ExtensionLogContext {
+            instance: instance.clone(),
+            owner: principal,
+            actor: access.actor().to_owned(),
+            execution_id: execution_id.clone(),
+            parent_execution_id: None,
+        };
+        apps.store
+            .record_extension_observation(
+                ctx.clone(),
+                "dispatched".into(),
+                app::LogOutcome::Started,
+            )
+            .await?;
+        interruption.context = Some(ctx.clone());
+        request.params["callId"] = json!(call_id);
+        request.params["executionId"] = json!(execution_id);
+        let method = if request.kind == ExtensionEntryKind::Page {
+            "pages.dispatch"
+        } else {
+            "entry.invoke"
+        };
+        let result = apps
+            .extension_runtime
+            .request(&instance, method, request.params, Some(ctx.clone()))
+            .await;
+        let (step, outcome) = match &result {
+            Ok(_) => ("returned", app::LogOutcome::Succeeded),
+            Err(e) if e.code() == app::M6ErrorCode::TimedOut => {
+                ("timed_out", app::LogOutcome::Unknown)
+            }
+            Err(e)
+                if matches!(
+                    e.code(),
+                    app::M6ErrorCode::InvalidInput
+                        | app::M6ErrorCode::Busy
+                        | app::M6ErrorCode::RevisionConflict
+                ) =>
+            {
+                ("returned", app::LogOutcome::Failed)
+            }
+            Err(_) => ("interrupted", app::LogOutcome::Unknown),
+        };
+        apps.store
+            .record_extension_observation(ctx, step.into(), outcome)
+            .await?;
+        let value = result.map_err(|e| match e.code() {
+            app::M6ErrorCode::InvalidInput => E::InvalidInput,
+            app::M6ErrorCode::Busy => E::InProgress,
+            app::M6ErrorCode::RevisionConflict => E::RevisionConflict,
+            _ => E::WriteOutcomeUnknown,
+        })?;
+        let size = if request.kind == ExtensionEntryKind::Page {
+            512 * 1024
+        } else {
+            app::MCP_TOOLS_BYTES - 1024
+        };
+        if !rpc::has_safe_wire_numbers(&value)
+            || serde_json::to_vec(&value)
+                .map_err(|_| E::OutputInvalid)?
+                .len()
+                > size
+            || request
+                .schema
+                .is_some_and(|schema| !app::entry_value_matches(schema, &value))
+        {
+            return Err(E::OutputInvalid);
+        }
+        if request.kind == ExtensionEntryKind::Page {
+            // Replays must be safe even after the original provider has been removed.
+            let page = record
+                .evidence
+                .pages
+                .iter()
+                .find(|page| page.id == request.name)
+                .ok_or(E::OutputInvalid)?;
+            super::m7_rpc::validate_snapshot(&value, &page.components)?;
+        }
+        Ok(value)
+    }
+    .await;
+    let result = app::ToolCallResult {
+        data: result.as_ref().ok().cloned().unwrap_or(Value::Null),
+        execution_id,
+        operation_ids: Vec::new(),
+        replayed: false,
+        error: result.err(),
+    };
+    let final_result = apps.store.entry_finish(call_id, result, now()?).await?;
+    interruption.call_id = None;
+    Ok(final_result)
 }
 async fn call(
     apps: &Applications,
-    state: &ConnectionState,
+    access: &app::AccessContext,
     authentication: app::ToolAuthentication,
     request: app::ToolCallRequest,
     kind: ExtensionEntryKind,
     extension: Option<&str>,
+    capabilities: &HashSet<String>,
 ) -> Result<app::ToolCallResult, E> {
     if request.name.len() > 64
         || serde_json::to_vec(&request.arguments)
@@ -336,174 +544,56 @@ async fn call(
     {
         return Err(E::InvalidInput);
     }
-    let (items, _) = entries(
-        apps,
-        authentication.clone(),
-        &HashSet::new(),
-        kind,
-        extension,
-    )
-    .await?;
+    let mut arguments = request.arguments;
+    let (key, explicit) = match arguments
+        .as_object_mut()
+        .and_then(|obj| obj.remove("idempotency_key"))
+    {
+        None => (app::OperationId::new().to_string(), false),
+        Some(Value::String(s)) => (s, true),
+        _ => return Err(E::InvalidInput),
+    };
+    let key = app::IdempotencyKey::parse(key).map_err(|_| E::InvalidInput)?;
+    let request_fingerprint = app::tool_request_fingerprint(&request.name, &arguments)?;
+    if explicit
+        && let Some(result) = apps
+            .store
+            .entry_receipt(
+                access.principal().clone(),
+                kind,
+                extension.map(str::to_owned),
+                request.name.clone(),
+                key.clone(),
+                request_fingerprint.clone(),
+            )
+            .await?
+    {
+        return Ok(result);
+    }
+    let (items, fingerprint) = entries(apps, authentication, capabilities, kind, extension).await?;
+    if request
+        .catalog_fingerprint
+        .as_ref()
+        .is_some_and(|v| *v != fingerprint)
+    {
+        return Err(E::RevisionConflict);
+    }
     let entry = items
         .into_iter()
         .find(|e| e.descriptor.name == request.name)
-        .ok_or(E::PermissionDenied)?;
+        .ok_or(E::ProviderUnavailable)?;
     let provider = entry.provider.ok_or(E::InvalidInput)?;
     let declaration = entry.declaration.ok_or(E::InvalidInput)?;
-    let extension_lock = apps
-        .locks
-        .acquire(vec![app::ResourceKey::Extension(
-            provider.record.extension_id.clone(),
-        )])
-        .await;
-    use app::M6Store;
-    let current = apps
-        .store
-        .get_extension(provider.owner.clone(), provider.record.extension_id.clone())
-        .await
-        .map_err(|_| E::ProviderUnavailable)?;
-    if current.package_digest != provider.record.package_digest
-        || current.desired_state != app::ExtensionDesiredState::Enabled
-        || current.quarantine_state != app::ExtensionQuarantineState::Clear
-    {
-        return Err(E::ProviderUnavailable);
+    if !app::entry_value_matches(&declaration.input_schema, &arguments) {
+        return Err(E::InvalidInput);
     }
-
-    let effect = declaration.effect()?;
-    let mut arguments = request.arguments.clone();
-    let mut control = json!({});
-    let mut call_id = app::OperationId::new().to_string();
-    if effect.writes() {
-        let fields: &[&str] = match effect {
-            app::ToolEffect::Plan => &["idempotency_key"],
-            app::ToolEffect::Apply => {
-                &["plan_id", "expected_revision", "idempotency_key", "confirm"]
-            }
-            app::ToolEffect::Cancel => &["operation_id", "expected_revision", "idempotency_key"],
-            _ => &[],
-        };
-        for field in fields {
-            control[*field] = arguments
-                .as_object_mut()
-                .ok_or(E::InvalidInput)?
-                .remove(*field)
-                .ok_or(E::InvalidInput)?;
-        }
-        let key = control["idempotency_key"].as_str().ok_or(E::InvalidInput)?;
-        app::IdempotencyKey::parse(key.to_owned()).map_err(|_| E::InvalidInput)?;
-        if effect == app::ToolEffect::Apply || effect == app::ToolEffect::Cancel {
-            let field = if effect == app::ToolEffect::Apply {
-                "plan_id"
-            } else {
-                "operation_id"
-            };
-            app::OperationId::parse(control[field].as_str().ok_or(E::InvalidInput)?)
-                .map_err(|_| E::InvalidInput)?;
-            let rev = control["expected_revision"]
-                .as_u64()
-                .ok_or(E::InvalidInput)?;
-            if !(1..=9_007_199_254_740_991).contains(&rev) {
-                return Err(E::InvalidInput);
-            }
-        }
-        if effect == app::ToolEffect::Apply && control["confirm"] != true {
-            return Err(E::InvalidInput);
-        }
-        let origin = entry.descriptor.origin.clone().ok_or(E::Unavailable)?;
-        let fingerprint = app::tool_request_fingerprint(
-            &format!(
-                "{}/{}/{}/{}",
-                kind.as_str(),
-                origin.extension_id,
-                origin.package_digest,
-                declaration.name
-            ),
-            &request.arguments,
-        )?;
-        let (id, accepted, status) = apps
-            .store
-            .tool_begin(
-                authentication.clone(),
-                app::ToolWriteAdmission {
-                    origin,
-                    kind,
-                    name: declaration.name.clone(),
-                    key: key.to_owned(),
-                    fingerprint,
-                    permissions: declaration.permissions(),
-                    effect,
-                },
-            )
-            .await?;
-        call_id = id;
-        if status != "new" {
-            return Ok(app::ToolCallResult {
-                data: Value::Null,
-                core_effect: accepted.clone(),
-                replayed: true,
-                error: if status == "running" {
-                    Some(E::InProgress)
-                } else if accepted.is_none() {
-                    Some(E::Interrupted)
-                } else {
-                    None
-                },
-            });
-        }
-    }
-    let snapshot = apps
-        .store
-        .tool_snapshot(authentication.clone(), kind)
-        .await?;
-    let active = Arc::new(AtomicBool::new(true));
-    let _cancel = CancelOnDrop(active.clone());
-    let authority = app::ToolInvocation {
-        kind,
-        call_id: call_id.clone(),
-        principal: snapshot.principal.clone(),
-        origin: entry.descriptor.origin.ok_or(E::Unavailable)?,
-        declaration,
-        authentication,
-        lease: None,
-        control,
-        active,
-        deadline_ms: now()?.checked_add(10000).ok_or(E::Unavailable)?,
-    };
-    // Keep the finalizer alive if the protocol future is dropped. CancelOnDrop only
-    // revokes this invocation; it never cancels an already accepted Core Operation.
-    let runtime = apps.extension_runtime.clone();
-    let store = apps.store.clone();
-    let connection = state.clone();
-    let principal = snapshot.principal;
-    tokio::spawn(async move {
-        let _extension_lock = extension_lock;
-        let result = runtime
-            .invoke_tool(provider, authority, arguments, connection)
-            .await;
-        let core_effect = if effect.writes() {
-            store
-                .tool_finish(call_id, principal, result.is_err())
-                .await
-                .map_err(|_| E::WriteOutcomeUnknown)?
-        } else {
-            None
-        };
-        Ok(app::ToolCallResult {
-            data: result.as_ref().cloned().unwrap_or(Value::Null),
-            core_effect,
-            replayed: false,
-            error: result.err(),
-        })
-    })
-    .await
-    .map_err(|_| {
-        if effect.writes() {
-            E::WriteOutcomeUnknown
-        } else {
-            E::ProviderUnavailable
-        }
-    })?
+    invoke(apps,access,Invocation{
+        provider:&provider,kind,name:&request.name,key,fingerprint:request_fingerprint,
+        params:json!({"name":declaration.name,"kind":kind,"handler":declaration.handler.as_ref().unwrap_or(&declaration.name),"arguments":arguments}),
+        schema:Some(&declaration.output_schema),session:None,
+    }).await
 }
+
 pub(super) async fn dispatch(
     request: rpc::RequestEnvelope,
     state: &ConnectionState,
@@ -519,6 +609,7 @@ pub(super) async fn dispatch(
     let capability = match kind {
         ExtensionEntryKind::Cli => rpc::CAPABILITY_EXTENSION_CLI_COMMANDS_V1,
         ExtensionEntryKind::Mcp => rpc::CAPABILITY_MCP_EXTENSION_TOOLS_V1,
+        ExtensionEntryKind::Page => rpc::CAPABILITY_EXTENSIONS_PAGES_V1,
     };
     if let Some(action) = super::require_capability(&request.id, state, capability) {
         return action;
@@ -547,42 +638,9 @@ pub(super) async fn dispatch(
                 let (extension, params) = if kind == ExtensionEntryKind::Cli {
                     let q: rpc::ExtensionCliCommandsInvokeParams = serde_json::from_value(request.params).map_err(|_| E::InvalidInput)?;
                     if !alcomd_extensions::valid_extension_id(&q.extension_id) {return Err(E::InvalidInput);}
-                    (Some(q.extension_id),app::ToolCallRequest {name:q.name, arguments:q.arguments})
+                    (Some(q.extension_id),app::ToolCallRequest {name:q.name, arguments:q.arguments,catalog_fingerprint:q.catalog_fingerprint})
                 } else { (None, serde_json::from_value(request.params).map_err(|_| E::InvalidInput)?) };
-                let mut result = call(
-                    apps,
-                    state,
-                    authentication,
-                    params, kind, extension.as_deref(),
-                )
-                .await?;
-                if let Some(effect) = result.core_effect.as_mut()
-                    && effect["kind"] == "plan"
-                {
-                    use app::M4Store;
-                    let id = app::PlanId::parse(effect["planId"].as_str().ok_or(E::Unavailable)?)
-                        .map_err(|_| E::Unavailable)?;
-                    let plan = apps
-                        .store
-                        .get_package_plan(access.principal().clone(), id)
-                        .await
-                        .map_err(|_| E::Unavailable)?;
-                    effect["plan"] = serde_json::to_value(super::m4_rpc::plan_to_rpc(plan))
-                        .map_err(|_| E::Unavailable)?;
-                }
-                if serde_json::to_vec(&result)
-                    .map_err(|_| E::Unavailable)?
-                    .len()
-                    > app::MCP_TOOLS_BYTES
-                {
-                    result.data = Value::Null;
-                    if let Some(effect) = result.core_effect.as_mut()
-                        && let Some(object) = effect.as_object_mut()
-                    {
-                        object.remove("plan");
-                    }
-                    result.error = Some(E::ResourceLimit);
-                }
+                let result=call(apps,access,authentication,params,kind,extension.as_deref(),&state.capabilities).await?;
                 serde_json::to_value(result).map_err(|_| E::Unavailable)
             }
             _ => Err(E::InvalidInput),
@@ -594,121 +652,6 @@ pub(super) async fn dispatch(
         Err(e) => failure(id, e),
     }
 }
-/// Closed typed Host operations; no arbitrary RPC pass-through and no owner context.
-pub(super) async fn business(
-    apps: &Applications,
-    state: &ConnectionState,
-    authority: app::ToolInvocation,
-    capability: &str,
-    mut input: Value,
-) -> Result<Value, app::M6Error> {
-    use app::ToolOperation as O;
-    let (op, method) = match capability {
-        "host-operations.projects.list" => (O::ProjectsList, rpc::METHOD_PROJECTS_LIST),
-        "host-operations.projects.get" => (O::ProjectsGet, rpc::METHOD_PROJECTS_GET),
-        "host-operations.packages.planUninstall" => {
-            (O::PlanUninstall, rpc::METHOD_PACKAGES_PLAN_REMOVE)
-        }
-        "host-operations.packages.applyPlan" => (O::ApplyPlan, rpc::METHOD_PACKAGES_APPLY_PLAN),
-        "host-operations.operations.get" => (O::OperationGet, rpc::METHOD_OPERATIONS_GET),
-        "host-operations.operations.cancel" => (O::OperationCancel, rpc::METHOD_OPERATIONS_CANCEL),
-        _ => return Ok(json!({"error":"permission_denied"})),
-    };
-    let access = match apps.store.tool_check(authority.clone(), Some(op)).await {
-        Ok(access) => access.with_actor(state.actor.clone()),
-        Err(e) => return Ok(json!({"error":e})),
-    };
-    if op == O::ApplyPlan || op == O::OperationCancel {
-        if input != json!({}) {
-            return Ok(json!({"error":"invalid_input"}));
-        }
-        let control = &authority.control;
-        input = if op == O::ApplyPlan {
-            json!({
-                "planId": control["plan_id"],
-                "idempotencyKey": control["idempotency_key"],
-            })
-        } else {
-            json!({
-                "operationId": control["operation_id"],
-                "expectedRevision": control["expected_revision"],
-                "idempotencyKey": control["idempotency_key"],
-            })
-        };
-    }
-    let dispatch = app::with_tool_invocation(
-        authority.clone(),
-        app::with_log_caller(
-            apps.store.clone(),
-            &access,
-            super::dispatch_m2(
-                rpc::RequestEnvelope {
-                    id: app::OperationId::new().to_string(),
-                    method: method.into(),
-                    params: input,
-                },
-                state,
-                apps,
-                &access,
-            ),
-        ),
-    );
-    let response = match &authority.authentication {
-        app::ToolAuthentication::Native(_) => dispatch.await,
-        auth => app::with_workflow_authentication(auth.clone(), dispatch).await,
-    }
-    .response;
-    if !op.effect().writes()
-        && let Err(e) = apps.store.tool_check(authority, Some(op)).await
-    {
-        return Ok(json!({"error":e}));
-    }
-    if let Some(result) = response.get("result") {
-        // Expose the same safe project information as the builtin MCP tools, never local paths.
-        fn project(value: &Value, detail: bool) -> Value {
-            let mut output = json!({});
-            for field in [
-                "projectId",
-                "revision",
-                "contentRevision",
-                "displayName",
-                "projectType",
-                "unityVersion",
-                "directoryState",
-            ] {
-                if let Some(v) = value.get(field) {
-                    output[field] = v.clone();
-                }
-            }
-            if detail {
-                for field in [
-                    "vpmManifest",
-                    "upmManifest",
-                    "directDependencies",
-                    "lockedDependencies",
-                ] {
-                    if let Some(v) = value.get(field) {
-                        output[field] = v.clone();
-                    }
-                }
-            }
-            output
-        }
-        let result = match op {
-            O::ProjectsList => {
-                json!({"projects":result["projects"].as_array().map(|a|a.iter().map(|v|project(v,false)).collect::<Vec<_>>()).unwrap_or_default(),"nextCursor":result.get("nextCursor")})
-            }
-            O::ProjectsGet => json!({"project":project(&result["project"],true)}),
-            _ => result.clone(),
-        };
-        return Ok(json!({"ok":result}));
-    }
-    let code = response["error"]["code"].as_str().unwrap_or("unavailable");
-    Ok(
-        json!({"error":match code{"permission_denied"=>"permission_denied","revision_conflict"=>"revision_conflict","idempotency_conflict"=>"idempotency_conflict","invalid_request"=>"invalid_input",_=>"unavailable"}}),
-    )
-}
-
 #[cfg(test)]
 mod connection_access_tests {
     use super::*;

@@ -207,6 +207,7 @@ struct RawPaths {
 #[serde(deny_unknown_fields)]
 struct RawWindow {
     remember_state: bool,
+    run_in_background: bool,
     fullscreen: bool,
 }
 
@@ -322,6 +323,7 @@ fn parse_settings(text: &str) -> Result<ConfigSnapshot, ConfigStoreError> {
                 _ => return Err(ConfigStoreError::Corrupt),
             },
             window: ConfigWindowSettings {
+                run_in_background: raw.window.run_in_background,
                 fullscreen: raw.window.fullscreen,
                 remember_state: raw.window.remember_state,
             },
@@ -467,8 +469,10 @@ fn serialize_settings_base(snapshot: &ConfigSnapshot) -> Vec<u8> {
         }
     }
     contents.push_str(&format!(
-        "\n[window]\nremember_state = {}\nfullscreen = {}\n",
-        snapshot.settings.window.remember_state, snapshot.settings.window.fullscreen
+        "\n[window]\nremember_state = {}\nfullscreen = {}\nrun_in_background = {}\n",
+        snapshot.settings.window.remember_state,
+        snapshot.settings.window.fullscreen,
+        snapshot.settings.window.run_in_background
     ));
     contents.push_str(&format!(
         "\n[projects]\nauto_discover = {}\n\n[backups]\ncompression_mode = \"{}\"\ninclude_vpm_packages = {}\ninclude_library = {}\n",
@@ -1183,6 +1187,7 @@ mod tests {
                         update_source: None,
                         window: Some(ConfigWindowUpdate {
                             remember_state: Some(remember_state),
+                            run_in_background: None,
                             fullscreen: None,
                         }),
                         paths: None,
@@ -1215,6 +1220,7 @@ mod tests {
                     update_source: None,
                     window: Some(ConfigWindowUpdate {
                         remember_state: Some(true),
+                        run_in_background: None,
                         fullscreen: None
                     }),
                     unity: Some(ConfigUnityUpdate {
@@ -2255,7 +2261,7 @@ part",
     }
 
     #[test]
-    fn fullscreen_roundtrips_and_is_required() {
+    fn fullscreen_and_background_preferences_roundtrip_and_are_required() {
         let root = temporary_path("config-fullscreen");
         let path = root.join("settings.toml");
         fs::create_dir_all(&root).expect("fixture");
@@ -2264,10 +2270,15 @@ part",
         saved.revision = 41;
         saved.settings.window.remember_state = true;
         saved.settings.window.fullscreen = true;
+        saved.settings.window.run_in_background = true;
         store.publish(&saved).expect("publish fullscreen");
         assert_eq!(store.initialize(), Ok(saved.clone()));
         let canonical = fs::read_to_string(&path).expect("canonical");
         assert!(canonical.contains("fullscreen = true\n"));
+        assert!(canonical.contains("run_in_background = true\n"));
+        fs::write(&path, canonical.replace("run_in_background = true\n", ""))
+            .expect("missing preference");
+        assert!(store.load().is_err());
         for value in ["null", "\"true\"", "1"] {
             let invalid = canonical.replace("fullscreen = true", &format!("fullscreen = {value}"));
             fs::write(&path, &invalid).expect("invalid current");

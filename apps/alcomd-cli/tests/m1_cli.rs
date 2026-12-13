@@ -788,12 +788,12 @@ async fn cli_lists_clients_with_grouped_connections_and_keeps_offline_clients() 
     assert!(daemon.await.expect("stop isolated Core").is_ok());
 }
 
-#[path = "../../../crates/alcomd-testing/fixtures/m8/entry_package.rs"]
-mod signed_entries;
+#[path = "../../../crates/alcomd-testing/fixtures/m8/mcp_package.rs"]
+mod native_entries;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn installed_extension_commands_run_through_the_native_cli() {
-    use alcomd_protocol::{ExtensionPlan, OperationState};
+    use alcomd_protocol::OperationState;
     fn successful(output: std::process::Output) -> serde_json::Value {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("CLI response")["result"]
@@ -822,48 +822,18 @@ async fn installed_extension_commands_run_through_the_native_cli() {
     wait_until_ready(config.clone()).await;
     let mut owner = AlcomdClient::connect(config).await.expect("native owner");
     let archive = root.join("test.alcomdextension");
-    signed_entries::package_with_install_requirements(&archive, false);
-    let response = successful(run_group_cli(
-        runtime.clone(),
-        &[
-            "extension",
-            "plan-install",
-            archive.to_str().expect("fixture path"),
-            "--dry-run",
-            "--yes",
-        ],
-    ));
-    let plan: ExtensionPlan =
-        serde_json::from_value(response["plan"].clone()).expect("complete signed plan");
-    let unconfirmed = run_group_cli(
-        runtime.clone(),
-        &[
-            "extension",
-            "apply-install",
-            &plan.plan_id,
-            "--plan-fingerprint",
-            &plan.plan_fingerprint,
-            "--idempotency-key",
-            "cli-install-entry",
-        ],
-    );
-    assert!(!unconfirmed.status.success());
-    let rejected: serde_json::Value =
-        serde_json::from_slice(&unconfirmed.stderr).expect("confirmation response");
-    assert_eq!(rejected["error"]["code"], "confirmation_required");
-    let result = successful(run_group_cli(
-        runtime.clone(),
-        &[
-            "extension",
-            "apply-install",
-            &plan.plan_id,
-            "--plan-fingerprint",
-            &plan.plan_fingerprint,
-            "--idempotency-key",
-            "cli-install-entry",
-            "--yes",
-        ],
-    ));
+    native_entries::package(&archive, false);
+    let direct = [
+        "extension",
+        "install",
+        archive.to_str().expect("fixture path"),
+        "--idempotency-key",
+        "cli-install-entry",
+    ];
+    let result = successful(run_group_cli(runtime.clone(), &direct));
+    let replay = successful(run_group_cli(runtime.clone(), &direct));
+    assert_eq!(result["operationId"], replay["operationId"]);
+    assert_eq!(replay["replayed"], true);
     let operation = result["operationId"]
         .as_str()
         .expect("install operation")
@@ -884,7 +854,43 @@ async fn installed_extension_commands_run_through_the_native_cli() {
     })
     .await
     .expect("install deadline");
-    let id = signed_entries::ID;
+    let id = native_entries::ID;
+    let update_args = [
+        "extension",
+        "update",
+        id,
+        archive.to_str().expect("fixture path"),
+        "--data-choice",
+        "reuse",
+    ];
+    let update = successful(run_group_cli(runtime.clone(), &update_args));
+    let updated = update["operationId"].as_str().expect("direct update");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match owner
+                .operation_get(updated.into())
+                .await
+                .expect("update status")
+                .state
+            {
+                OperationState::Succeeded => break,
+                OperationState::Failed | OperationState::Cancelled => panic!("update failed"),
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    })
+    .await
+    .expect("update deadline");
+    std::fs::remove_file(&archive).expect("remove disposable input after update");
+    let recovered = successful(run_group_cli(runtime.clone(), &direct));
+    assert_eq!(result["operationId"], recovered["operationId"]);
+    assert_eq!(recovered["replayed"], true);
+    let mut changed = direct.to_vec();
+    changed.push("--enable");
+    let conflict = run_group_cli(runtime.clone(), &changed);
+    assert!(!conflict.status.success());
+    let failure: serde_json::Value = serde_json::from_slice(&conflict.stderr).expect("conflict");
+    assert_eq!(failure["error"]["code"], "idempotency_conflict");
     let record = owner
         .extension_get(id.into())
         .await
@@ -940,15 +946,118 @@ async fn installed_extension_commands_run_through_the_native_cli() {
         "echo",
         "--arguments",
         r#"{"text":"cli"}"#,
+        "--idempotency-key",
+        "cli-echo-1",
+        "--catalog-fingerprint",
+        page["result"]["catalogFingerprint"]
+            .as_str()
+            .expect("snapshot"),
     ];
+    let mut outdated = echo;
+    *outdated.last_mut().expect("fingerprint") =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+    assert!(!run_group_cli(runtime.clone(), &outdated).status.success());
     let output = run_group_cli(runtime.clone(), &echo);
     assert!(output.status.success(), "{output:?}");
     let response: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("command reply");
     assert_eq!(response["result"]["data"], serde_json::json!({"cli":"cli"}));
+    let replay = successful(run_group_cli(runtime.clone(), &echo));
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["executionId"], response["result"]["executionId"]);
+    let query = serde_json::json!({"source":"extension_report","extensionId":id,"relatedExecutionId":replay["executionId"]});
+    let history = successful(run_group_cli(
+        runtime.clone(),
+        &["logs", "read", "--filter", &query.to_string()],
+    ));
+    assert_eq!(history["entries"].as_array().expect("activity").len(), 1);
+    assert_eq!(history["entries"][0]["details"], "Test message processed");
     let mut dry = vec!["--dry-run", "--yes"];
     dry.extend(echo);
-    assert!(!run_group_cli(runtime, &dry).status.success());
+    assert!(!run_group_cli(runtime.clone(), &dry).status.success());
+    let disabled = successful(run_group_cli(
+        runtime.clone(),
+        &[
+            "extension",
+            "disable",
+            id,
+            "--expected-revision",
+            &enabled["extension"]["revision"].to_string(),
+            "--idempotency-key",
+            "cli-disable-entry",
+            "--yes",
+        ],
+    ));
+    let removed = successful(run_group_cli(
+        runtime.clone(),
+        &["extension", "commands", "--extension-id", id],
+    ));
+    assert_eq!(removed["commands"], serde_json::json!([]));
+    let mut fresh = echo;
+    fresh[7] = "cli-echo-new";
+    let check_receipt = || {
+        for args in [&echo[..], &echo[..8]] {
+            let receipt = successful(run_group_cli(runtime.clone(), args));
+            assert_eq!(receipt["replayed"], true);
+            assert_eq!(receipt["executionId"], response["result"]["executionId"]);
+            assert_eq!(receipt["data"], response["result"]["data"]);
+        }
+        let denied = run_group_cli(runtime.clone(), &fresh[..8]);
+        assert!(!denied.status.success());
+        let failure: serde_json::Value =
+            serde_json::from_slice(&denied.stderr).expect("missing provider");
+        assert_eq!(failure["error"]["code"], "mcp_tool_provider_unavailable");
+        let mut conflicting = echo;
+        conflicting[5] = r#"{"text":"changed"}"#;
+        let conflict = run_group_cli(runtime.clone(), &conflicting);
+        assert!(!conflict.status.success());
+        let failure: serde_json::Value =
+            serde_json::from_slice(&conflict.stderr).expect("key conflict");
+        assert_eq!(failure["error"]["code"], "idempotency_conflict");
+    };
+    check_receipt();
+    let uninstall = successful(run_group_cli(
+        runtime.clone(),
+        &[
+            "extension",
+            "plan-uninstall",
+            id,
+            "--expected-revision",
+            &disabled["extension"]["revision"].to_string(),
+        ],
+    ));
+    let accepted = successful(run_group_cli(
+        runtime.clone(),
+        &[
+            "extension",
+            "apply-uninstall",
+            uninstall["plan"]["planId"].as_str().expect("removal plan"),
+            "--idempotency-key",
+            "cli-uninstall-entry",
+            "--yes",
+        ],
+    ));
+    for _ in 0..500 {
+        let status = owner
+            .operation_get(
+                accepted["operationId"]
+                    .as_str()
+                    .expect("removal task")
+                    .into(),
+            )
+            .await
+            .expect("removal status");
+        if status.state == OperationState::Succeeded {
+            break;
+        }
+        assert!(!matches!(
+            status.state,
+            OperationState::Failed | OperationState::Cancelled
+        ));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(owner.extension_get(id.into()).await.is_err());
+    check_receipt();
     drop(owner);
     shutdown.store(true, Ordering::Release);
     assert!(daemon.await.expect("stop isolated Core").is_ok());

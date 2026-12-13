@@ -11,7 +11,7 @@
 - 自有合同编号固定为 1。当前定义覆盖生产者、消费者、规范、夹具与打包产物。
 - 手动创建模板时必须提供基底模板 ID 和修订，可以选择内置模板或用户模板。创建任务冻结基底内容，独立成品和导出文件只描述自己的身份、工程文件和依赖。
 - 读取时按当前结构和业务规则校验。任何来源的合规数据都可直接读取。验收覆盖现行必填字段、非法值以及失败时的数据保全，只有违反当前合同的样本断言拒绝。禁止按数据年代或废弃格式另设读写路径。
-- GUI、CLI 与 MCP 的同一业务操作具有相同权限，沿用同一 Core 用例、默认参数与计划。Core 检查真实身份、资源归属及撤销。扩展遵守授权和沙箱。
+- GUI、CLI 与 MCP 的同一业务操作具有相同权限，沿用同一 Core 用例、默认参数与计划。Core 检查真实业务主体、资源和任务归属。扩展受管调用绑定实例、执行号与子步骤。
 - 本次对开发期间的自有格式是破坏性变更。旧工作区内符合当前定义的记录可以直接使用。结构不符时报告校验错误，独立的真实 v3 导入仍使用获准的迁移入口。
 
 ### 2026-12-11 首发接口一致性
@@ -30,8 +30,8 @@
 
 交叉评审后的接入修订沿用上述 v1 合同。
 
-- 扩展 WIT 的参数保留原语义。Host 以现行 Core 字段提交包预演和 Apply，省略项目分页的缺省参数。Apply 在存储事务内继续核验扩展已经确认的内容修订。
-- CLI 包 Apply 丢失回包时返回原计划 ID。GUI 保留尚未确认的请求及原键，重连失败后仍可恢复。Portable UI 会话绑定原连接，断线后提供重新打开并读取状态的入口。
+- 原生程序通过受管通道以现行 Core 字段提交包预演和 Apply，省略项目分页的缺省参数。Apply 在存储事务内继续核验扩展已经确认的内容修订。
+- CLI 包 Apply 丢失回包时返回原计划 ID。GUI 保留尚未确认的请求及原键，重连失败后仍可恢复。扩展页面会话绑定原连接，断线后提供重新打开并读取状态的入口。
 - 仓库预览包页使用方法目录声明的专用读取预算。MCP 保留仓库预览过期和导出确认错误。扩展工具输出非法时保留 Core 已受理的操作和重放信息。
 - 备份默认值读取失败时，GUI 允许用户填写项目名称和选择绝对目标目录。
 
@@ -48,34 +48,20 @@
 | `mcp.oauth.v1` | OAuth 连接 scope、真实 Principal | OAuth 端到端及生命周期测试 |
 | `projects.register`、`projects.create`、`projects.planCopy` | 三端共用项目目录来源、目标和原始回执；绝对父目录和新名称分开校验 | 工作流工具、授权、路径、幂等复验 |
 | `unity.hub.open.v1` | 以 expectedTargetToken 复验 Hub，返回 launch_requested；所有者补充核定 | Core、GUI、SDK、Schema 和握手 |
-| 管理 WIT 1.0.0 | 当前管理接口、Core 主体与扩展各自授权 | 重建 host、guest、runtime/transport 的 deps 和 Wasm 夹具 |
+| [原生扩展 v1](native-extension-contract-review.md) | 原生进程、资源、页面、命令、工具和调用归属 | 在隔离目录验证公开声明、实际后端和中断恢复 |
 | State1 | 当前完整单一 DDL、事务和恢复 | 独立目录新建、重开、结构不符零写入 |
 | Config1 | 当前完整 TOML；prefer_prerelease 为必填持久字段；窄更新仍允许省略 | 设置、bootstrap、独立迁移器、SDK |
-| system.hello | 必填 dataSchema、configSchema 及 extensionApi；Core 报告首发存储、配置、ABI 主版本和基础 WIT world | 双 SDK、握手、类型和快照 |
+| system.hello | 必填 dataSchema、configSchema 及 extensionApi；Core 报告首发存储、配置、扩展 API 主版本和原生协议版本 | 双 SDK、握手、类型和快照 |
 | 仓库交换 | 缺省为原生；显式 legacy 表示 VCC TXT | 导入导出、管理界面和 RPC |
 | 批量安装与升级 | 默认只给动作和包 ID；显式目标、来源及仅稳定版作为可选约束 | 候选摘要、批量请求、依赖求解、MCP Schema |
 | 包来源证据 | 仓库与用户包使用显式 kind；保留两类完整证据 | RPC、领域类型、SDK、Apply |
 | 内部指纹 | 使用当前计算输入，保留用途区分，将开发迭代标签归一 | 候选分页、计划过期及磁盘重开 |
 
-权限名称沿用权限目录，现有同一业务操作按 Core 用例统一授权；保持扩展受限。不增加新权限名称。产品版本、真实 v3 迁移源、第三方格式和业务 revision 独立于合同编号。
+同一业务操作按 Core 用例统一校验。扩展没有独立权限或授权目录。产品版本、真实 v3 迁移源、第三方格式和业务 revision 独立于合同编号。
 
 ## 原生公开方法核对索引
 
-以生产注册和握手为最终核对来源。以下是当前 SDK 方法目录（连接服务与 MCP 适配方法见操作矩阵）。
-
-- backups：`backups.create`, `backups.createDefaults`, `backups.restore`, `backups.restoreDefaults`
-- events：`events.list`, `events.subscribe`
-- extensions：`extensions.applyInstall`, `extensions.applyUninstall`, `extensions.disable`, `extensions.enable`, `extensions.get`, `extensions.inspectSource`, `extensions.list`, `extensions.permissions.list`, `extensions.planInstall`, `extensions.planInstallFromSource`, `extensions.planUninstall`, `extensions.revokeGrant`, `extensions.setGrant`, `extensions.ui.close`, `extensions.ui.dispatch`, `extensions.ui.open`, `extensions.ui.refresh`
-- logs：`logs.read`
-- operations：`operations.cancel`, `operations.get`, `operations.list`
-- packages：`packages.applyPlan`, `packages.planBulk`, `packages.planDowngrade`, `packages.planInstall`, `packages.planReinstall`, `packages.planRemove`, `packages.planResolve`, `packages.planUpgrade`, `packages.getProjectInventory`, `packages.queryProjectCandidates`, `packages.userPackages.register`, `packages.userPackages.get`, `packages.userPackages.list`, `packages.userPackages.refresh`, `packages.userPackages.unregister`
-- projectTemplates：`projectTemplates.edit`, `projectTemplates.export`, `projectTemplates.get`, `projectTemplates.list`, `projectTemplates.remove`, `projectTemplates.save`
-- projects：`projects.applyCopy`, `projects.applyDeleteDirectory`, `projects.applyUnityMigration`, `projects.create`, `projects.get`, `projects.initializeVpm`, `projects.list`, `projects.planCopy`, `projects.planDeleteDirectory`, `projects.planUnityMigration`, `projects.refreshAll`, `projects.register`, `projects.setFavorite`, `projects.unregister`
-- repositories：`repositories.exportListFile`, `repositories.get`, `repositories.inspect`, `repositories.list`, `repositories.listImport.apply`, `repositories.listImport.cancel`, `repositories.listImport.inspect`, `repositories.listImport.listPackages`, `repositories.listImport.preview`, `repositories.listPackages`, `repositories.move`, `repositories.previewListExport`, `repositories.refresh`, `repositories.refreshAll`, `repositories.register`, `repositories.setCredentials`, `repositories.setDisplayName`, `repositories.unregister`
-- settings：`settings.get`, `settings.update`
-- state：`state.check`
-- system：`system.status`
-- unity：`unity.hub.open`, `unity.installations.get`, `unity.installations.list`, `unity.installations.refresh`, `unity.installations.register`, `unity.installations.remove`, `unity.launch`, `unity.getLaunchOptions`, `unity.projectLaunchConfig.clear`, `unity.projectLaunchConfig.get`, `unity.projectLaunchConfig.set`, `unity.getWriterState`
+完整方法、能力和参数以[原生 SDK 方法目录](../../specs/rpc/native-sdk-v1.methods.json)为准。公开业务、连接和 MCP 适配方法逐项对照[三端操作矩阵](M11-client-operation-matrix.md)。`scripts/check-first-release-contracts.py` 校验生产注册、方法目录与矩阵一致。
 
 ## 补充核定
 
@@ -91,7 +77,7 @@ MCP 的项目复制 Apply、备份恢复和仓库刷新使用同一原生业务�
 
 仓库刷新沿用统一的仓库快照返回值。其包清单另行分页，幂等回执只保存可还原该次公开快照的元数据。仓库来源 URL 属于可展示信息。凭据与下载认证资料遵守各自的保管边界。
 
-所有者核定 `system.hello` 固定报告 `extensionApi`，供外部 SDK 查询当前 Core 的 ABI 主版本与基础 WIT world。两者与公开 ABI 规范一致，宿主另行校验实际加载的组件接口。
+所有者核定 `system.hello` 固定报告 `extensionApi`，供外部 SDK 查询当前 Core 的扩展 API 主版本与原生协议版本。程序启动时按公开进程协议握手。
 
 v3 派生模板按 `2022.3.22f1` 转换。迁移器检查基底链的版本约束，选取该版本对应的实际工程内容，生成独立模板。合法但只支持其他版本的派生模板留在源目录，盘点和导出报告跳过数量。v3 直接归档的工程保留其实际版本。v4 的内置目录提供 Blank，以及 Avatars、Worlds 各自的 `2019.4.31f1`、`2022.3.22f1` 和 `6000.0.67f1` 模板。Unity 6 工程来源和验收范围见[Unity 6 ExecPlan](unity-6-first-release.md)。
 

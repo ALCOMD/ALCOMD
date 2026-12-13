@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 mod client_registry;
 mod events;
-mod m7;
+mod extension_pages;
 mod m7_candidates;
 pub use client_registry::*;
 mod desktop;
@@ -27,7 +27,7 @@ mod project_create;
 mod repository_list;
 
 pub use events::*;
-pub use m7::*;
+pub use extension_pages::*;
 pub use m7_candidates::*;
 mod m8_workflows;
 pub use m8_packages::*;
@@ -160,23 +160,26 @@ pub const METHOD_PROJECTS_PLAN_DELETE_DIRECTORY: &str = "projects.planDeleteDire
 pub const METHOD_PROJECTS_APPLY_DELETE_DIRECTORY: &str = "projects.applyDeleteDirectory";
 pub const METHOD_PROJECTS_PLAN_UNITY_MIGRATION: &str = "projects.planUnityMigration";
 pub const METHOD_PROJECTS_APPLY_UNITY_MIGRATION: &str = "projects.applyUnityMigration";
+pub const METHOD_EXTENSIONS_CHECK_UPDATE: &str = "extensions.checkUpdate";
+pub const METHOD_EXTENSIONS_PLAN_UPDATE: &str = "extensions.planUpdate";
+pub const METHOD_EXTENSIONS_APPLY_UPDATE: &str = "extensions.applyUpdate";
+pub const METHOD_UNITY_SESSIONS_CURRENT: &str = "unity.sessions.current";
 pub const METHOD_EXTENSIONS_LIST: &str = "extensions.list";
 pub const METHOD_EXTENSIONS_GET: &str = "extensions.get";
-pub const METHOD_EXTENSIONS_PERMISSIONS_LIST: &str = "extensions.permissions.list";
 pub const METHOD_EXTENSIONS_INSPECT_SOURCE: &str = "extensions.inspectSource";
 pub const METHOD_EXTENSIONS_PLAN_INSTALL_FROM_SOURCE: &str = "extensions.planInstallFromSource";
 pub const METHOD_EXTENSIONS_PLAN_INSTALL: &str = "extensions.planInstall";
+pub const METHOD_EXTENSIONS_INSTALL: &str = "extensions.install";
+pub const METHOD_EXTENSIONS_UPDATE: &str = "extensions.update";
 pub const METHOD_EXTENSIONS_APPLY_INSTALL: &str = "extensions.applyInstall";
 pub const METHOD_EXTENSIONS_ENABLE: &str = "extensions.enable";
 pub const METHOD_EXTENSIONS_DISABLE: &str = "extensions.disable";
 pub const METHOD_EXTENSIONS_PLAN_UNINSTALL: &str = "extensions.planUninstall";
 pub const METHOD_EXTENSIONS_APPLY_UNINSTALL: &str = "extensions.applyUninstall";
-pub const METHOD_EXTENSIONS_SET_GRANT: &str = "extensions.setGrant";
-pub const METHOD_EXTENSIONS_REVOKE_GRANT: &str = "extensions.revokeGrant";
-pub const METHOD_EXTENSIONS_UI_OPEN: &str = "extensions.ui.open";
-pub const METHOD_EXTENSIONS_UI_REFRESH: &str = "extensions.ui.refresh";
-pub const METHOD_EXTENSIONS_UI_DISPATCH: &str = "extensions.ui.dispatch";
-pub const METHOD_EXTENSIONS_UI_CLOSE: &str = "extensions.ui.close";
+pub const METHOD_EXTENSIONS_PAGES_OPEN: &str = "extensions.pages.open";
+pub const METHOD_EXTENSIONS_PAGES_REFRESH: &str = "extensions.pages.refresh";
+pub const METHOD_EXTENSIONS_PAGES_DISPATCH: &str = "extensions.pages.dispatch";
+pub const METHOD_EXTENSIONS_PAGES_CLOSE: &str = "extensions.pages.close";
 pub const METHOD_SETTINGS_GET: &str = "settings.get";
 pub const METHOD_SETTINGS_UPDATE: &str = "settings.update";
 
@@ -210,9 +213,7 @@ pub const CAPABILITY_BACKUPS_CREATE_V1: &str = "backups.create.v1";
 pub const CAPABILITY_BACKUPS_RESTORE_V1: &str = "backups.restore.v1";
 pub const CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1: &str = "extensions.remote-install.v1";
 pub const CAPABILITY_EXTENSIONS_LIFECYCLE_V1: &str = "extensions.lifecycle.v1";
-pub const CAPABILITY_EXTENSIONS_PERMISSIONS_V1: &str = "extensions.permissions.v1";
-pub const CAPABILITY_EXTENSIONS_PERMISSIONS_READ_V1: &str = "extensions.permissions.read.v1";
-pub const CAPABILITY_EXTENSIONS_UI_PORTABLE_V1: &str = "extensions.ui.portable.v1";
+pub const CAPABILITY_EXTENSIONS_PAGES_V1: &str = "extensions.pages.v1";
 
 /// Stable RPC v1 error codes implemented through M2.
 pub mod error_code {
@@ -350,30 +351,27 @@ pub mod error_code {
     pub const PROJECT_DELETE_RECOVERY_REQUIRED: &str = "project_delete_recovery_required";
     pub const UNITY_LAUNCH_FAILED: &str = "unity_launch_failed";
     pub const UNITY_LAUNCH_NOT_FOUND: &str = "unity_launch_not_found";
+    pub const EXTENSION_BUSY: &str = "extension_busy";
+    pub const EXTENSION_DATA_CHOICE_REQUIRED: &str = "extension_data_choice_required";
+    pub const EXTENSION_TIMED_OUT: &str = "extension_timed_out";
+    pub const EXTENSION_CANCELLED: &str = "extension_cancelled";
+    pub const EXTENSION_PAGE_UNAVAILABLE: &str = "extension_page_unavailable";
+    pub const EXTENSION_PAGE_SESSION_STALE: &str = "extension_page_session_stale";
+    pub const EXTENSION_PAGE_INVALID: &str = "extension_page_invalid";
+    pub const EXTENSION_ACTION_INVALID: &str = "extension_action_invalid";
     pub const EXTENSION_MANIFEST_INVALID: &str = "extension_manifest_invalid";
     pub const EXTENSION_PACKAGE_INVALID: &str = "extension_package_invalid";
     pub const EXTENSION_PACKAGE_UNTRUSTED: &str = "extension_package_untrusted";
     pub const EXTENSION_ALREADY_INSTALLED: &str = "extension_already_installed";
     pub const EXTENSION_NOT_INSTALLED: &str = "extension_not_installed";
     pub const EXTENSION_NOT_ENABLED: &str = "extension_not_enabled";
-    pub const EXTENSION_PERMISSION_DENIED: &str = "extension_permission_denied";
-    pub const EXTENSION_SCOPE_DENIED: &str = "extension_scope_denied";
     pub const EXTENSION_API_UNSUPPORTED: &str = "extension_api_unsupported";
     pub const EXTENSION_INSTANCE_STALE: &str = "extension_instance_stale";
     pub const EXTENSION_RESOURCE_LIMIT: &str = "extension_resource_limit";
     pub const EXTENSION_CRASHED: &str = "extension_crashed";
     pub const EXTENSION_QUARANTINED: &str = "extension_quarantined";
     pub const EXTENSION_PLAN_STALE: &str = "extension_plan_stale";
-    pub const EXTENSION_DATA_QUOTA_EXCEEDED: &str = "extension_data_quota_exceeded";
     pub const EXTENSION_RECOVERY_REQUIRED: &str = "extension_recovery_required";
-    pub const EXTENSION_UI_NOT_AVAILABLE: &str = "extension_ui_not_available";
-    pub const EXTENSION_UI_PROTOCOL_UNSUPPORTED: &str = "extension_ui_protocol_unsupported";
-    pub const EXTENSION_UI_SESSION_NOT_FOUND: &str = "extension_ui_session_not_found";
-    pub const EXTENSION_UI_SESSION_STALE: &str = "extension_ui_session_stale";
-    pub const EXTENSION_UI_SNAPSHOT_STALE: &str = "extension_ui_snapshot_stale";
-    pub const EXTENSION_UI_DOCUMENT_INVALID: &str = "extension_ui_document_invalid";
-    pub const EXTENSION_UI_ACTION_INVALID: &str = "extension_ui_action_invalid";
-    pub const EXTENSION_UI_LIMIT_EXCEEDED: &str = "extension_ui_limit_exceeded";
 }
 
 /// JSON-RPC-inspired request envelope.
@@ -847,7 +845,7 @@ pub struct HelloResult {
     /// Schema of the public configuration.
     #[serde(deserialize_with = "deserialize_schema_version")]
     pub config_schema: u32,
-    /// Extension ABI major and base world supported by the running Core.
+    /// Extension API and process protocol versions supported by the running Core.
     #[serde(deserialize_with = "current_extension_api")]
     pub extension_api: ExtensionApiInfo,
 }
@@ -872,21 +870,21 @@ fn package_change_set_version<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-const BASE_EXTENSION_WORLD: &str = "alcomd:extension/extension-v1@1.0.0";
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApiInfo {
     pub major: u32,
-    pub world: String,
+    pub protocol: u32,
 }
 
 fn current_extension_api<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<ExtensionApiInfo, D::Error> {
     let info = ExtensionApiInfo::deserialize(deserializer)?;
-    if info.major != 1 || info.world != BASE_EXTENSION_WORLD {
-        return Err(serde::de::Error::custom("invalid extension ABI metadata"));
+    if info.major != 1 || info.protocol != 1 {
+        return Err(serde::de::Error::custom(
+            "invalid extension protocol metadata",
+        ));
     }
     Ok(info)
 }
@@ -909,7 +907,7 @@ impl HelloResult {
             config_schema: CONFIG_SCHEMA_VERSION,
             extension_api: ExtensionApiInfo {
                 major: 1,
-                world: BASE_EXTENSION_WORLD.to_owned(),
+                protocol: 1,
             },
         }
     }
@@ -3019,6 +3017,7 @@ pub enum NetworkProxy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WindowSettings {
     pub remember_state: bool,
+    pub run_in_background: bool,
     pub fullscreen: bool,
 }
 
@@ -3027,6 +3026,8 @@ pub struct WindowSettings {
 pub struct WindowSettingsUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remember_state: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_in_background: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fullscreen: Option<bool>,
 }
@@ -3042,16 +3043,22 @@ impl<'de> Deserialize<'de> for WindowSettingsUpdate {
             #[serde(default, deserialize_with = "deserialize_optional_non_null")]
             remember_state: Option<bool>,
             #[serde(default, deserialize_with = "deserialize_optional_non_null")]
+            run_in_background: Option<bool>,
+            #[serde(default, deserialize_with = "deserialize_optional_non_null")]
             fullscreen: Option<bool>,
         }
         let value = Fields::deserialize(deserializer)?;
-        if value.remember_state.is_none() && value.fullscreen.is_none() {
+        if value.run_in_background.is_none()
+            && value.remember_state.is_none()
+            && value.fullscreen.is_none()
+        {
             return Err(serde::de::Error::custom(
                 "window update must contain an option",
             ));
         }
         Ok(Self {
             remember_state: value.remember_state,
+            run_in_background: value.run_in_background,
             fullscreen: value.fullscreen,
         })
     }
@@ -3656,42 +3663,10 @@ pub struct ExtensionIdParams {
     pub extension_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionPermissionsListParams {
-    pub extension_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionPermissionGrant {
-    pub permission: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionPermissionsListResult {
-    pub available_permissions: Vec<String>,
-    pub extension_id: String,
-    pub grant_revision: u64,
-    pub required_permissions: Vec<String>,
-    pub optional_permissions: Vec<String>,
-    pub grants: Vec<ExtensionPermissionGrant>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionSourceKind {
     LocalOwnerSelected,
-    FirstPartyPackaged,
     RemoteExtensionSource,
 }
 
@@ -3706,6 +3681,12 @@ pub struct ExtensionPlanInstallFromSourceParams {
     pub url: String,
     pub version: String,
     pub expected_source_fingerprint: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_choice: Option<ExtensionDataChoice>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onboarding: bool,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3743,7 +3724,48 @@ pub struct ExtensionSourcePreview {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionInstallParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_source_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub idempotency_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enable: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtensionUpdateParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_source_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub idempotency_key: String,
+    pub extension_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtensionPlanInstallParams {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_choice: Option<ExtensionDataChoice>,
     pub source_kind: ExtensionSourceKind,
     pub package_path: String,
     pub expected_revision: u64,
@@ -3769,15 +3791,6 @@ pub struct ExtensionPlanUninstallParams {
 pub struct ExtensionInstallApplyParams {
     pub plan_id: String,
     pub idempotency_key: String,
-    pub consent: ExtensionInstallConsent,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionInstallConsent {
-    pub plan_fingerprint: String,
-    pub installation_terms_accepted: bool,
-    pub required_permissions_accepted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3808,19 +3821,10 @@ pub struct ExtensionEnableParams {
     pub extension_id: String,
     pub expected_revision: u64,
     pub idempotency_key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activation_package_digest: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionGrantParams {
-    pub extension_id: String,
-    pub permission: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub expected_grant_revision: u64,
-    pub idempotency_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recover: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onboarding: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3863,11 +3867,14 @@ pub struct ExtensionRecord {
     pub desired_state: ExtensionDesiredState,
     pub quarantine_state: ExtensionQuarantineState,
     pub runtime_state: ExtensionRuntimeState,
-    pub grant_revision: u64,
     pub lifecycle_generation: u64,
     pub revision: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ui: Option<ExtensionUiDeclaration>,
+    pub run_mode: ExtensionRunMode,
+    pub archive_digest: String,
+    pub pages: Vec<ExtensionPageDeclaration>,
+    pub mcp_tools: Vec<McpToolPreview>,
+    pub cli_commands: Vec<McpToolPreview>,
+    pub resources: ExtensionResourcePreview,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -3879,7 +3886,32 @@ pub struct ExtensionResourcePreview {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExtensionUpdateReview {
+    pub previous_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_source: Option<String>,
+    pub previous_run_mode: ExtensionRunMode,
+    pub previous_author: String,
+    pub author: String,
+    pub changed_pages: Vec<String>,
+    pub changed_cli_commands: Vec<String>,
+    pub changed_mcp_tools: Vec<String>,
+    pub changed_repositories: Vec<String>,
+    pub changed_templates: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExtensionPlan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_review: Option<ExtensionUpdateReview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_choice: Option<ExtensionDataChoice>,
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     pub resources: ExtensionResourcePreview,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation_source: Option<ExtensionInstallationSource>,
@@ -3898,10 +3930,12 @@ pub struct ExtensionPlan {
     pub package_digest: String,
     pub data_disposition: String,
     pub plan_fingerprint: String,
-    pub required_permissions: Vec<String>,
-    pub optional_permissions: Vec<String>,
+    pub run_mode: ExtensionRunMode,
+    pub archive_digest: String,
+    pub pages: Vec<ExtensionPageDeclaration>,
+    pub enable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ui_protocol: Option<ExtensionUiProtocol>,
+    pub previous_package_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3917,20 +3951,7 @@ pub struct ExtensionsListResult {
 pub struct ExtensionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation_source: Option<ExtensionInstallationSource>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mcp_tools: Option<Vec<McpToolPreview>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cli_commands: Option<Vec<McpToolPreview>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activation_consent: Option<ExtensionActivationConsent>,
     pub extension: ExtensionRecord,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionActivationConsent {
-    pub package_digest: String,
-    pub targets: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3943,15 +3964,6 @@ pub struct ExtensionPlanResult {
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionOperationResult {
     pub operation_id: String,
-    pub replayed: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtensionGrantResult {
-    pub extension_id: String,
-    pub grant_revision: u64,
-    pub state: String,
     pub replayed: bool,
 }
 
@@ -4082,7 +4094,7 @@ mod tests {
                 "capabilities": ["future.capability"],
                 "dataSchema": 1,
                 "configSchema": 1,
-                "extensionApi": {"major":1,"world":BASE_EXTENSION_WORLD},
+                "extensionApi": {"major":1,"protocol":1},
                 "futureOptional": true
             },
             "futureEnvelopeField": true
@@ -4136,7 +4148,7 @@ mod tests {
             .expect("handshake fields")
             .remove("extensionApi");
         assert!(serde_json::from_value::<HelloResult>(missing_abi).is_err());
-        for (field, value) in [("major", json!(2)), ("world", json!("invalid"))] {
+        for (field, value) in [("major", json!(2)), ("protocol", json!(2))] {
             let mut wire = hello.clone();
             wire["extensionApi"][field] = value;
             assert!(serde_json::from_value::<HelloResult>(wire).is_err());

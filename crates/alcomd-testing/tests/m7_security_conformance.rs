@@ -1,51 +1,50 @@
 use alcomd_application::{AccessContext, Permission, PrincipalId};
 
 const DAEMON_RUNTIME: &str = include_str!("../../../apps/alcomd/src/m6_runtime.rs");
-const APPLICATION_M7: &str = include_str!("../../alcomd-application/src/m7.rs");
 const RPC_M7: &str = include_str!("../../../apps/alcomd/src/m7_rpc.rs");
 
 #[test]
-fn project_capability_does_not_substitute_for_extension_authority() {
+fn entry_association_does_not_replace_business_owner_checks() {
     let access = AccessContext::new(
-        PrincipalId::parse("client:m7-security").expect("principal"),
-        [Permission::ProjectsRead, Permission::ExtensionsUiUse],
-    )
-    .with_extension_ui_scopes(["dev.example.a".to_owned()]);
-
+        PrincipalId::parse("client:m7-security").expect("valid fixture"),
+        [Permission::ProjectsRead],
+    );
     assert!(access.require(Permission::ProjectsRead).is_ok());
     assert!(access.require(Permission::PackagesManage).is_err());
-    assert!(access.require_extension_ui_scope("dev.example.a").is_ok());
-    assert!(access.require_extension_ui_scope("dev.example.b").is_err());
-    let project_read_only =
-        AccessContext::new(access.principal().clone(), [Permission::ProjectsRead])
-            .with_extension_ui_scopes(["dev.example.a".into()]);
-    assert!(
-        project_read_only
-            .require_extension_ui_scope("dev.example.a")
-            .is_err()
+    assert!(access.require(Permission::UnityRead).is_err());
+    assert_ne!(
+        AccessContext::local_mcp().principal(),
+        AccessContext::local_owner().principal()
     );
-
-    assert!(DAEMON_RUNTIME.contains(".require(alcomd_application::Permission::ProjectsRead)"));
-    assert!(DAEMON_RUNTIME.contains("authority.project_summary("));
-    assert!(DAEMON_RUNTIME.contains("require_extension_ui_scope(&lease.extension_id)"));
-    assert!(DAEMON_RUNTIME.contains("authority.data_get(lease"));
-    assert!(DAEMON_RUNTIME.contains("authority.data_set(lease"));
-    assert!(DAEMON_RUNTIME.contains("authority.data_delete(lease"));
+    let callback: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../specs/extensions/native-protocol-v1.schema.json"
+    ))
+    .expect("valid fixture");
+    let fields = callback["$defs"]["coreRequest"]["properties"]
+        .as_object()
+        .expect("object");
+    assert_eq!(fields.len(), 4);
+    for name in ["callId", "stepId", "method", "params"] {
+        assert!(fields.contains_key(name))
+    }
 }
-
 #[test]
-fn invocation_context_and_host_binding_fail_closed() {
-    assert!(DAEMON_RUNTIME.contains("returned_context_id != context_id"));
-    assert!(DAEMON_RUNTIME.contains("lease_id != process.lease.lease_id"));
-    assert!(DAEMON_RUNTIME.contains("!bound(&message, &process.lease"));
-    assert!(DAEMON_RUNTIME.contains("invocation_cancelled(&invocation)"));
-    assert!(DAEMON_RUNTIME.contains("terminate(&mut process.child)"));
-    assert!(APPLICATION_M7.contains("!authority.is_current()"));
+fn unrecognized_payload_cannot_replace_route_or_principal() {
+    use alcomd_protocol::{ExtensionPagesDispatchParams, ExtensionPagesOpenParams};
+    use serde_json::json;
+    let mut value = json!({"extensionId":"dev.test.example","pageId":"first","locale":"zh-CN"});
+    assert!(serde_json::from_value::<ExtensionPagesOpenParams>(value.clone()).is_ok());
+    value["principalId"] = json!("another");
+    assert!(serde_json::from_value::<ExtensionPagesOpenParams>(value).is_err());
+    let mut dispatch = json!({"extensionId":"dev.test.example","pageId":"first","sessionId":"one","action":"load","values":{},"expectedRevision":1,"idempotencyKey":"stable"});
+    assert!(serde_json::from_value::<ExtensionPagesDispatchParams>(dispatch.clone()).is_ok());
+    dispatch["executionId"] = json!("forged");
+    assert!(serde_json::from_value::<ExtensionPagesDispatchParams>(dispatch).is_err());
 }
 
 #[test]
 fn sensitive_ui_payload_has_no_production_logging_sink() {
-    for source in [APPLICATION_M7, RPC_M7, DAEMON_RUNTIME] {
+    for source in [RPC_M7, DAEMON_RUNTIME] {
         for forbidden_sink in [
             "println!(",
             "eprintln!(",
@@ -58,14 +57,10 @@ fn sensitive_ui_payload_has_no_production_logging_sink() {
         ] {
             assert!(
                 !source.contains(forbidden_sink),
-                "Portable UI production path contains raw-capable logging sink {forbidden_sink}"
+                "Page production path contains raw-capable logging sink {forbidden_sink}"
             );
         }
     }
-    assert!(APPLICATION_M7.contains("session.replay.clear()"));
-    assert!(APPLICATION_M7.contains("session.current_document.clear()"));
-    assert!(
-        APPLICATION_M7
-            .contains("write!(formatter, \"Portable UI request failed: {:?}\", self.code)")
-    );
+    assert!(RPC_M7.contains("sessions.lock().await.remove(&s.id)"));
+    assert!(DAEMON_RUNTIME.contains("std::io::sink()"));
 }

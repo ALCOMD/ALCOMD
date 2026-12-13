@@ -56,20 +56,20 @@
                 },
                 "extensionApi": {
                     "type": "object",
-                    "additionalProperties": true,
+                    "additionalProperties": false,
                     "required": [
                         "major",
-                        "world"
+                        "protocol"
                     ],
                     "properties": {
                         "major": {
                             "const": 1
                         },
-                        "world": {
-                            "const": "alcomd:extension/extension-v1@1.0.0"
+                        "protocol": {
+                            "const": 1
                         }
                     },
-                    "description": "Extension ABI major and base WIT world supported by the running Core."
+                    "description": "Supported package API and native process protocol."
                 }
             }
         }

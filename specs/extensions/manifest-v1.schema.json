@@ -1,15 +1,81 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://alcomd.vrclearn.com/schema/extensions/manifest-v1.json",
-    "title": "ALCOMD Extension Manifest v1 (package.json)",
+    "title": "ALCOMD extension manifest v1",
     "type": "object",
     "additionalProperties": false,
     "required": [
-        "schema", "id", "displayName", "version", "api", "author",
-        "entrypoints", "interfaces", "permissions"
+        "schema",
+        "id",
+        "displayName",
+        "version",
+        "api",
+        "author"
     ],
     "properties": {
-        "resources": {"type": "object", "additionalProperties": false, "required": ["catalog"], "properties": {"catalog": {"const": "component/resources.json"}}},
+        "schema": {
+            "const": 1
+        },
+        "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "displayName": {
+            "$ref": "#/$defs/displayName"
+        },
+        "description": {
+            "$ref": "#/$defs/description"
+        },
+        "localizations": {
+            "$ref": "#/$defs/localizations"
+        },
+        "version": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 128,
+            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "api": {
+            "const": 1
+        },
+        "author": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "name",
+                "email"
+            ],
+            "properties": {
+                "name": {
+                    "$ref": "#/$defs/displayName"
+                },
+                "url": {
+                    "$ref": "#/$defs/metadataUrl"
+                },
+                "email": {
+                    "$ref": "#/$defs/metadataText"
+                }
+            }
+        },
+        "license": {
+            "type": "string",
+            "description": "Nonblank Unicode text without control characters. Required at package validation when the archive does not contain a regular root LICENSE.md file.",
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+            "not": {
+                "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+            }
+        },
+        "licensesUrl": {
+            "$ref": "#/$defs/metadataUrl"
+        },
+        "keywords": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/metadataText"
+            }
+        },
         "installation_terms": {
             "type": "object",
             "additionalProperties": false,
@@ -21,156 +87,118 @@
                 "title": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 128,
+                    "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$"
                 },
                 "text": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 16384,
-                    "description": "UTF-8 encoded text additionally limited to 16384 bytes; no control characters except CR/LF/TAB."
+                    "description": "UTF-8 encoded text additionally limited to 16384 bytes; no control characters except CR/LF/TAB.",
+                    "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]*[^\\s\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]*$"
                 }
             }
         },
-        "schema": {"const": 1},
-        "local_ipc_targets": {
-            "type": "object", "maxProperties": 8,
-            "propertyNames": {"pattern": "^[a-z0-9-]{1,64}$"},
-            "additionalProperties": {
-                "type": "object", "additionalProperties": false, "required": ["label"],
-                "anyOf": [{"required": ["windows"]}, {"required": ["macos"]}, {"required": ["linux"]}],
-                "properties": {
-                    "label": {"type": "string", "minLength": 1, "maxLength": 100},
-                    "windows": {
-                        "type": "object", "additionalProperties": false,
-                        "required": ["pipe_names", "executable_name", "publisher"],
-                        "properties": {
-                            "pipe_names": {"type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9-]{1,80}$"}},
-                            "executable_name": {"type": "string", "pattern": "^[a-z0-9-]{1,76}\\.exe$"},
-                            "publisher": {"type": "string", "minLength": 1, "maxLength": 120}
-                        }
-                    },
-                    "macos": {
-                        "type": "object", "additionalProperties": false,
-                        "required": ["socket_names", "bundle_identifier", "team_identifier"],
-                        "properties": {
-                            "socket_names": {"type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9-]{1,80}$"}},
-                            "bundle_identifier": {"type": "string", "maxLength": 160, "pattern": "^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"},
-                            "team_identifier": {"type": "string", "pattern": "^[A-Z0-9]{10}$"}
-                        }
-                    },
-                    "linux": {
-                        "type": "object", "additionalProperties": false,
-                        "required": ["socket_names", "system_executable"],
-                        "properties": {
-                            "socket_names": {"type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9-]{1,80}$"}},
-                            "system_executable": {"type": "string", "maxLength": 512, "pattern": "^(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)+$"}
-                        }
-                    }
+        "resources": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "catalog"
+            ],
+            "properties": {
+                "catalog": {
+                    "const": "resources/catalog.json"
                 }
             }
         },
-        "cli": {"type":"object","additionalProperties":false,"required":["commands"],"properties":{"commands":{"const":"component/cli-commands.json"}}},
-        "mcp": {"type":"object","additionalProperties":false,"required":["tools"],"properties":{"tools":{"const":"component/mcp-tools.json"}}},
-        "id": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 255,
-            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
-        },
-        "displayName": {"$ref": "#/$defs/displayName"},
-        "description": {"$ref": "#/$defs/description"},
-        "localizations": {"$ref": "#/$defs/localizations"},
-        "version": {
-            "type": "string",
-            "minLength": 5,
-            "maxLength": 128,
-            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
-        },
-        "api": {"const": 1},
-        "author": {
+        "backend": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "email"],
+            "required": [
+                "mode",
+                "targets"
+            ],
             "properties": {
-                "name": {"$ref": "#/$defs/displayName"},
-                "url": {"$ref": "#/$defs/metadataUrl"},
-                "email": {"$ref": "#/$defs/metadataText"}
-            }
-        },
-        "licensesUrl": {"$ref": "#/$defs/metadataUrl"},
-        "keywords": {"type": "array", "items": {"$ref": "#/$defs/metadataText"}},
-        "license": {
-            "type": "string",
-            "description": "Nonblank Unicode text without control characters. Required at package validation when the archive does not contain a regular root LICENSE.md file.",
-            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
-            "not": {"pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"}
-        },
-        "entrypoints": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["component"],
-            "properties": {
-                "component": {"const": "component/extension.wasm"}
+                "mode": {
+                    "enum": [
+                        "on_demand",
+                        "follow_core",
+                        "follow_gui",
+                        "follow_cli",
+                        "follow_mcp"
+                    ]
+                },
+                "targets": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                        "windows-x86_64": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^bin/windows-x86_64/(?:[^/\\\\:\\u0000-\\u001F\\u007F]+/)*[^/\\\\:\\u0000-\\u001F\\u007F]*\\.[Ee][Xx][Ee]$"
+                        },
+                        "linux-x86_64": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^bin/linux-x86_64/(?:[^/\\\\:\\u0000-\\u001F\\u007F]+/)*[^/\\\\:\\u0000-\\u001F\\u007F]+$"
+                        },
+                        "macos-aarch64": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^bin/macos-aarch64/(?:[^/\\\\:\\u0000-\\u001F\\u007F]+/)*[^/\\\\:\\u0000-\\u001F\\u007F]+$"
+                        }
+                    },
+                    "$comment": "Every listed program must exist at its normalized package path. Installation requires the target for the current OS and CPU architecture."
+                }
             }
         },
         "ui": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["protocol"],
+            "required": [
+                "pages"
+            ],
             "properties": {
-                "protocol": {"const": "portable-v1"}
+                "pages": {
+                    "const": "ui/pages.json"
+                }
             }
         },
-        "interfaces": {
+        "cli": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["required", "optional"],
+            "required": [
+                "commands"
+            ],
             "properties": {
-                "required": {"$ref": "#/$defs/interfaces"},
-                "optional": {"$ref": "#/$defs/interfaces"}
+                "commands": {
+                    "const": "cli/commands.json"
+                }
             }
         },
-        "permissions": {
+        "mcp": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["required", "optional"],
+            "required": [
+                "tools"
+            ],
             "properties": {
-                "required": {"$ref": "#/$defs/permissions"},
-                "optional": {"$ref": "#/$defs/permissions"}
+                "tools": {
+                    "const": "mcp/tools.json"
+                }
             }
         }
     },
-    "allOf": [
-        {
-            "if": {"required": ["local_ipc_targets"], "properties": {"local_ipc_targets": {"minProperties": 1}}},
-            "then": {
-                "properties": {
-                    "permissions": {
-                        "properties": {"optional": {"contains": {"const": "local-ipc.connect"}}},
-                        "allOf": [
-                            {"anyOf": [{"properties": {"required": {"contains": {"const": "background.run"}}}}, {"properties": {"optional": {"contains": {"const": "background.run"}}}}]},
-                            {"anyOf": [{"properties": {"required": {"contains": {"const": "projects.read"}}}}, {"properties": {"optional": {"contains": {"const": "projects.read"}}}}]},
-                            {"anyOf": [{"properties": {"required": {"contains": {"const": "unity.sessions.read"}}}}, {"properties": {"optional": {"contains": {"const": "unity.sessions.read"}}}}]}
-                        ]
-                    },
-                    "interfaces": {
-                        "properties": {
-                            "required": {"allOf": [
-                                {"contains": {"const": "alcomd:extension/guest-background@1.0.0"}},
-                                {"contains": {"const": "alcomd:extension/host-local-ipc@1.0.0"}},
-                                {"contains": {"const": "alcomd:extension/host-unity-sessions@1.0.0"}}
-                            ]}
-                        }
-                    }
-                }
-            },
-            "else": {"properties": {"permissions": {"properties": {"optional": {"not": {"contains": {"const": "local-ipc.connect"}}}}}}}
-        },
-        {"properties": {"permissions": {"properties": {"required": {"not": {"contains": {"const": "local-ipc.connect"}}}}}}}
-    ],
     "$defs": {
-        "metadataUrl": {"type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\s\\\\]+(?=[/?#]|$)[^\\s\\\\]*$"},
-        "metadataText": {"type": "string", "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F]+$"},
+        "metadataUrl": {
+            "type": "string",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\s\\\\]+(?=[/?#]|$)[^\\s\\\\]*$"
+        },
+        "metadataText": {
+            "type": "string",
+            "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+        },
         "displayName": {
             "type": "string",
             "minLength": 1,
@@ -194,33 +222,39 @@
                 "additionalProperties": false,
                 "minProperties": 1,
                 "properties": {
-                    "displayName": {"$ref": "#/$defs/displayName"},
-                    "description": {"$ref": "#/$defs/description"}
+                    "displayName": {
+                        "$ref": "#/$defs/displayName"
+                    },
+                    "description": {
+                        "$ref": "#/$defs/description"
+                    }
                 }
             },
             "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
-        },
-        "interfaces": {
-            "type": "array",
-            "maxItems": 32,
-            "uniqueItems": true,
-            "items": {
-                "type": "string",
-                "minLength": 5,
-                "maxLength": 128,
-                "pattern": "^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*@[0-9]+\\.[0-9]+\\.[0-9]+$"
-            }
-        },
-        "permissions": {
-            "type": "array",
-            "maxItems": 64,
-            "uniqueItems": true,
-            "items": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 128,
-                "pattern": "^[a-z0-9][a-z0-9.-]*$"
-            }
         }
-    }
+    },
+    "anyOf": [
+        {
+            "required": [
+                "backend"
+            ]
+        },
+        {
+            "required": [
+                "resources"
+            ]
+        }
+    ],
+    "dependentRequired": {
+        "ui": [
+            "backend"
+        ],
+        "cli": [
+            "backend"
+        ],
+        "mcp": [
+            "backend"
+        ]
+    },
+    "$comment": "Core applies byte, path and archive checks. A package without a backend must contain at least one repository or project template."
 }

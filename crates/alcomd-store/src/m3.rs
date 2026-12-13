@@ -1830,6 +1830,52 @@ pub(crate) fn stage_extension_repositories(
     Ok(())
 }
 
+/// Prune only retired declarations before staging a confirmed update. A new
+/// URL for an existing key is a new repository, including a new cache.
+pub(crate) fn retire_extension_repositories(
+    transaction: &Transaction<'_>,
+    owner: &PrincipalId,
+    extension_id: &str,
+    sources: &[(String, String)],
+    now_ms: u64,
+) -> Result<(), M3Error> {
+    let existing = transaction
+        .prepare(
+            "SELECT declaration_key, source_locator, repository_id, revision FROM repositories
+             WHERE owner_principal_id=?1 AND provider_id=?2 ORDER BY priority, repository_id",
+        )
+        .map_err(sql_failure)?
+        .query_map(params![owner.as_str(), extension_id], |row| {
+            Ok((
+                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(sql_failure)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_failure)?;
+    for (declaration, id, current) in existing {
+        if sources.contains(&declaration) {
+            continue;
+        }
+        let next = revision(current)?.checked_next().ok_or_else(internal)?;
+        transaction
+            .execute("DELETE FROM repositories WHERE repository_id=?1", [&id])
+            .map_err(sql_failure)?;
+        insert_event(
+            transaction,
+            owner,
+            "repository",
+            &id,
+            next,
+            "repository.unregistered",
+            now_ms,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn remove_extension_repositories(
     transaction: &Transaction<'_>,
     owner: &PrincipalId,
@@ -1897,12 +1943,6 @@ pub(super) fn register_repository(
     let owner = scope.owner;
     let transaction = begin(connection)?;
     scope.require(&transaction)?;
-    super::m6_resources::require_current_write(
-        &transaction,
-        scope.caller(),
-        app::Permission::RepositoriesManage,
-    )
-    .map_err(|_| M3Error::new(M3ErrorCode::PermissionDenied))?;
     if let Some(mut response) = existing_response::<SyncWrite<RepositoryRecord>>(
         &transaction,
         scope.caller(),
@@ -3000,15 +3040,7 @@ mod resource_tests {
         let second = "com.example.second";
         let url = "https://same.example.invalid/index.json";
         for extension in [first, second] {
-            database.execute(
-                "INSERT INTO extensions(extension_id, version, api_major, package_digest, manifest_digest, component_digest,
-                    principal_id, live_package_locator, desired_state, quarantine_state,
-                    grant_revision, lifecycle_generation, revision, installed_at_ms, updated_at_ms,
-                    presentation_json)
-                 VALUES (?1,'1.0.0',1,zeroblob(32),zeroblob(32),zeroblob(32),?2,'fixture','installed_disabled','clear',1,1,1,1,1,
-                    json_object('displayName','Provider fixture'))",
-                params![extension, format!("extension:{extension}")],
-            ).expect("install provider fixture");
+            crate::m6::seed_resource_provider(&database, extension, "installed_disabled");
         }
         assert!(
             repository_order(&database, &owner)

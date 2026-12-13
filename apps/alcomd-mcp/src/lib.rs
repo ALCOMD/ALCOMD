@@ -20,6 +20,7 @@ mod stdio_transport;
 mod subscriptions;
 mod tools;
 pub use http::HttpServer;
+pub use http::loopback_authorization;
 
 /// The stateless discovery revision, with required per-request metadata.
 pub const MCP_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
@@ -100,6 +101,7 @@ where
     let service = serve_directly(
         ProtocolService {
             core: tokio::sync::Mutex::new(client),
+            listed_catalog: Mutex::new(None),
             bound,
             events_config: configuration.clone(),
             configuration,
@@ -141,6 +143,7 @@ enum StdioPhase {
 
 struct ProtocolService {
     core: tokio::sync::Mutex<Option<alcomd_client::AlcomdClient>>,
+    listed_catalog: Mutex<Option<String>>,
     events_config: Option<alcomd_client::ClientConfig>,
     bound: bool,
     configuration: Option<alcomd_client::ClientConfig>,
@@ -151,8 +154,26 @@ struct ProtocolService {
 }
 
 impl ProtocolService {
+    async fn core_client(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<alcomd_client::AlcomdClient>>, ErrorData> {
+        let mut guard = self.core.lock().await;
+        if let Some(config) = &self.configuration
+            && guard.as_ref().is_none_or(|client| !client.is_usable())
+        {
+            *guard = Some(
+                alcomd_client::AlcomdClient::connect(config.clone())
+                    .await
+                    .map_err(|_| {
+                        ErrorData::internal_error("Core connection is unavailable", None)
+                    })?,
+            );
+        }
+        Ok(guard)
+    }
+
     async fn ensure_current(&self) -> Result<(), ErrorData> {
-        if let Some(core) = self.core.lock().await.as_mut() {
+        if let Some(core) = self.core_client().await?.as_mut() {
             core.system_status()
                 .await
                 .map_err(|_| ErrorData::internal_error("Core connection is unavailable", None))?;
@@ -196,9 +217,7 @@ impl ProtocolService {
             // The declaration has no business call and never prevents MCP initialization.
             let _ = tokio::time::timeout(
                 Duration::from_millis(750),
-                alcomd_client::AlcomdClient::connect(
-                    config.clone().without_daemon_start().with_client_name(name),
-                ),
+                alcomd_client::AlcomdClient::connect(config.clone().with_client_name(name)),
             )
             .await;
         }
@@ -331,7 +350,7 @@ impl Service<RoleServer> for ProtocolService {
             // typed client quarantines an interrupted IPC stream, while Core
             // retains and executes any Operation it has already accepted.
             let invoke = async {
-                let mut guard = self.core.lock().await;
+                let mut guard = self.core_client().await?;
                 let Some(core) = guard.as_mut() else {
                     return Ok(ServerResult::CallToolResult(tools::interrupted(false)));
                 };
@@ -340,14 +359,18 @@ impl Service<RoleServer> for ProtocolService {
                 // connection cannot be opened, the unnamed control connection still works.
                 let mut named_core = None;
                 if let (Some(config), Some(name)) = (&self.configuration, stdio_name.as_deref()) {
-                    named_core = alcomd_client::AlcomdClient::connect(
-                        config.clone().without_daemon_start().with_client_name(name),
-                    )
-                    .await
-                    .ok();
+                    named_core =
+                        alcomd_client::AlcomdClient::connect(config.clone().with_client_name(name))
+                            .await
+                            .ok();
                 }
                 let core = named_core.as_mut().unwrap_or(core);
-                tools::execute(core, request.params, self.events_config.as_ref())
+                let listed = self
+                    .listed_catalog
+                    .lock()
+                    .map_err(|_| lifecycle_unavailable())?
+                    .clone();
+                tools::execute(core, request.params, self.events_config.as_ref(), listed)
                     .await
                     .map(ServerResult::CallToolResult)
             };
@@ -381,11 +404,14 @@ impl Service<RoleServer> for ProtocolService {
             )),
             ClientRequest::ListToolsRequest(request) if self.bound => {
                 let cursor = request.params.and_then(|p| p.cursor);
-                let mut guard = self.core.lock().await;
+                let mut guard = self.core_client().await?;
                 let core = guard.as_mut().ok_or_else(unsupported_method)?;
-                Ok(ServerResult::ListToolsResult(
-                    tools::list(core, cursor).await?,
-                ))
+                let (page, fingerprint) = tools::list(core, cursor).await?;
+                *self
+                    .listed_catalog
+                    .lock()
+                    .map_err(|_| lifecycle_unavailable())? = Some(fingerprint);
+                Ok(ServerResult::ListToolsResult(page))
             }
             // A protocol-only test transport does not advertise business tools.
             _ => Err(unsupported_method()),

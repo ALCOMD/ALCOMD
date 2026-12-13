@@ -1,9 +1,10 @@
 import { useGuiWrite } from "./gui-write-attempt";
+import { extensionTaskResult } from "@alcomd/sdk";
 import type { BackupCreateDefaultsResult, BackupCreateParams } from "@alcomd/sdk";
 import { operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
 import { useCoreEvents } from "./core-events-ui";
 import { Translated, useTranslation } from "./i18n";
-import type { ExtensionActivationConsent, ExtensionRecord, RepositoryCredentials, RpcError } from "@alcomd/sdk";
+import type { ExtensionRecord, RepositoryCredentials, RpcError } from "@alcomd/sdk";
 import { queryCandidates } from "./package-candidates";
 import { useUtilityDialogComplete, useUtilityDialogBusy, useUtilityDialogClose, UtilityActionDialog, UtilityDialogCancel } from "./UtilityActionDialog";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -32,7 +33,7 @@ import { isIntrinsicRepository, repositoryDefaultName, repositoryDisplayName } f
 import { localizedDisplayText } from "./localized-display";
 import type { RepositoryLinkDraft } from "./repository-link";
 import { UnityArgumentsEditor } from "./UnityArgumentsEditor";
-import { ExtensionToolPreview, ExtensionPermissions, ExtensionPermissionRequests, hasPermissionRequests } from "./ExtensionPermissions";
+import { ExtensionReview } from "./ExtensionReview";
 
 interface ActionProps {
     client: GuiRpcClient;
@@ -1008,7 +1009,8 @@ export function OperationActions({ client, operation, onChanged }: ActionProps &
     </ActionSection>;
 }
 
-export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "", initialPath = "" }: ActionProps & {
+export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKind = "online", initialUrl = "", initialPath = "", update }: ActionProps & {
+    update?: ExtensionRecord;
     sourceKind?: "online" | "local";
     initialUrl?: string;
     initialPath?: string;
@@ -1018,7 +1020,6 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const completeDialog = useUtilityDialogComplete();
     const available = useCapability(capabilities.extensionsLifecycle);
     const remoteAvailable = useCapability(capabilities.extensionsRemoteInstall);
-    const canGrant = useCapability(capabilities.extensionsPermissions);
     const [path, setPath] = useState(initialPath);
     const mode = sourceKind;
     const [url, setUrl] = useState(initialUrl);
@@ -1028,74 +1029,70 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const selectedSourceVersion = visibleVersions.find((item) => item.version === version);
     const displayName = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "displayName", locale);
     const description = selectedSourceVersion && localizedDisplayText(selectedSourceVersion, "description", locale);
-    const [applying, setApplying] = useState(false);
+    const [enable, setEnable] = useState(false);
+    const [dataChoice, setDataChoice] = useState<"reuse" | "fresh">();
     const [plan, setPlan] = useState<ExtensionPlan>();
-    const [termsAccepted, setTermsAccepted] = useState(false);
-    const [refusal, setRefusal] = useState<"terms" | "permissions">();
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
     const [submitted, setSubmitted] = useState(false);
-    useUtilityDialogBusy(applying);
+    useUtilityDialogBusy(feedback.busy && submitted);
     const scopeCurrent = useActionScope(client);
     const dialogActive = useDialogActive();
     const current = () => scopeCurrent() && dialogActive();
     const pending = useRef(false);
-    const reviewingTerms = plan?.installationTerms !== undefined && !termsAccepted;
-    const reviewingPermissions = !reviewingTerms && (plan?.requiredPermissions.length ?? 0) > 0;
-    const hasInstallResources = (reviewed: ExtensionPlan) => reviewed.resources.repositories.length + reviewed.resources.templates.length > 0;
-    const reviewingResources = !reviewingTerms && !reviewingPermissions && plan !== undefined && hasInstallResources(plan);
-    const apply = async (reviewed: ExtensionPlan, acceptedTerms: boolean) => {
-        setSubmitted(true);
-        setApplying(true);
-        const consent = {
-            planFingerprint: reviewed.planFingerprint,
-            installationTermsAccepted: acceptedTerms,
-            requiredPermissionsAccepted: reviewed.requiredPermissions.length > 0
-        };
-        const result = await client.extensionApplyInstall(reviewed.planId, consent, reviewed.planId);
-        if (!current()) return;
-        setApplying(false);
-        setFeedback({ busy: false, operationId: result.operationId });
-        onAccepted?.(result.operationId);
-        completeDialog?.();
-    };
-    const run = async () => {
+    const submit = useRef<(() => Promise<import("@alcomd/sdk").ExtensionOperationResult>) | undefined>(undefined);
+    const run = async (preview = false) => {
         const recovering = submitted && operationRequestOutcomeUnknown(feedback.error);
         if (!available || pending.current || (submitted && !recovering) || (plan === undefined && (mode === "local" ? path.trim().length === 0 : !remoteAvailable || source === undefined || version.length === 0))) return;
         pending.current = true;
         setFeedback({ busy: true });
-        setRefusal(undefined);
+
         try {
-            if (plan === undefined) {
-                const { plan: reviewed } = mode === "local"
-                    ? await client.extensionPlanInstall(path, 0)
-                    : await client.extensionPlanInstallFromSource(source!.url, version, source!.sourceFingerprint);
+            if (preview) {
+                const { plan: reviewed } = update !== undefined
+                    ? await client.extensionPlanUpdate({
+                        extensionId: update.extensionId, expectedRevision: update.revision, dataChoice,
+                        ...(mode === "local" ? { packagePath: path } : { url: source!.url, version, expectedSourceFingerprint: source!.sourceFingerprint })
+                    })
+                    : mode === "local"
+                        ? await client.extensionPlanInstall(path, 0, { enable, dataChoice })
+                        : await client.extensionPlanInstallFromSource(source!.url, version, source!.sourceFingerprint, { enable, dataChoice });
                 if (!current()) return;
-                if (!hasPermissionRequests(reviewed)) throw { code: "internal_error" };
-                setTermsAccepted(false);
+                if (!reviewed.planFingerprint || reviewed.action !== (update ? "update" : "install")
+                    || (update && reviewed.extensionId !== update.extensionId)) throw { code: "internal_error" };
                 setPlan(reviewed);
-                if (reviewed.installationTerms === undefined && reviewed.requiredPermissions.length === 0 && !hasInstallResources(reviewed)) {
-                    await apply(reviewed, false);
-                } else setFeedback({ busy: false });
-            } else if (reviewingTerms) {
-                setTermsAccepted(true);
-                if (plan.requiredPermissions.length === 0 && !hasInstallResources(plan)) await apply(plan, true);
-                else setFeedback({ busy: false });
-            } else {
-                await apply(plan, termsAccepted);
+                setFeedback(INITIAL_FEEDBACK);
+                return;
             }
+            if (!recovering) {
+                if (plan) {
+                    const { planId } = plan;
+                    submit.current = update
+                        ? () => client.extensionApplyUpdate({ planId, idempotencyKey: planId })
+                        : () => client.extensionApplyInstall(planId, planId);
+                } else {
+                    const input = {
+                        ...(mode === "local" ? { packagePath: path } : { url: source!.url, version, expectedSourceFingerprint: source!.sourceFingerprint }),
+                        dataChoice, idempotencyKey: crypto.randomUUID()
+                    };
+                    submit.current = update
+                        ? () => client.extensionUpdate({ ...input, extensionId: update.extensionId, expectedRevision: update.revision })
+                        : () => client.extensionInstall({ ...input, enable });
+                }
+            }
+            if (!submit.current) throw { code: "internal_error" };
+            setSubmitted(true);
+            const result = await submit.current();
+            if (!current()) return;
+            setFeedback({ busy: false, operationId: result.operationId });
+            onAccepted?.(result.operationId);
+            completeDialog?.();
         } catch (caught: unknown) {
             if (!current()) return;
-            setApplying(false);
             const error = writeRecoveryError(safeError(caught), recovering);
             if (mode === "online" && plan === undefined && error.code === "revision_conflict") { setSource(undefined); setVersion(""); }
-            if (!operationRequestOutcomeUnknown(error)) setSubmitted(false);
+            if (!operationRequestOutcomeUnknown(error)) { submit.current = undefined; setSubmitted(false); setPlan(undefined); }
             setFeedback({ busy: false, error });
         } finally { pending.current = false; }
-    };
-    const decline = () => {
-        if (pending.current) return;
-        setRefusal(reviewingTerms ? "terms" : reviewingPermissions ? "permissions" : undefined);
-        setPlan(undefined); setTermsAccepted(false); setSubmitted(false); setFeedback(INITIAL_FEEDBACK);
     };
     const chooseFile = async () => {
         if (pending.current) return;
@@ -1103,7 +1100,7 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         try {
             const selected = await client.selectFile("extensionPackage", path);
             if (current()) {
-                if (selected !== undefined) { setPath(selected); setRefusal(undefined); }
+                if (selected !== undefined) { setPath(selected); }
                 setFeedback(INITIAL_FEEDBACK);
             }
         } catch (caught) { if (current()) setFeedback({ busy: false, error: safeError(caught) }); }
@@ -1112,9 +1109,11 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
     const inspectSource = async () => {
         if (!remoteAvailable || pending.current || !url.trim()) return;
         pending.current = true;
-        setSource(undefined); setVersion(""); setFeedback({ busy: true }); setRefusal(undefined);
+        setSource(undefined); setVersion(""); setFeedback({ busy: true });
         try {
-            const preview = await client.extensionInspectSource(url);
+            const preview = update && url === initialUrl
+                ? await client.extensionCheckUpdate({ extensionId: update.extensionId })
+                : await client.extensionInspectSource(url);
             if (!current()) return;
             setSource(preview);
             // Core returns SemVer-descending versions; prereleases require an explicit selection.
@@ -1123,38 +1122,35 @@ export function ExtensionInstallPanel({ client, onChanged, onAccepted, sourceKin
         } catch (caught) { if (current()) setFeedback({ busy: false, error: safeError(caught) }); }
         finally { pending.current = false; }
     };
-    return <section aria-label={plan === undefined ? t("Extension install input") : t("Review extension install")} aria-busy={feedback.busy}>
-        {refusal === undefined ? null : <p role="status">{t(refusal === "terms" ? "Installation not completed: the terms were declined." : "Installation not completed: the required permissions were declined.")}</p>}
+    return <section aria-label={plan === undefined ? t("Extension install input") : t("Preview extension")} aria-busy={feedback.busy}>
         {feedback.operationId !== undefined ? <div className="dialog-actions"><DialogCloseButton variant="text">{t("Close")}</DialogCloseButton></div> : plan === undefined ? <form onSubmit={(event) => { event.preventDefault(); void (mode === "online" && source === undefined ? inspectSource() : run()); }}>
             {mode === "local" ? <div className="project-target-picker">
-                <PathField disabled={feedback.busy} id="extension-package" label={t("Extension package")} maxLength={32768} onInput={(value) => { setPath(value); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required value={path} />
-                <Button disabled={feedback.busy} onClick={() => void chooseFile()} type="button" variant="tonal">{t("Select")}</Button>
+                <PathField disabled={feedback.busy || submitted} id="extension-package" label={t("Extension package")} maxLength={32768} onInput={(value) => { setPath(value); setFeedback(INITIAL_FEEDBACK); }} required value={path} />
+                <Button disabled={feedback.busy || submitted} onClick={() => void chooseFile()} type="button" variant="tonal">{t("Select")}</Button>
             </div> : <>
-                <TextField disabled={feedback.busy} id="extension-source-url" label={t("Extension source URL")} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void (source === undefined ? inspectSource() : run()); } }} maxLength={8192} value={url} onInput={(value) => { setUrl(value); setSource(undefined); setVersion(""); setRefusal(undefined); setFeedback(INITIAL_FEEDBACK); }} required type="url" />
+                <TextField disabled={feedback.busy || submitted} id="extension-source-url" label={t("Extension source URL")} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void (source === undefined ? inspectSource() : run()); } }} maxLength={8192} value={url} onInput={(value) => { setUrl(value); setSource(undefined); setVersion(""); setFeedback(INITIAL_FEEDBACK); }} required type="url" />
                 {source === undefined ? null : <section className="extension-source-preview" aria-label={t("Extension source preview")}>
                     {displayName === undefined ? null : <h3 lang="">{displayName}</h3>}
                     <p>{source.extensionId}</p>
                     {description === undefined ? null : <p lang="">{description}</p>}
-                    <Select disabled={feedback.busy} id="extension-source-version" label={t("Version")} options={[{ value: "", label: t("Choose a version") }, ...visibleVersions.map((item) => ({ value: item.version, label: item.version + (item.apiMajor === 1 ? "" : " · " + t("Unsupported API")), disabled: item.apiMajor !== 1 }))]} value={version} onChange={setVersion} />
+                    <Select disabled={feedback.busy || submitted} id="extension-source-version" label={t("Version")} options={[{ value: "", label: t("Choose a version") }, ...visibleVersions.map((item) => ({ value: item.version, label: item.version + (item.apiMajor === 1 ? "" : " · " + t("Unsupported API")), disabled: item.apiMajor !== 1 }))]} value={version} onChange={setVersion} />
                 </section>}
             </>}
-            <div className="dialog-actions"><UtilityDialogCancel disabled={applying} /><LoadingButton disabled={feedback.busy || !available || submitted || (mode === "local" ? !path.trim() : !remoteAvailable || (source === undefined ? !url.trim() : !version))} loading={feedback.busy} title={capabilityUnavailableTitle(available, capabilities.extensionsLifecycle, t)} type="submit">{t(mode === "online" && source === undefined ? "Continue" : "Install extension")}</LoadingButton></div>
+            {mode !== "online" || source !== undefined ? <>
+                {update === undefined ? <Checkbox checked={enable} onChange={setEnable} disabled={feedback.busy || submitted} label={t("Enable after installation")} /> : null}
+                <Select id="extension-data" label={t("Previous data")} value={dataChoice ?? ""} disabled={feedback.busy || submitted}
+                    options={[{ value: "", label: t("Ask if the source changed") }, { value: "reuse", label: t("Reuse existing data") }, { value: "fresh", label: t("Start fresh and keep a copy") }]}
+                    onChange={(value) => setDataChoice(value === "reuse" || value === "fresh" ? value : undefined)} />
+            </> : null}
+            <div className="dialog-actions"><UtilityDialogCancel />
+                {(mode === "local" ? !!path.trim() : !!version && source !== undefined) ? <Button disabled={feedback.busy || submitted || !available} onClick={() => void run(true)} type="button" variant="text">{t(update ? "Review update" : "Preview extension")}</Button> : null}
+                <LoadingButton disabled={feedback.busy || !available || submitted || (mode === "local" ? !path.trim() : !remoteAvailable || (source === undefined ? !url.trim() : !version))} loading={feedback.busy} title={capabilityUnavailableTitle(available, capabilities.extensionsLifecycle, t)} type="submit">{t(mode === "online" && source === undefined ? "Continue" : update ? "Update extension" : "Install extension")}</LoadingButton></div>
         </form> : <>
-            <h2>{t(reviewingTerms ? "Extension terms" : reviewingPermissions ? "Required permissions" : "Install extension")}</h2>
-            <dl className="dialog-summary"><div><dt>{t("Extension")}</dt><dd>{displayName === undefined ? plan.extensionId : <><span lang="">{displayName}</span> <code>{plan.extensionId}</code></>}</dd></div><div><dt>{t("Version")}</dt><dd>{plan.version}</dd></div></dl>
-            {description === undefined ? null : <p lang="">{description}</p>}
-            {hasInstallResources(plan) ? <section aria-label={t("Resources provided when enabled")}>
-                <h3>{t("Resources provided when enabled")}</h3>
-                {plan.resources.repositories.length === 0 ? null : <><h4>{t("Repositories")}</h4><ul>{plan.resources.repositories.map((value, index) => <li key={index}>{value}</li>)}</ul></>}
-                {plan.resources.templates.length === 0 ? null : <><h4>{t("Project templates")}</h4><ul>{plan.resources.templates.map(value => <li key={value}>{value}</li>)}</ul></>}
-            </section> : null}
-            {reviewingTerms ? <section className="extension-install-terms" aria-label={t("Extension terms")}><h3>{plan.installationTerms!.title}</h3><div className="extension-install-terms-text" tabIndex={0}>{plan.installationTerms!.text}</div></section> : !reviewingPermissions ? null : <>
-                <ExtensionPermissionRequests required={plan.requiredPermissions} optional={[]} />
-                <ExtensionToolPreview tools={plan.mcpTools} />
-            <ExtensionToolPreview kind="cli" tools={plan.cliCommands} />
-                {canGrant ? null : <p role="alert">{t("You cannot approve extension permissions with this connection.")}</p>}
-            </>}
-            {reviewingTerms || reviewingPermissions || reviewingResources ? <div className="dialog-actions"><Button disabled={feedback.busy || submitted} onClick={decline} type="button" variant="text">{t("Decline")}</Button><LoadingButton disabled={!available || submitted || (reviewingPermissions && !canGrant)} loading={feedback.busy} onClick={() => void run()} type="button">{t(reviewingTerms && (plan.requiredPermissions.length > 0 || hasInstallResources(plan)) ? "Agree and continue" : "Agree and install")}</LoadingButton></div> : feedback.error === undefined || submitted ? null : <div className="dialog-actions"><LoadingButton disabled={!available} loading={feedback.busy} onClick={() => void run()} type="button">{t("Retry")}</LoadingButton></div>}
+            <ExtensionReview plan={plan} />
+            <div className="dialog-actions">
+                <UtilityDialogCancel disabled={feedback.busy} label={t("Close")} />
+                {submitted ? null : <LoadingButton disabled={!available} loading={feedback.busy} onClick={() => void run()} type="button">{t(update ? "Update extension" : "Install extension")}</LoadingButton>}
+            </div>
         </>}
         {submitted && operationRequestOutcomeUnknown(feedback.error) ? <div role="alert" data-notification-error={feedback.error!.code}><p>{t(requestErrorMessage(feedback.error!.code))}</p><p>{t("The result of this request is unknown.")}</p><Button disabled={feedback.busy} onClick={() => void run()} type="button">{t("Retry")}</Button></div> : feedback.operationId !== undefined ? null : <MutationFeedback client={client} feedback={feedback} onOperationTerminal={onAccepted === undefined ? () => onChanged?.() : undefined} />}
     </section>;
@@ -1164,31 +1160,20 @@ export function stableInstallVersions(source: import("@alcomd/sdk").ExtensionSou
     return source.versions.filter((item) => item.apiMajor === 1 && !item.version.split("+")[0]!.includes("-"));
 }
 
-export function ExtensionActivationSummary({ consent }: { consent: ExtensionActivationConsent }) {
-    const { t } = useTranslation();
-    return <div>
-        <ExtensionPermissionRequests required={["background.run", "projects.read", "unity.sessions.read"]} optional={[]} />
-        <p>{t("Local application access")}</p>
-        <ul>{consent.targets.map((label, index) => <li key={`${index}-${label}`}>{label}</li>)}</ul>
-    </div>;
-}
-
-export function ExtensionActions({ client, extension, activationConsent, onChanged, onAccepted, operationActive = false }: ActionProps & { extension: ExtensionRecord; activationConsent?: ExtensionActivationConsent; onAccepted?(operationId: string): void; operationActive?: boolean }) {
+export function ExtensionActions({ client, extension, sourceUrl, onChanged, onAccepted, operationActive = false }: ActionProps & { extension: ExtensionRecord; sourceUrl?: string; onAccepted?(operationId: string): void; operationActive?: boolean }) {
     const { t, locale } = useTranslation();
     const displayName = localizedDisplayText(extension, "displayName", locale) ?? extension.displayName;
     const canManageLifecycle = useCapability(capabilities.extensionsLifecycle);
-    const canGrant = useCapability(capabilities.extensionsPermissions);
-    const [mode, setMode] = useState<"none" | "permissions" | "uninstall">("none");
+    const [mode, setMode] = useState<"none" | "online" | "local" | "uninstall">("none");
     const writeRequest = useGuiWrite(client, mode, extension.extensionId);
     const [plan, setPlan] = useState<ExtensionPlan>();
     const [deleteData, setDeleteData] = useState(false);
-    const [permissionsBusy, setPermissionsBusy] = useState(false);
     const [feedback, setFeedback] = useState(INITIAL_FEEDBACK);
     const [submitted, setSubmitted] = useState(false);
     const current = useActionScope(client);
     const pending = useRef(false);
-    const close = () => { if (!pending.current && !permissionsBusy) { setMode("none"); setPlan(undefined); setFeedback(INITIAL_FEEDBACK); } };
-    const open = (next: "permissions" | "uninstall") => { if (!pending.current && !permissionsBusy && !operationActive) { setMode(next); setPlan(undefined); setSubmitted(false); setDeleteData(false); setFeedback(INITIAL_FEEDBACK); } };
+    const close = () => { if (!pending.current) { setMode("none"); setPlan(undefined); setFeedback(INITIAL_FEEDBACK); } };
+    const open = (next: "online" | "local" | "uninstall") => { if (!pending.current && !operationActive) { setMode(next); setPlan(undefined); setSubmitted(false); setDeleteData(false); setFeedback(INITIAL_FEEDBACK); } };
     const run = async (kind: "enable" | "disable" | "plan" | "apply") => {
         if (pending.current || operationActive || !canManageLifecycle) return;
         const recovering = kind === "apply" && submitted && operationRequestOutcomeUnknown(feedback.error);
@@ -1210,7 +1195,7 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
                 setFeedback({ busy: false, operationId: result.operationId });
                 onAccepted?.(result.operationId);
             } else if (kind === "enable" || kind === "disable") {
-                await (kind === "enable" ? writeRequest("extensionEnable", extension.extensionId, extension.revision, activationConsent?.packageDigest) : writeRequest("extensionDisable", extension.extensionId, extension.revision));
+                await (kind === "enable" ? writeRequest("extensionEnable", extension.extensionId, extension.revision, quarantined ? { recover: true } : {}) : writeRequest("extensionDisable", extension.extensionId, extension.revision));
                 if (!current()) return;
                 setFeedback({ busy: false });
                 onChanged?.();
@@ -1226,19 +1211,26 @@ export function ExtensionActions({ client, extension, activationConsent, onChang
     const blocked = extension.desiredState === "uninstalling" || operationActive;
     const quarantined = extension.quarantineState === "quarantined";
     return <ActionSection title={t("Extension management")}>
-        {activationConsent !== undefined && (extension.desiredState === "installed_disabled" || quarantined) ? <ExtensionActivationSummary consent={activationConsent} /> : null}
         <div className="action-row">
-            <Button disabled={!canManageLifecycle || (activationConsent !== undefined && !canGrant) || feedback.busy || blocked || (extension.desiredState === "enabled" && !quarantined)} onClick={() => void run("enable")} type="button" variant="tonal">{quarantined ? t("Recover extension") : t("Enable")}</Button>
-            <Button disabled={!canManageLifecycle || feedback.busy || blocked || extension.desiredState !== "enabled"} onClick={() => void run("disable")} type="button" variant="tonal">{t("Disable")}</Button>
-            <Button disabled={feedback.busy || blocked} onClick={() => open("permissions")} type="button" variant="text">{t("Manage permissions")}</Button>
-            <Button className="material-button--danger" disabled={!canManageLifecycle || feedback.busy || blocked} onClick={() => open("uninstall")} type="button" variant="text">{t("Uninstall extension")}</Button>
+            {extension.desiredState === "installed_disabled" || quarantined ? (
+                <Button disabled={!canManageLifecycle || feedback.busy || blocked || (extension.desiredState === "enabled" && !quarantined)}
+                    onClick={() => void run("enable")} type="button" variant="tonal">{quarantined ? t("Recover extension") : t("Enable")}</Button>
+            ) : null}
+                {extension.desiredState === "enabled" ? <Button disabled={!canManageLifecycle || feedback.busy || blocked}
+                    onClick={() => void run("disable")} type="button" variant="tonal">{t("Disable")}</Button> : null}
+            <Button disabled={feedback.busy || blocked || !canManageLifecycle} onClick={() => open("online")} type="button" variant="text">{t(sourceUrl ? "Check for updates" : "Update from URL")}</Button>
+            <Button disabled={feedback.busy || blocked || !canManageLifecycle} onClick={() => open("local")} type="button" variant="text">{t("Update from file")}</Button>
+                <Button className="material-button--danger" disabled={!canManageLifecycle || feedback.busy || blocked} onClick={() => open("uninstall")} type="button" variant="text">{t("Uninstall extension")}</Button>
         </div>
-        <MaterialDialog dismissible={!feedback.busy && !permissionsBusy} open={mode !== "none"} onClose={close} title={mode === "permissions" ? t("Extension permissions") : plan === undefined ? t("Uninstall extension") : t("Review extension uninstall")}>
+        {mode === "local" || mode === "online" ? <UtilityActionDialog wide title={t("Update extension")} onClose={close}>
+            <ExtensionInstallPanel client={client} sourceKind={mode} initialUrl={sourceUrl} update={extension} onAccepted={onAccepted} />
+        </UtilityActionDialog> : null}
+        <MaterialDialog dismissible={!feedback.busy} open={mode === "uninstall"} onClose={close} title={plan === undefined ? t("Uninstall extension") : t("Review extension uninstall")}>
             <p className="extension-package-id">
                 {displayName === extension.extensionId ? null : <><strong lang="">{displayName}</strong>{" "}</>}
                 <code>{extension.extensionId}</code>
             </p>
-            {mode === "permissions" ? <ExtensionPermissions client={client} extensionId={extension.extensionId} onBusyChange={setPermissionsBusy} onChanged={onChanged} /> : feedback.operationId !== undefined ? <div className="dialog-actions"><DialogCloseButton variant="text">{t("Close")}</DialogCloseButton></div> : plan === undefined ? <>
+            {feedback.operationId !== undefined ? <div className="dialog-actions"><DialogCloseButton variant="text">{t("Close")}</DialogCloseButton></div> : plan === undefined ? <>
                 <p>{t("Review the removal before applying it.")}</p>
                 <Checkbox disabled={feedback.busy} checked={deleteData} label={t("Delete extension-owned data during uninstall")} onChange={setDeleteData} />
                 <div className="dialog-actions"><DialogCloseButton disabled={feedback.busy} variant="text">{t("Cancel")}</DialogCloseButton><Button disabled={!canManageLifecycle || feedback.busy} onClick={() => void run("plan")} type="button">{t("Create uninstall plan")}</Button></div>
@@ -1429,9 +1421,33 @@ export function OperationFollow({ background = false, children, client, initialO
 
 export function OperationProgress({ error, operation, title = "Operation" }: { error?: RpcError; operation?: Operation; title?: string }) {
     const { t } = useTranslation();
+    const result = operation && extensionTaskResult(operation);
+    const unknown = result?.outcome === "unknown";
+    const percent = result?.source === "extension_report" ? result.progress : undefined;
+    const terminal = operation && isTerminal(operation.state);
+    const code = operation?.errorCode ?? "internal_error";
     return <>
-        <section className="operation-follow" data-notification-task={operation?.operationId} aria-live="polite" aria-atomic="true" role="status"><h3>{t(title)}</h3>{operation === undefined ? <p>{t("Reading progress…")}</p> : <><p><strong>{t(humanize(operation.state))}</strong>{isTerminal(operation.state) || operation.progress?.phase === undefined ? "" : ` · ${t(humanize(operation.progress.phase))}`}</p><Progress label={t("{title} progress", { title: t(title) })} value={isTerminal(operation.state) ? 1 : undefined} /></>}{error === undefined ? null : <p>{t("Progress is temporarily unavailable. ALCOMD will keep following the same task.")}</p>}</section>
-        {operation?.state !== "failed" ? null : <div role="alert"><strong>{t("Operation failed")}</strong><p>{t(requestErrorMessage(({ code: operation.errorCode ?? "internal_error", message: "", diagnosticId: operation.diagnosticId }).code))}</p><code>{operation.errorCode ?? "internal_error"}</code>{operation.diagnosticId === undefined ? null : <p><code>{operation.diagnosticId}</code></p>}</div>}
+        <section className="operation-follow" data-notification-task={operation?.operationId} aria-live="polite" aria-atomic="true" role="status">
+            <h3>{t(title)}</h3>
+            {operation === undefined ? <p>{t("Reading progress…")}</p> : <>
+                <p>
+                    <strong>{unknown ? t("Outcome unknown") : t(humanize(operation.state))}</strong>
+                    {result && <> · {t(result.source === "extension_report" ? "Extension report" : "Core observation")}</>}
+                    {percent !== undefined && ` · ${percent}%`}
+                    {!terminal && operation.progress?.phase && ` · ${t(humanize(operation.progress.phase))}`}
+                </p>
+                {!result ? <Progress label={t("{title} progress", { title: t(title) })} value={terminal ? 1 : undefined} />
+                    : !terminal || percent !== undefined ? <Progress label={t("{title} progress", { title: t(title) })} max={100} value={percent} /> : null}
+            </>}
+            {error === undefined ? null : <p>{t("Progress is temporarily unavailable. ALCOMD will keep following the same task.")}</p>}
+        </section>
+        {operation?.state !== "failed" ? null : <div role="alert">
+            {!unknown && <strong>{t("Operation failed")}</strong>}
+            <p>{unknown ? t("Core could not confirm whether the extension finished. Check for changes before running this task again.")
+                : result?.outcome === "failed" ? t("The extension reported that this task failed.") : t(requestErrorMessage(code))}</p>
+            <code>{code}</code>
+            {operation.diagnosticId === undefined ? null : <p><code>{operation.diagnosticId}</code></p>}
+        </div>}
     </>;
 }
 

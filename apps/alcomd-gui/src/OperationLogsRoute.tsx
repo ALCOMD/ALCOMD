@@ -94,7 +94,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
         if (settled?.kind !== "ready") return undefined;
         const { page, restoring, version } = settled.value;
         if (version !== events?.preloadVersion(scopes)) return undefined;
-        return { model: mergeLogPage(empty, page, "refresh", restoring), actors: page.actors, version };
+        return { model: mergeLogPage(empty, page, "refresh", restoring), actors: page.actors, extensionIds: page.extensionIds, version };
     });
     const usedInitial = useRef(settled?.kind === "ready");
     const initialRegistration = useRef(hydrated !== undefined);
@@ -117,7 +117,15 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
     const [error, setError] = useState<string>();
     const [filters, setFilters] = useState<LogFilter>({});
     const [actors, setActors] = useState<string[]>(hydrated?.actors ?? []);
-    const filtering = Boolean(filters.search?.trim() || filters.actor || filters.outcome || filters.type);
+    const [extensionIds, setExtensionIds] = useState<string[]>(hydrated?.extensionIds ?? []);
+    const saved = useRef<{
+        model: LogWindow; filter: LogFilter; actors: string[]; extensionIds: string[];
+        anchor?: Anchor; selected: string; version?: string;
+    } | undefined>(undefined);
+    const [selected, setSelected] = useState<string>();
+    const focusRow = useRef<string | undefined>(undefined);
+    const filtering = Boolean(filters.search?.trim() || filters.actor || filters.outcome || filters.type
+        || filters.source || filters.extensionId || filters.relatedExecutionId);
 
     const apply = useCallback((next: LogWindow) => {
         state.current = next;
@@ -159,6 +167,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
             anchor.current = remembered;
             initialized.current = true;
             setActors(page.actors);
+            setExtensionIds(page.extensionIds);
             apply(next);
             events?.noteDisplayedData();
             failedDirection.current = undefined;
@@ -207,7 +216,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
         await read(failedDirection.current ?? "refresh");
     }, true);
 
-    const changeFilter = (next: LogFilter) => {
+    const changeFilter = (next: LogFilter, sequence?: number) => {
         ++generation.current;
         filter.current = next;
         setFilters(next);
@@ -215,7 +224,7 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
         loadingDeadline.current = undefined;
         initialized.current = false;
         failedDirection.current = undefined;
-        restore.current = undefined;
+        restore.current = sequence;
         anchor.current = undefined;
         apply(empty);
         setError(undefined);
@@ -227,6 +236,41 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
             filterTimer.current = undefined;
             void read("refresh").catch(() => {});
         }, 150);
+    };
+
+    const viewRelated = (id: string) => {
+        const entry = model.entries.find((row) => `${row.sequence}:${row.entryId}` === id);
+        if (!entry) return;
+        saved.current = {
+            model, actors, extensionIds, filter: filters, selected: id,
+            anchor: readingAnchor(scrollViewport(root.current), true),
+            version: events?.preloadVersion(scopes)
+        };
+        setSelected(id);
+        focusRow.current = id;
+        changeFilter({ relatedExecutionId: entry.executionId }, entry.sequence);
+    };
+
+    const returnToLogs = () => {
+        const previous = saved.current;
+        if (!previous) return;
+        saved.current = undefined;
+        ++generation.current;
+        clearTimeout(filterTimer.current);
+        filterTimer.current = undefined;
+        failedDirection.current = undefined;
+        restore.current = undefined;
+        initialized.current = true;
+        filter.current = previous.filter;
+        anchor.current = previous.anchor;
+        focusRow.current = previous.selected;
+        setSelected(undefined);
+        setExtensionIds(previous.extensionIds);
+        setActors(previous.actors);
+        setFilters(previous.filter);
+        setPending(false);
+        setError(undefined);
+        apply({ ...previous.model, newer: previous.model.newer || previous.version !== events?.preloadVersion(scopes) });
     };
 
     const readAtEdge = useCallback((viewport: HTMLElement) => {
@@ -243,6 +287,11 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
             const row = viewport.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(before.id)}"]`);
             if (row) viewport.scrollTop += row.getBoundingClientRect().top - before.top;
         }
+        if (focusRow.current && !pending) {
+            const row = viewport.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(focusRow.current)}"]`);
+            row?.querySelector<HTMLElement>(".operation-log-hit, .operation-log-related")?.focus({ preventScroll: true });
+            focusRow.current = undefined;
+        }
         if (!pending && !error && viewport.scrollHeight <= viewport.clientHeight + 4) {
             const epoch = generation.current;
             queueMicrotask(() => {
@@ -257,14 +306,18 @@ export function OperationLogsRoute({ client }: { client: GuiRpcClient }) {
     return <OperationLogPage entries={model.entries.map((entry) => {
         return {
             id: `${entry.sequence}:${entry.entryId}`, actor: entry.actor, occurredAtMs: entry.occurredAtMs,
-            operation: label(t, actions, entry.action), step: label(t, steps, entry.step), outcome: entry.outcome,
+            executionId: entry.executionId, principalId: entry.principalId, source: entry.source, extension: entry.extension,
+            operation: label(t, actions, entry.action),
+            step: entry.source === "extension_report" && entry.action !== "extensions.activity" ? entry.step : label(t, steps, entry.step),
+            outcome: entry.outcome,
             target: entry.target === undefined ? undefined : {
                 name: entry.target.name ?? entry.target.path?.split(/[\\/]/).filter(Boolean).at(-1) ?? label(t, targets, entry.target.kind),
                 path: entry.target.path
             },
-            details: entry.details, originalPlan: entry.step === "planned"
+            details: entry.details, originalPlan: entry.source === "core_execution" && entry.step === "planned"
         };
     })} actors={actors} filters={filters} pending={pending && !disconnected} loadingDeadline={loadingDeadline.current} error={errorMessage} listRef={root} onFilterChange={changeFilter}
+        extensionIds={extensionIds} onRelated={viewRelated} onReturn={returnToLogs} selected={selected}
         onRetry={() => { if (disconnected || error === "daemon_unavailable") reconnect?.(); retry(); }}
         onWheel={(event) => {
             const viewport = scrollViewport(root.current);
@@ -314,7 +367,9 @@ const actions = {
     "state.check": "Check runtime status",
     "extensions.enable": "Enable extension",
     "extensions.disable": "Disable extension",
-    "extensions.permission": "Change extension permissions",
+    "extensions.update": "Update extension",
+    "extensions.invoke": "Extension call",
+    "extensions.activity": "Extension activity",
     "unity.launch": "Request Unity launch",
     "unity.hub.open": "Open Unity Hub",
     "unity.projectLaunchConfig": "Change Unity launch arguments",
@@ -327,7 +382,7 @@ const steps = {
     inspect_project: "Check project files", fetch_repository: "Fetch repository", registered: "Save registration",
     updated: "Save changes", refreshed: "Refresh complete", no_changes: "No changes found", favorited: "Add to favorites", unfavorited: "Remove from favorites",
     unregistered: "Remove registration", accepted: "Accept operation", execute: "Start operation", completed: "Completed",
-    failed: "Failed", cancelled: "Cancelled", request_cancel: "Request cancellation", recover: "Resume operation", recovered: "Recovery complete",
+    failed: "Failed", cancelled: "Cancelled", request_cancel: "Cancellation requested.", recover: "Resume operation", recovered: "Recovery complete",
     interrupted: "Interrupted", waiting_for_input: "Waiting for input", queued: "Queued", plan: "Prepare plan", planned: "Save plan",
     archiving: "Write archive", verifying: "Verify files", extracting: "Extract files", prepared: "Preparation complete",
     prepare_destination: "Prepare destination", check_destination: "Check destination", check_backup: "Check backup archive",
@@ -335,7 +390,8 @@ const steps = {
     resolve_dependencies: "Resolve packages", check_plan: "Check plan", check_editor: "Check Unity Editor", find_editors: "Find Unity installations",
     installations_synchronized: "Save installation list", launch_requested: "Send launch request", hub_not_installed: "Unity Hub not found",
     open_hub: "Open Unity Hub", saved: "Save changes", cleared: "Clear saved value", write_repository_list: "Write repository list",
-    enable_requested: "Request enable", disable_requested: "Request disable", granted: "Grant permission", revoked: "Revoke permission",
+    enable_requested: "Request enable", disable_requested: "Request disable",
+    dispatched: "Dispatched", returned: "Returned", timed_out: "Timed out", reported: "Reported",
     preflight_complete: "Checks complete", inventory_ready: "File inventory ready", archive_ready: "Archive ready",
     archive_verified: "Verify archive", archive_published: "Save archive", publish_intent: "Prepare publication",
     staging: "Prepare files", staging_complete: "Preparation complete", target_published: "Save destination files",

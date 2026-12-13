@@ -226,12 +226,14 @@ pub struct ConfigBackupUpdate {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConfigWindowSettings {
     pub remember_state: bool,
+    pub run_in_background: bool,
     pub fullscreen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConfigWindowUpdate {
     pub remember_state: Option<bool>,
+    pub run_in_background: Option<bool>,
     pub fullscreen: Option<bool>,
 }
 
@@ -1201,6 +1203,9 @@ fn apply_update(
         if let Some(value) = window.remember_state {
             settings.window.remember_state = value;
         }
+        if let Some(value) = window.run_in_background {
+            settings.window.run_in_background = value;
+        }
         if let Some(value) = window.fullscreen {
             settings.window.fullscreen = value;
         }
@@ -1307,7 +1312,9 @@ fn update_is_empty(update: &ConfigUpdate) -> bool {
 }
 
 fn window_update_is_empty(value: &ConfigWindowUpdate) -> bool {
-    value.remember_state.is_none() && value.fullscreen.is_none()
+    value.run_in_background.is_none()
+        && value.remember_state.is_none()
+        && value.fullscreen.is_none()
 }
 
 fn backup_update_is_empty(value: &ConfigBackupUpdate) -> bool {
@@ -2118,6 +2125,7 @@ mod tests {
             update_source: None,
             window: Some(ConfigWindowUpdate {
                 remember_state: Some(remember_state),
+                run_in_background: None,
                 fullscreen: None,
             }),
             paths: None,
@@ -3273,6 +3281,7 @@ mod tests {
                 &access,
                 1,
                 update(ConfigWindowUpdate {
+                    run_in_background: None,
                     fullscreen: Some(true),
                     remember_state: None,
                 }),
@@ -3287,6 +3296,7 @@ mod tests {
                 &access,
                 saved.revision,
                 update(ConfigWindowUpdate {
+                    run_in_background: None,
                     fullscreen: None,
                     remember_state: Some(true),
                 }),
@@ -3300,6 +3310,7 @@ mod tests {
                 &access,
                 1,
                 update(ConfigWindowUpdate {
+                    run_in_background: None,
                     fullscreen: Some(false),
                     remember_state: None
                 })
@@ -3323,6 +3334,7 @@ mod tests {
                 &access,
                 remembered.revision,
                 update(ConfigWindowUpdate {
+                    run_in_background: None,
                     fullscreen: Some(false),
                     remember_state: None,
                 }),

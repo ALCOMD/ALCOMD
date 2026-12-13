@@ -1,5 +1,7 @@
 # M7 Material Web component audit
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 审计基线：`19267230507071dc61ba306b98c8cfdd113e9ea2`。下列 inventory 保留该候选的历史事实；H0 已在本地提交
 `35c7110` 完成审计结论的修复，尚待 Visual Gate 1。
 

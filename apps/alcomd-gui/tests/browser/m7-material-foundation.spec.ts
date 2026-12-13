@@ -91,17 +91,17 @@ test("shared Material foundation renders real controls with React 19 interaction
     await expect(page.locator("md-linear-progress")).toHaveJSProperty("value", 0.62);
 });
 
-test("Core and Portable UI share Material controls and the same MD3 theme source", async ({ page }) => {
+test("Core and extension pages share Material controls and the same MD3 theme source", async ({ page }) => {
     await openHarness(page, "/projects");
     const projectsHeader = page.locator(".page-header");
     await expect(projectsHeader.getByRole("button", { name: "Refresh all projects", exact: true })).toBeVisible();
     await expect(projectsHeader.locator('[data-icon-name="refresh"]')).toHaveCount(1);
     const corePrimary = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--md-sys-color-primary").trim());
 
-    await openHarness(page, "/extensions/org.example.mcp-inspector/ui");
+    await openHarness(page, "/extensions/org.example.mcp-inspector/ui/main");
     await expect(page.getByRole("region", { name: "Client Inspector" }).locator("md-filled-tonal-button").filter({ hasText: "Refresh" })).toBeVisible();
-    const portablePrimary = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--md-sys-color-primary").trim());
-    expect(portablePrimary).toBe(corePrimary);
+    const pagePrimary = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--md-sys-color-primary").trim());
+    expect(pagePrimary).toBe(corePrimary);
 });
 
 for (const kind of ["controlled", "conditional"] as const) {
@@ -720,9 +720,9 @@ test("missing negotiated capabilities remain visibly unavailable without dispatc
     await expect(page.getByRole("heading", { name: "Feature unavailable" })).toBeVisible();
     await expect(page.getByText(/packages\.user-packages\.v1 was not negotiated/)).toBeVisible();
 
-    await openHarness(page, "/extensions/com.vrclearn.discord/ui", "capabilities-missing");
+    await openHarness(page, "/extensions/com.vrclearn.discord/ui/main", "capabilities-missing");
     await expect(page.getByRole("heading", { name: "Feature unavailable" })).toBeVisible();
-    await expect(page.getByText(/extensions\.ui\.portable\.v1 was not negotiated/)).toBeVisible();
+    await expect(page.getByText(/extensions\.pages\.v1 was not negotiated/)).toBeVisible();
 });
 
 async function logProjectTableDiagnostics(page: Page, phase: string, original: unknown) {

@@ -11,6 +11,9 @@ const REGISTRATION_FILE: &str = "core-installation-v1";
 pub const PRODUCT_PAYLOAD_MANIFEST_NAME: &str = "product-payload.json";
 /// Ephemeral request held by the Inno uninstaller while awaiting Core shutdown.
 pub const WINDOWS_INNO_UNINSTALL_REQUEST: &str = "uninstall-request-v1";
+/// Upper DWORD of the read-only manifest lock range used for extension shutdown diagnostics.
+/// Lower DWORD is the live process ID. Offset 1:0 is reserved for the product's own lease.
+pub const WINDOWS_PENDING_BACKEND_RANGE: u32 = 2;
 /// Required app-local runtime DLL on Windows.
 pub const WINDOWS_CRT_FILE: &str = "vcruntime140.dll";
 /// App-local DLL names permitted by the Windows product layout.
@@ -85,9 +88,10 @@ pub use processes::{WindowsInstalledProcess, windows_installed_executables};
 pub use registration::{
     WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
     WindowsInnoInstallation, WindowsInnoUninstallWatch, ensure_windows_installation_available,
-    hold_windows_installation, wait_for_windows_inno_shutdown, windows_inno_uninstall_watch,
-    windows_installation_core, windows_installation_directory_has_files,
-    windows_installation_runtime, windows_managed_installation, windows_native_inno_installation,
+    hold_windows_installation, report_windows_pending_backends, wait_for_windows_inno_shutdown,
+    windows_inno_uninstall_watch, windows_installation_core,
+    windows_installation_directory_has_files, windows_installation_runtime,
+    windows_managed_installation, windows_native_inno_installation,
 };
 
 #[cfg(target_os = "linux")]

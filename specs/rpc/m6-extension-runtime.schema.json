@@ -3,41 +3,22 @@
     "$id": "https://alcomd.vrclearn.com/schema/rpc/v1/m6-extension-runtime.json",
     "title": "ALCOMD RPC v1 M6 Extension Runtime contract",
     "x-alcomd-publication": "active-production-contract",
-    "x-alcomd-method-permissions": {
-        "extensions.list": ["extensions.read"],
-        "extensions.get": ["extensions.read"],
-        "extensions.permissions.list": ["extensions.read"],
-        "extensions.planInstall": ["extensions.manage"],
-        "extensions.inspectSource": ["extensions.manage"],
-        "extensions.planInstallFromSource": ["extensions.manage"],
-        "extensions.applyInstall": ["extensions.manage"],
-        "extensions.enable": ["extensions.manage"],
-        "extensions.disable": ["extensions.manage"],
-        "extensions.planUninstall": ["extensions.manage"],
-        "extensions.applyUninstall": ["extensions.manage"],
-        "extensions.setGrant": ["extensions.permissions.manage"],
-        "extensions.revokeGrant": ["extensions.permissions.manage"]
-    },
     "x-alcomd-method-results": {
-        "extensions.list": "#/$defs/listResult",
-        "extensions.get": "#/$defs/extensionResult",
-        "extensions.permissions.list": "#/$defs/permissionsListResult",
-        "extensions.planInstall": "#/$defs/planResult",
-        "extensions.inspectSource": "#/$defs/sourcePreview",
-        "extensions.planInstallFromSource": "#/$defs/planResult",
         "extensions.applyInstall": "#/$defs/operationResult",
-        "extensions.enable": "#/$defs/extensionResult",
-        "extensions.disable": "#/$defs/extensionResult",
-        "extensions.planUninstall": "#/$defs/planResult",
         "extensions.applyUninstall": "#/$defs/operationResult",
-        "extensions.setGrant": "#/$defs/grantResult",
-        "extensions.revokeGrant": "#/$defs/grantResult"
-    },
-    "x-alcomd-grant-scopes": {
-        "background.run": "Extension/<ExtensionId>",
-        "projects.manage": "Global/*; interactive ordinary template registration",
-        "repositories.manage": "Global/*; interactive ordinary anonymous HTTPS repository registration",
-        "projects.read": "Global/*; all current and future registered projects, safe summaries only"
+        "extensions.applyUpdate": "#/$defs/operationResult",
+        "extensions.checkUpdate": "#/$defs/sourcePreview",
+        "extensions.disable": "#/$defs/extensionResult",
+        "extensions.enable": "#/$defs/extensionResult",
+        "extensions.get": "#/$defs/extensionResult",
+        "extensions.inspectSource": "#/$defs/sourcePreview",
+        "extensions.install": "#/$defs/operationResult",
+        "extensions.list": "#/$defs/listResult",
+        "extensions.planInstall": "#/$defs/planResult",
+        "extensions.planInstallFromSource": "#/$defs/planResult",
+        "extensions.planUninstall": "#/$defs/planResult",
+        "extensions.planUpdate": "#/$defs/planResult",
+        "extensions.update": "#/$defs/operationResult"
     },
     "x-alcomd-list-pagination": {
         "kind": "deterministic-keyset",
@@ -45,28 +26,22 @@
         "cursor": "versioned opaque encoding of format version and last ExtensionId",
         "invalidCursorError": "invalid_request"
     },
-    "x-alcomd-permissions-pagination": {
-        "kind": "deterministic-keyset",
-        "order": ["permission", "resourceKind", "resourceId"],
-        "defaultLimit": 100,
-        "maximumLimit": 1000,
-        "cursor": "versioned opaque encoding bound to ExtensionId, grantRevision and the installed package/record snapshot",
-        "snapshot": "one read transaction; declarations come from the corresponding applied immutable install Plan",
-        "changedSnapshotError": "revision_conflict",
-        "invalidCursorError": "invalid_request",
-        "scope": "current extension owner; active grants only; no implicit authorization or persistent query session"
-    },
     "x-alcomd-method-params": {
-        "extensions.inspectSource": "#/$defs/inspectSourceParams",
-        "extensions.planInstallFromSource": "#/$defs/planInstallFromSourceParams",
         "extensions.applyInstall": "#/$defs/installApplyParams",
-        "extensions.applyUninstall": "#/$defs/applyPlanParams"
-    },
-    "x-alcomd-install-consent": {
-        "binding": "same frozen Plan fingerprint and signed installation terms/required permissions",
-        "permissions": "extensions.manage plus extensions.permissions.manage if requiredPermissions is non-empty",
-        "refusal": "no Apply request and no grant or install",
-        "initialGrants": "required permissions only, in state commit transaction; recovery does not restore revoked grants"
+        "extensions.applyUninstall": "#/$defs/applyPlanParams",
+        "extensions.applyUpdate": "#/$defs/installApplyParams",
+        "extensions.checkUpdate": "#/$defs/getParams",
+        "extensions.disable": "#/$defs/lifecycleParams",
+        "extensions.enable": "#/$defs/enableParams",
+        "extensions.get": "#/$defs/getParams",
+        "extensions.inspectSource": "#/$defs/inspectSourceParams",
+        "extensions.install": "#/$defs/installParams",
+        "extensions.list": "#/$defs/listParams",
+        "extensions.planInstall": "#/$defs/planInstallParams",
+        "extensions.planInstallFromSource": "#/$defs/planInstallFromSourceParams",
+        "extensions.planUninstall": "#/$defs/planUninstallParams",
+        "extensions.planUpdate": "#/$defs/planUpdateParams",
+        "extensions.update": "#/$defs/updateParams"
     },
     "$defs": {
         "installationTerms": {
@@ -89,33 +64,12 @@
                 }
             }
         },
-        "installConsent": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-                "planFingerprint",
-                "installationTermsAccepted",
-                "requiredPermissionsAccepted"
-            ],
-            "properties": {
-                "planFingerprint": {
-                    "$ref": "#/$defs/sha256"
-                },
-                "installationTermsAccepted": {
-                    "type": "boolean"
-                },
-                "requiredPermissionsAccepted": {
-                    "type": "boolean"
-                }
-            }
-        },
         "installApplyParams": {
             "type": "object",
             "additionalProperties": false,
             "required": [
                 "planId",
-                "idempotencyKey",
-                "consent"
+                "idempotencyKey"
             ],
             "properties": {
                 "planId": {
@@ -123,86 +77,256 @@
                 },
                 "idempotencyKey": {
                     "$ref": "#/$defs/idempotencyKey"
-                },
-                "consent": {
-                    "$ref": "#/$defs/installConsent"
                 }
             }
         },
-        "toolPreview": {"type": "object", "additionalProperties": false, "required": ["name", "title", "description", "requiredPermissions", "effect"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}, "title": {"type": "string", "minLength": 1, "maxLength": 256}, "description": {"type": "string", "maxLength": 2048}, "requiredPermissions": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128}}, "effect": {"enum": ["pure", "read", "plan", "apply", "cancel"]}}},
-        "methodName": {
-            "enum": [
-                "extensions.list", "extensions.get", "extensions.permissions.list", "extensions.planInstall",
-                "extensions.inspectSource", "extensions.planInstallFromSource",
-                "extensions.applyInstall", "extensions.enable", "extensions.disable",
-                "extensions.planUninstall", "extensions.applyUninstall",
-                "extensions.setGrant", "extensions.revokeGrant"
-            ]
-        },
-        "capability": {"enum": ["extensions.lifecycle.v1", "extensions.remote-install.v1", "extensions.permissions.v1", "extensions.permissions.read.v1"]},
-        "extensionId": {
-            "type": "string", "minLength": 3, "maxLength": 255,
-            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
-        },
-        "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "expectedOptionalRevision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
-        "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"},
-        "absolutePath": {"type": "string", "minLength": 1, "maxLength": 32768},
-        "desiredState": {"enum": ["installed_disabled", "enabled", "uninstalling"]},
-        "quarantineState": {"enum": ["clear", "quarantined"]},
-        "runtimeState": {"enum": ["stopped", "starting", "running", "stopping", "crashed"]},
-        "uiDeclaration": {
-            "type": "object", "additionalProperties": false, "required": ["protocol"],
-            "properties": {"protocol": {"const": "portable-v1"}}
-        },
-        "extensionRecord": {
-            "type": "object", "additionalProperties": true,
+        "toolPreview": {
+            "type": "object",
+            "additionalProperties": false,
             "required": [
-                "extensionId", "version", "apiMajor", "displayName", "packageDigest",
-                "desiredState", "quarantineState", "runtimeState", "grantRevision",
-                "lifecycleGeneration", "revision"
+                "name",
+                "title",
+                "description",
+                "inputSchema",
+                "outputSchema"
             ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "version": {"type": "string", "minLength": 5, "maxLength": 128},
-                "apiMajor": {"const": 1},
-                "displayName": {"$ref": "#/$defs/sourceDisplayName"},
-                "description": {"$ref": "#/$defs/sourceDescription"},
-                "localizations": {"$ref": "#/$defs/sourceLocalizations"},
-                "packageDigest": {"$ref": "#/$defs/sha256"},
-                "desiredState": {"$ref": "#/$defs/desiredState"},
-                "quarantineState": {"$ref": "#/$defs/quarantineState"},
-                "runtimeState": {"$ref": "#/$defs/runtimeState"},
-                "grantRevision": {"$ref": "#/$defs/revision"},
-                "lifecycleGeneration": {"$ref": "#/$defs/revision"},
-                "revision": {"$ref": "#/$defs/revision"},
-                "ui": {"$ref": "#/$defs/uiDeclaration"}
+                "name": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "inputSchema": {
+                    "type": "object"
+                },
+                "outputSchema": {
+                    "type": "object"
+                }
+            }
+        },
+        "methodName": {
+            "enum": [
+                "extensions.applyInstall",
+                "extensions.applyUninstall",
+                "extensions.applyUpdate",
+                "extensions.checkUpdate",
+                "extensions.disable",
+                "extensions.enable",
+                "extensions.get",
+                "extensions.inspectSource",
+                "extensions.install",
+                "extensions.list",
+                "extensions.planInstall",
+                "extensions.planInstallFromSource",
+                "extensions.planUninstall",
+                "extensions.planUpdate",
+                "extensions.update"
+            ]
+        },
+        "capability": {
+            "enum": [
+                "extensions.lifecycle.v1",
+                "extensions.remote-install.v1"
+            ]
+        },
+        "extensionId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "uuid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+        },
+        "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$"
+        },
+        "absolutePath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "desiredState": {
+            "enum": [
+                "installed_disabled",
+                "enabled",
+                "uninstalling"
+            ]
+        },
+        "quarantineState": {
+            "enum": [
+                "clear",
+                "quarantined"
+            ]
+        },
+        "runtimeState": {
+            "enum": [
+                "stopped",
+                "starting",
+                "running",
+                "stopping",
+                "crashed"
+            ]
+        },
+        "extensionRecord": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId",
+                "version",
+                "apiMajor",
+                "displayName",
+                "packageDigest",
+                "desiredState",
+                "quarantineState",
+                "runtimeState",
+                "lifecycleGeneration",
+                "revision",
+                "pages",
+                "archiveDigest",
+                "runMode",
+                "mcpTools",
+                "cliCommands",
+                "resources"
+            ],
+            "properties": {
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "version": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 128
+                },
+                "apiMajor": {
+                    "const": 1
+                },
+                "displayName": {
+                    "$ref": "#/$defs/sourceDisplayName"
+                },
+                "description": {
+                    "$ref": "#/$defs/sourceDescription"
+                },
+                "localizations": {
+                    "$ref": "#/$defs/sourceLocalizations"
+                },
+                "packageDigest": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "desiredState": {
+                    "$ref": "#/$defs/desiredState"
+                },
+                "quarantineState": {
+                    "$ref": "#/$defs/quarantineState"
+                },
+                "runtimeState": {
+                    "$ref": "#/$defs/runtimeState"
+                },
+                "lifecycleGeneration": {
+                    "$ref": "#/$defs/revision"
+                },
+                "revision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "pages": {
+                    "type": "array",
+                    "maxItems": 128,
+                    "items": {
+                        "$ref": "#/$defs/page"
+                    }
+                },
+                "archiveDigest": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "runMode": {
+                    "$ref": "#/$defs/runMode"
+                },
+                "mcpTools": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                        "$ref": "#/$defs/toolPreview"
+                    }
+                },
+                "cliCommands": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                        "$ref": "#/$defs/toolPreview"
+                    }
+                },
+                "resources": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "repositories",
+                        "templates"
+                    ],
+                    "properties": {
+                        "repositories": {
+                            "type": "array",
+                            "maxItems": 256,
+                            "items": {
+                                "type": "string",
+                                "maxLength": 2048
+                            }
+                        },
+                        "templates": {
+                            "type": "array",
+                            "maxItems": 256,
+                            "items": {
+                                "type": "string",
+                                "maxLength": 64
+                            }
+                        }
+                    }
+                }
             }
         },
         "listParams": {
-            "type": "object", "additionalProperties": false,
+            "type": "object",
+            "additionalProperties": false,
             "properties": {
-                "cursor": {"type": "string", "minLength": 1, "maxLength": 1024},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
+                "cursor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                }
             }
         },
         "getParams": {
-            "type": "object", "additionalProperties": false, "required": ["extensionId"],
-            "properties": {"extensionId": {"$ref": "#/$defs/extensionId"}}
-        },
-        "permissionsListParams": {
-            "type": "object", "additionalProperties": false, "required": ["extensionId"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId"
+            ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "cursor": {"type": "string", "minLength": 1, "maxLength": 4096},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                }
             }
-        },
-        "permissionDeclarations": {
-            "type": "array", "maxItems": 64,
-            "items": {"type": "string", "minLength": 1, "maxLength": 128}
         },
         "sourceUrl": {
             "type": "string",
@@ -242,6 +366,15 @@
                 },
                 "expectedSourceFingerprint": {
                     "$ref": "#/$defs/sha256"
+                },
+                "enable": {
+                    "type": "boolean"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                },
+                "onboarding": {
+                    "type": "boolean"
                 }
             }
         },
@@ -286,8 +419,12 @@
                 "additionalProperties": false,
                 "minProperties": 1,
                 "properties": {
-                    "displayName": {"$ref": "#/$defs/sourceDisplayName"},
-                    "description": {"$ref": "#/$defs/sourceDescription"}
+                    "displayName": {
+                        "$ref": "#/$defs/sourceDisplayName"
+                    },
+                    "description": {
+                        "$ref": "#/$defs/sourceDescription"
+                    }
                 }
             },
             "$comment": "Core rejects duplicate tags case-insensitively and duplicate BCP 47 variants and extensions."
@@ -331,9 +468,15 @@
                                 "minimum": 1,
                                 "maximum": 4294967295
                             },
-                            "displayName": {"$ref": "#/$defs/sourceDisplayName"},
-                            "description": {"$ref": "#/$defs/sourceDescription"},
-                            "localizations": {"$ref": "#/$defs/sourceLocalizations"}
+                            "displayName": {
+                                "$ref": "#/$defs/sourceDisplayName"
+                            },
+                            "description": {
+                                "$ref": "#/$defs/sourceDescription"
+                            },
+                            "localizations": {
+                                "$ref": "#/$defs/sourceLocalizations"
+                            }
                         }
                     }
                 },
@@ -343,228 +486,651 @@
             }
         },
         "planInstallParams": {
-            "type": "object", "additionalProperties": false,
-            "required": ["sourceKind", "packagePath", "expectedRevision"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "sourceKind",
+                "packagePath",
+                "expectedRevision"
+            ],
             "properties": {
-                "sourceKind": {"enum": ["local_owner_selected", "first_party_packaged"]},
-                "packagePath": {"$ref": "#/$defs/absolutePath"},
-                "expectedRevision": {"$ref": "#/$defs/expectedOptionalRevision"}
+                "sourceKind": {
+                    "const": "local_owner_selected"
+                },
+                "packagePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "expectedRevision": {
+                    "const": 0
+                },
+                "enable": {
+                    "type": "boolean"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                }
             }
         },
         "planUninstallParams": {
-            "type": "object", "additionalProperties": false,
-            "required": ["extensionId", "expectedRevision", "dataDisposition"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId",
+                "expectedRevision",
+                "dataDisposition"
+            ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "expectedRevision": {"$ref": "#/$defs/revision"},
-                "dataDisposition": {"enum": ["retain_data", "delete_data"]}
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "dataDisposition": {
+                    "enum": [
+                        "retain_data",
+                        "delete_data"
+                    ]
+                }
             }
         },
         "planRecord": {
-            "type": "object", "additionalProperties": true,
+            "type": "object",
+            "additionalProperties": false,
             "required": [
-                "planId", "action", "state", "sourceKind", "extensionId", "packageDigest",
-                "version", "apiMajor", "profileVersion",
-                "dataDisposition", "planFingerprint", "requiredPermissions", "optionalPermissions", "mcpTools", "cliCommands", "resources"
+                "planId",
+                "action",
+                "state",
+                "sourceKind",
+                "extensionId",
+                "packageDigest",
+                "version",
+                "apiMajor",
+                "profileVersion",
+                "dataDisposition",
+                "planFingerprint",
+                "mcpTools",
+                "cliCommands",
+                "resources",
+                "pages",
+                "archiveDigest",
+                "runMode",
+                "displayName",
+                "enable"
             ],
             "properties": {
-                "installationTerms": {"$ref": "#/$defs/installationTerms"},
-                "installationSource": {"$ref": "#/$defs/installationSource"},
-                "resources": {"type":"object","additionalProperties":false,"required":["repositories","templates"],"properties":{"repositories":{"type":"array","maxItems":256,"items":{"type":"string","maxLength":2048}},"templates":{"type":"array","maxItems":256,"items":{"type":"string","maxLength":64}}}},
-                "cliCommands": {"type":"array","maxItems":32,"items":{"$ref":"#/$defs/toolPreview"}},
-                "mcpTools": {"type":"array","maxItems":32,"items":{"$ref":"#/$defs/toolPreview"}},
-                "planId": {"$ref": "#/$defs/uuid"},
-                "action": {"enum": ["install", "uninstall"]},
-                "state": {"enum": ["unapplied", "applied"]},
-                "sourceKind": {"enum": ["not_applicable", "local_owner_selected", "first_party_packaged", "remote_extension_source"]},
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "version": {"type": "string", "minLength": 1, "maxLength": 128},
-                "apiMajor": {"const": 1},
-                "profileVersion": {"const": 1},
-                "packageDigest": {"$ref": "#/$defs/sha256"},
-                "dataDisposition": {"enum": ["not_applicable", "retain_data", "delete_data"]},
-                "planFingerprint": {"$ref": "#/$defs/sha256"},
-                "requiredPermissions": {"$ref": "#/$defs/permissionDeclarations"},
-                "optionalPermissions": {"$ref": "#/$defs/permissionDeclarations"},
-                "uiProtocol": {"enum": ["portable-v1"]}
+                "installationTerms": {
+                    "$ref": "#/$defs/installationTerms"
+                },
+                "installationSource": {
+                    "$ref": "#/$defs/installationSource"
+                },
+                "resources": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "repositories",
+                        "templates"
+                    ],
+                    "properties": {
+                        "repositories": {
+                            "type": "array",
+                            "maxItems": 256,
+                            "items": {
+                                "type": "string",
+                                "maxLength": 2048
+                            }
+                        },
+                        "templates": {
+                            "type": "array",
+                            "maxItems": 256,
+                            "items": {
+                                "type": "string",
+                                "maxLength": 64
+                            }
+                        }
+                    }
+                },
+                "cliCommands": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                        "$ref": "#/$defs/toolPreview"
+                    }
+                },
+                "mcpTools": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                        "$ref": "#/$defs/toolPreview"
+                    }
+                },
+                "planId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "action": {
+                    "enum": [
+                        "install",
+                        "update",
+                        "uninstall"
+                    ]
+                },
+                "state": {
+                    "enum": [
+                        "unapplied",
+                        "applied"
+                    ]
+                },
+                "sourceKind": {
+                    "enum": [
+                        "not_applicable",
+                        "local_owner_selected",
+                        "remote_extension_source"
+                    ]
+                },
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "apiMajor": {
+                    "const": 1
+                },
+                "profileVersion": {
+                    "const": 1
+                },
+                "packageDigest": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "dataDisposition": {
+                    "enum": [
+                        "not_applicable",
+                        "retain_data",
+                        "delete_data"
+                    ]
+                },
+                "planFingerprint": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "pages": {
+                    "type": "array",
+                    "maxItems": 128,
+                    "items": {
+                        "$ref": "#/$defs/page"
+                    }
+                },
+                "archiveDigest": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "runMode": {
+                    "$ref": "#/$defs/runMode"
+                },
+                "displayName": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "enable": {
+                    "type": "boolean"
+                },
+                "previousPackageDigest": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                },
+                "updateReview": {
+                    "$ref": "#/$defs/updateReview"
+                }
             }
         },
         "applyPlanParams": {
-            "type": "object", "additionalProperties": false, "required": ["planId", "idempotencyKey"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "planId",
+                "idempotencyKey"
+            ],
             "properties": {
-                "planId": {"$ref": "#/$defs/uuid"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "planId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "lifecycleParams": {
-            "type": "object", "additionalProperties": false,
-            "required": ["extensionId", "expectedRevision", "idempotencyKey"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId",
+                "expectedRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "expectedRevision": {"$ref": "#/$defs/revision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "enableParams": {
-            "type": "object", "additionalProperties": false,
-            "required": ["extensionId", "expectedRevision", "idempotencyKey"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId",
+                "expectedRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "expectedRevision": {"$ref": "#/$defs/revision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
-                "activationPackageDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                },
+                "onboarding": {
+                    "type": "boolean"
+                },
+                "recover": {
+                    "type": "boolean"
+                }
             }
         },
         "operationResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["operationId", "replayed"],
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+                "operationId",
+                "replayed"
+            ],
             "properties": {
-                "operationId": {"$ref": "#/$defs/uuid"},
-                "replayed": {"type": "boolean"}
+                "operationId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "replayed": {
+                    "type": "boolean"
+                }
             }
         },
         "listResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["extensions"],
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+                "extensions"
+            ],
             "properties": {
                 "extensions": {
-                    "type": "array", "maxItems": 1000,
-                    "items": {"$ref": "#/$defs/extensionRecord"}
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {
+                        "$ref": "#/$defs/extensionRecord"
+                    }
                 },
-                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 1024}
+                "nextCursor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                }
             }
         },
         "extensionResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["extension"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extension"
+            ],
             "properties": {
-                "extension": {"$ref": "#/$defs/extensionRecord"},
-                "installationSource": {"$ref": "#/$defs/installationSource"},
-                "cliCommands": {"type":"array","maxItems":32,"items":{"$ref":"#/$defs/toolPreview"}},
-                "mcpTools": {"type":"array","maxItems":32,"items":{"$ref":"#/$defs/toolPreview"}},
-                "activationConsent": {
-                    "type": "object", "additionalProperties": false, "required": ["packageDigest", "targets"],
-                    "properties": {
-                        "packageDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-                        "targets": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 700}}
-                    }
+                "extension": {
+                    "$ref": "#/$defs/extensionRecord"
+                },
+                "installationSource": {
+                    "$ref": "#/$defs/installationSource"
                 }
             }
         },
         "planResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["plan"],
-            "properties": {"plan": {"$ref": "#/$defs/planRecord"}}
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+                "plan"
+            ],
+            "properties": {
+                "plan": {
+                    "$ref": "#/$defs/planRecord"
+                }
+            }
         },
-        "permissionScope": {
+        "dataChoice": {
+            "enum": [
+                "fresh",
+                "reuse"
+            ]
+        },
+        "runMode": {
+            "enum": [
+                "resource",
+                "on_demand",
+                "follow_core",
+                "follow_gui",
+                "follow_cli",
+                "follow_mcp"
+            ]
+        },
+        "page": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "id",
+                "title",
+                "components"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "components": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "planUpdateParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "extensionId",
+                "expectedRevision"
+            ],
+            "properties": {
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "packagePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "url": {
+                    "$ref": "#/$defs/sourceUrl"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "expectedSourceFingerprint": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                }
+            },
             "oneOf": [
                 {
-                    "properties": {
-                        "permission": {
-                            "const": "background.run"
-                        },
-                        "resourceKind": {
-                            "const": "Extension"
-                        },
-                        "resourceId": {
-                            "$ref": "#/$defs/extensionId"
-                        }
+                    "required": [
+                        "packagePath"
+                    ],
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "url"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "version"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "expectedSourceFingerprint"
+                                ]
+                            }
+                        ]
                     }
                 },
                 {
-                    "properties": {
-                        "permission": {
-                            "enum": [
-                                "projects.read",
-                                "projects.manage",
-                                "repositories.manage",
-                                "mcp.connections.read",
-                                "mcp.requests.read",
-                                "mcp.subscription-streams.read",
-                                "repositories.read",
-                                "packages.read",
-                                "packages.manage",
-                                "operations.read",
-                                "operations.cancel",
-                                "unity.sessions.read"
-                            ]
-                        },
-                        "resourceKind": {
-                            "const": "Global"
-                        },
-                        "resourceId": {
-                            "const": "*"
-                        }
-                    }
-                },
-                {
-                    "properties": {
-                        "permission": {
-                            "const": "local-ipc.connect"
-                        },
-                        "resourceKind": {
-                            "const": "LocalIpcTarget"
-                        },
-                        "resourceId": {
-                            "type": "string",
-                            "minLength": 64,
-                            "maxLength": 64,
-                            "pattern": "^[0-9a-f]+$"
-                        }
+                    "required": [
+                        "url",
+                        "version",
+                        "expectedSourceFingerprint"
+                    ],
+                    "not": {
+                        "required": [
+                            "packagePath"
+                        ]
                     }
                 }
             ]
         },
-        "grantParams": {
+        "updateReview": {
             "type": "object",
             "additionalProperties": false,
-            "allOf": [{"$ref": "#/$defs/permissionScope"}],
+            "properties": {
+                "previousVersion": {
+                    "type": "string"
+                },
+                "previousSource": {
+                    "type": "string"
+                },
+                "previousAuthor": {
+                    "type": "string"
+                },
+                "author": {
+                    "type": "string"
+                },
+                "previousRunMode": {
+                    "$ref": "#/$defs/runMode"
+                },
+                "changedPages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                },
+                "changedCliCommands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                },
+                "changedMcpTools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                },
+                "changedRepositories": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                },
+                "changedTemplates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                }
+            },
             "required": [
-                "extensionId", "permission", "resourceKind", "resourceId",
-                "expectedGrantRevision", "idempotencyKey"
+                "previousVersion",
+                "previousAuthor",
+                "author",
+                "previousRunMode",
+                "changedPages",
+                "changedCliCommands",
+                "changedMcpTools",
+                "changedRepositories",
+                "changedTemplates"
+            ]
+        },
+        "installParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "idempotencyKey"
             ],
             "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
-                "resourceKind": {"enum": ["Extension", "Global", "LocalIpcTarget"]},
-                "resourceId": {"type": "string", "minLength": 1, "maxLength": 255},
-                "expectedGrantRevision": {"$ref": "#/$defs/revision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
-            }
+                "packagePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "url": {
+                    "$ref": "#/$defs/sourceUrl"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "expectedSourceFingerprint": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                },
+                "enable": {
+                    "type": "boolean"
+                }
+            },
+            "oneOf": [
+                {
+                    "required": [
+                        "packagePath"
+                    ],
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "url"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "version"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "expectedSourceFingerprint"
+                                ]
+                            }
+                        ]
+                    }
+                },
+                {
+                    "required": [
+                        "url",
+                        "version"
+                    ],
+                    "not": {
+                        "required": [
+                            "packagePath"
+                        ]
+                    }
+                }
+            ]
         },
-        "grantResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["extensionId", "grantRevision", "state", "replayed"],
-            "properties": {
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "grantRevision": {"$ref": "#/$defs/revision"},
-                "state": {"enum": ["granted", "revoked"]},
-                "replayed": {"type": "boolean"}
-            }
-        },
-        "permissionGrant": {
+        "updateParams": {
             "type": "object",
             "additionalProperties": false,
-            "allOf": [{"$ref": "#/$defs/permissionScope"}],
-            "required": ["permission", "resourceKind", "resourceId"],
+            "required": [
+                "idempotencyKey",
+                "extensionId"
+            ],
             "properties": {
-                "permission": {"enum": ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "mcp.subscription-streams.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel", "unity.sessions.read", "local-ipc.connect"]},
-                "resourceKind": {"enum": ["Extension", "Global", "LocalIpcTarget"]},
-                "resourceId": {"type": "string", "minLength": 1, "maxLength": 255}
-            }
-        },
-        "permissionsListResult": {
-            "type": "object", "additionalProperties": true,
-            "required": ["extensionId", "grantRevision", "requiredPermissions", "optionalPermissions", "grants", "availablePermissions"],
-            "properties": {
-                "availablePermissions": {"$ref": "#/$defs/permissionDeclarations"},
-                "extensionId": {"$ref": "#/$defs/extensionId"},
-                "grantRevision": {"$ref": "#/$defs/revision"},
-                "requiredPermissions": {"$ref": "#/$defs/permissionDeclarations"},
-                "optionalPermissions": {"$ref": "#/$defs/permissionDeclarations"},
-                "grants": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/permissionGrant"}},
-                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 4096}
-            }
+                "extensionId": {
+                    "$ref": "#/$defs/extensionId"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "packagePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "url": {
+                    "$ref": "#/$defs/sourceUrl"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "expectedSourceFingerprint": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "dataChoice": {
+                    "$ref": "#/$defs/dataChoice"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
+            },
+            "oneOf": [
+                {
+                    "required": [
+                        "packagePath"
+                    ],
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": [
+                                    "url"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "version"
+                                ]
+                            },
+                            {
+                                "required": [
+                                    "expectedSourceFingerprint"
+                                ]
+                            }
+                        ]
+                    }
+                },
+                {
+                    "required": [
+                        "url",
+                        "version"
+                    ],
+                    "not": {
+                        "required": [
+                            "packagePath"
+                        ]
+                    }
+                }
+            ]
         }
     }
 }

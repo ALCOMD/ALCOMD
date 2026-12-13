@@ -233,13 +233,13 @@ status = "verified"
 implementation_status = "scaffold"
 evidence = ["docs/baselines/alcomd3-v3-audit.md::GUI", "docs/baselines/vrc-get-audit.md::GUI", "docs/decisions/accepted.md::A-020", "docs/decisions/accepted.md::A-033", "docs/gui/alcomd3-v3-layout-baseline.md", "docs/gui/m7-layout-mapping.md"]
 coverage = ["routes", "macro layout/navigation/page grouping", "menus", "dialogs", "errors", "progress", "settings"]
-tests = ["gui.m7-stop-a-contract", "gui.m7-webview-isolation", "gui.m7-portable-ui-contract", "gui.m7-portable-ui-core", "gui.m7-portable-ui-renderer", "gui.m7-portable-ui-production", "gui.m7-portable-ui-conformance", "gui.m7-portable-ui-security", "gui.m7-accessibility", "gui.m7-core-surfaces", "gui.m7-v3-layout-translation", "gui.m7-material-component-foundation", "gui.m7-visual-gates", "gui.m7-operation-flows", "gui.m7-accessibility-automation", "gui.m7-visual-flow-evidence", "gui.v3-entry-parity", "gui.m12-screen-reader-smoke", "settings.authoritative-storage", "activity.log-redaction", "diagnostics.redacted-list"]
+tests = ["gui.m7-stop-a-contract", "gui.m7-webview-isolation", "gui.extension-pages-contract", "gui.extension-pages-core", "gui.extension-pages-renderer", "gui.extension-pages-production", "gui.extension-pages-conformance", "gui.extension-pages-security", "gui.m7-accessibility", "gui.m7-core-surfaces", "gui.m7-v3-layout-translation", "gui.m7-material-component-foundation", "gui.m7-visual-gates", "gui.m7-operation-flows", "gui.m7-accessibility-automation", "gui.m7-visual-flow-evidence", "gui.v3-entry-parity", "gui.m12-screen-reader-smoke", "settings.authoritative-storage", "activity.log-redaction", "diagnostics.redacted-list"]
 
 [[feature]]
 id = "gui.m7-core-surfaces"
 title = "M1-M7 当前 Core capability 的官方 GUI"
 source = ["product-plan", "m7-owner-approval"]
-user_entry = ["home/status", "projects/packages", "repositories", "templates", "Unity", "backups", "Operations", "extensions/Portable UI", "settings", "activity", "diagnostics", "about/licenses"]
+user_entry = ["home/status", "projects/packages", "repositories", "templates", "Unity", "backups", "Operations", "extensions/pages", "settings", "activity", "diagnostics", "about/licenses"]
 behavior = "official React/MD3 GUI 通过 typed Tauri adapter、alcomd-client、RPC 与 application 完整覆盖当前真实 use case；统一状态、Plan review、Operation follow 与可访问性，不创建前端业务 authority。"
 implementation = "apps/alcomd-gui"
 release_class = "release_blocker"
@@ -247,7 +247,7 @@ status = "verified"
 implementation_status = "in_progress"
 evidence = ["docs/exec-plans/M7-official-gui-extension-ui.md::Restored Official GUI Completion", "docs/exec-plans/M7-gui-rpc-coverage.md", "docs/gui/m7-current-layout-gap.md", "docs/gui/m7-material-component-audit.md", "apps/alcomd-gui/src/App.tsx", "apps/alcomd-gui/src/CorePages.tsx", "apps/alcomd-gui/src/CoreActions.tsx", "apps/alcomd-gui/tests/browser/m7-accessibility.spec.ts", "specs/config/settings-v1.md", "crates/alcomd-testing/tests/m7_storage_directories.rs", "apps/alcomd-gui/tests/browser/m7-storage-directories.spec.ts", "apps/alcomd-gui/tests/browser/m7-project-backup-defaults.spec.ts", "docs/testing/m7-project-backup-defaults-20261103.md"]
 coverage = ["functional routes/pages", "typed adapter", "read states", "mutation/Plan/Operation", "settings/activity/diagnostics", "default project/backup directories and retained backup recovery", "Core default-directory discovery and frozen backup defaults including Library selection", "browser accessibility", "pending v3 layout/Material component/visual acceptance"]
-tests = ["gui.m7-core-surfaces", "gui.m7-v3-layout-translation", "gui.m7-material-component-foundation", "gui.m7-visual-gates", "gui.m7-operation-flows", "gui.m7-accessibility-automation", "gui.m7-visual-flow-evidence", "settings.authoritative-storage", "activity.log-redaction", "diagnostics.redacted-list", "gui.m7-portable-ui-production"]
+tests = ["gui.m7-core-surfaces", "gui.m7-v3-layout-translation", "gui.m7-material-component-foundation", "gui.m7-visual-gates", "gui.m7-operation-flows", "gui.m7-accessibility-automation", "gui.m7-visual-flow-evidence", "settings.authoritative-storage", "activity.log-redaction", "diagnostics.redacted-list", "gui.extension-pages-production"]
 
 [[feature]]
 id = "activity.observability"
@@ -267,29 +267,29 @@ tests = ["activity.log-redaction", "diagnostics.redacted-list", "operations.life
 id = "extensions.runtime"
 title = "第一方与第三方统一扩展运行时"
 source = ["product-plan"]
-user_entry = ["install/enable/disable/uninstall", "Portable UI", "WASM backend", "permissions", "background lease"]
-behavior = "第一方与第三方使用相同公开 API、权限、宿主、沙箱和撤销语义；Portable UI 属于 Core/RPC，不绑定官方 GUI 技术栈。"
+user_entry = ["install/enable/disable/update/uninstall","embedded pages","CLI commands","MCP tools","resources","background"]
+behavior = "第一方和第三方使用同一份安装、入口、生命周期和进程合同。Core 发布已核验的目录，各 GUI 在主窗口独立渲染。"
 implementation = "alcomd-extensions"
 release_class = "release_blocker"
 status = "verified"
 implementation_status = "in_progress"
-evidence = ["docs/baselines/access-and-extensions.md", "docs/architecture/ALCOMD-V4.md", "apps/alcomd/src/m6_runtime.rs", "apps/alcomd-extension-host/src/main.rs", "crates/alcomd-extensions/src", "crates/alcomd-store/tests/m6_runtime.rs"]
-coverage = ["Portable UI", "WASM", "principal", "resource limits", "revocation"]
-tests = ["extensions.m6-contract", "extensions.first-third-parity", "extensions.sandbox-abuse", "gui.m7-portable-ui-contract", "gui.m7-portable-ui-core", "gui.m7-portable-ui-renderer", "gui.m7-portable-ui-production", "gui.m7-portable-ui-conformance", "gui.m7-portable-ui-security"]
+evidence = ["docs/exec-plans/native-extension-system.md","docs/exec-plans/native-extension-contract-review.md","crates/alcomd-extensions/src"]
+coverage = ["resource-only","native process","multiple pages","catalog revisions","maintenance","fault isolation"]
+tests = ["extensions.package-contract","extensions.first-third-parity","extensions.process-faults","gui.extension-pages-contract","gui.extension-pages-core","gui.extension-pages-production","gui.extension-pages-renderer","gui.extension-pages-conformance","gui.extension-pages-security"]
 
 [[feature]]
-id = "extensions.abi-v1"
-title = "Extension ABI v1"
+id = "extensions.protocol-v1"
+title = "原生扩展协议 v1"
 source = ["product-plan"]
-user_entry = ["WASI component install", "versioned WIT imports/exports", "runtime security update", "future ABI negotiation"]
-behavior = "ABI v1 使用 WASI 0.2 Component Model 与版本化 WIT；Wasmtime 固定 LTS 主版本线并升级兼容安全/关键正确性补丁；WASI 0.3 后续经兼容层或 ABI v2 引入。"
+user_entry = ["native backend","page sessions","CLI","MCP","progress","cancel"]
+behavior = "Core 通过有界标准输入输出帧与每个启用的原生扩展交互。无程序的资源包由 Core 直接管理。"
 implementation = "alcomd-extensions"
 release_class = "release_blocker"
 status = "verified"
 implementation_status = "in_progress"
-evidence = ["docs/decisions/accepted.md::A-022", "docs/baselines/access-and-extensions.md", "specs/extensions/wit/extension-v1", "apps/alcomd-extension-host/src/main.rs", "apps/alcomd-extension-host/tests/minimal_component.rs"]
-coverage = ["ABI negotiation", "WIT compatibility", "runtime major pin", "security patch policy", "WASI 0.3 non-breaking path"]
-tests = ["extensions.m6-contract", "extensions.first-third-parity", "extensions.sandbox-abuse", "gui.m7-portable-ui-contract", "gui.m7-portable-ui-core", "gui.m7-portable-ui-production"]
+evidence = ["docs/exec-plans/native-extension-contract-review.md","specs/extensions/manifest-v1.schema.json"]
+coverage = ["target checks","handshake","frame size","cancel","recovery","process lifetime"]
+tests = ["extensions.package-contract","extensions.first-third-parity","extensions.process-faults","gui.extension-pages-contract","gui.extension-pages-core","gui.extension-pages-production"]
 
 [[feature]]
 id = "mcp.protocol"
@@ -351,14 +351,14 @@ tests = ["mcp.tasks-conditional"]
 id = "mcp.management-ui"
 title = "MCP 客户端原生管理"
 source = ["alcomd3-v3-final", "product-plan"]
-user_entry = ["client setup", "credentials/revoke", "connection/request diagnostics", "tool permissions", "logs"]
-behavior = "设置、CLI 和 MCP 通过 Core 管理客户端、轮换凭据、查看活动与撤销。已授权扩展通过公开 WIT 访问管理与观察接口。"
+user_entry = ["client setup","connection status","logs"]
+behavior = "客户端页和 CLI 通过 Core 查询活跃连接。MCP 独立提供内置及扩展工具，回环传输按监听期验证同账号凭据。"
 implementation = "alcomd, alcomd-gui, alcomd-cli, alcomd-mcp"
 release_class = "release_blocker"
 status = "verified"
 implementation_status = "scaffold"
 evidence = ["docs/baselines/access-and-extensions.md", "docs/baselines/alcomd3-v3-audit.md::MCP management", "docs/decisions/accepted.md::A-019", "docs/decisions/accepted.md::A-023"]
-coverage = ["independence", "principal revoke", "redaction", "no bypass"]
+coverage = ["independence","account boundary","redaction","catalog changes"]
 tests = ["mcp.management-independence", "extensions.first-third-parity", "activity.log-redaction"]
 
 [[feature]]
@@ -366,13 +366,13 @@ id = "discord.rich-presence"
 title = "Discord 第一方扩展"
 source = ["alcomd3-v3-final", "product-plan"]
 user_entry = ["enable/disable", "presence settings", "background lifecycle", "uninstall"]
-behavior = "扩展通过通用公开接口更新 Discord 状态，撤权、禁用或卸载时立即清除状态。"
+behavior = "常驻扩展通过公开 Unity 会话查询更新 Discord 状态。停用或卸载时清除状态。"
 implementation = "com.vrclearn.alcomd-discord-presence"
 release_class = "release_blocker"
 status = "verified"
-implementation_status = "implemented"
+implementation_status = "in_progress"
 evidence = ["docs/baselines/access-and-extensions.md", "docs/baselines/alcomd3-v3-audit.md::Discord", "docs/decisions/accepted.md::A-019", "docs/exec-plans/M9-discord-first-party-extension.md"]
-coverage = ["first/third parity", "lease", "revocation", "migration"]
+coverage = ["first/third parity","background process","reconnect","disable"]
 tests = ["discord.lifecycle", "extensions.first-third-parity"]
 
 [[feature]]
@@ -422,14 +422,14 @@ id = "distribution.full-product"
 title = "独立全产品发行流水线"
 source = ["product-plan"]
 user_entry = ["cargo xtask dist --target <target>", "staging manifest", "application-signed package", "update manifest"]
-behavior = "统一构建、收集、验证和打包目标平台所需的 daemon、GUI、CLI、MCP、扩展宿主、Updater 与第一方扩展；生成强制应用层签名/摘要，平台代码签名按发布策略可选；不全面禁止 Tauri Bundler，它可构建 GUI 或参与适合的平台打包，但只能作为 xtask 控制的底层工具。"
+behavior = "统一构建和验证 daemon、GUI、CLI、MCP、Updater 与 Importer 六个程序。xtask 控制发行、强制应用层签名与摘要校验。扩展独立分发。"
 implementation = "xtask/dist"
 release_class = "release_blocker"
 status = "verified"
-implementation_status = "not_started"
+implementation_status = "in_progress"
 evidence = ["docs/decisions/accepted.md::A-024", "docs/adr/0015-platform-product-packaging.md", "docs/exec-plans/M12-full-product-distribution.md"]
 coverage = ["component collection", "staging validation", "version coherence", "licenses", "application signing", "optional platform signing", "update manifest"]
-tests = ["distribution.full-product-staging", "distribution.version-coherence", "updater.full-product-atomic"]
+tests = ["distribution.full-product-staging","distribution.version-coherence","updater.full-product-atomic","distribution.native-extension-boundary"]
 
 [[feature]]
 id = "distribution.windows-inno"

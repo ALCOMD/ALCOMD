@@ -255,19 +255,6 @@ for (const minimized of [false, true]) {
     });
 }
 
-test("manual permission refresh waits for its reads and then reports completion after closing the modal", async ({ page }) => {
-    await page.goto("/browser-harness.html?route=/extensions/com.vrclearn.discord");
-    await page.getByRole("button", { name: "Manage permissions", exact: true }).click();
-    const host = page.locator("md-dialog[open]");
-    const refresh = host.getByRole("button", { name: "Refresh", exact: true });
-    await expect(refresh).toBeEnabled();
-    await refresh.click();
-    await expect(refresh).toBeEnabled();
-    await expect(notice(page)).toHaveCount(0);
-    await host.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(notice(page)).toContainText("Completed: Refresh");
-});
-
 
 test("a picker failure already shown in the form is not repeated after the form closes", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/resources/templates");

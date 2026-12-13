@@ -63,6 +63,26 @@ mod log_actor_transport;
 #[path = "support/subscriptions_transport_flow.rs"]
 mod subscriptions_transport_flow;
 
+async fn authorization(url: &str) -> hyper::header::HeaderValue {
+    let port = url
+        .parse::<hyper::Uri>()
+        .expect("test adapter URL")
+        .port_u16()
+        .expect("test adapter port");
+    alcomd_mcp::loopback_authorization(port)
+        .await
+        .expect("private same-account credential channel")
+}
+
+async fn loopback_client(url: &str) -> reqwest::ClientBuilder {
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert(hyper::header::AUTHORIZATION, authorization(url).await);
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+}
+
 struct HttpFixture {
     url: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
@@ -179,8 +199,8 @@ impl HttpResponseFault {
             authority.parse().expect("real host"),
         )]);
         let transport = StreamableHttpClientTransport::with_client(
-            reqwest::Client::builder()
-                .no_proxy()
+            loopback_client(target)
+                .await
                 .build()
                 .expect("fault SDK client"),
             StreamableHttpClientTransportConfig::with_uri(url).custom_headers(headers),
@@ -205,8 +225,8 @@ async fn sdk(url: Option<&str>, core: &CoreConfiguration) -> Sdk {
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
         let transport = StreamableHttpClientTransport::with_client(
-            reqwest::Client::builder()
-                .no_proxy()
+            loopback_client(url)
+                .await
                 .build()
                 .expect("local HTTP client"),
             StreamableHttpClientTransportConfig::with_uri(url.to_owned()),
@@ -278,11 +298,13 @@ async fn http_shared_identity_and_admission(
         "name":"alcomd_list_operations","arguments":{},"_meta":{
             "io.modelcontextprotocol/protocolVersion":"2026-07-28",
             "io.modelcontextprotocol/clientCapabilities":{}}}});
+    let auth = authorization(url).await;
     for _ in 0..3 {
         let request = Request::builder()
             .method("POST")
             .uri("/mcp")
             .header("Host", authority)
+            .header("Authorization", auth.clone())
             .header("Content-Type", "application/json")
             .header("Accept", "application/json,text/event-stream")
             .header("MCP-Protocol-Version", "2026-07-28")
@@ -323,8 +345,8 @@ async fn http_shared_identity_and_admission(
         .expect("HTTP connection join")
         .expect("normal TCP close");
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    let client = loopback_client(url)
+        .await
         .build()
         .expect("HTTP test client");
     for (body, method, name, version, status, code) in [
@@ -528,6 +550,8 @@ async fn http_request_limits(url: &str) {
         .strip_prefix("http://")
         .and_then(|v| v.strip_suffix("/mcp"))
         .expect("local authority");
+    let header = authorization(url).await;
+    let auth = header.to_str().expect("valid credential header");
     let mut held = Vec::new();
     // 100 Continue is emitted only when the admitted request polls its body,
     // after the request semaphore has been acquired.
@@ -537,7 +561,7 @@ async fn http_request_limits(url: &str) {
                 .await
                 .expect("held upload"),
         );
-        stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n").as_bytes()).await.expect("held headers");
+        stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n").as_bytes()).await.expect("held headers");
         let mut first = String::new();
         tokio::time::timeout(Duration::from_secs(5), stream.read_line(&mut first))
             .await
@@ -549,10 +573,7 @@ async fn http_request_limits(url: &str) {
         assert_eq!(first, "\r\n");
         held.push(stream);
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .expect("limit client");
+    let client = loopback_client(url).await.build().expect("limit client");
     let response = client
         .post(url)
         .header("Accept", "application/json,text/event-stream")
@@ -590,7 +611,7 @@ async fn http_request_limits(url: &str) {
             .await
             .expect("chunked upload"),
     );
-    stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("chunk headers");
+    stream.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("chunk headers");
     let mut first = String::new();
     stream.read_line(&mut first).await.expect("chunk admission");
     assert_eq!(first, "HTTP/1.1 100 Continue\r\n");
@@ -659,7 +680,7 @@ async fn http_request_limits(url: &str) {
             .await
             .expect("slow body connection"),
     );
-    slow.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("slow body headers");
+    slow.get_mut().write_all(format!("POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nAccept: application/json,text/event-stream\r\nContent-Length: 1\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).await.expect("slow body headers");
     let mut first = String::new();
     slow.read_line(&mut first)
         .await
@@ -1331,12 +1352,10 @@ async fn transport_risks(http: bool) {
             )
             .await
             .expect("cancelled handler releases its interrupted connection")
-            .expect("bounded tool failure");
-            if http.is_some() {
-                assert_eq!(data(followup)["project_id"], id);
-            } else {
-                error(followup, "core_unavailable");
-            }
+            .expect("follow-up read on a fresh Core connection");
+            // STDIO replaces its interrupted stream within the same SDK session.
+            // HTTP already opens a separate stream for each request.
+            assert_eq!(data(followup)["project_id"], id);
             gate.release();
         } else if index == 1 {
             // Send a genuine length-prefixed Core response, truncate its body

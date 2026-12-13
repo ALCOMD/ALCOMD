@@ -1,4 +1,4 @@
-//! Windows security primitives for current-user IPC, file checks and Core startup.
+//! Windows security primitives for current-user IPC, file checks, Core startup and extension processes.
 
 #![allow(unsafe_code)]
 
@@ -45,6 +45,46 @@ pub(super) fn is_fixed_drive(root: &OsStr) -> bool {
     let root = wide_null(root);
     // SAFETY: the UTF-16 buffer is NUL-terminated and lives across the call.
     (unsafe { GetDriveTypeW(root.as_ptr()) }) == DRIVE_FIXED
+}
+
+/// Core owns the only handle. Closing it also stops a backend that ignores stdin EOF.
+/// Do not capture editors or other applications launched by the extension.
+pub fn bind_extension_process(
+    child: &std::process::Child,
+) -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::OwnedHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // SAFETY: null security attributes and name request a private non-inheritable job.
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the non-null handle returned by CreateJobObjectW is exclusively owned here.
+    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    info.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    // SAFETY: the structure matches the information class and lives through the call.
+    if unsafe {
+        SetInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the job and child both own live handles for this call.
+    if unsafe { AssignProcessToJobObject(handle, child.as_raw_handle()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
 }
 
 /// Starts the selected Core in the background without inheriting caller handles.

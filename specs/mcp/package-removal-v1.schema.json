@@ -900,6 +900,65 @@
                             }
                         }
                     }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "kind": {
+                                "const": "extensions.invoke"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "result": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "source",
+                                            "outcome"
+                                        ],
+                                        "properties": {
+                                            "source": {
+                                                "const": "extension_report"
+                                            },
+                                            "outcome": {
+                                                "enum": [
+                                                    "started",
+                                                    "succeeded",
+                                                    "failed",
+                                                    "cancelled"
+                                                ]
+                                            },
+                                            "progress": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 100
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                            "source",
+                                            "outcome"
+                                        ],
+                                        "properties": {
+                                            "source": {
+                                                "const": "core_observation"
+                                            },
+                                            "outcome": {
+                                                "const": "unknown"
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
                 }
             ]
         },
@@ -966,30 +1025,30 @@
                         "write_outcome_unknown",
                         "data_schema_unsupported",
                         "event_cursor_expired",
-                        "extension_already_installed",
-                        "extension_api_unsupported",
-                        "extension_crashed",
-                        "extension_data_quota_exceeded",
-                        "extension_instance_stale",
                         "extension_manifest_invalid",
-                        "extension_not_enabled",
-                        "extension_not_installed",
                         "extension_package_invalid",
                         "extension_package_untrusted",
-                        "extension_permission_denied",
-                        "extension_plan_stale",
-                        "extension_quarantined",
-                        "extension_recovery_required",
+                        "extension_already_installed",
+                        "extension_not_installed",
+                        "extension_not_enabled",
+                        "extension_api_unsupported",
+                        "extension_source_invalid",
+                        "extension_source_unavailable",
+                        "extension_instance_stale",
                         "extension_resource_limit",
-                        "extension_scope_denied",
-                        "extension_ui_action_invalid",
-                        "extension_ui_document_invalid",
-                        "extension_ui_limit_exceeded",
-                        "extension_ui_not_available",
-                        "extension_ui_protocol_unsupported",
-                        "extension_ui_session_not_found",
-                        "extension_ui_session_stale",
-                        "extension_ui_snapshot_stale",
+                        "extension_crashed",
+                        "extension_quarantined",
+                        "extension_plan_stale",
+                        "extension_recovery_required",
+                        "extension_busy",
+                        "extension_data_choice_required",
+                        "extension_timed_out",
+                        "extension_task_failed",
+                        "extension_cancelled",
+                        "extension_page_session_stale",
+                        "extension_page_invalid",
+                        "extension_page_unavailable",
+                        "extension_action_invalid",
                         "handshake_already_completed",
                         "handshake_required",
                         "hub_open_busy",

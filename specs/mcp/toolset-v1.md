@@ -3,7 +3,7 @@
 状态见[直连合同](../../docs/exec-plans/direct-connections.md)。
 MCP 接入版本为 `2026-07-28` 和 `2025-06-18`。两者共用同一业务工具合同。
 
-正式输入输出、错误枚举和 annotations 见各工具的 Schema。STDIO 和回环 HTTP／HTTPS 均直接接受 MCP 请求，工具参数及业务确认按现行合同校验。
+正式输入输出、错误枚举和 annotations 见各工具的 Schema。STDIO 直接接受 MCP 请求，回环 HTTP／HTTPS 逐请求校验同账号凭据。工具参数及业务确认按现行合同校验。
 
 ## 架构
 
@@ -115,7 +115,7 @@ Core 按当前调用者检查业务权限。GUI 与 CLI 通过 Core 只读展示
 - STDIO 使用 `alcomd-mcp stdio`。
 - 回环 HTTP 使用 `alcomd-mcp serve --port 0`，将输出的 `/mcp` 地址配置到客户端。
 - 回环 HTTPS 使用 `alcomd-mcp serve-https --port <PORT> --tls-cert <CERT> --tls-key <KEY>`，客户端通过系统信任校验证书。
-- 三种方式无需客户端登记、凭据或审批。成功的实际连接与活动可由 Core 只读观测。见[直连合同](../../docs/exec-plans/direct-connections.md)。
+- STDIO 由当前账号直接启动。HTTP 和 HTTPS 的客户端需经同账号 IPC 取得本次监听的 Bearer，例如通过 `alcomd-mcp connect --port 52345 -- my-client` 将令牌交给受信客户端。连接无需应用登记或逐项审批。成功的实际连接与活动可由 Core 只读观测。见[回环接入步骤](http-loopback-v1.md)及[直连合同](../../docs/exec-plans/direct-connections.md)。
 - `2026-07-28` 使用 `server/discover` 和逐请求元数据。`2025-06-18` 使用 `initialize` 和 `notifications/initialized`，并提供 `ping`、工具列表及工具调用。STDIO 只在本进程的管道上保存选定的连接阶段。连接以 `2026-07-28` 接入时可按传输合同建立工具目录通知订阅。Codex 可按其支持的协议通过 STDIO 或回环 URL 直接接入。 [MCP 2025-06-18 生命周期](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) · [回环传输合同](http-loopback-v1.md)
 
 ## 项目已安装的包和模板编辑
@@ -146,4 +146,6 @@ GUI 与 CLI 使用原生只读连接列表。MCP 公开工具保留运行时与�
 桌面工具使用 `desktop.actions.v1`。三项请求分别接收已登记的项目、项目修订或固定 Unity 下载页操作。调用者传入本次操作的幂等键。Core 在其本机桌面执行。聚焦工具的 `outcome: "requested"` 表示 Core 已向操作系统发出置前请求，是否切换前台由操作系统决定。回执未知时，原参数和原键可用于取回结果。[桌面工具字段](desktop-actions-v1.schema.json)
 ## 扩展管理
 
-启用、停用和授权使用选定扩展及其修订。安装和卸载先预演，再提交原 `plan_id`。安装另传计划指纹和实际同意的安装条款、必需权限。执行类工具确认后发送 `confirm: true`，未知结果使用相同参数和幂等键恢复。启用扩展的工具执行独立的 guest 导出。[管理工具目录](extensions-v1.schema.json)
+直接调用 `alcomd_install_extension` 或 `alcomd_update_extension` 即可取得任务回执。无需预演、计划 ID 或确认参数。传入 `package_path` 或 `url` 与 `version`，并提供 `idempotency_key`。更新还须传入 `extension_id`。可选 `expected_source_fingerprint`、`expected_revision`（仅更新）和 `data_choice`。安装可传 `enable`。重试使用原输入及原键。
+
+可选的安装和更新预演返回 `plan_id`。原调用方使用 `plan_id` 和 `idempotency_key` 直接提交，取得任务回执。这两项提交无需 `confirm` 参数。启用、停用和隔离重试检查修订，卸载按原计划执行。见[管理工具目录](extensions-v1.schema.json)。

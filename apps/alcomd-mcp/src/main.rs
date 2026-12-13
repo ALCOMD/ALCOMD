@@ -15,6 +15,15 @@ struct Arguments {
 enum Command {
     /// Run over standard input and output.
     Stdio,
+    /// Launch a trusted client with ALCOMD_MCP_BEARER_TOKEN for this account's listener.
+    Connect {
+        /// Port printed by the running serve or serve-https command.
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+        /// Client executable and arguments after --. The credential is never an argument.
+        #[arg(last = true, required = true, num_args = 1..)]
+        client: Vec<std::ffi::OsString>,
+    },
     /// Run the stateless Streamable HTTP adapter.
     Serve {
         /// Loopback port. Zero means dynamically assigned.
@@ -53,9 +62,9 @@ fn main() -> anyhow::Result<()> {
 async fn run() -> anyhow::Result<bool> {
     let arguments = Arguments::parse();
     let config = if arguments.no_start_daemon {
-        alcomd_client::ClientConfig::default().without_daemon_start()
+        alcomd_client::ClientConfig::for_application().without_daemon_start()
     } else {
-        alcomd_client::ClientConfig::default()
+        alcomd_client::ClientConfig::for_application()
     };
 
     match arguments.command.unwrap_or(Command::Stdio) {
@@ -68,6 +77,21 @@ async fn run() -> anyhow::Result<bool> {
                 install_shutdown(),
             )
             .await;
+        }
+        Command::Connect { port, client } => {
+            let header = alcomd_mcp::loopback_authorization(port).await?;
+            let token = header
+                .to_str()?
+                .strip_prefix("Bearer ")
+                .ok_or_else(|| anyhow::anyhow!("invalid local MCP credential"))?;
+            let mut child = tokio::process::Command::new(&client[0])
+                .args(&client[1..])
+                .env("ALCOMD_MCP_BEARER_TOKEN", token)
+                .spawn()?;
+            tokio::select! {
+                status = child.wait() => anyhow::ensure!(status?.success(), "MCP client exited unsuccessfully"),
+                () = install_shutdown() => {}
+            }
         }
         Command::Serve { port } => {
             let server = alcomd_mcp::HttpServer::bind(port, config).await?;

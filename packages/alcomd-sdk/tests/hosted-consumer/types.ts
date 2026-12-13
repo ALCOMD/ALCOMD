@@ -27,8 +27,17 @@ const resolve = {
     projectId: install.projectId,
     expectedContentRevision: install.expectedContentRevision,
 } satisfies NativeRpcMethods["packages.planResolve"]["params"];
-// @ts-expect-error The native owner can select a local package but cannot claim a bundled source.
-const bundled: NativeRpcMethods["extensions.planInstall"]["params"]["sourceKind"] = "first_party_packaged";
+// @ts-expect-error Local installation requires the declared source kind.
+const invalidSource: NativeRpcMethods["extensions.planInstall"]["params"]["sourceKind"] = "invalid";
+const dispatch: NativeRpcMethods["extensions.pages.dispatch"]["params"] = {
+    extensionId: "org.example.viewer",
+    pageId: "summary",
+    sessionId: "session",
+    expectedRevision: 4,
+    action: "next",
+    values: { showAll: true },
+    idempotencyKey: "example"
+};
 // @ts-expect-error The projects update requires the auto-discovery setting.
 const emptyProjects: NonNullable<NativeRpcMethods["settings.update"]["params"]["update"]["projects"]> = {};
-void [resolve, bundled, emptyProjects];
+void [resolve, invalidSource, dispatch, emptyProjects];

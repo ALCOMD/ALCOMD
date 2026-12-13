@@ -180,6 +180,8 @@ test("theme changes remain editable and coalesce behind an in-flight automatic s
 
 test("automatic saving keeps theme geometry stable without footer controls", async ({ page }) => {
     await openTheme(page, { "theme-mode": "light", "theme-save": "hold" });
+    // Let focus scroll the source field into view before measuring the save.
+    await page.locator("#theme-source").getByRole("textbox").focus();
     await settleFrames(page);
     const editor = themeEditor(page);
     const before = (await editor.boundingBox())!;

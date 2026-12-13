@@ -84,7 +84,13 @@ def catalogue(bindings):
         inputs = copy.deepcopy(definitions.definitions[request["$ref"].removeprefix("#/$defs/")])
         while "$ref" in inputs:
             inputs = copy.deepcopy(definitions.definitions[inputs["$ref"].removeprefix("#/$defs/")])
-        if entry["effect"] == "apply" and "confirm" not in inputs.get("properties", {}):
+        # GUI onboarding context is never an MCP argument.
+        for name in entry.get("omitOptionalInputs", []):
+            if name in inputs.get("required", []):
+                raise ValueError(f"cannot omit required parameter {name}")
+            del inputs["properties"][name]
+        if (entry["effect"] == "apply" and entry["method"] not in {"extensions.applyInstall", "extensions.applyUpdate", "extensions.install", "extensions.update"}
+                and "confirm" not in inputs.get("properties", {})):
             inputs.setdefault("properties", {})["confirm"] = {"const": True}
             required = inputs.setdefault("required", [])
             if "confirm" not in required:

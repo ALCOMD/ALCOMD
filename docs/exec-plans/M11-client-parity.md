@@ -1,5 +1,7 @@
 # M11 三端调用、客户端管理与扩展入口
 
+> **2026-12-12 合同替代说明。** 连接、同账号回环凭据、扩展页面和工具入口以[直连合同](direct-connections.md)和[操作矩阵](M11-client-operation-matrix.md)为准。原候选的实施和验收记录只对应当时版本。现行定义见[原生扩展合同](native-extension-contract-review.md)，进度见[项目状态](../status.md)。
+
 实施基线为 `94b3413e`。Core 的业务用例以[首发合同清单](../../specs/first-release-contracts.json)为准。当前交付状态见[操作矩阵](M11-client-operation-matrix.md)。每项已有入口也要比较实际请求。静态调用位置只证明可达；只有在真实入口检查目标、字段、确认、写入次数与终态后才能标为已验证。
 
 ## 分域交付与核定

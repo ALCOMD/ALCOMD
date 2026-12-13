@@ -29,12 +29,20 @@ pub(super) async fn dispatch(
             filter: app::LogFilter {
                 search: filter.search,
                 actor: filter.actor,
+                source: filter.source.map(|source| match source {
+                    rpc::LogSource::CoreExecution => app::LogSource::CoreExecution,
+                    rpc::LogSource::CoreObservation => app::LogSource::CoreObservation,
+                    rpc::LogSource::ExtensionReport => app::LogSource::ExtensionReport,
+                }),
+                extension_id: filter.extension_id,
+                related_execution_id: filter.related_execution_id,
                 outcome: filter.outcome.map(|outcome| match outcome {
                     rpc::LogOutcome::Started => app::LogOutcome::Started,
                     rpc::LogOutcome::Succeeded => app::LogOutcome::Succeeded,
                     rpc::LogOutcome::Failed => app::LogOutcome::Failed,
                     rpc::LogOutcome::Cancelled => app::LogOutcome::Cancelled,
                     rpc::LogOutcome::Waiting => app::LogOutcome::Waiting,
+                    rpc::LogOutcome::Unknown => app::LogOutcome::Unknown,
                 }),
                 operation_type: filter.operation_type.map(|kind| match kind {
                     rpc::OperationLogType::Read => app::OperationLogType::Read,
@@ -53,6 +61,7 @@ pub(super) async fn dispatch(
             rpc::LogsReadResult {
                 entries: page.entries.into_iter().map(entry_to_rpc).collect(),
                 actors: page.actors,
+                extension_ids: page.extension_ids,
                 high_watermark: page.high_watermark,
                 has_more: page.has_more,
                 next_sequence: page.next_sequence,
@@ -68,6 +77,20 @@ fn entry_to_rpc(entry: app::OperationLogEntry) -> rpc::OperationLogEntry {
         sequence: entry.sequence,
         entry_id: entry.entry_id,
         execution_id: entry.execution_id,
+        parent_execution_id: entry.parent_execution_id,
+        principal_id: entry.principal_id,
+        source: match entry.source {
+            app::LogSource::CoreExecution => rpc::LogSource::CoreExecution,
+            app::LogSource::CoreObservation => rpc::LogSource::CoreObservation,
+            app::LogSource::ExtensionReport => rpc::LogSource::ExtensionReport,
+        },
+        extension: entry.extension.map(|ext| rpc::LogExtension {
+            extension_id: ext.extension_id,
+            version: ext.version,
+            package_digest: ext.package_digest,
+            display_name: ext.display_name,
+            localized_names: ext.localized_names,
+        }),
         actor: entry.actor,
         operation_id: entry.operation_id,
         occurred_at_ms: entry.occurred_at_ms,
@@ -79,6 +102,7 @@ fn entry_to_rpc(entry: app::OperationLogEntry) -> rpc::OperationLogEntry {
             app::LogOutcome::Failed => rpc::LogOutcome::Failed,
             app::LogOutcome::Cancelled => rpc::LogOutcome::Cancelled,
             app::LogOutcome::Waiting => rpc::LogOutcome::Waiting,
+            app::LogOutcome::Unknown => rpc::LogOutcome::Unknown,
         },
         target: entry.target.map(|target| rpc::LogTarget {
             kind: target.kind,

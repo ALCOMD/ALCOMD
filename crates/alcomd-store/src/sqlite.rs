@@ -401,18 +401,6 @@ pub(super) fn cancel_operation(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(store_failure)?;
-    let tool_guard = super::m8_tools::guard(
-        &transaction,
-        alcomd_application::ToolOperation::OperationCancel,
-    )
-    .map_err(|_| StoreError::new(StoreErrorKind::PermissionDenied))?;
-    if let Some(tool) = tool_guard.as_ref()
-        && (tool.control["operation_id"].as_str() != Some(operation_id.to_string().as_str())
-            || tool.control["expected_revision"].as_u64() != Some(expected_revision.get())
-            || tool.control["idempotency_key"].as_str() != Some(idempotency_key.as_str()))
-    {
-        return Err(StoreError::new(StoreErrorKind::PermissionDenied));
-    }
     let existing = transaction
         .query_row(
             "SELECT request_fingerprint, response_json
@@ -428,7 +416,6 @@ pub(super) fn cancel_operation(
             return Err(StoreError::new(StoreErrorKind::IdempotencyConflict));
         }
         let operation = serde_json::from_str(&response_json).map_err(|_| corrupt_state())?;
-        super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::OperationCancel,serde_json::json!({"kind":"cancel","operationId":operation_id.to_string(),"replayed":true})).map_err(|_|StoreError::new(StoreErrorKind::PermissionDenied))?;
         transaction.commit().map_err(store_failure)?;
         return Ok((operation, true));
     }
@@ -546,7 +533,6 @@ pub(super) fn cancel_operation(
             ],
         )
         .map_err(store_failure)?;
-    super::m8_tools::effect(&transaction,tool_guard.as_ref(),alcomd_application::ToolOperation::OperationCancel,serde_json::json!({"kind":"cancel","operationId":operation_id.to_string(),"state":state_name(updated.state),"revision":updated.revision.get(),"replayed":false})).map_err(|_|StoreError::new(StoreErrorKind::PermissionDenied))?;
     transaction.commit().map_err(store_failure)?;
     Ok((updated, false))
 }
@@ -713,6 +699,7 @@ pub(super) fn recover(
     connection: &mut Connection,
     recovered_at_ms: u64,
 ) -> Result<Vec<OperationId>, StoreError> {
+    super::extension_tasks::recover(connection, recovered_at_ms)?;
     let recovered_at_ms = sqlite_integer(recovered_at_ms)?;
     let candidates = {
         let mut statement = connection
@@ -750,7 +737,13 @@ pub(super) fn recover(
         }
         if kind == "packages.apply"
             || matches!(kind.as_str(), "backups.create" | "backups.restore")
-            || matches!(kind.as_str(), "extensions.install" | "extensions.uninstall")
+            || matches!(
+                kind.as_str(),
+                "extensions.install"
+                    | "extensions.update"
+                    | "extensions.uninstall"
+                    | "extensions.invoke"
+            )
             || matches!(
                 kind.as_str(),
                 "projects.create"

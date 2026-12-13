@@ -27,7 +27,7 @@ const P7_DELETE_SCHEMA: &str =
     include_str!("../../../specs/rpc/m7-project-delete.proposal.schema.json");
 const P7_DELETE_VECTORS: &str =
     include_str!("../../../specs/security/m7-project-delete-path-vectors.json");
-const ACTIVE_PERMISSIONS: &str = include_str!("../../../specs/extensions/permissions-v1.md");
+const DOMAIN: &str = include_str!("../../alcomd-domain/src/lib.rs");
 
 #[test]
 fn implemented_project_copy_contract_is_bounded_and_active() {
@@ -330,7 +330,7 @@ fn visible_action_gate_separates_m7_completeness_from_m11_release_blockers() {
         "projects.copy.v1",
         "packages.plan.v1",
         "packages.user-packages.v1",
-        "extensions.ui.portable.v1",
+        "RPC_CAPABILITIES.extensionsPages",
     ] {
         assert!(CURRENT_CAPABILITY_GATE.contains(capability));
     }
@@ -357,7 +357,6 @@ fn p7_delete_directory_contract_is_implemented_and_active() {
     );
     assert_eq!(schema["x-alcomd-plan-expiry-ms"], 900_000);
     assert_eq!(schema["x-alcomd-filesystem-writer"], "Core");
-    assert_eq!(schema["x-alcomd-extension-grantable"], false);
     assert_eq!(
         schema["x-alcomd-method-permissions"]["projects.planDeleteDirectory"],
         json!(["projects.read", "projects.delete"])
@@ -442,7 +441,7 @@ fn p7_delete_directory_contract_is_implemented_and_active() {
     assert!(ACTIVE_PROTOCOL.contains("METHOD_PROJECTS_PLAN_DELETE_DIRECTORY"));
     assert!(ACTIVE_PROTOCOL.contains("METHOD_PROJECTS_APPLY_DELETE_DIRECTORY"));
     assert!(ACTIVE_PROTOCOL.contains("CAPABILITY_PROJECTS_DELETE_V1"));
-    assert!(ACTIVE_PERMISSIONS.contains("`projects.delete`"));
+    assert!(DOMAIN.contains("\"projects.delete\""));
 }
 
 #[test]

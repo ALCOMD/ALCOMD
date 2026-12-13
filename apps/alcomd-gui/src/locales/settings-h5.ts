@@ -7,6 +7,7 @@ export const settingsH5Messages: TranslationTable = {
     "Window mode and saved size could not be applied.": { "zh-CN": "无法应用窗口模式和已保存的大小。", "ja-JP": "ウィンドウモードと保存したサイズを適用できませんでした。" },
     "Full screen mode (F11)": { "zh-CN": "全屏模式（F11）", "ja-JP": "全画面モード（F11）" },
     "Window": { "zh-CN": "窗口", "ja-JP": "ウィンドウ" },
+    "Keep Core running after all clients close": { "zh-CN": "所有客户端关闭后保持 Core 在后台运行", "ja-JP": "すべてのクライアントを閉じた後も Core を実行する" },
     "Remember window size and maximized state": { "zh-CN": "记住窗口大小和最大化状态", "ja-JP": "ウィンドウのサイズと最大化状態を記憶する" },
     "Edit": { "zh-CN": "编辑", "ja-JP": "編集" },
     "Default Unity launch arguments": { "zh-CN": "默认 Unity 启动参数", "ja-JP": "既定のUnity起動引数" },

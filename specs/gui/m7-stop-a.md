@@ -1,12 +1,12 @@
 # M7 WebView Stop A historical evidence
 
-状态：**superseded by Portable Extension UI direction reset**
+> **历史设计证据。** 2026-12-12 起，扩展在各 GUI 主窗口按[页面合同](extension-page-renderer-v1.md)渲染。本文只保留被否决的 WebView 方案及当时的核验结果。
 
 本文件保留旧 M7 WebView Stop A 的研究事实和失败分类。它不再是 active proposal，不发布 RPC、Permission、
 State Schema、Tauri capability、physical URL、Web UI Bridge 或 Extension UI container contract，也不授权
 production implementation。
 
-新的 M7 方向与下一审批点见 `docs/exec-plans/M7-official-gui-extension-ui.md`：Portable UI contract-first Stop A。
+当时的决策过程见 [M7 阶段记录](../../docs/exec-plans/M7-official-gui-extension-ui.md)。
 
 ## 1. Sandboxed cross-origin iframe evidence
 
@@ -81,23 +81,8 @@ WebView 研究没有修改或冻结 production Manifest、package profile、WIT�
 State Schema、Tauri capability 或 dependency policy。没有 Extension UI WebView production wiring，也没有第一方或
 第三方 Web UI compatibility 承诺。
 
-旧 Stop A 中的 route/settings/activity/typed adapter 草案仅作为历史 planning input；Portable UI 方向下如仍有真实
-需求，必须在新的 Stop A 重新提出、冻结并人工审批，不能从本文件推导授权。
+当时的路由、设置、活动和适配器草案只保留研究记录，不能从本文件推导实施授权。
 
-## 5. 新方向
+## 5. 后续方向
 
-基础 Extension UI 改为：
-
-```text
-Extension Backend
-    -> alcomd-extension-host
-    -> Portable Extension UI Surface
-    -> alcomd application
-    -> ALCOMD RPC v1
-        -> official GUI renderer
-        -> third-party GUI renderer
-        -> headless conformance client
-```
-
-本文件不定义 Portable UI Schema。下一审批点是 `docs/exec-plans/M7-official-gui-extension-ui.md` 中列出的
-Portable UI contract-first Stop A。
+当时提出的语义化界面已由[现行页面协议](../rpc/extension-pages.schema.json)替代。各 GUI 自行选择本地组件。页面与后台程序的边界见[原生扩展与页面威胁模型](../security/extension-threat-model.md)。

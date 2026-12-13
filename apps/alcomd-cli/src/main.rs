@@ -12,7 +12,8 @@ enum CliError {
     ConfirmationRequired,
     ExtensionCommandFailed {
         code: String,
-        core_effect: Option<serde_json::Value>,
+        execution_id: String,
+        operation_ids: Vec<String>,
         replayed: bool,
     },
     OperationFailed(Box<alcomd_protocol::Operation>),
@@ -968,6 +969,7 @@ enum OutputMode {
 #[derive(Clone, Copy, Debug)]
 struct ExecutionOptions {
     output_mode: OutputMode,
+    quiet: bool,
     yes: bool,
     dry_run: bool,
     no_wait: bool,
@@ -985,6 +987,7 @@ async fn main() -> ExitCode {
     };
     let options = ExecutionOptions {
         output_mode,
+        quiet: arguments.quiet,
         yes: arguments.yes,
         dry_run: arguments.dry_run,
         no_wait: arguments.no_wait,
@@ -1000,7 +1003,7 @@ async fn main() -> ExitCode {
         } => name,
         _ => env!("CARGO_PKG_NAME"),
     };
-    let mut config = alcomd_client::ClientConfig::default().with_client_name(client_name);
+    let mut config = alcomd_client::ClientConfig::for_application().with_client_name(client_name);
     if arguments.no_start_daemon {
         config = config.without_daemon_start();
     }
@@ -2635,11 +2638,15 @@ fn repository_credentials_from_stdin(
 fn print_error(output_mode: OutputMode, error: &CliError) -> io::Result<()> {
     if output_mode == OutputMode::Human
         && let CliError::ExtensionCommandFailed {
-            core_effect: Some(effect),
+            execution_id,
+            operation_ids,
             ..
         } = error
     {
-        writeln!(io::stderr().lock(), "Accepted Core effect: {effect}")?;
+        writeln!(
+            io::stderr().lock(),
+            "Execution {execution_id}, accepted Core operations {operation_ids:?}"
+        )?;
     }
     if output_mode == OutputMode::Ndjson
         && let CliError::OperationFailed(operation) = error
@@ -2676,11 +2683,12 @@ fn write_error(
             CliError::ConfirmationRequired => ("confirmation_required", "confirmation is required"),
             CliError::ExtensionCommandFailed {
                 code,
-                core_effect,
+                execution_id,
+                operation_ids,
                 replayed,
             } => {
                 let document = serde_json::json!({ "type": "error", "error": {
-                    "code": code, "coreEffect": core_effect, "replayed": replayed,
+                    "code": code, "executionId": execution_id, "operationIds": operation_ids, "replayed": replayed,
                 }});
                 return writeln!(output, "{document}");
             }

@@ -31,6 +31,8 @@ pub struct ExtensionCliCommandsInvokeParams {
     pub extension_id: String,
     pub name: String,
     pub arguments: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_fingerprint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -59,6 +61,7 @@ pub struct McpToolDescriptor {
     pub input_schema: Value,
     pub output_schema: Value,
     pub effect: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_permissions: Vec<String>,
     pub origin: Option<McpToolOrigin>,
 }
@@ -74,12 +77,15 @@ pub struct McpToolOrigin {
 pub struct ExtensionMcpToolsCallParams {
     pub name: String,
     pub arguments: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_fingerprint: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExtensionMcpToolsCallResult {
     pub data: Value,
-    pub core_effect: Option<Value>,
+    pub execution_id: String,
+    pub operation_ids: Vec<String>,
     pub replayed: bool,
     pub error: Option<String>,
 }
@@ -90,14 +96,18 @@ pub struct McpToolPreview {
     pub name: String,
     pub title: String,
     pub description: String,
-    pub required_permissions: Vec<String>,
-    pub effect: String,
+    pub input_schema: Value,
+    pub output_schema: Value,
 }
 
 /// Native capabilities required by the named extension-management tools.
 pub fn mcp_extension_management_capability(name: &str) -> Option<&'static str> {
     Some(match name {
-        "alcomd_list_extensions"
+        "alcomd_install_extension"
+        | "alcomd_update_extension"
+        | "alcomd_plan_extension_update"
+        | "alcomd_apply_extension_update"
+        | "alcomd_list_extensions"
         | "alcomd_get_extension"
         | "alcomd_plan_extension_install"
         | "alcomd_apply_extension_install"
@@ -105,12 +115,10 @@ pub fn mcp_extension_management_capability(name: &str) -> Option<&'static str> {
         | "alcomd_disable_extension"
         | "alcomd_plan_extension_uninstall"
         | "alcomd_apply_extension_uninstall" => crate::CAPABILITY_EXTENSIONS_LIFECYCLE_V1,
-        "alcomd_list_extension_permissions" => crate::CAPABILITY_EXTENSIONS_PERMISSIONS_READ_V1,
-        "alcomd_inspect_extension_source" | "alcomd_plan_extension_install_from_source" => {
+        "alcomd_check_extension_update"
+        | "alcomd_inspect_extension_source"
+        | "alcomd_plan_extension_install_from_source" => {
             crate::CAPABILITY_EXTENSIONS_REMOTE_INSTALL_V1
-        }
-        "alcomd_grant_extension_permission" | "alcomd_revoke_extension_permission" => {
-            crate::CAPABILITY_EXTENSIONS_PERMISSIONS_V1
         }
         _ => return None,
     })

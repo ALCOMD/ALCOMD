@@ -11,10 +11,8 @@
         "events.replay.v1",
         "extensions.cli-commands.v1",
         "extensions.lifecycle.v1",
-        "extensions.permissions.read.v1",
-        "extensions.permissions.v1",
+        "extensions.pages.v1",
         "extensions.remote-install.v1",
-        "extensions.ui.portable.v1",
         "logs.read.v1",
         "mcp.extension-tools.v1",
         "mcp.packages.catalog-plan.v1",
@@ -60,8 +58,9 @@
         "State": "storage/state-v1.md",
         "Config": "config/settings-v1.schema.json",
         "Handshake": "rpc/system-hello.response.schema.json",
-        "Extension ABI": "extensions/abi-compatibility-v1.json",
-        "CLI": "cli/command-catalog-v1.json"
-    },
-    "permissions": "extensions/permissions-v1.md"
+        "CLI": "cli/command-catalog-v1.json",
+        "Extension package": "extensions/manifest-v1.schema.json",
+        "Extension protocol": "extensions/native-protocol-v1.schema.json",
+        "Extension pages": "rpc/extension-pages.schema.json"
+    }
 }

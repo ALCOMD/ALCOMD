@@ -55,8 +55,10 @@
         "extension": [
             "extension_already_installed",
             "extension_api_unsupported",
+            "extension_busy",
+            "extension_cancelled",
             "extension_crashed",
-            "extension_data_quota_exceeded",
+            "extension_data_choice_required",
             "extension_instance_stale",
             "extension_manifest_invalid",
             "extension_not_installed",
@@ -66,9 +68,9 @@
             "extension_quarantined",
             "extension_recovery_required",
             "extension_resource_limit",
-            "extension_scope_denied",
             "extension_source_invalid",
             "extension_source_unavailable",
+            "extension_timed_out",
             "idempotency_conflict",
             "internal_error",
             "package_download_too_large",
@@ -78,25 +80,37 @@
             "revision_conflict",
             "store_unavailable"
         ],
-        "extensionUi": [
+        "extensionPages": [
+            "extension_action_invalid",
+            "extension_already_installed",
+            "extension_api_unsupported",
+            "extension_busy",
+            "extension_cancelled",
             "extension_crashed",
+            "extension_data_choice_required",
             "extension_instance_stale",
+            "extension_manifest_invalid",
             "extension_not_enabled",
             "extension_not_installed",
-            "extension_permission_denied",
+            "extension_package_invalid",
+            "extension_package_untrusted",
+            "extension_page_invalid",
+            "extension_page_session_stale",
+            "extension_page_unavailable",
+            "extension_plan_stale",
             "extension_quarantined",
+            "extension_recovery_required",
             "extension_resource_limit",
-            "extension_scope_denied",
-            "extension_ui_action_invalid",
-            "extension_ui_document_invalid",
-            "extension_ui_limit_exceeded",
-            "extension_ui_not_available",
-            "extension_ui_protocol_unsupported",
-            "extension_ui_session_not_found",
-            "extension_ui_session_stale",
-            "extension_ui_snapshot_stale",
+            "extension_source_invalid",
+            "extension_source_unavailable",
+            "extension_timed_out",
+            "idempotency_conflict",
             "internal_error",
+            "package_download_too_large",
+            "package_integrity_mismatch",
             "permission_denied",
+            "project_not_found",
+            "revision_conflict",
             "store_unavailable"
         ],
         "externalWrite": [
@@ -552,6 +566,34 @@
                 "extension"
             ]
         },
+        "extensions.applyUpdate": {
+            "kind": "write",
+            "capabilities": [
+                "extensions.lifecycle.v1"
+            ],
+            "rustMethod": "extension_apply_update",
+            "requestType": "ExtensionInstallApplyParams",
+            "resultType": "ExtensionOperationResult",
+            "requestSchema": "m6-extension-runtime.schema.json#/$defs/installApplyParams",
+            "resultSchema": "m6-extension-runtime.schema.json#/$defs/operationResult",
+            "errorProfiles": [
+                "extension"
+            ]
+        },
+        "extensions.checkUpdate": {
+            "kind": "read",
+            "capabilities": [
+                "extensions.remote-install.v1"
+            ],
+            "rustMethod": "extension_check_update",
+            "requestType": "ExtensionIdParams",
+            "resultType": "ExtensionSourcePreview",
+            "requestSchema": "m6-extension-runtime.schema.json#/$defs/getParams",
+            "resultSchema": "m6-extension-runtime.schema.json#/$defs/sourcePreview",
+            "errorProfiles": [
+                "extension"
+            ]
+        },
         "extensions.cliCommands.invoke": {
             "kind": "write",
             "capabilities": [
@@ -599,7 +641,7 @@
             "capabilities": [
                 "extensions.lifecycle.v1"
             ],
-            "rustMethod": "extension_enable_with_consent",
+            "rustMethod": "extension_enable",
             "requestType": "ExtensionEnableParams",
             "resultType": "ExtensionResult",
             "requestSchema": "m6-extension-runtime.schema.json#/$defs/enableParams",
@@ -637,6 +679,20 @@
                 "extension"
             ]
         },
+        "extensions.install": {
+            "kind": "write",
+            "capabilities": [
+                "extensions.lifecycle.v1"
+            ],
+            "rustMethod": "extension_install",
+            "requestType": "ExtensionInstallParams",
+            "resultType": "ExtensionOperationResult",
+            "requestSchema": "m6-extension-runtime.schema.json#/$defs/installParams",
+            "resultSchema": "m6-extension-runtime.schema.json#/$defs/operationResult",
+            "errorProfiles": [
+                "extension"
+            ]
+        },
         "extensions.list": {
             "kind": "read",
             "capabilities": [
@@ -651,18 +707,60 @@
                 "extension"
             ]
         },
-        "extensions.permissions.list": {
-            "kind": "read",
+        "extensions.pages.close": {
+            "kind": "write",
             "capabilities": [
-                "extensions.permissions.read.v1"
+                "extensions.pages.v1"
             ],
-            "rustMethod": "extension_permissions_list",
-            "requestType": "ExtensionPermissionsListParams",
-            "resultType": "ExtensionPermissionsListResult",
-            "requestSchema": "m6-extension-runtime.schema.json#/$defs/permissionsListParams",
-            "resultSchema": "m6-extension-runtime.schema.json#/$defs/permissionsListResult",
+            "rustMethod": "extension_pages_close",
+            "requestType": "ExtensionPagesCloseParams",
+            "resultType": "ExtensionPagesCloseResult",
+            "requestSchema": "extension-pages.schema.json#/$defs/closeParams",
+            "resultSchema": "extension-pages.schema.json#/$defs/closeResult",
             "errorProfiles": [
-                "extension"
+                "extensionPages"
+            ]
+        },
+        "extensions.pages.dispatch": {
+            "kind": "write",
+            "capabilities": [
+                "extensions.pages.v1"
+            ],
+            "rustMethod": "extension_pages_dispatch",
+            "requestType": "ExtensionPagesDispatchParams",
+            "resultType": "ExtensionPageResult",
+            "requestSchema": "extension-pages.schema.json#/$defs/dispatchParams",
+            "resultSchema": "extension-pages.schema.json#/$defs/pageResult",
+            "errorProfiles": [
+                "extensionPages"
+            ]
+        },
+        "extensions.pages.open": {
+            "kind": "write",
+            "capabilities": [
+                "extensions.pages.v1"
+            ],
+            "rustMethod": "extension_pages_open",
+            "requestType": "ExtensionPagesOpenParams",
+            "resultType": "ExtensionPageResult",
+            "requestSchema": "extension-pages.schema.json#/$defs/openParams",
+            "resultSchema": "extension-pages.schema.json#/$defs/pageResult",
+            "errorProfiles": [
+                "extensionPages"
+            ]
+        },
+        "extensions.pages.refresh": {
+            "kind": "write",
+            "capabilities": [
+                "extensions.pages.v1"
+            ],
+            "rustMethod": "extension_pages_refresh",
+            "requestType": "ExtensionPagesRefreshParams",
+            "resultType": "ExtensionPageResult",
+            "requestSchema": "extension-pages.schema.json#/$defs/refreshParams",
+            "resultSchema": "extension-pages.schema.json#/$defs/pageResult",
+            "errorProfiles": [
+                "extensionPages"
             ]
         },
         "extensions.planInstall": {
@@ -707,86 +805,32 @@
                 "extension"
             ]
         },
-        "extensions.revokeGrant": {
+        "extensions.planUpdate": {
             "kind": "write",
             "capabilities": [
-                "extensions.permissions.v1"
+                "extensions.lifecycle.v1"
             ],
-            "rustMethod": "extension_revoke_grant",
-            "requestType": "ExtensionGrantParams",
-            "resultType": "ExtensionGrantResult",
-            "requestSchema": "m6-extension-runtime.schema.json#/$defs/grantParams",
-            "resultSchema": "m6-extension-runtime.schema.json#/$defs/grantResult",
+            "rustMethod": "extension_plan_update",
+            "requestType": "ExtensionPlanUpdateParams",
+            "resultType": "ExtensionPlanResult",
+            "requestSchema": "m6-extension-runtime.schema.json#/$defs/planUpdateParams",
+            "resultSchema": "m6-extension-runtime.schema.json#/$defs/planResult",
             "errorProfiles": [
                 "extension"
             ]
         },
-        "extensions.setGrant": {
+        "extensions.update": {
             "kind": "write",
             "capabilities": [
-                "extensions.permissions.v1"
+                "extensions.lifecycle.v1"
             ],
-            "rustMethod": "extension_set_grant",
-            "requestType": "ExtensionGrantParams",
-            "resultType": "ExtensionGrantResult",
-            "requestSchema": "m6-extension-runtime.schema.json#/$defs/grantParams",
-            "resultSchema": "m6-extension-runtime.schema.json#/$defs/grantResult",
+            "rustMethod": "extension_update",
+            "requestType": "ExtensionUpdateParams",
+            "resultType": "ExtensionOperationResult",
+            "requestSchema": "m6-extension-runtime.schema.json#/$defs/updateParams",
+            "resultSchema": "m6-extension-runtime.schema.json#/$defs/operationResult",
             "errorProfiles": [
                 "extension"
-            ]
-        },
-        "extensions.ui.close": {
-            "kind": "write",
-            "capabilities": [
-                "extensions.ui.portable.v1"
-            ],
-            "rustMethod": "extension_ui_close",
-            "requestType": "ExtensionUiCloseParams",
-            "resultType": "ExtensionUiCloseResult",
-            "requestSchema": "m7-portable-ui.schema.json#/$defs/closeParams",
-            "resultSchema": "m7-portable-ui.schema.json#/$defs/closeResult",
-            "errorProfiles": []
-        },
-        "extensions.ui.dispatch": {
-            "kind": "write",
-            "capabilities": [
-                "extensions.ui.portable.v1"
-            ],
-            "rustMethod": "extension_ui_dispatch",
-            "requestType": "ExtensionUiDispatchParams",
-            "resultType": "ExtensionUiDispatchResult",
-            "requestSchema": "m7-portable-ui.schema.json#/$defs/dispatchParams",
-            "resultSchema": "m7-portable-ui.schema.json#/$defs/dispatchResult",
-            "errorProfiles": [
-                "extensionUi"
-            ]
-        },
-        "extensions.ui.open": {
-            "kind": "write",
-            "capabilities": [
-                "extensions.ui.portable.v1"
-            ],
-            "rustMethod": "extension_ui_open",
-            "requestType": "ExtensionUiOpenParams",
-            "resultType": "ExtensionUiOpenResult",
-            "requestSchema": "m7-portable-ui.schema.json#/$defs/openParams",
-            "resultSchema": "m7-portable-ui.schema.json#/$defs/openResult",
-            "errorProfiles": [
-                "extensionUi"
-            ]
-        },
-        "extensions.ui.refresh": {
-            "kind": "write",
-            "capabilities": [
-                "extensions.ui.portable.v1"
-            ],
-            "rustMethod": "extension_ui_refresh",
-            "requestType": "ExtensionUiRefreshParams",
-            "resultType": "ExtensionUiSnapshotResult",
-            "requestSchema": "m7-portable-ui.schema.json#/$defs/refreshParams",
-            "resultSchema": "m7-portable-ui.schema.json#/$defs/snapshotResult",
-            "errorProfiles": [
-                "extensionUi"
             ]
         },
         "logs.read": {
@@ -1833,6 +1877,20 @@
             "resultType": "ProjectUnityLaunchConfigMutationResult",
             "requestSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigSetParams",
             "resultSchema": "m5-unity.schema.json#/$defs/projectUnityLaunchConfigMutationResult",
+            "errorProfiles": [
+                "unity"
+            ]
+        },
+        "unity.sessions.current": {
+            "kind": "read",
+            "capabilities": [
+                "unity.read.v1"
+            ],
+            "rustMethod": "unity_sessions_current",
+            "requestType": "UnitySessionsCurrentParams",
+            "resultType": "UnitySessionsCurrentResult",
+            "requestSchema": "m5-unity.schema.json#/$defs/currentParams",
+            "resultSchema": "m5-unity.schema.json#/$defs/currentResult",
             "errorProfiles": [
                 "unity"
             ]

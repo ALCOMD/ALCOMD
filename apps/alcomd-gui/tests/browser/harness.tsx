@@ -10,24 +10,15 @@ import type {
     PackageCandidateEvidence,
     PackageCandidateSummary,
     ExtensionRecord,
-    ExtensionResult,
-    ExtensionUiCloseResult,
-    ExtensionUiDispatchParams,
-    ExtensionUiDispatchResult,
-    ExtensionUiOpenParams,
-    ExtensionUiOpenResult,
-    ExtensionUiRefreshParams,
-    ExtensionUiSnapshotResult,
-    UiDocument,
-    UiSnapshot
+    ExtensionPagesDispatchParams,
+    ExtensionPagesOpenParams,
+    ExtensionPageSession
 } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult, OperationLogEntry } from "@alcomd/sdk";
 import { RPC_CAPABILITIES, type RepositoryListImportItem, type RepositoryListImportPreview, type RepositoryListImportPreviewParams } from "@alcomd/sdk";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-import discordDocumentJson from "../../../../crates/alcomd-testing/fixtures/m7/discord-presence-snapshot.json" with { type: "json" };
-import mcpDocumentJson from "../../../../crates/alcomd-testing/fixtures/m7/mcp-management-snapshot.json" with { type: "json" };
 import { App } from "../../src/App";
 import type { DesktopLink } from "../../src/DesktopLinkDialog";
 import type { OnboardingProgress, OnboardingStore } from "../../src/onboarding-progress";
@@ -40,7 +31,7 @@ import { MaterialFoundationEvidence } from "./MaterialFoundationEvidence";
 import { FilePickerEvidence } from "./FilePickerEvidence";
 import { RefreshFeedbackEvidence } from "./RefreshFeedbackEvidence";
 import { OperationLogEvidence } from "./OperationLogEvidence";
-import { withH4PortableClient } from "./h4-portable-client";
+import { ExtensionPagesClient } from "./extension-pages-client";
 import { withH4ManagementClient } from "./h4-management-client";
 import { withH5UtilitiesClient } from "./h5-utilities-client";
 import { withH5SettingsClient } from "./h5-settings-client";
@@ -170,9 +161,7 @@ const SUPPORTED_CAPABILITIES = [
     "backups.create.v1",
     "backups.restore.v1",
     RPC_CAPABILITIES.extensionsLifecycle,
-    RPC_CAPABILITIES.extensionsPermissions,
-    RPC_CAPABILITIES.extensionsPermissionsRead,
-    "extensions.ui.portable.v1",
+    RPC_CAPABILITIES.extensionsPages,
     "operations.v1",
     "events.live.v1",
     "events.replay.v1",
@@ -314,12 +303,17 @@ class DeterministicGuiClient implements GuiRpcClient {
         fixture.reads.push(structuredClone(params));
         if (fixture.fail) throw { code: "daemon_unavailable", message: "" };
         const forward = params.afterSequence !== undefined;
-        const { actor, outcome, type, search } = params.filter ?? {};
+        const { actor, outcome, type, search, extensionId, source, relatedExecutionId } = params.filter ?? {};
+        const selected = fixture.entries.find((entry) => entry.executionId === relatedExecutionId);
+        const root = selected?.parentExecutionId ?? selected?.executionId;
+        const visible = relatedExecutionId === undefined ? fixture.entries :
+            fixture.entries.filter((entry) => root !== undefined && (entry.parentExecutionId ?? entry.executionId) === root);
         const query = search?.trim().toLowerCase();
-        const matches = fixture.entries.filter((entry) => {
+        const matches = visible.filter((entry) => {
             if (forward ? entry.sequence <= params.afterSequence!
                 : entry.sequence >= (params.beforeSequence ?? Number.POSITIVE_INFINITY)) return false;
             if ((actor && actor !== entry.actor) || (outcome && outcome !== entry.outcome)) return false;
+            if ((source && source !== entry.source) || (extensionId && extensionId !== entry.extension?.extensionId)) return false;
             const kind = entry.action === "projects.refreshAll" ? "read"
                 : entry.action === "projects.register" ? (entry.actor === "Core" ? "passive" : "write") : undefined;
             if (type && type !== kind) return false;
@@ -331,8 +325,9 @@ class DeterministicGuiClient implements GuiRpcClient {
         const hasMore = entries.length < matches.length;
         const nextSequence = hasMore ? entries.at(-1)?.sequence : undefined;
         if (!forward) entries.reverse();
-        return { entries, actors: [...new Set(fixture.entries.map((entry) => entry.actor))].sort(),
-            highWatermark: Math.max(0, ...fixture.entries.map((entry) => entry.sequence)), hasMore, nextSequence };
+        return { entries, actors: [...new Set(visible.map((entry) => entry.actor))].sort(),
+            extensionIds: [...new Set(visible.flatMap((entry) => entry.extension ? [entry.extension.extensionId] : []))].sort(),
+            highWatermark: Math.max(0, ...visible.map((entry) => entry.sequence)), hasMore, nextSequence };
     }
 
     subscribeEvents = browserCoreEvents.subscribe;
@@ -349,7 +344,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             if (query.has("unity-picker-path")) return this.value(query.get("unity-picker-path")!);
         }
         return this.value({ repositoryManifest: "C:/fixture/repository.json", unityEditor: "C:/Editors/Unity.exe",
-            extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip" }[kind]);
+            extensionFile: "C:/fixture/example.txt", extensionPackage: "C:/fixture/test.alcomdextension", templateAttachment: "C:/fixture/attachment.txt", backupZip: "C:/Outside/Unity Project.zip" }[kind]);
     }
     async subscribeFileDrag(receive: (event: FileDrag) => void) {
         const listener = (event: Event) => receive((event as CustomEvent<FileDrag>).detail);
@@ -488,7 +483,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             backups: { compressionMode: query.get("backup-compression") === "level5" ? "level5" : "fast", includeVpmPackages: true, includeLibrary: false },
             paths: { projectDirectory: query.get("project-directory"), backupDirectory: query.get("backup-directory") },
             unity: { hubPath: null, defaultLaunchArguments: query.has("default-arguments") ? JSON.parse(query.get("default-arguments")!) as string[] : null },
-            window: { rememberState: false, fullscreen: query.has("window-fullscreen") },
+            window: { rememberState: false, fullscreen: query.has("window-fullscreen"), runInBackground: false },
             integrations: { handleVccLinks: true },
             network: { proxy: { mode: "system" } },
             appearance: { mode: "system", sourceColor: null, scheme: "vibrant", motion: "system" },
@@ -514,7 +509,7 @@ class DeterministicGuiClient implements GuiRpcClient {
     private currentUnityVersion = query.has("existingUnity6") ? "6000.0.67f1" : "2022.3.22f1";
     private launchArguments = query.has("project-arguments") ? JSON.parse(query.get("project-arguments")!) as string[] : ["-logFile"];
     private launchConfigRevision = query.has("launch-inherit") ? 0 : 2;
-    private snapshotRevision = 1;
+    private readonly pages = window.extensionPages = new ExtensionPagesClient();
     private projectFavorites = new Map<string, boolean>();
     private vpmInitialized = false;
     private repositoryRefreshCompleted = false;
@@ -546,10 +541,8 @@ class DeterministicGuiClient implements GuiRpcClient {
     private creationRequests = new Map<string, { fingerprint: string; projectId: string; operationId: string }>();
 
     private connectionRestored = false;
-    private permissionReadFailing = query.has("permission-refresh-error");
 
     constructor(private readonly mode: HarnessMode) {
-        window.addEventListener("test-permission-read-ready", () => { this.permissionReadFailing = false; }, { once: true });
         if (query.has("armSettingsHold")) window.addEventListener("test-settings-hold", () => { this.settingsHoldArmed = true; }, { once: true });
         this.userPackageEnrolled = mode === "package-user-source";
         if (mode === "empty") this.projectTemplates = [];
@@ -1825,11 +1818,15 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
 
     extensionsList(): ReturnType<GuiRpcClient["extensionsList"]> { return this.value({ extensions: this.mode === "empty" ? [] : [extension(DISCORD_ID), extension(MCP_ID)] }); }
-    extensionPermissionsList(extensionId: string): ReturnType<GuiRpcClient["extensionPermissionsList"]> {
-        if (this.permissionReadFailing) return Promise.reject({ code: "store_unavailable" });
-        return this.value({ availablePermissions: ["background.run", "projects.read", "projects.manage", "repositories.manage", "mcp.connections.read", "mcp.requests.read", "repositories.read", "packages.read", "packages.manage", "operations.read", "operations.cancel"] as import("@alcomd/sdk").ExtensionPermissionGrant["permission"][], extensionId, grantRevision: 3, requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"], grants: [] });
+    extensionCheckUpdate() { return this.extensionInspectSource("https://fixture.invalid/index.json"); }
+    extensionPlanUpdate() { return this.value({ plan: extensionPlan("update") }); }
+    extensionInstall() { return this.value({ operationId: this.beginOperation("extensions.install"), replayed: false }); }
+    extensionUpdate() { return this.value({ operationId: this.beginOperation("extensions.update"), replayed: false }); }
+    extensionApplyUpdate() { return this.value({ operationId: this.beginOperation("extensions.update"), replayed: false }); }
+    extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> {
+        const record = extension(extensionId);
+        return this.value({ extension: this.pages.disabled ? { ...record, desiredState: "installed_disabled" } : record });
     }
-    extensionGet(extensionId: string): ReturnType<GuiRpcClient["extensionGet"]> { return this.value({ extension: extension(extensionId) }); }
     extensionInspectSource(url: string): ReturnType<GuiRpcClient["extensionInspectSource"]> {
         return this.value({ url, extensionId: "com.example.source", sourceFingerprint: "a".repeat(64), versions: [{ version: "1.0.0", apiMajor: 1, displayName: "Source extension" }] });
     }
@@ -1840,36 +1837,10 @@ class DeterministicGuiClient implements GuiRpcClient {
     extensionDisable(extensionId: string): ReturnType<GuiRpcClient["extensionDisable"]> { return this.value({ extension: { ...extension(extensionId), desiredState: "installed_disabled" } }); }
     extensionPlanUninstall(): ReturnType<GuiRpcClient["extensionPlanUninstall"]> { return this.value({ plan: extensionPlan("uninstall") }); }
     extensionApplyUninstall(): ReturnType<GuiRpcClient["extensionApplyUninstall"]> { return this.value({ operationId: this.beginOperation("extensions.uninstall"), replayed: false }); }
-    extensionSetGrant(): ReturnType<GuiRpcClient["extensionSetGrant"]> { return this.value({ extensionId: DISCORD_ID, grantRevision: 4, state: "granted", replayed: false }); }
-    extensionRevokeGrant(): ReturnType<GuiRpcClient["extensionRevokeGrant"]> { return this.value({ extensionId: DISCORD_ID, grantRevision: 4, state: "revoked", replayed: false }); }
-
-    extensionUiOpen(params: ExtensionUiOpenParams): Promise<ExtensionUiOpenResult> {
-        const snapshot = this.snapshot(params.extensionId);
-        return this.value({ session: { sessionId: snapshot.sessionId, extensionId: params.extensionId, locale: params.locale, idleTimeoutMs: 300_000, absoluteTimeoutMs: 3_600_000 }, snapshot });
-    }
-    extensionUiRefresh(params: ExtensionUiRefreshParams): Promise<ExtensionUiSnapshotResult> { return this.value({ snapshot: this.snapshot(params.sessionId.includes("mcp") ? MCP_ID : DISCORD_ID) }); }
-    extensionUiDispatch(params: ExtensionUiDispatchParams): Promise<ExtensionUiDispatchResult> { this.snapshotRevision += 1; return this.value({ snapshot: this.snapshot(params.sessionId.includes("mcp") ? MCP_ID : DISCORD_ID), replayed: false }); }
-    extensionUiClose(): Promise<ExtensionUiCloseResult> { return this.value({ closed: true }); }
-
-    private snapshot(extensionId: string): UiSnapshot {
-        const isMcp = extensionId.includes("mcp");
-        const document = structuredClone((isMcp ? mcpDocumentJson : discordDocumentJson) as UiDocument);
-        if (!isMcp) {
-            const readOnly = document.nodes.find((node) => node.nodeId === "presence-text");
-            if (readOnly?.kind === "text-field") {
-                readOnly.payload.readOnly = true;
-                readOnly.payload.validation = {
-                    state: "invalid",
-                    message: "The host rejected the previous value."
-                };
-            }
-        }
-        return {
-            sessionId: `session-${isMcp ? "mcp" : "discord"}`,
-            snapshotRevision: this.snapshotRevision,
-            document
-        };
-    }
+    extensionPagesOpen(params: ExtensionPagesOpenParams) { return this.pages.open(params); }
+    extensionPagesRefresh(params: ExtensionPageSession) { return this.pages.refresh(params); }
+    extensionPagesDispatch(params: ExtensionPagesDispatchParams) { return this.pages.dispatch(params); }
+    extensionPagesClose(params: ExtensionPageSession) { return this.pages.close(params); }
 }
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
@@ -1973,15 +1944,18 @@ function catalogTemplate(index: number) {
 
 function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "extracting" } }; }
 function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, contentRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
-function extension(extensionId: string): ExtensionRecord { return { extensionId, displayName: extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", grantRevision: 3, lifecycleGeneration: 2, revision: 4, ui: { protocol: "portable-v1" } }; }
-function extensionPlan(action: string) { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, dataDisposition: "retain_data", planFingerprint: HASH, uiProtocol: "portable-v1", requiredPermissions: ["projects.read"], optionalPermissions: ["background.run"] }; }
+function extension(extensionId: string): ExtensionRecord { return { extensionId, displayName: extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", lifecycleGeneration: 2, revision: 4,
+    archiveDigest: HASH, runMode: "on_demand", mcpTools: [], cliCommands: [], resources: { repositories: [], templates: [] },
+    pages: [{ id: "main", title: "Workspace", components: ["section", "form", "file", "detail", "input", "checkbox", "button", "text", "table", "progress", "error"] },
+        { id: "tools", title: "Utilities", components: query.has("unsupported-page") ? ["unsupported"] : ["table", "button", "text"] }] }; }
+function extensionPlan(action: import("@alcomd/sdk").ExtensionPlan["action"]): import("@alcomd/sdk").ExtensionPlan { return { mcpTools: [], cliCommands: [], resources: {repositories: [], templates: []}, planId: PLAN_ID, action, state: "unapplied", sourceKind: "local_owner_selected", extensionId: DISCORD_ID, version: "1.0.0", apiMajor: 1, profileVersion: 1, packageDigest: HASH, dataDisposition: "retain_data", planFingerprint: HASH, displayName: DISCORD_ID, archiveDigest: HASH, runMode: "on_demand" as const, pages: [], enable: false }; }
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing #root element");
 const baseClient = new DeterministicGuiClient(mode);
 window.completeGuiTask = (id, state) => baseClient.completeGuiTask(id, state);
 const managementClient = query.has("h4-management") || query.has("onboarding-fixture") ? withH4ManagementClient(baseClient, query) : baseClient;
-const browserClient = query.has("h4-portable") ? withH4PortableClient(managementClient, query) : managementClient;
+const browserClient = managementClient;
 const utilitiesClient = query.has("h5-utilities") ? withH5UtilitiesClient(browserClient, query) : browserClient;
 const settingsClient = query.has("h5-settings") ? withH5SettingsClient(utilitiesClient, query) : utilitiesClient;
 window.fixtureCore = withBrowserCoreEvents(settingsClient);

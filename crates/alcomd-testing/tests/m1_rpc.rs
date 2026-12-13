@@ -22,6 +22,7 @@ const TEST_DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(30);
 async fn m1_rpc_and_ipc_contract() {
     real_daemon_client_and_single_instance_contract().await;
     wire_errors_are_structured_but_framing_errors_close().await;
+    read_reconnects_to_replacement_core().await;
 }
 
 async fn real_daemon_client_and_single_instance_contract() {
@@ -68,6 +69,46 @@ async fn real_daemon_client_and_single_instance_contract() {
 
     drop((client, first, second));
     stop_daemon(shutdown, daemon).await;
+    cleanup_runtime(cleanup);
+}
+
+async fn read_reconnects_to_replacement_core() {
+    let (ipc, passive, cleanup) = isolated_configuration();
+    let mut active = ClientConfig::default()
+        .with_daemon_path(std::env::temp_dir().join("nonexistent-alcomd-test-core"));
+    if let Some(runtime) = &cleanup {
+        active = active.with_runtime_directory(runtime.clone());
+    }
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let first =
+        alcomd_daemon::test_support::start_until(ipc.clone(), wait_for_shutdown(shutdown.clone()))
+            .await
+            .expect("first Core");
+    let mut diagnostic = connect_with_retry(passive.clone()).await;
+    let mut client = connect_with_retry(active).await;
+    client.system_status().await.expect("first status");
+    stop_daemon(shutdown, first).await;
+
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let second = alcomd_daemon::test_support::start_until(ipc, wait_for_shutdown(shutdown.clone()))
+        .await
+        .expect("replacement Core");
+    let ready = connect_with_retry(passive).await;
+    assert!(matches!(
+        diagnostic.system_status().await,
+        Err(ClientError::Transport(_))
+    ));
+    assert_eq!(
+        client
+            .system_status()
+            .await
+            .expect("reconnected status")
+            .state,
+        "ready"
+    );
+    assert!(client.is_usable());
+    drop((client, diagnostic, ready));
+    stop_daemon(shutdown, second).await;
     cleanup_runtime(cleanup);
 }
 

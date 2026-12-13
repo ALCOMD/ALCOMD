@@ -675,9 +675,6 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             &self.reader.package_settings().await?,
             &plan.source_set,
         )?;
-        let snapshot = revalidate(&self.reader, &project, &catalog, &plan).await?;
-        let installed_legacy = snapshot
-            .installed_legacy(&plan.source_set, &plan.change_set.legacy_reinstall_packages)?;
         if self
             .store
             .cancellation_requested(operation_id)
@@ -747,7 +744,14 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             ),
             next_step - 1,
         )?;
-        // No awaited work separates this proof from the first project write.
+        // A native tool may have changed dependencies during preparation. Check
+        // the dependency snapshot after journaling, immediately before swapping.
+        let snapshot = revalidate(&self.reader, &project, &catalog, &plan).await?;
+        if snapshot.vpm_manifest_bytes != current_manifest || hash_file(&upm_path)? != upm_before {
+            return stale("project_snapshot_changed");
+        }
+        let installed_legacy = snapshot
+            .installed_legacy(&plan.source_set, &plan.change_set.legacy_reinstall_packages)?;
         verify_plan_legacy(
             &self.cache,
             &root,
@@ -829,7 +833,13 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             &installed_legacy,
             true,
         )
-        .and_then(|()| commit_manifest(&manifest_path, &attempt));
+        .and_then(|()| {
+            if read_regular_file(&manifest_path, crate::PROJECT_MANIFEST_LIMIT)? != current_manifest
+            {
+                return stale("project_snapshot_changed");
+            }
+            commit_manifest(&manifest_path, &attempt)
+        });
         if let Err(error) = commit {
             rollback_attempt(&packages_root, &manifest_path, &attempt, &plan)?;
             append_phase(

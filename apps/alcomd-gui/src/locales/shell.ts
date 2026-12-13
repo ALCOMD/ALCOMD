@@ -99,10 +99,6 @@ export const shellMessages: TranslationTable = {
         "zh-CN": "已确认",
         "ja-JP": "確認済み"
     },
-    "Connecting to the ALCOMD core and extension host…": {
-        "zh-CN": "正在连接 ALCOMD 核心及扩展宿主…",
-        "ja-JP": "ALCOMD コアと拡張機能ホストに接続しています…"
-    },
     "Could not load more items. Your loaded items are still available.": {
         "zh-CN": "无法加载更多项目。已加载的内容仍然可用。",
         "ja-JP": "追加の項目を読み込めませんでした。読み込み済みの内容は引き続き利用できます。"
@@ -170,22 +166,6 @@ export const shellMessages: TranslationTable = {
     "Extension is quarantined": {
         "zh-CN": "扩展已隔离",
         "ja-JP": "拡張機能は隔離されています"
-    },
-    "Extension UI": {
-        "zh-CN": "扩展界面",
-        "ja-JP": "拡張機能の画面"
-    },
-    "Extension UI access denied": {
-        "zh-CN": "扩展界面访问被拒绝",
-        "ja-JP": "拡張機能の画面へのアクセスが拒否されました"
-    },
-    "Extension UI request failed": {
-        "zh-CN": "扩展界面请求失败",
-        "ja-JP": "拡張機能の画面へのリクエストに失敗しました"
-    },
-    "Extension UI session ended": {
-        "zh-CN": "扩展界面会话已结束",
-        "ja-JP": "拡張機能の画面セッションが終了しました"
     },
     "Extension-provided content": {
         "zh-CN": "扩展提供的内容",
@@ -319,10 +299,6 @@ export const shellMessages: TranslationTable = {
         "zh-CN": "置于前台",
         "ja-JP": "前面に表示"
     },
-    "Opening extension UI": {
-        "zh-CN": "正在打开扩展界面",
-        "ja-JP": "拡張機能の画面を開いています"
-    },
     "Opening page…": {
         "zh-CN": "正在打开页面…",
         "ja-JP": "ページを開いています…"
@@ -358,10 +334,6 @@ export const shellMessages: TranslationTable = {
     "Page not found": {
         "zh-CN": "找不到页面",
         "ja-JP": "ページが見つかりません"
-    },
-    "Portable UI is unavailable": {
-        "zh-CN": "可移植界面不可用",
-        "ja-JP": "Portable UI を利用できません"
     },
     "prerelease excluded": {
         "zh-CN": "已排除预发布版本",

@@ -217,7 +217,7 @@ test("every M1-M7 official GUI route resolves through the typed client", async (
         ["/operations/00000000-0000-4000-8000-000000000105", "Operation detail"],
         ["/extensions", "Extensions"],
         ["/extensions/com.vrclearn.discord", "Extension detail"],
-        ["/extensions/com.vrclearn.discord/ui", "Extension UI"],
+        ["/extensions/com.vrclearn.discord/ui/main", "Workspace"],
         ["/settings", "Settings"],
         ["/about", "About"]
     ] as const;
@@ -481,11 +481,11 @@ test("direct writes and the remaining high-impact workflows retain confirmation 
     const packagePath = "C:\\Fixture\\extension.alcomdextension";
     await installDialog.getByLabel("Extension package", { exact: true }).fill(packagePath);
     await expect(installDialog.getByLabel("Expected registry revision", { exact: true })).toHaveCount(0);
-    await installDialog.getByRole("button", { name: "Install extension", exact: true }).click();
-    await expect(installDialog.getByRole("heading", { name: "Required permissions", exact: true })).toBeVisible();
+    await installDialog.getByRole("button", { name: "Preview extension", exact: true }).click();
+    await expect(installDialog.getByText("Archive SHA-256", { exact: true })).toBeVisible();
     const installRequests = () => page.evaluate(() => window.coreEvents.rpcRequests.filter(({ method }) => method === "extensionPlanInstall" || method === "extensionApplyInstall"));
-    expect(await installRequests()).toEqual([{ method: "extensionPlanInstall", args: [packagePath, 0] }]);
-    await clickDialogAction(page, "Install extension", "Agree and install");
+    expect(await installRequests()).toEqual([{ method: "extensionPlanInstall", args: [packagePath, 0, { enable: false }] }]);
+    await clickDialogAction(page, "Install extension", "Install extension");
     await expect(page.getByRole("status").filter({ hasText: "Install extension" })).toBeVisible();
     expect((await installRequests()).map(({ method }) => method)).toEqual(["extensionPlanInstall", "extensionApplyInstall"]);
 
@@ -511,37 +511,32 @@ test("failed and cancelled Operations expose stable terminal states", async ({ p
     }
 });
 
-test("Portable UI renders all 17 node kinds with host-owned chrome and safe form semantics", async ({ page }) => {
-    await openHarness(page, "/extensions/com.vrclearn.discord/ui");
-    await expect(page.getByRole("heading", { level: 1, name: "Extension UI" })).toBeVisible();
+test("Embedded pages render every component with GUI-owned actions and labels", async ({ page }) => {
+    await openHarness(page, "/extensions/com.vrclearn.discord/ui/main");
+    await expect(page.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
     await expect(page.getByRole("definition").first()).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Discord Presence" })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Connecting" }).first()).toBeVisible();
     await expect(page.getByRole("progressbar")).toBeVisible();
     await expect(page.getByRole("group").filter({ has: page.getByLabel("Enable presence") })).toBeVisible();
     await expect(page.getByLabel("Enable presence")).toBeChecked();
-    await expect(page.locator("md-filled-select#presence-mode")).toHaveJSProperty("value", "project");
     await expect(page.getByLabel("Refresh interval seconds")).toHaveValue("15");
-    const readOnly = page.getByLabel("Custom detail");
-    await expect(readOnly).toHaveAttribute("readonly", "");
-    await expect(readOnly).toHaveAttribute("aria-invalid", "true");
-    await expect(readOnly).toHaveAccessibleDescription(/The host rejected the previous value\./);
-    await expect(page.getByRole("separator")).toBeVisible();
-    await expect(page.locator(".portable-stack--vertical")).toBeVisible();
-    await expect(page.locator(".portable-group")).toBeVisible();
-    await expect(page.locator(".portable-key-value")).toContainText("Editing project");
+    await expect(page.getByLabel("Text file", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("Choose a project");
+    await expect(page.getByRole("columnheader", { name: "Activity" })).toBeVisible();
+    await expect(page.getByRole("definition")).toContainText("Editing project");
 
-    await openHarness(page, "/extensions/org.example.mcp-inspector/ui");
+    await openHarness(page, "/extensions/org.example.mcp-inspector/ui/main");
     const mcp = page.getByRole("region", { name: "Client Inspector" });
     await expect(page.getByRole("heading", { level: 2, name: "Client Inspector" })).toBeVisible();
-    await expect(mcp.getByRole("list")).toBeVisible();
-    await expect(mcp.getByRole("listitem")).toContainText("Codex desktop");
+    await expect(mcp.getByRole("table")).toBeVisible();
+    await expect(mcp.getByRole("cell").first()).toContainText("Codex desktop");
     await expect(mcp.getByRole("button", { name: "Refresh" })).toBeVisible();
     await expect(page.getByText("Connection mcp-client-01")).toBeVisible();
 });
 
-test("dirty Portable UI form requires host-owned discard confirmation", async ({ page }) => {
-    await openHarness(page, "/extensions/com.vrclearn.discord/ui");
+test("dirty extension form requires host-owned discard confirmation", async ({ page }) => {
+    await openHarness(page, "/extensions/com.vrclearn.discord/ui/main");
     await page.getByLabel("Enable presence").uncheck();
     await navigationItem(page, "Settings").click();
     const dialog = page.getByRole("dialog", { name: "Discard unsaved changes?" });

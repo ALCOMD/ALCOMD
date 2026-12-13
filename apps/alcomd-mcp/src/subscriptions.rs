@@ -62,7 +62,7 @@ impl Prepared {
         permit: OwnedSemaphorePermit,
     ) -> Result<Self, ErrorData> {
         tokio::time::timeout(ESTABLISH_TIME, async move {
-            let mut core = AlcomdClient::connect(config.without_daemon_start())
+            let mut core = AlcomdClient::connect(config)
                 .await
                 .map_err(|_| unavailable())?;
             if !core.supports_capability(CAPABILITY_MCP_TOOLS_NOTIFICATIONS_V1) {
@@ -92,7 +92,7 @@ impl Prepared {
                 _ = ticks.tick() => {},
             }
             // First tick is immediate, closing the pre-ack snapshot race. A failed
-            // read is never interpreted as an empty catalogue or a grant change.
+            // read is never interpreted as an empty catalogue.
             let current = tokio::select! {
                 biased;
                 () = context.cancelled() => return Ok(()),

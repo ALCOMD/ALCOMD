@@ -942,6 +942,7 @@ fn settings_update(
             backup_directory: optional(settings.backup_directory),
         }),
         window: Some(app::ConfigWindowUpdate {
+            run_in_background: None,
             fullscreen: Some(settings.fullscreen),
             remember_state: settings.fullscreen.then_some(true),
         }),

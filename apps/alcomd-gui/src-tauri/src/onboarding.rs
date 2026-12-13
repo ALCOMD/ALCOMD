@@ -33,8 +33,6 @@ enum Purpose {
 struct PendingInstall {
     plan_id: Uuid,
     plan_fingerprint: String,
-    installation_terms_accepted: bool,
-    required_permissions_accepted: bool,
     operation_id: Option<Uuid>,
 }
 
@@ -129,9 +127,16 @@ fn reset_progress(path: &Path) -> io::Result<Progress> {
     }
 }
 
+#[cfg(all(windows, test))]
+pub(crate) struct FixtureProfile(pub(crate) PathBuf);
+
 fn progress_path(window: &WebviewWindow) -> Result<PathBuf, &'static str> {
     if window.label() != "main" {
         return Err("onboarding_unavailable");
+    }
+    #[cfg(all(windows, test))]
+    if let Some(directory) = window.try_state::<FixtureProfile>() {
+        return Ok(directory.0.join(FILE_NAME));
     }
     window
         .path()
@@ -255,8 +260,6 @@ mod tests {
             pending_install: Some(PendingInstall {
                 plan_id: Uuid::new_v4(),
                 plan_fingerprint: "a".repeat(64),
-                installation_terms_accepted: true,
-                required_permissions_accepted: true,
                 operation_id: None,
             }),
         };

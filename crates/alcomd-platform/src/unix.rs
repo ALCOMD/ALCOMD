@@ -14,6 +14,8 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::{BindError, DataConfig, IpcConfig};
 
+pub mod mcp_credentials;
+
 /// Returns the current Unix filesystem object's device/inode identity.
 pub fn file_identity_key(path: &std::path::Path) -> io::Result<Vec<u8>> {
     let metadata = rustix::fs::stat(path).map_err(io::Error::from)?;
@@ -121,8 +123,12 @@ impl Drop for IpcListener {
 
 /// Connects to the configured per-user Unix endpoint after checking both ends.
 pub async fn connect(config: &IpcConfig) -> io::Result<IpcStream> {
+    connect_named(config, SOCKET_NAME).await
+}
+
+async fn connect_named(config: &IpcConfig, name: &str) -> io::Result<IpcStream> {
     let runtime = runtime_path(config)?;
-    let path = runtime.join(SOCKET_NAME);
+    let path = runtime.join(name);
     validate_socket_path_length(&path)?;
     let directory = open_protected_directory_chain(&runtime).map_err(endpoint_path_error)?;
     validate_owned_type(&directory, FileType::Directory, "runtime directory")?;
@@ -130,7 +136,7 @@ pub async fn connect(config: &IpcConfig) -> io::Result<IpcStream> {
     if directory_stat.st_mode & 0o777 != PRIVATE_DIRECTORY_MODE {
         return Err(insecure_endpoint());
     }
-    let initial_socket = protected_socket_stat(&directory)?;
+    let initial_socket = protected_socket_stat(&directory, name)?;
     let stream = UnixStream::connect(path).await?;
     if !stream
         .peer_cred()
@@ -142,7 +148,7 @@ pub async fn connect(config: &IpcConfig) -> io::Result<IpcStream> {
         open_protected_directory_chain(&runtime).map_err(|_| insecure_endpoint())?;
     let current_directory_stat = fstat(&current_directory).map_err(|_| insecure_endpoint())?;
     let current_socket =
-        protected_socket_stat(&current_directory).map_err(|_| insecure_endpoint())?;
+        protected_socket_stat(&current_directory, name).map_err(|_| insecure_endpoint())?;
     if current_directory_stat.st_dev != directory_stat.st_dev
         || current_directory_stat.st_ino != directory_stat.st_ino
         || current_directory_stat.st_mode != directory_stat.st_mode
@@ -155,9 +161,8 @@ pub async fn connect(config: &IpcConfig) -> io::Result<IpcStream> {
     Ok(stream)
 }
 
-fn protected_socket_stat(directory: &OwnedFd) -> io::Result<rustix::fs::Stat> {
-    let stat =
-        statat(directory, SOCKET_NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+fn protected_socket_stat(directory: &OwnedFd, name: &str) -> io::Result<rustix::fs::Stat> {
+    let stat = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
     if stat.st_uid != geteuid().as_raw()
         || FileType::from_raw_mode(stat.st_mode) != FileType::Socket
         || stat.st_mode & 0o777 != PRIVATE_FILE_MODE

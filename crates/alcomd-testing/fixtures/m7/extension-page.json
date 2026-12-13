@@ -1,0 +1,91 @@
+[
+    {
+        "type": "text",
+        "id": "title",
+        "text": "Inspect"
+    },
+    {
+        "type": "error",
+        "id": "failure",
+        "text": "Invalid package"
+    },
+    {
+        "type": "form",
+        "id": "form",
+        "children": [
+            {
+                "type": "button",
+                "id": "submit",
+                "label": "Submit",
+                "action": "save",
+                "disabled": false
+            }
+        ]
+    },
+    {
+        "type": "section",
+        "id": "info",
+        "title": "About",
+        "children": [
+            {
+                "type": "text",
+                "id": "summary",
+                "text": "Summary"
+            }
+        ]
+    },
+    {
+        "type": "button",
+        "id": "refresh",
+        "label": "Refresh",
+        "action": "refresh",
+        "disabled": true
+    },
+    {
+        "type": "input",
+        "id": "name",
+        "label": "Display",
+        "value": "",
+        "required": true
+    },
+    {
+        "type": "checkbox",
+        "id": "flag",
+        "label": "Enabled",
+        "checked": false
+    },
+    {
+        "type": "file",
+        "id": "package",
+        "label": "Package",
+        "value": "",
+        "extensions": [
+            "txt"
+        ]
+    },
+    {
+        "type": "table",
+        "id": "assets",
+        "columns": [
+            "Path"
+        ],
+        "rows": [
+            [
+                "Assets/A"
+            ]
+        ],
+        "nextAction": "next"
+    },
+    {
+        "type": "detail",
+        "id": "count",
+        "label": "Assets",
+        "value": "1"
+    },
+    {
+        "type": "progress",
+        "id": "progress",
+        "label": "Reading",
+        "value": 0.4
+    }
+]

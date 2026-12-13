@@ -114,6 +114,7 @@ pub(super) async fn dispatch(
                 }),
                 window: params.update.window.map(|value| app::ConfigWindowUpdate {
                     remember_state: value.remember_state,
+                    run_in_background: value.run_in_background,
                     fullscreen: value.fullscreen,
                 }),
                 paths: params.update.paths.map(|value| app::ConfigPathUpdate {
@@ -269,6 +270,7 @@ fn settings_result(
             },
             window: rpc::WindowSettings {
                 remember_state: value.settings.window.remember_state,
+                run_in_background: value.settings.window.run_in_background,
                 fullscreen: value.settings.window.fullscreen,
             },
             paths: rpc::PathSettings {

@@ -1,5 +1,7 @@
 # M7 current Official GUI user-model gap
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 审计基线：本地 functional candidate `19267230507071dc61ba306b98c8cfdd113e9ea2`。
 
 结论：该候选的 Core/RPC、Settings Config v1、Activity、Diagnostics、Portable UI、Plan/Apply、Playwright 和 accessibility

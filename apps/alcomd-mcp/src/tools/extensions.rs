@@ -1,7 +1,5 @@
-use super::environment::{confirmed, params, result, write_result};
-use super::{
-    Failure, builtin_definition, failure_with_profile, invalid, ipc_fields, read, success, write,
-};
+use super::environment::{confirmed, params, write_result};
+use super::{Failure, builtin_definition, failure_with_profile, invalid, read, success, write};
 use alcomd_client::{AlcomdClient, ClientError};
 use alcomd_protocol as rpc;
 use rmcp::{
@@ -33,8 +31,12 @@ pub(super) async fn execute(
     if request.input_responses.is_some() || request.request_state.is_some() {
         return Err(invalid());
     }
-    let fields = ipc_fields(Value::Object(request.arguments.unwrap_or_default()))?;
     let name = request.name.as_ref();
+    let schema = builtin_definition(name)?.ok_or_else(invalid)?.input_schema;
+    let fields = super::tool_fields::to_core(
+        Value::Object(request.arguments.unwrap_or_default()),
+        &Value::Object((*schema).clone()),
+    )?;
     let (response, summary, plan) = match name {
         "alcomd_list_extensions" => (
             declared_result(name, client.extensions_list(params(fields)?).await, read),
@@ -52,11 +54,6 @@ pub(super) async fn execute(
             "Get extension details.",
             false,
         ),
-        "alcomd_list_extension_permissions" => (
-            result(client.extension_permissions_list(params(fields)?).await),
-            "List extension permissions.",
-            false,
-        ),
         "alcomd_inspect_extension_source" => (
             declared_result(
                 name,
@@ -67,30 +64,44 @@ pub(super) async fn execute(
             false,
         ),
         "alcomd_plan_extension_install" => (
-            result(client.extension_plan_install(params(fields)?).await),
+            declared_result(
+                name,
+                client.extension_plan_install(params(fields)?).await,
+                write,
+            ),
             "Plan extension installation.",
             true,
         ),
         "alcomd_plan_extension_install_from_source" => (
-            result(
+            declared_result(
+                name,
                 client
                     .extension_plan_install_from_source(params(fields)?)
                     .await,
+                write,
             ),
             "Plan extension installation from a source.",
             true,
         ),
+        "alcomd_install_extension" => (
+            write_result(client.extension_install(params(fields)?).await),
+            "Install extension.",
+            false,
+        ),
+        "alcomd_update_extension" => (
+            write_result(client.extension_update(params(fields)?).await),
+            "Update extension.",
+            false,
+        ),
         "alcomd_apply_extension_install" => (
-            write_result(client.extension_apply_install(confirmed(fields)?).await),
+            write_result(client.extension_apply_install(params(fields)?).await),
             "Apply extension installation.",
             false,
         ),
         "alcomd_enable_extension" => (
             declared_result(
                 name,
-                client
-                    .extension_enable_with_consent(confirmed(fields)?)
-                    .await,
+                client.extension_enable(confirmed(fields)?).await,
                 write,
             ),
             "Enable an extension.",
@@ -106,7 +117,11 @@ pub(super) async fn execute(
             false,
         ),
         "alcomd_plan_extension_uninstall" => (
-            result(client.extension_plan_uninstall(params(fields)?).await),
+            declared_result(
+                name,
+                client.extension_plan_uninstall(params(fields)?).await,
+                write,
+            ),
             "Plan extension removal.",
             true,
         ),
@@ -115,14 +130,27 @@ pub(super) async fn execute(
             "Apply extension removal.",
             false,
         ),
-        "alcomd_grant_extension_permission" => (
-            write_result(client.extension_set_grant(confirmed(fields)?).await),
-            "Grant an extension permission.",
+        "alcomd_check_extension_update" => (
+            declared_result(
+                name,
+                client.extension_check_update(params(fields)?).await,
+                read,
+            ),
+            "Inspect available extension updates.",
             false,
         ),
-        "alcomd_revoke_extension_permission" => (
-            write_result(client.extension_revoke_grant(confirmed(fields)?).await),
-            "Revoke an extension permission.",
+        "alcomd_plan_extension_update" => (
+            declared_result(
+                name,
+                client.extension_plan_update(params(fields)?).await,
+                write,
+            ),
+            "Plan this update.",
+            true,
+        ),
+        "alcomd_apply_extension_update" => (
+            write_result(client.extension_apply_update(params(fields)?).await),
+            "Apply this update.",
             false,
         ),
         _ => return Err(invalid()),
@@ -137,6 +165,34 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn update_results_project_the_frozen_review_as_snake_case() {
+        let review = rpc::ExtensionUpdateReview {
+            previous_version: "1.0.0".into(),
+            previous_source: Some("https://example.invalid/index.json".into()),
+            previous_author: "Original".into(),
+            author: "Current".into(),
+            previous_run_mode: rpc::ExtensionRunMode::OnDemand,
+            changed_pages: vec!["inspectPackage".into()],
+            changed_cli_commands: vec!["parse".into()],
+            changed_mcp_tools: vec!["inspect".into()],
+            changed_repositories: vec!["ProjectLibrary".into()],
+            changed_templates: vec!["AvatarTemplate".into()],
+        };
+        let expected = json!({
+            "previous_version":"1.0.0", "previous_source":"https://example.invalid/index.json",
+            "previous_author":"Original", "author":"Current", "previous_run_mode":"on_demand",
+            "changed_pages":["inspectPackage"], "changed_cli_commands":["parse"],
+            "changed_mcp_tools":["inspect"], "changed_repositories":["ProjectLibrary"],
+            "changed_templates":["AvatarTemplate"]
+        });
+        let request = json!({"plan":{"updateReview":review}});
+        let Ok(value) = declared_result("alcomd_plan_extension_update", Ok(request), read) else {
+            panic!("failed update projection")
+        };
+        assert_eq!(value["plan"]["update_review"], expected);
+    }
 
     #[test]
     fn source_result_preserves_locale_keys_and_projects_declared_fields() {
@@ -170,7 +226,9 @@ mod tests {
             "version": "1.0.0", "apiMajor": 1, "displayName": "Example",
             "description": "Extension details.", "packageDigest": "a".repeat(64),
             "desiredState": "installed_disabled", "quarantineState": "clear",
-            "runtimeState": "stopped", "grantRevision": 1, "lifecycleGeneration": 1,
+            "runtimeState": "stopped", "runMode": "resource", "lifecycleGeneration": 1,
+            "archiveDigest": "b".repeat(64), "pages": [], "mcpTools": [], "cliCommands": [],
+            "resources": {"repositories": [], "templates": []},
             "revision": 1,
             "localizations": {
                 "zh-Hant-TW": {"displayName": "範例", "description": "範例擴充功能。"},

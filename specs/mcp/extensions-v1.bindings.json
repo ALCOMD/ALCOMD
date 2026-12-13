@@ -20,14 +20,6 @@
             "permissions": []
         },
         {
-            "method": "extensions.permissions.list",
-            "name": "alcomd_list_extension_permissions",
-            "title": "List extension permissions",
-            "description": "Read available permissions, actual grants, and the grant revision.",
-            "effect": "read",
-            "permissions": []
-        },
-        {
             "method": "extensions.inspectSource",
             "name": "alcomd_inspect_extension_source",
             "title": "Inspect an extension source",
@@ -39,7 +31,7 @@
             "method": "extensions.planInstall",
             "name": "alcomd_plan_extension_install",
             "title": "Plan extension installation",
-            "description": "Inspect a local extension package and prepare its original installation plan.",
+            "description": "Prepare installation of a local extension package.",
             "effect": "plan",
             "permissions": []
         },
@@ -47,15 +39,18 @@
             "method": "extensions.planInstallFromSource",
             "name": "alcomd_plan_extension_install_from_source",
             "title": "Plan extension installation from a source",
-            "description": "Prepare installation with a selected version and the inspected source fingerprint.",
+            "description": "Prepare installation of a selected version using the inspected source fingerprint.",
             "effect": "plan",
-            "permissions": []
+            "permissions": [],
+            "omitOptionalInputs": [
+                "onboarding"
+            ]
         },
         {
             "method": "extensions.applyInstall",
             "name": "alcomd_apply_extension_install",
             "title": "Apply extension installation",
-            "description": "Apply the original plan with its fingerprint and the operator’s actual consent. Recover unknown outcomes with the original key and arguments.",
+            "description": "Install the planned package with the original idempotency key.",
             "effect": "apply",
             "permissions": []
         },
@@ -63,9 +58,12 @@
             "method": "extensions.enable",
             "name": "alcomd_enable_extension",
             "title": "Enable an extension",
-            "description": "Enable the selected extension at its reviewed revision, supplying the activation digest when required.",
+            "description": "Enable an installed extension at the reviewed revision. Use recover to retry an isolated backend.",
             "effect": "apply",
-            "permissions": []
+            "permissions": [],
+            "omitOptionalInputs": [
+                "onboarding"
+            ]
         },
         {
             "method": "extensions.disable",
@@ -92,18 +90,42 @@
             "permissions": []
         },
         {
-            "method": "extensions.setGrant",
-            "name": "alcomd_grant_extension_permission",
-            "title": "Grant an extension permission",
-            "description": "Grant the reviewed permission on its specified resource at the expected grant revision.",
+            "method": "extensions.checkUpdate",
+            "name": "alcomd_check_extension_update",
+            "title": "Check for extension updates",
+            "description": "Read versions and the verified fingerprint of the installed source.",
+            "effect": "read",
+            "permissions": []
+        },
+        {
+            "method": "extensions.planUpdate",
+            "name": "alcomd_plan_extension_update",
+            "title": "Plan an extension update",
+            "description": "Prepare an update from a package or inspected source.",
+            "effect": "plan",
+            "permissions": []
+        },
+        {
+            "method": "extensions.applyUpdate",
+            "name": "alcomd_apply_extension_update",
+            "title": "Apply an extension update",
+            "description": "Update the extension with the original idempotency key.",
             "effect": "apply",
             "permissions": []
         },
         {
-            "method": "extensions.revokeGrant",
-            "name": "alcomd_revoke_extension_permission",
-            "title": "Revoke an extension permission",
-            "description": "Revoke the reviewed permission on its specified resource at the expected grant revision.",
+            "method": "extensions.install",
+            "name": "alcomd_install_extension",
+            "title": "Install extension",
+            "description": "Install directly from a local package_path or a source url and version. Reuse the same idempotency_key for retries.",
+            "effect": "apply",
+            "permissions": []
+        },
+        {
+            "method": "extensions.update",
+            "name": "alcomd_update_extension",
+            "title": "Update extension",
+            "description": "Update directly from a local package_path or a source url and version. Reuse the same idempotency_key for retries.",
             "effect": "apply",
             "permissions": []
         }

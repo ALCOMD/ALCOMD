@@ -3,12 +3,22 @@
     "suffix": ".alcomdextension",
     "container": "zip",
     "zip64": false,
-    "compressionMethods": ["stored", "deflate"],
-    "requiredRootEntries": [
-        "package.json",
-        "component/extension.wasm"
+    "compressionMethods": [
+        "stored",
+        "deflate"
     ],
-    "allowedRoots": ["package.json", "LICENSE.md", "component/"],
+    "requiredRootEntries": [
+        "package.json"
+    ],
+    "allowedRoots": [
+        "package.json",
+        "LICENSE.md",
+        "bin/",
+        "resources/",
+        "ui/",
+        "cli/",
+        "mcp/"
+    ],
     "limits": {
         "archiveBytes": 1073741824,
         "entries": 1024,
@@ -16,14 +26,44 @@
         "totalUncompressedBytes": 4294967296,
         "pathDepth": 16,
         "normalizedPathUtf8Bytes": 512,
-        "expansionRatio": 1000
+        "expansionRatio": 1000,
+        "manifestBytes": 131072,
+        "catalogBytes": 65536,
+        "declarationsPerCatalog": 32,
+        "resourceEntriesPerKind": 256
     },
     "rejected": [
-        "encrypted", "data-after-eocd", "traversal", "absolute", "device", "unc",
-        "symlink", "reparse-point", "duplicate", "case-collision", "unicode-collision",
-        "file-directory-collision", "special-entry", "unsupported-codec", "ui-root",
-        "html-css-javascript", "static-image-font-web-asset"
+        "encrypted",
+        "data-after-eocd",
+        "traversal",
+        "absolute",
+        "device",
+        "unc",
+        "symlink",
+        "reparse-point",
+        "duplicate",
+        "case-collision",
+        "unicode-collision",
+        "file-directory-collision",
+        "special-entry",
+        "unsupported-codec",
+        "undeclared-file",
+        "undeclared-target",
+        "missing-declaration",
+        "missing-current-target",
+        "duplicate-json-key"
     ],
-    "normalization": "forward-slash+nfc+full-unicode-casefold-collision-v1",
-    "contentDigest": "alcomd-extension-content-sha256-v1"
+    "normalization": "forward-slash+nfc+unicode-lowercase-collision-v1",
+    "contentDigest": "alcomd-extension-content-sha256-v1",
+    "targets": [
+        "windows-x86_64",
+        "linux-x86_64",
+        "macos-aarch64"
+    ],
+    "declarations": {
+        "resources": "resources/catalog.json",
+        "ui": "ui/pages.json",
+        "cli": "cli/commands.json",
+        "mcp": "mcp/tools.json"
+    }
 }

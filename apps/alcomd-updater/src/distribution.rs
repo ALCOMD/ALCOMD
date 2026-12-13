@@ -454,7 +454,10 @@ fn validate_layout(
             .binaries
             .get(role)
             .context("missing product binary role")?;
-        executables.insert(format!("{base}{}", target.executable_suffix()));
+        ensure!(
+            executables.insert(format!("{base}{}", target.executable_suffix())),
+            "duplicate product binary role"
+        );
     }
     ensure!(
         executables.is_subset(paths) && paths.contains(LICENSE) && paths.contains(NOTICES),

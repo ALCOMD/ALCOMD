@@ -19,13 +19,21 @@
             ]
         },
         "capability": {
-            "enum": ["unity.read.v1", "unity.manage.v1", "unity.launch.v1"]
+            "enum": [
+                "unity.read.v1",
+                "unity.manage.v1",
+                "unity.launch.v1"
+            ]
         },
         "uuid": {
             "type": "string",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
-        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+        },
         "expectedOptionalRevision": {
             "type": "integer",
             "minimum": 0,
@@ -33,15 +41,39 @@
             "description": "0 is the missing launch-config sentinel; positive values require the exact stored launch-config revision."
         },
         "idempotencyKey": {
-            "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[!-~]+$"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$"
         },
-        "absolutePath": {"type": "string", "minLength": 1, "maxLength": 32768},
-        "architecture": {"enum": ["x86_64", "arm64", "universal", "unknown"]},
+        "absolutePath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+        },
+        "architecture": {
+            "enum": [
+                "x86_64",
+                "arm64",
+                "universal",
+                "unknown"
+            ]
+        },
         "sourceKind": {
-            "enum": ["manual", "hub_config", "known_install_root", "unity_cli_hint"]
+            "enum": [
+                "manual",
+                "hub_config",
+                "known_install_root",
+                "unity_cli_hint"
+            ]
         },
         "writerStateKind": {
-            "enum": ["running_confirmed", "running_suspected", "not_observed", "unknown"]
+            "enum": [
+                "running_confirmed",
+                "running_suspected",
+                "not_observed",
+                "unknown"
+            ]
         },
         "writerEvidenceKind": {
             "enum": [
@@ -53,129 +85,299 @@
                 "inspection_error"
             ]
         },
-        "launchState": {"enum": ["opening", "open", "failed"]},
+        "launchState": {
+            "enum": [
+                "opening",
+                "open",
+                "failed"
+            ]
+        },
         "boundedArguments": {
             "type": "array",
             "maxItems": 64,
-            "items": {"type": "string", "maxLength": 4096, "pattern": "^[^\\u0000]*$", "x-alcomd-maxUtf8Bytes": 4096},
+            "items": {
+                "type": "string",
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000]*$",
+                "x-alcomd-maxUtf8Bytes": 4096
+            },
             "x-alcomd-maxSerializedJsonBytes": 65536
         },
         "unityInstallation": {
             "type": "object",
             "additionalProperties": true,
             "required": [
-                "installationId", "executablePath", "filesystemIdentity", "unityVersion",
-                "architecture", "sourceKind", "revision", "observedAtMs", "updatedAtMs"
+                "installationId",
+                "executablePath",
+                "filesystemIdentity",
+                "unityVersion",
+                "architecture",
+                "sourceKind",
+                "revision",
+                "observedAtMs",
+                "updatedAtMs"
             ],
             "properties": {
-                "installationId": {"$ref": "#/$defs/uuid"},
-                "executablePath": {"$ref": "#/$defs/absolutePath"},
-                "filesystemIdentity": {"type": "string", "minLength": 1, "maxLength": 256},
-                "unityVersion": {"type": "string", "minLength": 1, "maxLength": 128},
-                "architecture": {"$ref": "#/$defs/architecture"},
-                "sourceKind": {"$ref": "#/$defs/sourceKind"},
-                "revision": {"$ref": "#/$defs/revision"},
-                "observedAtMs": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
-                "updatedAtMs": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+                "installationId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "executablePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "filesystemIdentity": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                },
+                "unityVersion": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                },
+                "architecture": {
+                    "$ref": "#/$defs/architecture"
+                },
+                "sourceKind": {
+                    "$ref": "#/$defs/sourceKind"
+                },
+                "revision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "observedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "updatedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                }
             }
         },
         "projectUnityLaunchConfig": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["projectId", "arguments", "revision", "updatedAtMs"],
+            "required": [
+                "projectId",
+                "arguments",
+                "revision",
+                "updatedAtMs"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "arguments": {"$ref": "#/$defs/boundedArguments"},
-                "revision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
-                "updatedAtMs": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "arguments": {
+                    "$ref": "#/$defs/boundedArguments"
+                },
+                "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "updatedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                }
             }
         },
         "projectUnityLaunchConfigResult": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["config", "defaultArguments", "effectiveArguments"],
+            "required": [
+                "config",
+                "defaultArguments",
+                "effectiveArguments"
+            ],
             "properties": {
-                "config": {"$ref": "#/$defs/projectUnityLaunchConfig"},
-                "defaultArguments": {"$ref": "#/$defs/boundedArguments"},
-                "effectiveArguments": {"$ref": "#/$defs/boundedArguments"}
+                "config": {
+                    "$ref": "#/$defs/projectUnityLaunchConfig"
+                },
+                "defaultArguments": {
+                    "$ref": "#/$defs/boundedArguments"
+                },
+                "effectiveArguments": {
+                    "$ref": "#/$defs/boundedArguments"
+                }
             }
         },
         "projectUnityLaunchConfigMutationResult": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["config", "changed", "replayed"],
+            "required": [
+                "config",
+                "changed",
+                "replayed"
+            ],
             "properties": {
-                "config": {"$ref": "#/$defs/projectUnityLaunchConfig"},
-                "changed": {"type": "boolean"},
-                "replayed": {"type": "boolean"}
+                "config": {
+                    "$ref": "#/$defs/projectUnityLaunchConfig"
+                },
+                "changed": {
+                    "type": "boolean"
+                },
+                "replayed": {
+                    "type": "boolean"
+                }
             }
         },
         "writerEvidence": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind"],
+            "required": [
+                "kind"
+            ],
             "properties": {
-                "kind": {"$ref": "#/$defs/writerEvidenceKind"},
-                "launchId": {"$ref": "#/$defs/uuid"}
+                "kind": {
+                    "$ref": "#/$defs/writerEvidenceKind"
+                },
+                "launchId": {
+                    "$ref": "#/$defs/uuid"
+                }
             }
         },
         "writerState": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["projectId", "state", "evidence", "checkedAtMs"],
+            "required": [
+                "projectId",
+                "state",
+                "evidence",
+                "checkedAtMs"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "state": {"$ref": "#/$defs/writerStateKind"},
-                "evidence": {
-                    "type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/writerEvidence"}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
                 },
-                "checkedAtMs": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+                "state": {
+                    "$ref": "#/$defs/writerStateKind"
+                },
+                "evidence": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                        "$ref": "#/$defs/writerEvidence"
+                    }
+                },
+                "checkedAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                }
             }
         },
         "launchRecord": {
             "type": "object",
             "additionalProperties": true,
             "required": [
-                "launchId", "projectId", "installationId", "state", "spawnAccepted", "createdAtMs"
+                "launchId",
+                "projectId",
+                "installationId",
+                "state",
+                "spawnAccepted",
+                "createdAtMs"
             ],
             "properties": {
-                "launchId": {"$ref": "#/$defs/uuid"},
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "installationId": {"$ref": "#/$defs/uuid"},
-                "state": {"$ref": "#/$defs/launchState"},
-                "spawnAccepted": {"type": "boolean"},
-                "createdAtMs": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+                "launchId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "installationId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "state": {
+                    "$ref": "#/$defs/launchState"
+                },
+                "spawnAccepted": {
+                    "type": "boolean"
+                },
+                "createdAtMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                }
             }
         },
         "installationListParams": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "cursor": {"type": "string", "minLength": 1, "maxLength": 1024},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
-                "includeVersionOptions": {"type": "boolean"}
+                "cursor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                },
+                "includeVersionOptions": {
+                    "type": "boolean"
+                }
             },
             "if": {
-                "required": ["includeVersionOptions"],
-                "properties": {"includeVersionOptions": {"const": true}}
+                "required": [
+                    "includeVersionOptions"
+                ],
+                "properties": {
+                    "includeVersionOptions": {
+                        "const": true
+                    }
+                }
             },
-            "then": {"not": {"required": ["cursor"]}}
+            "then": {
+                "not": {
+                    "required": [
+                        "cursor"
+                    ]
+                }
+            }
         },
         "installationListResult": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["installations", "replayed"],
+            "required": [
+                "installations",
+                "replayed"
+            ],
             "properties": {
-                "installations": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/unityInstallation"}},
-                "nextCursor": {"type": "string", "minLength": 1, "maxLength": 1024},
-                "replayed": {"type": "boolean"},
+                "installations": {
+                    "type": "array",
+                    "maxItems": 1000,
+                    "items": {
+                        "$ref": "#/$defs/unityInstallation"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                },
+                "replayed": {
+                    "type": "boolean"
+                },
                 "versionOptions": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["versions"],
+                    "required": [
+                        "versions"
+                    ],
                     "properties": {
-                        "versions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/unityVersion"}},
-                        "defaultVersion": {"$ref": "#/$defs/unityVersion"}
+                        "versions": {
+                            "type": "array",
+                            "uniqueItems": true,
+                            "items": {
+                                "$ref": "#/$defs/unityVersion"
+                            }
+                        },
+                        "defaultVersion": {
+                            "$ref": "#/$defs/unityVersion"
+                        }
                     }
                 }
             }
@@ -183,110 +385,220 @@
         "installationGetParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["installationId"],
-            "properties": {"installationId": {"$ref": "#/$defs/uuid"}}
+            "required": [
+                "installationId"
+            ],
+            "properties": {
+                "installationId": {
+                    "$ref": "#/$defs/uuid"
+                }
+            }
         },
         "installationRegisterParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["executablePath", "idempotencyKey"],
+            "required": [
+                "executablePath",
+                "idempotencyKey"
+            ],
             "properties": {
-                "executablePath": {"$ref": "#/$defs/absolutePath"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "executablePath": {
+                    "$ref": "#/$defs/absolutePath"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "installationRemoveParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["installationId", "expectedRevision", "idempotencyKey"],
+            "required": [
+                "installationId",
+                "expectedRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "installationId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/revision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "installationId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "installationRefreshParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["idempotencyKey"],
-            "properties": {"idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}}
+            "required": [
+                "idempotencyKey"
+            ],
+            "properties": {
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
+            }
         },
         "projectUnityLaunchConfigGetParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId"],
-            "properties": {"projectId": {"$ref": "#/$defs/uuid"}}
+            "required": [
+                "projectId"
+            ],
+            "properties": {
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                }
+            }
         },
         "projectUnityLaunchConfigSetParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "arguments", "expectedRevision", "idempotencyKey"],
+            "required": [
+                "projectId",
+                "arguments",
+                "expectedRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "arguments": {"$ref": "#/$defs/boundedArguments"},
-                "expectedRevision": {"$ref": "#/$defs/expectedOptionalRevision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "arguments": {
+                    "$ref": "#/$defs/boundedArguments"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/expectedOptionalRevision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "projectUnityLaunchConfigClearParams": {
-            "type": "object", "additionalProperties": false,
-            "required": ["projectId", "expectedRevision", "idempotencyKey"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "projectId",
+                "expectedRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedRevision": {"$ref": "#/$defs/expectedOptionalRevision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "expectedRevision": {
+                    "$ref": "#/$defs/expectedOptionalRevision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
             }
         },
         "writerStateParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId"],
-            "properties": {"projectId": {"$ref": "#/$defs/uuid"}}
+            "required": [
+                "projectId"
+            ],
+            "properties": {
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                }
+            }
         },
         "launchOptionsParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "expectedProjectRevision"],
+            "required": [
+                "projectId",
+                "expectedProjectRevision"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "expectedProjectRevision": {"$ref": "#/$defs/revision"},
-                "includeMigrationVersionOptions": {"type": "boolean"}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "expectedProjectRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "includeMigrationVersionOptions": {
+                    "type": "boolean"
+                }
             }
         },
         "launchOptionsResult": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["projectId", "projectRevision", "projectUnityVersion", "exactMatchingInstallations"],
+            "required": [
+                "projectId",
+                "projectRevision",
+                "projectUnityVersion",
+                "exactMatchingInstallations"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "projectRevision": {"$ref": "#/$defs/revision"},
-                "projectUnityVersion": {"$ref": "#/$defs/unityVersion"},
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "projectRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "projectUnityVersion": {
+                    "$ref": "#/$defs/unityVersion"
+                },
                 "exactMatchingInstallations": {
                     "type": "array",
                     "maxItems": 1000,
-                    "items": {"$ref": "#/$defs/unityInstallation"}
+                    "items": {
+                        "$ref": "#/$defs/unityInstallation"
+                    }
                 },
-                "migrationVersionOptions": {"type": "array", "items": {"$ref": "#/$defs/migrationVersionOption"}}
+                "migrationVersionOptions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/migrationVersionOption"
+                    }
+                }
             }
         },
-        "unityVersion": {"type": "string", "minLength": 1, "maxLength": 128},
+        "unityVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+        },
         "migrationVersionOption": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["unityVersion", "installations"],
+            "required": [
+                "unityVersion",
+                "installations"
+            ],
             "properties": {
-                "unityVersion": {"$ref": "#/$defs/unityVersion"},
-                "defaultInstallationId": {"$ref": "#/$defs/uuid"},
+                "unityVersion": {
+                    "$ref": "#/$defs/unityVersion"
+                },
+                "defaultInstallationId": {
+                    "$ref": "#/$defs/uuid"
+                },
                 "installations": {
                     "type": "array",
                     "minItems": 1,
                     "items": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["installationId", "architecture"],
+                        "required": [
+                            "installationId",
+                            "architecture"
+                        ],
                         "properties": {
-                            "installationId": {"$ref": "#/$defs/uuid"},
-                            "architecture": {"$ref": "#/$defs/architecture"}
+                            "installationId": {
+                                "$ref": "#/$defs/uuid"
+                            },
+                            "architecture": {
+                                "$ref": "#/$defs/architecture"
+                            }
                         }
                     }
                 }
@@ -295,17 +607,83 @@
         "launchParams": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["projectId", "installationId", "expectedProjectRevision", "idempotencyKey"],
+            "required": [
+                "projectId",
+                "installationId",
+                "expectedProjectRevision",
+                "idempotencyKey"
+            ],
             "properties": {
-                "projectId": {"$ref": "#/$defs/uuid"},
-                "installationId": {"$ref": "#/$defs/uuid"},
-                "expectedProjectRevision": {"$ref": "#/$defs/revision"},
-                "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}
+                "projectId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "installationId": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "expectedProjectRevision": {
+                    "$ref": "#/$defs/revision"
+                },
+                "idempotencyKey": {
+                    "$ref": "#/$defs/idempotencyKey"
+                }
+            }
+        },
+        "currentParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {}
+        },
+        "currentResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "editorCount",
+                "currentSession"
+            ],
+            "properties": {
+                "editorCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "currentSession": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "projectId",
+                                "startedAtMs"
+                            ],
+                            "properties": {
+                                "projectId": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                },
+                                "startedAtMs": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                }
+                            }
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
             }
         }
     },
     "type": "object",
     "additionalProperties": false,
-    "required": ["contractVersion"],
-    "properties": {"contractVersion": {"const": 1}}
+    "required": [
+        "contractVersion"
+    ],
+    "properties": {
+        "contractVersion": {
+            "const": 1
+        }
+    }
 }

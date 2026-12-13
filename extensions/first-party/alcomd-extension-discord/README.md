@@ -1,5 +1,7 @@
-# ALCOMD Discord Presence
+# Discord Presence
 
-扩展 ID 为 `com.vrclearn.alcomd-discord-presence`。独立仓库提供 WASM 后台、Portable UI、构建和打包步骤。 [ALCOMD Discord Presence](https://github.com/ALCOMD/alcomd-discord-presence)
+源代码、目标程序和发行包由独立项目 [ALCOMD-Discord-Presence](https://github.com/ALCOMD/alcomd-discord-presence) 管理。此目录只说明主产品与扩展的边界，不参与主程序打包。
 
-主仓保留产品侧 `package.json` 清单及公开的扩展合同。Core 负责 Unity 会话投影、授权和已验证本机 IPC。Discord 协议及隐私设置由扩展实现。 [M9 ExecPlan](../../../docs/exec-plans/M9-discord-first-party-extension.md)
+Discord 使用公开的[原生后端协议](../../../specs/extensions/native-protocol-v1.md)和 GUI 语义页面。启用后由 Core 管理常驻实例，关闭 GUI 不会停用扩展。扩展自己处理 Discord 连接、状态内容和隐私设置。产品不内置它的业务逻辑或专用通道。
+
+当前候选平台、进程测试和隔离打包证据见[重新发行演练](../../../docs/testing/native-extension-reissue.md)。本地候选并未替换公开发行物。

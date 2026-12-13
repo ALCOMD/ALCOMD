@@ -1434,6 +1434,50 @@ async fn closing_a_source_during_confirmed_archive_download_does_not_modify_the_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confirmed_install_rechecks_locked_dependency_metadata_but_ignores_unrelated_assets() {
+    let graph = json!({
+        "dependencies": {B: {"version": "1.0.0"}},
+        "locked": {B: {"version": "1.0.0", "dependencies": {}}}
+    });
+    for edit_dependency in [true, false] {
+        let f = fixture(
+            "dependency-snapshot",
+            graph.clone(),
+            vec![
+                package(A, "1.0.0", json!({B: "1.0.0"})),
+                package(B, "1.0.0", json!({})),
+            ],
+            None,
+        )
+        .await;
+        let dependency = f.root.join("Packages").join(B).join("package.json");
+        let changed = serde_json::to_vec(&package(B, "1.0.0", json!({C: "2.0.0"})))
+            .expect("dependency metadata with unchanged package version");
+        let asset = f.root.join("Assets/unrelated.txt");
+        let operation = apply_with_paused_archive(&f, async {
+            if edit_dependency {
+                fs::write(&dependency, &changed).expect("edit installed dependency");
+            } else {
+                fs::write(&asset, b"external asset").expect("add unrelated asset");
+            }
+        })
+        .await;
+        if edit_dependency {
+            assert_eq!(operation.state, OperationState::Failed);
+            assert_eq!(operation.error_code.as_deref(), Some("plan_stale"));
+            assert_eq!(f.manifest(), graph);
+            assert!(!f.root.join("Packages").join(A).exists());
+            assert_eq!(fs::read(dependency).expect("preserved metadata"), changed);
+        } else {
+            assert_eq!(operation.state, OperationState::Succeeded);
+            assert_eq!(f.manifest()["locked"][A]["version"], "1.0.0");
+            assert_eq!(f.manifest()["locked"][B]["version"], "1.0.0");
+            assert_eq!(fs::read(asset).expect("preserved asset"), b"external asset");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn favorite_during_confirmed_archive_download_survives_install() {
     let f = fixture(
         "favorite-during-apply",

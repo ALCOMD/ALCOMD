@@ -98,15 +98,7 @@ struct SignedFile {
     sha256: String,
 }
 
-const RUNTIME_BINARY_ROLES: &[&str] = &[
-    "daemon",
-    "gui",
-    "cli",
-    "mcp",
-    "extension_host",
-    "updater",
-    "importer",
-];
+const RUNTIME_BINARY_ROLES: &[&str] = &["daemon", "gui", "cli", "mcp", "updater", "importer"];
 
 /// Requires the product release public key embedded by the distribution builder.
 fn release_trust() -> anyhow::Result<VerifyingKey> {

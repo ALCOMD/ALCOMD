@@ -1,5 +1,7 @@
 # M7 v3 flow recheck — rejected utility-page baseline
 
+> 本文记录当时的候选和证据。扩展相关条款已于 2026-12-12 由[原生扩展合同](../exec-plans/native-extension-contract-review.md)替代，现行实现需单独验收。
+
 Date: 2026-09-19. This is a source-based audit of the uncommitted GUI above
 `a41c915106ed647b14d7eef0b89b24c065c3e17d`, before the current corrective rewrite.
 It is not a visual acceptance result. The owner rejected the preceding utility-page

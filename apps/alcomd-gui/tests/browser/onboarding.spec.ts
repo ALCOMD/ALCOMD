@@ -233,21 +233,19 @@ test("Next installs and enables the stable VRChat extension from the purpose pag
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(() => requests(page, "extensions.applyInstall")).toHaveLength(1);
     expect((await requests(page, "extensions.planInstallFromSource"))[0]?.params.version).toBe("1.10.0");
-    expect((await requests(page, "extensions.applyInstall"))[0]?.params.consent).toMatchObject({
-        installationTermsAccepted: false, requiredPermissionsAccepted: false,
-    });
+    expect((await requests(page, "extensions.planInstallFromSource"))[0]?.params).toMatchObject({ enable: true, onboarding: true });
     expect(await requests(page, "extensions.enable")).toHaveLength(0);
     await page.evaluate(() => window.h4Management.complete("succeeded"));
     await expect(heading(page, "Import existing data")).toBeFocused();
-    expect((await requests(page, "extensions.enable"))[0]?.params.extensionId).toBe(ONBOARDING_VRCHAT);
+    expect(await requests(page, "extensions.enable")).toHaveLength(0);
     await next(page);
     await expect(heading(page, "Unity Hub")).toBeFocused();
 });
 
 for (const [mode, options, review] of [
     ["fresh", "&h4-terms", "installation terms"],
-    ["fresh", "&onboarding-required", "new permissions"],
-    ["disabled", "&onboarding-activation", "activation consent"],
+    ["fresh", "&onboarding-native", "native backend"],
+    ["disabled", "&onboarding-native", "installed native backend"],
 ] as const) {
     test(`VRChat setup leaves ${review} to Extensions`, async ({ page }) => {
         await chooseVrchat(page, mode, options);
@@ -287,7 +285,7 @@ for (const mode of ["enabled", "disabled"] as const) {
 test("reopening follows the accepted VRChat installation without submitting it again", async ({ page }) => {
     await seed(page, { completed: ["appearance"], purpose: "vrchat", pendingInstall: {
         planId: "00000000-0000-4000-8000-000000000801", planFingerprint: "a".repeat(64),
-        installationTermsAccepted: false, requiredPermissionsAccepted: false, operationId: ONBOARDING_OPERATION
+        operationId: ONBOARDING_OPERATION
     } });
     await page.goto(`${fixture}running`);
     await expect(heading(page, "What will you use ALCOMD for?")).toBeFocused();
@@ -309,7 +307,7 @@ test("retry after a lost install response keeps the same request through reconne
     const savedAttempt = () => page.evaluate(() =>
         (JSON.parse(localStorage.getItem("fixture-onboarding")!) as OnboardingProgress).pendingInstall);
     const original = await savedAttempt();
-    expect(original).toMatchObject({ operationId: null, installationTermsAccepted: false, requiredPermissionsAccepted: false });
+    expect(original).toEqual({ planId: expect.any(String), planFingerprint: "a".repeat(64), operationId: null });
     const operationId = await page.evaluate(() => window.h4Management.lastOperationId);
     expect(operationId).toEqual(expect.any(String));
     for (const code of ["daemon_unavailable", "daemon_start_timeout"]) {

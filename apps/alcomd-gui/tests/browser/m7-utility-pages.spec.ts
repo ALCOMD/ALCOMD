@@ -27,6 +27,7 @@ for (const width of [1280, 1440]) {
                 if (route === "/settings") await selectSettingsSection(page, "associations");
                 if (route === "/logs") await page.evaluate(() => window.fixtureLogs.replace([{
                     sequence: 1, actor: "CLI", entryId: "11111111-1111-4111-8111-111111111111",
+                    principalId: "builtin:local-owner", source: "core_execution",
                     executionId: "22222222-2222-4222-8222-222222222222", occurredAtMs: 1793937600000,
                     action: "projects.register", step: "inspect_project", outcome: "succeeded",
                     target: { kind: "project", name: "Long project name ".repeat(15), path: "C:\\Fixture\\" + "长路径".repeat(100) }
@@ -177,11 +178,11 @@ test("card surfaces share one 28px shape across workspaces", async ({ page }) =>
     await expect(page.locator(".project-card").first()).toHaveCSS("border-radius", "28px");
     const cases = [
         ["/settings", ".settings-section"],
-        ["/extensions", ".extension-management, .extension-card"],
+        ["/extensions", ".extension-list"],
         ["/about", ".notice-card"],
         ["/logs", ".operation-log-filters"],
-        ["/extensions/com.vrclearn.discord/ui", ".extension-identity > div, .portable-section, .portable-group"],
-        ["/extensions/org.example.mcp-inspector/ui", ".portable-list-item"],
+        ["/extensions/com.vrclearn.discord/ui/main", ".extension-page-section"],
+        ["/extensions/org.example.mcp-inspector/ui/main", ".extension-page-section"],
         ["/projects/00000000-0000-4000-8000-000000000101/packages", ".package-workspace-toolbar"]
     ] as const;
     for (const mode of ["light", "dark"]) {
@@ -201,7 +202,13 @@ test("card surfaces share one 28px shape across workspaces", async ({ page }) =>
                 await expect(surfaces.first()).toBeVisible();
                 for (const surface of await surfaces.all()) await expect(surface).toHaveCSS("border-radius", "28px");
             }
-            if (route === "/logs") await expect(page.getByRole("group", { name: "Log filters", exact: true }).locator("md-filled-select")).toHaveCount(3);
+            if (route === "/logs") {
+                const filters = page.getByRole("group", { name: "Log filters", exact: true });
+                await expect(filters.locator("md-filled-select")).toHaveCount(5);
+                for (const name of ["Initiator", "Status", "Operation type", "Record source", "Extension"]) {
+                    await expect(filters.getByRole("combobox", { name, exact: true })).toBeVisible();
+                }
+            }
             if (route === "/about") {
                 // These are transparent definition rows with divider lines, not card surfaces.
                 for (const row of await page.locator(".detail-grid > div").all()) {
@@ -282,7 +289,7 @@ test("Settings uses shared sections and Logs uses the Core operation log with Ma
     await expectHeading(page, "Settings");
     const sections = page.getByRole("navigation", { name: "Settings sections", exact: true });
     await expect(sections.getByRole("button")).toHaveText(["General", "Associations", "Appearance", "Clients"]);
-    await expect(page.locator(".settings-section-heading h2:visible")).toHaveText(["Projects", "Backups", "Network"]);
+    await expect(page.locator(".settings-section-heading h2:visible")).toHaveText(["Projects", "Backups", "Product updates", "Network"]);
     await expect(page.getByRole("region", { name: "Packages", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "System information", exact: true })).toHaveCount(0);
     await selectSettingsSection(page, "appearance");
@@ -306,7 +313,9 @@ test("Settings uses shared sections and Logs uses the Core operation log with Ma
     await expect(logs.getByRole("columnheader")).toHaveText(["Time", "Initiator", "Operation and step", "Target", "Result"]);
     await expect(logs).toHaveCSS("table-layout", "fixed");
     const filters = page.getByRole("group", { name: "Log filters", exact: true });
-    for (const label of ["Initiator", "Status", "Operation type"]) await expect(filters.getByRole("combobox", { name: label, exact: true })).toBeVisible();
+    for (const label of ["Initiator", "Status", "Operation type", "Record source", "Extension"]) {
+        await expect(filters.getByRole("combobox", { name: label, exact: true })).toBeVisible();
+    }
     await expect(page.getByRole("searchbox", { name: "Search logs", exact: true })).toBeVisible();
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
 });
@@ -412,7 +421,7 @@ test("utility desktop evidence includes the full application window", async ({ p
         ["task", "/operations/00000000-0000-4000-8000-000000000105", "Operation detail"],
         ["extensions", "/extensions", "Extensions"],
         ["extension", "/extensions/com.vrclearn.discord", "Extension detail"],
-        ["extension-ui", "/extensions/com.vrclearn.discord/ui", "Extension UI"],
+        ["extension-ui", "/extensions/com.vrclearn.discord/ui/main", "Workspace"],
         ["logs", "/logs", "Logs"],
         ["about", "/about", "About"]
     ] as const;

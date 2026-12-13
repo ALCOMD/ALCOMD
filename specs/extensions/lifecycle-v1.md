@@ -1,63 +1,29 @@
-# Extension lifecycle, Host topology and lease v1
+# 原生扩展生命周期 v1
 
-状态：M6 contract-first Stop A candidate；production 尚未实现。
+[包清单](manifest-v1.md) · [在线源](source-v1.md) · [进程协议](native-protocol-v1.md) · [数据结构](../storage/state-v1.md)
 
-## Durable desired state、quarantine 与 runtime state
+## 安装与信任
 
-durable `desired_state`：`installed_disabled | enabled | uninstalling`。
+安装带程序的扩展即信任它在当前系统账号下执行本机代码。扩展可以直接处理文件、调用系统库、联网或使用 ALCOMD 的业务入口。没有扩展权限声明、授权记录、权限开关或逐能力审批。停用控制 ALCOMD 管理的入口和进程，无法撤销已经发生的外部效果。第一方遵循同一合同。
 
-durable `quarantine_state`：`clear | quarantined`。
+1. 查看本地包或 HTTPS 来源时不执行程序。Core 冻结来源、包和清单摘要、平台目标、条款、启用选择与资料选择。安装默认停用。预览可选，不创建已安装记录。
+2. GUI、CLI、MCP 和 SDK 均可用一次调用直接提交包文件或来源与版本，更新另传扩展 ID。Core 在任务受理事务内记录恢复所需的包信息。仅在主动预览并选择使用该结果时才提交计划 ID。Core 检查计划归属、登记和包内容。同键异参或内容变化会失败。原键可找回已受理任务。
+3. 唯一自动安装场景是首次引导中明确选择相应用途且通过固定来源、官方身份、无条款、纯资源和可安装状态复核的 VRChat 资源包。引导可跳过、重看、恢复。已安装且停用的扩展不因重看而自动启用。
+4. Core 暂存并复验内容，提交安装身份、资源和声明快照。纯资源包不产生进程。已启用的后端仅在运行条件满足或有调用时启动。
 
-runtime `instance_state`：`stopped | starting | running | stopping | crashed`。
+## 运行与发现
 
-`enabled + quarantined + stopped` 合法。crash-loop quarantine 不覆盖或丢失用户的 `enabled` intent；解除 quarantine
-后按 bounded restart policy 决定是否恢复。`enabled` 不证明 OS process 存在。runtime row 还绑定 daemon epoch；daemon
-restart 时旧 epoch 的 `starting|running|stopping` 先变为 `crashed`，绝不能产生 phantom running。
+- 启用、隔离和实际运行状态分开持久化。只有已提交、已启用且未隔离的版本发布资源、页面、命令和工具。目录查询不运行程序。每次分派重新核对包、代次、会话及目录。调用回执查询独立于当前目录。
+- 同一账号和扩展共用一个受管实例。启动先复验安装目录、目标及摘要，握手成功并登记后开始服务。页面会话、在途请求和已登记任务维持实例。按需实例空闲 30 秒后释放，Core 退出时不等此计时结束。
+- `on_demand` 按需运行。`follow_core` 在 Core 运行时启动。`follow_gui`、`follow_cli`、`follow_mcp` 分别跟随产品对应的 IPC 客户端名称，首个匹配连接触发启动，最后一个断开且没有其他工作时停止。连接名称只用于运行条件，不参与授权。
+- `lifecycle.setMode` 按当前安装保存选择，重启、停用后重新启用和更新保留，卸载清除。只接受当前有效实例的请求。纯资源包不启动进程。
+- 扩展进程、跟随条件、空闲计时、重试和状态显示均不能阻止 Core 自动退出。需要在调用返回后继续的有限工作通过 `task.start` 登记，获得 operationId 后再向调用方返回。所有客户端离线后，Core 等待已登记的任务结束。没有结束条件的服务不得登记为任务。
+- `settings.window.runInBackground` 默认为 false。打开后即使没有客户端和任务也保持 Core 运行，维护退出不受该设置影响。正常退出会通知后端停止，异常断开时后端必须在标准输入关闭后退出。Windows 使用独立作业对象约束直接启动的后端。
+- 五分钟内首次、第二次故障分别等待一秒和五秒，第三次持久隔离并撤下入口和资源。重启仅恢复运行需求，不重放外部动作。手动重试重新核验包。Core 以新启动标识区分旧实例，未完成调用按步骤恢复已受理任务，无法证实的外部效果保留未知状态。
+- 停用先撤下入口及资源，关闭受管实例。普通停止可在超时后终止进程。产品安装维护暂停新启动，等待在途工作并报告阻塞进程，不能因超时静默强杀。取消维护会恢复运行需求。
 
-## Host topology
+## 更新与卸载
 
-- 一个 enabled ExtensionId 对应一个独立 `alcomd-extension-host` OS process。
-- 一个 Host 只装载该 ExtensionId；first-party 不共享 privileged Host，不存在跨扩展 pool。
-- 第一条 slice 每 Host 最多一个 active Component instance。未来同扩展多 instance 仍受 per-extension quota。
-- Host crash/hang/OOM 只影响该 ExtensionId；daemon、其他 Host 与唯一写入者不得一起退出。
+用户手动选择更新。计划绑定当前安装版本记录、修订、来源、资料和包摘要。期间卸载再安装相同字节也会使计划失效。检查、预览及切换分开进行。更新审阅对照版本、作者、来源与模式，列出增加、移除或改变的页面、命令、工具、仓库和模板。相同模板键也按实际归档摘要比对。新包进入独立目录，旧进程退出后切换已提交版本。按资源身份计算差异，保留未变项目的顺序和用户偏好。提交前故障不发布候选，提交后以新版本为准。程序启动失败单独重试。
 
-内部 channel 使用 daemon-spawned child 的 dedicated piped stdin/stdout，不创建 public/listening endpoint。framing 是
-u32 little-endian length + UTF-8 JSON，单 frame 524,288 bytes。daemon 首帧发送一次性 bootstrap nonce 与 lease，
-Host ready 必须 echo nonce；nonce 只存在于进程内存与 private pipe，不持久化。guest 不继承 Host stdio。
-
-## ExtensionInstanceLease
-
-每次 start 都由 daemon 创建 lease，绑定：ExtensionId、opaque InstanceId、PrincipalId、current grant revision、
-lifecycle generation、daemon epoch、expiresAt/cancelled。guest/Host input 不能决定这些值。
-
-每次 capability/data call 以 pipe session + lease ID 查 current row，并复核 desired/runtime state、generation、grant
-revision、expiry、permission 和 scope。grant revision durable update 是 revoke linearization point：此后新 call、Host
-queue 中未被 application 接受的旧 call、session/handle 全部失败或取消。
-
-已由 application 正式接受并获得 OperationId 的高影响 Operation 按 M2-M5 authority/recovery 继续；revoke/Host
-termination 不自动回滚它，也不授予任何新的后续 capability authority。
-
-## Restart/quarantine
-
-- Core 在启动恢复和崩溃重试时从安装记录读取扩展归属，复验该扩展的启用意图、隔离状态及后台运行授权。
-- crash 后 1,000 ms 第一次 restart；第二次 crash 后 5,000 ms restart。
-- rolling 300,000 ms window 内第 3 次 crash 把 `quarantine_state` durable 改为 `quarantined`；保留原
-  `desired_state`，runtime 收敛为 `stopped`。
-- crash window 从每次 Host abnormal exit 的 durable timestamp 计算；daemon restart 不清零。
-- 每个 ExtensionId 只保留最近 16 条 crash evidence；它不是第二份 Event/telemetry log。
-- quarantine 只能由显式 enable/recovery action 在 package/source/grant 重验后解除；不无限 auto-restart。
-
-## Plan/Apply 与 recovery
-
-Install source kind 为本地 `local_owner_selected`、受控 `first_party_packaged` 或在线 `remote_extension_source`。在线准备要求已认证客户端具备 `extensions.manage`，经 [单扩展源合同](source-v1.md) 下载并冻结证据；不自动更新或替换已安装扩展。Install Plan immutable 固定 source kind/identity、ExtensionId/version/API、package/Manifest/component digest、permissions/interfaces、archive profile v1、expected absence/revision。Apply 复核原计划。
-
-Install phases：`accepted -> source_verified -> archive_verified -> staging_complete -> publish_intent ->
-package_published -> state_commit_intent -> state_committed -> cleanup_complete`。
-
-Uninstall Plan immutable 固定 ExtensionId/revision/package digest、`retain_data|delete_data`。默认 retain；delete 是显式
-high-impact choice。任何 uninstall 都先 durable revoke 全部 grants、lease/session/handle，停止 Host 并移除 live package
-authority；未来 reinstall 默认 deny-by-default，旧 grants 不恢复。Uninstall phases：`accepted -> grants_revoked -> lease_revoked -> host_stopped -> package_backup_intent ->
-package_moved_to_backup -> data_delete_intent? -> data_deleted? -> state_commit_intent -> state_committed -> cleanup_complete`。
-
-publish/move 后只有 identity/digest/evidence 全匹配才可 forward recover；否则 `extension_recovery_required`。
-state evidence 完成前不得删除 staging/backup。重试复用原 PlanId/OperationId/idempotency，不重新 Plan、不虚假 succeeded。
+卸载默认保留资料，显式清除只处理计划选定且可证明归属的目录。不得穿过链接或代删外部文件。同源重装可按计划接回资料，来源不明或改变时不自动复用。执行记录、操作回执和日志快照不依赖当前安装记录。旧库、旧包不自动转换。正式切换边界见[隔离重发验证](../../docs/testing/native-extension-reissue.md)。
