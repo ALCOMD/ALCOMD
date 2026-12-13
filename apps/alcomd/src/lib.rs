@@ -70,9 +70,9 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
             if entry.file_name() == "config" {
                 continue;
             }
-            // Uninstall deliberately preserves user assets. Only accept plain
-            // directories owned by current services. No registration is executed
-            // and no package is enabled merely because it exists on disk.
+            // An interrupted initialization can leave service directories here.
+            // A complete profile reset removes the root. Never trust stray files
+            // or activate a package solely because it exists on disk.
             if matches!(
                 entry.file_name().to_str(),
                 Some(
@@ -266,8 +266,8 @@ where
 {
     let (listener, applications) = initialize_daemon_with_directories(
         ipc,
-        data,
-        Arc::new(storage_platform::PlatformStorageDirectories),
+        data.clone(),
+        Arc::new(storage_platform::PlatformStorageDirectories(data)),
     )
     .await?;
     recover_startup_credentials(&applications).await?;
@@ -311,7 +311,7 @@ where
     let (listener, applications) = initialize_daemon_with_directories(
         IpcConfig::default(),
         data.clone(),
-        Arc::new(storage_platform::PlatformStorageDirectories),
+        Arc::new(storage_platform::PlatformStorageDirectories(data.clone())),
     )
     .await?;
     recover_startup_credentials(&applications).await?;

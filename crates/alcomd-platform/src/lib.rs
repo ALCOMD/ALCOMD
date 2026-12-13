@@ -14,6 +14,7 @@ mod external_path;
 mod linux_portable_cli;
 #[cfg(target_os = "linux")]
 mod linux_portable_origin;
+pub mod local_cleanup;
 #[cfg(target_os = "macos")]
 mod macos_launch_services;
 #[cfg(target_os = "macos")]
@@ -164,10 +165,10 @@ pub use unix::{
 #[cfg(windows)]
 pub use windows::{
     CoreProcess, CoreStartupGuard, DaemonInstance, IpcListener, IpcStream, WindowsFileIdentity,
-    bind_extension_process, connect, endpoint_display, file_identity, file_link_count,
-    local_app_data_directory, mcp_credentials, spawn_core_process, spawn_packaged_core_process,
-    start_core_process, start_packaged_core_process, state_database_path,
-    windows_current_account_sid,
+    bind_extension_process, clear_desktop_user_data, connect, endpoint_display, file_identity,
+    file_link_count, local_app_data_directory, mcp_credentials, spawn_core_process,
+    spawn_packaged_core_process, start_core_process, start_packaged_core_process,
+    state_database_path, windows_current_account_sid,
 };
 #[cfg(windows)]
 pub use windows::{

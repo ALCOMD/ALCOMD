@@ -19,6 +19,7 @@ required-features = ["installer-preflight"]
 
 [dependencies]
 open.workspace = true
+toml.workspace = true
 serde.workspace = true
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 serde_json.workspace = true
@@ -63,9 +64,6 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[dev-dependencies]
-toml.workspace = true
 
 [lints]
 [lints.rust]

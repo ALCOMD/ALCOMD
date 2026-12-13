@@ -98,6 +98,10 @@ impl Drop for KnownFolderPath {
     }
 }
 
+pub(super) fn roaming_app_data_directory() -> io::Result<PathBuf> {
+    known_folder_path(&windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData, 0)
+}
+
 pub(super) fn local_app_data_directory() -> io::Result<PathBuf> {
     known_folder_path(&FOLDERID_LocalAppData, 0)
 }
@@ -109,13 +113,34 @@ pub(super) fn user_profile_directory() -> io::Result<PathBuf> {
 }
 
 fn known_folder_path(folder: &GUID, flags: u32) -> io::Result<PathBuf> {
+    folder_for_token(folder, flags, null_mut())
+}
+
+pub(super) fn desktop_app_data(
+    token: windows_sys::Win32::Foundation::HANDLE,
+) -> io::Result<(PathBuf, PathBuf)> {
+    Ok((
+        folder_for_token(&FOLDERID_LocalAppData, 0, token)?,
+        folder_for_token(
+            &windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData,
+            0,
+            token,
+        )?,
+    ))
+}
+
+fn folder_for_token(
+    folder: &GUID,
+    flags: u32,
+    token: windows_sys::Win32::Foundation::HANDLE,
+) -> io::Result<PathBuf> {
     let _com = ComInitializationGuard::initialize()?;
     let mut path: PWSTR = null_mut();
     // SAFETY: `path` is initialized to null and passed as a valid output slot.
-    // The Known Folder GUID and flags come only from the fixed wrappers; null token
-    // selects the current user. Any non-null output is immediately owned by the
+    // The Known Folder GUID and flags come only from the fixed wrappers. The token is null for the current user
+    // or a live desktop token held by the uninstaller. Any non-null output is immediately owned by the
     // RAII guard below, including on an HRESULT failure.
-    let result = unsafe { SHGetKnownFolderPath(folder, flags, null_mut(), &mut path) };
+    let result = unsafe { SHGetKnownFolderPath(folder, flags, token, &mut path) };
     let path = KnownFolderPath(path);
     if result < 0 {
         return Err(hresult_error("failed to resolve the Known Folder", result));

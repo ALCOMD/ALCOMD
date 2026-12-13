@@ -6,8 +6,8 @@ use alcomd_platform as platform;
 
 use super::M7OfficialGuiApplication;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct PlatformStorageDirectories;
+#[derive(Clone, Default)]
+pub(super) struct PlatformStorageDirectories(pub(super) platform::DataConfig);
 
 impl app::StorageDirectoryPlatform for PlatformStorageDirectories {
     fn default_directories(&self) -> Result<app::StorageDirectories, app::OfficialGuiError> {
@@ -33,18 +33,26 @@ impl app::StorageDirectoryPlatform for PlatformStorageDirectories {
     }
 
     fn normalize_directory(&self, path: &str) -> Result<String, app::OfficialGuiError> {
-        platform::normalize_storage_directory(path).map_err(|error| {
-            let classified = match error.kind() {
-                std::io::ErrorKind::InvalidInput
-                | std::io::ErrorKind::NotFound
-                | std::io::ErrorKind::NotADirectory => app::OfficialGuiError::InvalidInput,
-                _ => app::OfficialGuiError::Unavailable,
-            };
-            classified
-                .with_source(error)
-                .with_path(path)
-                .with_reason("failed to validate storage directory")
-        })
+        platform::normalize_storage_directory(path)
+            .and_then(|normalized| {
+                platform::local_cleanup::validate_storage_location(
+                    std::path::Path::new(&normalized),
+                    &self.0,
+                )?;
+                Ok(normalized)
+            })
+            .map_err(|error| {
+                let classified = match error.kind() {
+                    std::io::ErrorKind::InvalidInput
+                    | std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::NotADirectory => app::OfficialGuiError::InvalidInput,
+                    _ => app::OfficialGuiError::Unavailable,
+                };
+                classified
+                    .with_source(error)
+                    .with_path(path)
+                    .with_reason("failed to validate storage directory")
+            })
     }
 }
 

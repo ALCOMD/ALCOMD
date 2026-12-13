@@ -25,6 +25,7 @@ pub(super) async fn wait(
                 .map_err(|e| format!("{e:?}"))
         } else {
             match applications.m2.has_unfinished_operations().await {
+                Ok(false) if alcomd_platform::local_cleanup::requested() => Ok(false),
                 Ok(false) => applications
                     .official_gui
                     .candidate_settings()

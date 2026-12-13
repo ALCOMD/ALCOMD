@@ -199,7 +199,9 @@ pub async fn import_native_state(bundle: &Path, destination: &Path) -> Result<se
         )),
         Arc::new(super::hub_platform::PlatformUnityHubAdapter),
         Arc::new(super::hub_platform::PlatformUnityHubLauncher::default()),
-        Arc::new(super::storage_platform::PlatformStorageDirectories),
+        Arc::new(super::storage_platform::PlatformStorageDirectories(
+            data.clone(),
+        )),
     );
     let access = app::AccessContext::local_owner();
     settings

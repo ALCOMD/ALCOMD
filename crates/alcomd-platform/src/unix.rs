@@ -47,7 +47,7 @@ impl DaemonInstance {
     pub fn acquire(config: &IpcConfig) -> Result<Self, BindError> {
         let runtime_path = runtime_path(config)?;
         let runtime_fd = ensure_private_runtime_directory(&runtime_path)?;
-        let instance = acquire_instance(&runtime_fd)?;
+        let instance = acquire_instance(&runtime_fd, LOCK_NAME)?;
         Ok(Self {
             runtime_path,
             runtime_fd,
@@ -295,10 +295,15 @@ struct InstanceGuard {
     _lock_fd: OwnedFd,
 }
 
-fn acquire_instance(runtime_fd: &OwnedFd) -> Result<InstanceGuard, BindError> {
+pub(crate) fn cleanup_guard() -> Result<impl Sized, BindError> {
+    let fd = ensure_private_runtime_directory(&runtime_path(&IpcConfig::default())?)?;
+    acquire_instance(&fd, "cleanup.lock")
+}
+
+fn acquire_instance(runtime_fd: &OwnedFd, name: &str) -> Result<InstanceGuard, BindError> {
     let lock_fd = openat(
         runtime_fd,
-        LOCK_NAME,
+        name,
         OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::from_raw_mode(PRIVATE_FILE_MODE),
     )

@@ -453,8 +453,11 @@ pub(super) fn create_secure_pipe(
 }
 
 pub(super) fn acquire_instance_mutex(name: &str) -> Result<WindowsInstanceGuard, BindError> {
-    let sid = current_user_sid_string()?;
-    let descriptor = descriptor_for_sid(&sid)?;
+    acquire_account_mutex(name, &current_user_sid_string()?)
+}
+
+fn acquire_account_mutex(name: &str, sid: &str) -> Result<WindowsInstanceGuard, BindError> {
+    let descriptor = descriptor_for_sid(sid)?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor.0,
@@ -480,7 +483,7 @@ pub(super) fn acquire_instance_mutex(name: &str) -> Result<WindowsInstanceGuard,
         }
         return Err(BindError::AlreadyRunning);
     }
-    if let Err(error) = validate_current_user_only_dacl(handle, &sid) {
+    if let Err(error) = validate_current_user_only_dacl(handle, sid) {
         // SAFETY: validation failed before ownership was transferred; close the
         // valid CreateMutexW handle exactly once.
         unsafe {
@@ -489,6 +492,71 @@ pub(super) fn acquire_instance_mutex(name: &str) -> Result<WindowsInstanceGuard,
         return Err(error.into());
     }
     Ok(WindowsInstanceGuard { handle })
+}
+
+/// Only the native all-users uninstaller uses this entry. Resolve the shell
+/// account from Windows, never from an installer-supplied SID or path.
+pub fn clear_desktop_user_data() -> io::Result<()> {
+    use windows_sys::Win32::Security::{
+        ImpersonateLoggedOnUser, RevertToSelf, TOKEN_DUPLICATE, TOKEN_ELEVATION, TokenElevation,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    struct Revert;
+    impl Drop for Revert {
+        fn drop(&mut self) {
+            // SAFETY: installed only after successful impersonation on this synchronous thread.
+            if unsafe { RevertToSelf() } == 0 {
+                std::process::abort();
+            }
+        }
+    }
+    let mut pid = 0;
+    // SAFETY: Windows supplies the shell HWND. All output slots are writable;
+    // process and token handles are transferred immediately to owning guards.
+    let (sid, token) = unsafe {
+        let shell = GetShellWindow();
+        if shell.is_null() || GetWindowThreadProcessId(shell, &mut pid) == 0 || pid == 0 {
+            return Err(io::Error::other("No interactive desktop"));
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process = OwnedHandle(process);
+        let sid = process_user_sid_string(process.0)?;
+        let mut token = null_mut();
+        if OpenProcessToken(process.0, TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = OwnedHandle(token);
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut size = 0;
+        if GetTokenInformation(
+            token.0,
+            TokenElevation,
+            (&raw mut elevation).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        ) == 0
+            || elevation.TokenIsElevated != 0
+        {
+            return Err(io::Error::other("Expected an unelevated desktop account"));
+        }
+        (sid, token)
+    };
+    let (local, roaming) = super::known_folder::desktop_app_data(token.0)?;
+    // SAFETY: token is the checked shell primary token, held until after Revert drops.
+    if unsafe { ImpersonateLoggedOnUser(token.0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _revert = Revert;
+    let _request = acquire_account_mutex(&format!(r"Local\vrclearn.ALCOMD.{sid}.cleanup"), &sid)
+        .map_err(crate::local_cleanup::bind_error)?;
+    let _exclusive = crate::local_cleanup::wait_for_core(|| {
+        acquire_account_mutex(&format!(r"Local\vrclearn.ALCOMD.{sid}.daemon-v1"), &sid)
+    })?;
+    crate::local_cleanup::clear_windows_folders(local, roaming)
 }
 
 fn descriptor_for_sid(sid: &str) -> io::Result<LocalSecurityDescriptor> {

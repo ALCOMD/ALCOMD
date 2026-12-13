@@ -39,8 +39,8 @@ pub(crate) use file_publish::{delete_open_file, lock_file_byte, publish_path_no_
 pub(crate) use known_folder::ComInitializationGuard;
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
 pub use security::{
-    CoreProcess, bind_extension_process, spawn_core_process, spawn_packaged_core_process,
-    start_core_process, start_packaged_core_process,
+    CoreProcess, bind_extension_process, clear_desktop_user_data, spawn_core_process,
+    spawn_packaged_core_process, start_core_process, start_packaged_core_process,
 };
 
 /// Returns the SID from the calling process's Windows account token.
@@ -199,6 +199,15 @@ async fn connect_current_user_endpoint(endpoint: &str) -> io::Result<NamedPipeCl
 pub fn endpoint_display(config: &IpcConfig) -> io::Result<String> {
     let sid = ipc_scope(config)?;
     Ok(format!(r"\\.\pipe\vrclearn.ALCOMD.{sid}.rpc-v1"))
+}
+
+pub(crate) fn cleanup_guard() -> Result<impl Sized, BindError> {
+    let sid = ipc_scope(&IpcConfig::default())?;
+    security::acquire_instance_mutex(&format!(r"Local\vrclearn.ALCOMD.{sid}.cleanup"))
+}
+
+pub(crate) fn gui_config_base() -> io::Result<std::path::PathBuf> {
+    known_folder::roaming_app_data_directory()
 }
 
 /// Returns the current user's formal Windows Local AppData known folder.
