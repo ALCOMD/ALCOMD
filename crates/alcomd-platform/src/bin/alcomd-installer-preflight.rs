@@ -18,6 +18,17 @@ fn run() -> std::io::Result<()> {
     use alcomd_platform::windows_require_msi_maintenance;
 
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let [action, sid] = arguments.as_slice()
+        && action == "clear-local-data"
+    {
+        let current = alcomd_platform::windows_current_account_sid()?;
+        if sid != current.as_str()
+            || matches!(current.as_str(), "S-1-5-18" | "S-1-5-19" | "S-1-5-20")
+        {
+            return Err(invalid_arguments());
+        }
+        return alcomd_platform::local_cleanup::clear_current_user();
+    }
     let [
         action,
         version_option,

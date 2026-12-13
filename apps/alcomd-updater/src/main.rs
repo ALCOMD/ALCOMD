@@ -22,6 +22,12 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[cfg(windows)]
+    #[command(hide = true)]
+    ClearUninstalledData {
+        #[arg(long)]
+        desktop: bool,
+    },
     /// Verify a v4 release package against a local catalog without contacting a server.
     VerifyProductUpdate {
         #[arg(long)]
@@ -149,6 +155,15 @@ fn main() -> anyhow::Result<()> {
         "the installed Windows package manager owns installation maintenance"
     );
     match command {
+        #[cfg(windows)]
+        Command::ClearUninstalledData { desktop } => {
+            if desktop {
+                alcomd_platform::clear_desktop_user_data()?;
+            } else {
+                alcomd_platform::local_cleanup::clear_current_user()?;
+            }
+            Ok(())
+        }
         Command::VerifyProductUpdate {
             catalog,
             asset,

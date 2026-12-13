@@ -23,19 +23,6 @@ pub(super) fn export(
         "Inno requires a Windows runtime"
     );
     let version = candidate.version.to_string();
-    let blank_template = include_str!("../../../specs/templates/blank-archive-sha256.txt").trim();
-    let template_extension = &product.formats.template_extension;
-    ensure!(
-        blank_template.len() == 64
-            && blank_template
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            && !template_extension.is_empty()
-            && template_extension
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric()),
-        "invalid Inno built-in template identity"
-    );
     let ver = &candidate.version;
     ensure!(
         [ver.major, ver.minor, ver.patch]
@@ -163,8 +150,13 @@ pub(super) fn export(
         .file_sha256(&updater)
         .context("Updater missing from verified Inno runtime")?;
     let mut root_worker_checks = String::new();
+    let mut copy_cleanup_dlls = String::new();
     for file in WINDOWS_PRODUCT_SIDECARS {
         if let Some(digest) = verified.file_sha256(file) {
+            writeln!(
+                copy_cleanup_dlls,
+                r"  if not FileCopy(Source + '{file}', WorkerDirectory + '\{file}', True) then Exit;"
+            )?;
             write!(
                 root_worker_checks,
                 " and\n    PlainFileMatches(WorkerDirectory + '\\{file}', '{}')",
@@ -202,10 +194,7 @@ pub(super) fn export(
         .replace("@APP_VERSION@", &version)
         .replace("@FILE_VERSION@", &file_version)
         .replace("@FAMILY_NAME@", &product.product.family_name)
-        .replace("@DATA_DIRECTORY@", &product.identity.data_directory)
-        .replace("@BUNDLE_IDENTIFIER@", &product.identity.bundle_identifier)
-        .replace("@TEMPLATE_EXTENSION@", template_extension)
-        .replace("@BLANK_TEMPLATE_DIGEST@", blank_template)
+        .replace("@COPY_CLEANUP_DLLS@", copy_cleanup_dlls.trim_end())
         .replace("@INSTALL_DIRECTORY@", &product.identity.install_directory)
         .replace("@GUI_NAME@", &product.binaries.gui)
         .replace("@UPDATER_FILE@", &updater)

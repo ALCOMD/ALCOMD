@@ -536,7 +536,11 @@ mod tests {
         assert!(script.contains("CustomMessage('UninstallClearData'), RemoveLocalData)"));
         assert!(script.contains("CheckBox.Checked := Checked;"));
         assert!(script.contains("Checked := CheckBox.Checked;"));
-        assert!(script.contains("if ImpersonateLoggedOnUser(Token) then"));
+        assert!(script.contains("if RemoveLocalData and not StageCleanupWorker(Root) then"));
+        assert!(script.contains("RunCleanupWorker(IsAdminInstallMode)"));
+        assert!(script.contains("if Desktop then Args := Args + ' --desktop'"));
+        assert!(script.contains("Args := 'clear-uninstalled-data'"));
+        assert!(!script.contains("RemoveManagedData"));
         for name in [WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {
             let digest = format_digest(verified.file_sha256(name).context("signed DLL")?);
             assert!(script.contains(&format!(
@@ -612,6 +616,11 @@ mod tests {
             "Id=\"OperatingSystemBuild\" Root=\"HKLM\" Bitness=\"always64\" Type=\"raw\""
         ));
         assert!(source.contains("Name=\"CurrentBuildNumber\""));
+        assert!(source.contains(r#"Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />"#));
+        assert!(source.contains(r#"Property="ALCOMD_DELETE_LOCAL_DATA" CheckBoxValue="1""#));
+        assert!(source.contains(r#"Event="NewDialog" Value="RemoveInstalled""#));
+        assert!(source.contains(r#"ExeCommand="clear-local-data &quot;[UserSID]&quot;""#));
+        assert!(source.contains(r#"Action="ClearLocalData" After="InstallFinalize" Condition="Installed AND REMOVE ~= &quot;ALL&quot; AND ALCOMD_DELETE_LOCAL_DATA = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT WIX_UPGRADE_DETECTED AND NOT REINSTALL AND NOT PATCH"#));
         assert!(source.contains("Dialog=\"RepairInstalled\" Before=\"SelectScope\""));
         assert!(source.contains("Property=\"REINSTALLMODE\" Value=\"amus\""));
         assert!(source.contains("Property=\"REINSTALL\" Value=\"ALL\""));

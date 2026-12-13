@@ -325,7 +325,10 @@ fn authoring(
         <CustomAction Id="CheckUserExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight}" Return="check" />
         <CustomAction Id="CheckMachineExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --machine" Return="check" />
 
+        <Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />
+        <CustomAction Id="ClearLocalData" BinaryRef="ALCOMDPreflight" ExeCommand="clear-local-data &quot;[UserSID]&quot;" Return="check" />
         <InstallUISequence>
+            <Show Dialog="RemoveInstalled" Before="RepairInstalled" Condition="Installed AND UILevel = 5 AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT PATCH AND NOT REINSTALL" />
             <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND UILevel = 5" />
             <Show Dialog="RepairInstalled" Before="SelectScope"
                 Condition="Installed AND UILevel = 5 AND NOT REMOVE AND NOT REINSTALL AND NOT PATCH AND NOT ADDLOCAL AND NOT ADDSOURCE AND NOT ADVERTISE" />
@@ -336,6 +339,7 @@ fn authoring(
         <InstallExecuteSequence>
             <Custom Action="CheckUserExecute" After="InstallValidate" Condition="ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
             <Custom Action="CheckMachineExecute" After="CheckUserExecute" Condition="ALLUSERS = 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+            <Custom Action="ClearLocalData" After="InstallFinalize" Condition="Installed AND REMOVE ~= &quot;ALL&quot; AND ALCOMD_DELETE_LOCAL_DATA = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT WIX_UPGRADE_DETECTED AND NOT REINSTALL AND NOT PATCH" />
         </InstallExecuteSequence>
 
         <Property Id="ALCOMD_SCOPE" Value="CurrentUser" />
@@ -392,9 +396,24 @@ fn authoring(
                     <Publish Event="EndDialog" Value="Return" Order="2" />
                 </Control>
             </Dialog>
+            <Dialog Id="RemoveInstalled" Width="360" Height="155" Title="{display} Setup">
+                <Control Id="Prompt" Type="Text" X="16" Y="14" Width="326" Height="18" Text="Uninstall {display}?" />
+                <Control Id="Clear" Type="CheckBox" X="16" Y="38" Width="326" Height="18" Property="ALCOMD_DELETE_LOCAL_DATA" CheckBoxValue="1" Text="Also delete local settings and app data" />
+                <Control Id="Description" Type="Text" X="29" Y="60" Width="312" Height="50" Text="Permanently delete settings, history, caches, templates, extensions and their data. Export templates you want to keep first. Projects and project backups are kept." />
+                <Control Id="Remove" Type="PushButton" X="200" Y="120" Width="75" Height="23" Text="Uninstall">
+                    <Publish Property="REMOVE" Value="ALL" Order="1" />
+                    <Publish Event="EndDialog" Value="Return" Order="2" />
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="285" Y="120" Width="61" Height="23" Cancel="yes" Default="yes" Text="Cancel">
+                    <Publish Event="EndDialog" Value="Exit" />
+                </Control>
+            </Dialog>
             <Dialog Id="RepairInstalled" Width="360" Height="126" Title="{display} Setup">
                 <Control Id="Instruction" Type="Text" X="16" Y="16" Width="320" Height="40"
                     Text="Repair the installed {display} program files and shortcuts. Your application data will be kept." />
+                <Control Id="Remove" Type="PushButton" X="125" Y="91" Width="79" Height="23" Text="Uninstall…">
+                    <Publish Event="NewDialog" Value="RemoveInstalled" />
+                </Control>
                 <Control Id="Repair" Type="PushButton" X="214" Y="91" Width="61" Height="23" Default="yes" Text="Repair">
                     <Publish Property="REINSTALLMODE" Value="amus" Order="1" />
                     <Publish Property="REINSTALL" Value="ALL" Order="2" />

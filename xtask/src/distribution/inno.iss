@@ -114,34 +114,6 @@ begin
     end;
 end;
 
-// Used only for opt-in data deletion, never to admit an installation directory.
-function PlainDirectoryChain(Path: String; MayBeMissing: Boolean): Boolean;
-var Parent: String; Attributes: Cardinal;
-begin
-  Result := False;
-  while Path <> '' do begin
-    Attributes := FileAttributes(Path);
-    if Attributes = InvalidFileAttributes then begin
-      if not MayBeMissing or not EntryIsMissing(Path) then Exit;
-    end else if ((Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) or
-      ((Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
-    Parent := ExtractFileDir(Path);
-    if Path = Parent then Break;
-    Path := Parent;
-  end;
-  Result := True;
-end;
-
-function LowerDigest(Value: String): Boolean;
-var I: Integer;
-begin
-  Result := False;
-  if Length(Value) <> 64 then Exit;
-  for I := 1 to Length(Value) do
-    if Pos(Value[I], '0123456789abcdef') = 0 then Exit;
-  Result := True;
-end;
-
 function RegisteredRoot(var Root: String): Boolean;
 begin
   Result := RegQueryStringValue(HKA64, UninstallKey, 'InstallLocation', Root) and (Root <> '');
@@ -423,6 +395,10 @@ begin
         if ErrorText = '' then Break;
         if UninstallSilent or not ShowUninstallProgramStep(ErrorText) then Abort;
       until False;
+    end;
+    if RemoveLocalData and not StageCleanupWorker(Root) then begin
+      SuppressibleMsgBox(CustomMessage('CleanupWorkerFailed'), mbError, MB_OK, IDOK);
+      Abort;
     end;
     RemoveIntegration;
   end else if Step = usPostUninstall then begin
