@@ -45,6 +45,7 @@
             "name": "system",
             "aliases": [],
             "commands": [
+                {"name": "clear-local-data", "aliases": []},
                 {"name": "status", "aliases": []}
             ]
         },

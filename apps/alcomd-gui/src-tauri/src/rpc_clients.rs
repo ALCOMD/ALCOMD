@@ -42,6 +42,19 @@ impl ClientPool {
         }
     }
 
+    pub(crate) async fn drain(&self, leases: &mut Vec<ClientLease>) -> Result<(), &'static str> {
+        let mut idle = self.idle.lock().await;
+        for _ in 0..self.available.max_capacity() {
+            let cached = idle.try_recv().map_err(|_| "busy")?;
+            leases.push(ClientLease {
+                generation: cached.generation,
+                client: None,
+                available: self.available.clone(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) async fn lock(&self) -> ClientLease {
         let cached = self
             .idle
@@ -99,6 +112,20 @@ mod tests {
     use std::future::{Future, poll_fn};
     use std::pin::pin;
     use std::task::Poll;
+
+    #[test]
+    fn cleanup_requires_every_slot_and_releases_them_after_failure() {
+        tauri::async_runtime::block_on(async {
+            let pool = ClientPool::new(2);
+            let active = pool.lock().await;
+            let mut leases = Vec::new();
+            assert_eq!(pool.drain(&mut leases).await, Err("busy"));
+            drop(active);
+            leases.clear();
+            pool.drain(&mut leases).await.unwrap();
+            assert_eq!(leases.len(), 2);
+        });
+    }
 
     #[test]
     fn saturated_work_does_not_block_page_reads_or_control_requests() {

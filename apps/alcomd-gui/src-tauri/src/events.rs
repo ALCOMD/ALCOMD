@@ -154,6 +154,15 @@ impl Drop for Cleanup {
     }
 }
 
+impl EventsClient {
+    pub(crate) async fn disconnect(&self) {
+        if let Some(task) = self.shared.stop(None) {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
 impl Drop for EventsClient {
     fn drop(&mut self) {
         if let Some(task) = self.shared.stop(None) {
@@ -359,6 +368,9 @@ pub(crate) async fn gui_events_start(
     };
     let (old, replaced) = {
         let mut inner = lock(&state.shared);
+        if crate::CLEANING.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(crate::daemon_unavailable());
+        }
         if inner.consumer.as_ref().is_some_and(|consumer| {
             consumer.identity.consumer_id == identity.consumer_id
                 && consumer.identity.generation > generation

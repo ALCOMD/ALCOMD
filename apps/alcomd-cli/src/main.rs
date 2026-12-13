@@ -21,6 +21,7 @@ enum CliError {
     PackageApplyOutcomeUnknown {
         plan_id: String,
     },
+    Cleanup(std::io::Error),
     LocalIo(std::io::Error),
     Usage(&'static str),
 }
@@ -48,6 +49,9 @@ impl std::fmt::Display for CliError {
                 formatter,
                 "The package apply result for plan {plan_id:?} is unknown. Run package apply-plan with this plan ID, the original --idempotency-key, and --yes."
             ),
+            Self::Cleanup(error) if error.kind() == io::ErrorKind::WouldBlock => formatter.write_str("Close other clients and wait for tasks to finish"),
+            Self::Cleanup(error) if error.kind() == io::ErrorKind::InvalidInput => formatter.write_str("Check saved project and backup paths for overlap with application data"),
+            Self::Cleanup(_) => formatter.write_str("Local data removal failed. Some files may already be deleted. Check file access and retry."),
             Self::LocalIo(_) => formatter.write_str("local CLI I/O failed"),
             Self::Usage(message) => formatter.write_str(message),
         }
@@ -58,7 +62,7 @@ impl std::error::Error for CliError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Client(error) => Some(error),
-            Self::LocalIo(error) => Some(error),
+            Self::Cleanup(error) | Self::LocalIo(error) => Some(error),
             Self::ConfirmationRequired
             | Self::ExtensionCommandFailed { .. }
             | Self::OperationFailed(_)
@@ -271,6 +275,8 @@ enum StateCommand {
 
 #[derive(Debug, Subcommand)]
 enum SystemCommand {
+    /// Permanently remove this user's local settings, application data and extensions. Requires --yes.
+    ClearLocalData,
     /// Query the running per-user daemon.
     Status,
 }
@@ -1000,6 +1006,35 @@ async fn main() -> ExitCode {
         return write_completion(*shell);
     }
 
+    if matches!(
+        arguments.command,
+        Command::System {
+            command: SystemCommand::ClearLocalData
+        }
+    ) {
+        let result = if arguments.data_dir.is_some()
+            || arguments.runtime_dir.is_some()
+            || arguments.daemon_path.is_some()
+            || arguments.dry_run
+            || arguments.no_wait
+        {
+            Err(CliError::Usage(
+                "Cleanup only supports the current user profile without overrides",
+            ))
+        } else if !arguments.yes {
+            Err(CliError::ConfirmationRequired)
+        } else {
+            alcomd_platform::local_cleanup::clear_current_user().map_err(CliError::Cleanup)
+        };
+        return match result {
+            Ok(()) => output_exit(print_result(
+                output_mode,
+                command_name,
+                &serde_json::json!({"cleared":true}),
+            )),
+            Err(error) => output_error_exit(print_error(output_mode, &error)),
+        };
+    }
     let client_name = match &arguments.command {
         Command::Client {
             command: NativeClientCommand::Declare { name, .. },
@@ -1198,6 +1233,7 @@ async fn execute(
                 })
                 .await?,
         ),
+        Command::System { command: SystemCommand::ClearLocalData } => unreachable!("handled before connecting"),
         Command::System {
             command: SystemCommand::Status,
         } => serde_json::to_value(client.system_status().await?),
@@ -2215,7 +2251,12 @@ impl Command {
                 command: McpCommand::Transport { .. },
             } => "mcp transport",
             Self::Extension { command } => command.name(),
-            Self::System { .. } => "system status",
+            Self::System {
+                command: SystemCommand::ClearLocalData,
+            } => "system clear-local-data",
+            Self::System {
+                command: SystemCommand::Status,
+            } => "system status",
             Self::Settings { command } => match command {
                 SettingsCommand::Get => "settings get",
                 SettingsCommand::Update { .. } => "settings update",
@@ -2716,6 +2757,18 @@ fn write_error(
                 });
                 return writeln!(output, "{document}");
             }
+            CliError::Cleanup(error) if error.kind() == io::ErrorKind::WouldBlock => (
+                "maintenance_busy",
+                "Close other clients and wait for tasks to finish",
+            ),
+            CliError::Cleanup(error) if error.kind() == io::ErrorKind::InvalidInput => (
+                "cleanup_storage_conflict",
+                "Check saved project and backup paths for overlap with application data",
+            ),
+            CliError::Cleanup(_) => (
+                "cleanup_failed",
+                "Local data removal failed. Some files may already be deleted. Check file access and retry.",
+            ),
             CliError::LocalIo(_) => ("local_io_error", "local CLI I/O failed"),
             CliError::Client(alcomd_client::ClientError::Remote(remote)) => {
                 let document = serde_json::json!({

@@ -1093,6 +1093,26 @@ fn run_ndjson_cli(runtime: Option<PathBuf>) -> std::process::Output {
     command.output().expect("run NDJSON CLI")
 }
 
+#[test]
+fn offline_cleanup_requires_confirmation_and_rejects_profile_overrides() {
+    for (flags, code) in [
+        (&[][..], "confirmation_required"),
+        (&["--dry-run"][..], "invalid_arguments"),
+        (&["--data-dir", "isolated"][..], "invalid_arguments"),
+        (&["--runtime-dir", "isolated"][..], "invalid_arguments"),
+    ] {
+        let output = run_group_cli(None, &[flags, &["system", "clear-local-data"]].concat());
+        assert!(!output.status.success());
+        let response: serde_json::Value = serde_json::from_slice(if output.stdout.is_empty() {
+            &output.stderr
+        } else {
+            &output.stdout
+        })
+        .expect("structured failure");
+        assert_eq!(response["error"]["code"], code);
+    }
+}
+
 fn run_group_cli(runtime: Option<PathBuf>, arguments: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
     command.arg("--no-start-daemon").arg("--json");

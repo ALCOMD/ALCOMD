@@ -16,15 +16,12 @@ alcomd-client.workspace = true
 alcomd-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[target.'cfg(windows)'.dependencies]
 alcomd-platform.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
 zip.workspace = true
 alcomd-daemon = { package = "alcomd", path = "../alcomd", features = ["test-kill-gates"] }
-alcomd-platform.workspace = true
 
 [lints]
 workspace = true

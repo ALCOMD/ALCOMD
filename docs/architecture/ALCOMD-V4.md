@@ -72,7 +72,7 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 |---|---|
 | `alcomd` | 每用户唯一核心、唯一状态持有者和唯一写入者 |
 | `alcomd-gui` | 官方 GUI、窗口内扩展页面渲染、确认与操作中心 |
-| `alcomd-cli` | 完整可自动化命令行客户端 |
+| `alcomd-cli` | 完整可自动化命令行客户端，离线资料维护直接使用 `alcomd-platform` 的独占目录清理逻辑 |
 | `alcomd-mcp` | 独立 MCP 协议适配器 |
 | `alcomd-api` | 可选 Loopback HTTP 网关 |
 | `alcomd-updater` | 验证、暂存和切换整产品，协调安装预检、卸载和事务恢复 |

@@ -136,6 +136,7 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
                     </SettingsSection>
                     <NetworkProxySettings hidden={category !== "general"} proxy={accepted.settings.network.proxy}
                         settingsWriter={settingsWriter} disabled={saving.saving || saving.failed} />
+                    {category === "general" && <LocalDataSettings disabled={saving.saving || saving.failed || projectDirty || backupDirty} />}
                     <SettingsEditor category={category} settingsWriter={settingsWriter} snapshot={snapshot} onApplied={onApplied} />
                     <Suspense fallback={<SettingsSection title={t("Native clients")}><Progress label={t("Loading")} /></SettingsSection>}>
                         {clients && <ClientsPanel kind="native" client={client} initialRead={clients} />}
@@ -148,6 +149,51 @@ export function SettingsWorkspace({ client, category, navigate, read, settingsWr
             }}
         </UtilityWorkspace></SettingsResetBoundary>
     );
+}
+
+function LocalDataSettings({ disabled }: { disabled: boolean }) {
+    const { t } = useTranslation();
+    const origin = useRef<HTMLElement>(null);
+    const pending = useRef(false);
+    const [open, setOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [failure, setFailure] = useState<"busy" | "overlap" | "failed">();
+
+    async function deleteAndRestart() {
+        if (disabled || pending.current) return;
+        pending.current = true;
+        setBusy(true);
+        setFailure(undefined);
+        try {
+            await invoke("gui_clear_local_data_and_restart", {
+                failureMessage: t("Some data may already be deleted. Check file access and try again."),
+            });
+        } catch (error) {
+            setFailure(error === "busy" || error === "overlap" ? error : "failed");
+            pending.current = false;
+            setBusy(false);
+        }
+    }
+
+    return <SettingsSection title={t("Application maintenance")}>
+        <div className="action-row">
+            <Button ref={origin} type="button" variant="tonal" disabled={disabled} aria-haspopup="dialog"
+                onClick={() => { setFailure(undefined); setOpen(true); }}>{t("Delete local app data and restart…")}</Button>
+        </div>
+        <Dialog open={open} title={t("Delete local app data and restart?")} returnFocus={origin} dismissible={!busy}
+            onClose={() => { setOpen(false); if (failure) window.location.reload(); }}>
+            <p>{t("This permanently deletes your settings, history, caches, templates, installed extensions and their data. Export templates you want to keep first. Unity projects and project backups are kept.")}</p>
+            <p>{t("The app will restart automatically and open the setup guide.")}</p>
+            {busy && <Progress label={t("Deleting local app data and restarting…")} />}
+            {failure === "busy" && <p role="alert">{t("Close other clients and wait for running tasks to finish, then try again.")}</p>}
+            {failure === "overlap" && <p role="alert">{t("Move projects and backups outside the app data folders and check your saved paths before trying again.")}</p>}
+            {failure === "failed" && <p role="alert">{t("Some data may already be deleted. Check file access and try again.")}</p>}
+            <div className="dialog-actions">
+                <DialogCloseButton variant="text" autoFocus disabled={busy}>{t("Cancel")}</DialogCloseButton>
+                <Button type="button" disabled={busy || disabled} onClick={() => void deleteAndRestart()}>{t("Delete and restart")}</Button>
+            </div>
+        </Dialog>
+    </SettingsSection>;
 }
 
 function OnboardingSettings({ restart, disabled }: { restart(): Promise<void>; disabled: boolean }) {

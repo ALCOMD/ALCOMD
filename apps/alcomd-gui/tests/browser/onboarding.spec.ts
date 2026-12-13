@@ -95,6 +95,37 @@ test("setup shows language and theme separately and does not offer an animation 
     ]);
 });
 
+test("Local data removal announces automatic restart before confirmation", async ({ page }) => {
+    await page.goto("/browser-harness.html");
+    await page.evaluate(() => localStorage.setItem("fixture-onboarding", JSON.stringify({
+        completed: ["appearance", "import", "unityHub", "directories", "finish"], purpose: "general", pendingInstall: null,
+    })));
+    await page.goto(`${fixture}reset-fails&route=/settings`);
+    const trigger = page.getByRole("button", { name: "Delete local app data and restart…" });
+    await trigger.click();
+    const dialog = dialogWithHeading(page, "Delete local app data and restart?");
+    await expect(dialog).toContainText("Export templates you want to keep first.");
+    await expect(dialog.getByText("The app will restart automatically and open the setup guide.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Delete and exit" })).toHaveCount(0);
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(trigger).toBeFocused();
+    await page.evaluate(() => {
+        Object.assign(window, { __TAURI_INTERNALS__: { invoke: async (command: string, args: Record<string, unknown> = {}) => {
+            if (command !== "gui_clear_local_data_and_restart") throw new Error(command);
+            localStorage.setItem("cleanup-arguments", JSON.stringify(args));
+            throw "busy";
+        } } });
+    });
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Delete and restart" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Close other clients");
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cleanup-arguments") ?? "null"))).toEqual({
+        failureMessage: "Some data may already be deleted. Check file access and try again.",
+    });
+});
+
 test("Settings can restart setup with confirmation and retry, then saves real progress again", async ({ page }) => {
     const saved: OnboardingProgress = {
         completed: ["appearance", "import", "unityHub", "directories", "finish"], purpose: "general", pendingInstall: null,

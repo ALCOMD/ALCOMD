@@ -18,6 +18,79 @@ mod unity_windows;
 mod window_startup;
 mod window_state;
 
+static CLEANING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+async fn gui_clear_local_data_and_restart(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+    events: State<'_, events::EventsClient>,
+    failure_message: String,
+) -> Result<(), &'static str> {
+    use std::sync::atomic::Ordering;
+    #[cfg(all(windows, test))]
+    if window.try_state::<onboarding::FixtureProfile>().is_some() {
+        return Err("failed");
+    }
+    if window.label() != "main" || CLEANING.swap(true, Ordering::AcqRel) {
+        return Err("busy");
+    }
+    let app = window.app_handle().clone();
+    let worker = app.clone();
+    let mut leases = Vec::new();
+    let result = async {
+        // Hold every pool slot until exit. A live call must finish before retry.
+        for pool in [
+            &state.reads,
+            &state.work,
+            &state.control,
+            &state.repository,
+            &state.extension_pages,
+            &state.extension_sources,
+        ] {
+            pool.drain(&mut leases).await?;
+        }
+        events.disconnect().await;
+        tauri::async_runtime::spawn_blocking(move || {
+            alcomd_platform::local_cleanup::clear_after_disconnect(|| {
+                // Release the browser profile only once all storage checks pass.
+                for view in worker.webview_windows().into_values() {
+                    view.destroy().map_err(std::io::Error::other)?;
+                }
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !worker.webview_windows().is_empty() {
+                    if std::time::Instant::now() >= until {
+                        return Err(std::io::Error::other("Browser profile is still open"));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|_| "failed")?
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                "busy"
+            } else if error.kind() == std::io::ErrorKind::InvalidInput {
+                "overlap"
+            } else {
+                "failed"
+            }
+        })
+    }
+    .await;
+    if let Err(error) = result {
+        CLEANING.store(false, Ordering::Release);
+        if app.get_webview_window("main").is_none() {
+            app.dialog().message(failure_message).blocking_show();
+            app.exit(1);
+        }
+        return Err(error);
+    }
+    app.restart()
+}
+
 struct GuiClientState {
     reads: rpc_clients::ClientPool,
     work: rpc_clients::ClientPool,
@@ -1847,6 +1920,9 @@ fn gui_client_config() -> ClientConfig {
 }
 
 async fn connect_if_needed(client: &mut Option<AlcomdClient>) -> Result<(), RpcError> {
+    if CLEANING.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(daemon_unavailable());
+    }
     if client.is_none() {
         *client = Some(
             AlcomdClient::connect(gui_client_config())
@@ -1978,6 +2054,7 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
             onboarding::gui_onboarding_get,
             onboarding::gui_onboarding_save,
             onboarding::gui_onboarding_reset,
+            gui_clear_local_data_and_restart,
             desktop_links::gui_take_desktop_link,
             desktop_associations::gui_desktop_associations,
             desktop_associations::gui_open_default_apps_settings,
@@ -2103,6 +2180,15 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
         .build(context)
         .expect("failed to build alcomd-gui")
         .run(|_app, _event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = _event
+                && CLEANING.load(std::sync::atomic::Ordering::Acquire)
+            {
+                api.prevent_exit();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 desktop_links::forward(_app, urls.into_iter().map(|url| url.to_string()));

@@ -49,7 +49,7 @@ const MEMBERS: &[Member] = &[
     (
         "apps/alcomd-cli",
         "alcomd-cli",
-        &["alcomd-client", "alcomd-protocol"],
+        &["alcomd-client", "alcomd-platform", "alcomd-protocol"],
     ),
     (
         "apps/alcomd-mcp",
