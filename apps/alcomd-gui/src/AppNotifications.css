@@ -5,8 +5,7 @@
     box-sizing: border-box;
     width: min(440px, calc(100vw - 48px));
     max-height: calc(100dvh - 48px);
-    overflow: auto;
-    padding: 16px;
+    padding: 0;
     border: 0;
     border-radius: 12px;
     background: var(--md-sys-color-inverse-surface);
@@ -16,8 +15,14 @@
     --md-text-button-label-text-color: var(--md-sys-color-inverse-primary);
     --md-icon-button-icon-color: var(--md-sys-color-inverse-on-surface);
 }
-.app-notifications:popover-open { display: grid; gap: 8px; }
-.app-notifications[data-fallback="true"]:not([hidden]) { display: grid; gap: 8px; }
+.app-notifications-scroll {
+    display: grid;
+    gap: 8px;
+    box-sizing: border-box;
+    max-height: inherit;
+    overflow: auto;
+    padding: 16px;
+}
 .app-notifications-content { min-width: 0; overflow-wrap: anywhere; }
 .app-notifications-content strong { font-weight: 500; }
 .app-notifications-content p { margin: 8px 0 0; }

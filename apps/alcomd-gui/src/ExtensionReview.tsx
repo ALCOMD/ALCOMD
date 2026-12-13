@@ -1,5 +1,6 @@
 import type { ExtensionContributions as Contributions, ExtensionPlan } from "@alcomd/sdk";
 import { useTranslation } from "./i18n";
+import { ScrollArea } from "./ScrollArea";
 
 export function runModeLabel({ runMode }: Pick<Contributions, "runMode">) {
     return { resource: "Resources only", on_demand: "On demand", follow_core: "While Core runs", follow_gui: "While a GUI is connected", follow_cli: "While CLI is connected", follow_mcp: "While MCP is connected" }[runMode];
@@ -97,7 +98,7 @@ export function ExtensionReview({ plan }: { plan: ExtensionPlan }) {
         <ExtensionContributions value={plan} />
         {plan.installationTerms ? <section className="extension-install-terms" aria-label={t("Extension terms")}>
             <h3>{plan.installationTerms.title}</h3>
-            <div className="extension-install-terms-text" tabIndex={0}>{plan.installationTerms.text}</div>
+            <ScrollArea className="extension-install-terms-text" tabIndex={0}>{plan.installationTerms.text}</ScrollArea>
         </section> : null}
     </section>;
 }

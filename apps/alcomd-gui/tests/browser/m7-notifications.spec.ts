@@ -172,12 +172,14 @@ test("a task notification survives navigation and fits a narrow dark viewport", 
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.evaluate((id) => window.completeGuiTask(id, "failed"), operationId);
     await expect(notice(page)).toContainText("Could not complete: Package changes");
+    const scroller = notice(page).locator(".app-notifications-scroll");
+    await expect(scroller).toHaveAttribute("data-overlayscrollbars-viewport", /scrollbarHidden/);
     const bounds = (await notice(page).boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.y).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(256);
-    expect(await notice(page).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await scroller.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("notification-narrow-dark.png") });
 });
 

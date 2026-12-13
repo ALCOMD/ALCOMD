@@ -4,6 +4,7 @@ import { Button, Icon, IconButton } from "./Material";
 import { activeNotificationDialog, AppNotifications, notificationAlreadyPresented } from "./app-notifications";
 import { useTranslation } from "./i18n";
 import { operationRequestOutcomeUnknown, requestErrorMessage } from "./request-errors";
+import { ScrollArea } from "./ScrollArea";
 import "./AppNotifications.css";
 
 export function AppNotificationOutlet({ notifications, navigate }: { notifications: AppNotifications; navigate(path: string): void }) {
@@ -88,7 +89,7 @@ export function AppNotificationOutlet({ notifications, navigate }: { notificatio
         <section ref={root} popover="manual" role="region" aria-label={t("Notifications")} className="app-notifications"
             data-outcome={current?.outcome} onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)}
             onFocusCapture={() => setPaused(true)} onBlurCapture={() => queueMicrotask(() => setPaused(root.current?.matches(":focus-within") ?? false))}>
-            {current === undefined ? null : <>
+            {current === undefined ? null : <ScrollArea className="app-notifications-scroll" tabIndex={0}>
                 <div className="app-notifications-content"><strong>{title}</strong>{detail ? <p>{detail}</p> : null}
                     {uncertain ? <p>{t("The result could not be confirmed. Check the current state before retrying.")}</p> : null}
                 </div>
@@ -99,7 +100,7 @@ export function AppNotificationOutlet({ notifications, navigate }: { notificatio
                     }}>{t("View operation")}</Button>}
                     <IconButton label={t("Dismiss notification")} title={t("Dismiss notification")} type="button" onClick={() => dismiss(true)}><Icon asset={closeIcon} /></IconButton>
                 </div>
-            </>}
+            </ScrollArea>}
         </section>
     </>;
 }
