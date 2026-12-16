@@ -259,7 +259,10 @@ for (const [locale, welcome, use, back, forward, skip, started, endTitle, finish
 test("Next installs and enables the stable VRChat extension from the purpose page", async ({ page }) => {
     await chooseVrchat(page);
     await next(page);
-    await expect(page.getByRole("progressbar", { name: "Setting up VRChat Resources…" })).toBeVisible();
+    const progress = page.getByRole("progressbar", { name: "Setting up VRChat Resources…" });
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute("aria-valuenow", "5");
+    await expect(progress).toHaveAttribute("aria-valuemax", "100");
     await expect(heading(page, "What will you use ALCOMD for?")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect.poll(() => requests(page, "extensions.applyInstall")).toHaveLength(1);

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { OperationPhase } from "@alcomd/sdk";
 
 const taskId = "00000000-0000-4000-8000-000000000701";
 const extensionId = "com.example.alpha";
@@ -34,11 +35,11 @@ async function readCounts(page: Page) {
     }, taskId);
 }
 
-async function progress(page: Page, revision: number, phase = "source_verified") {
+async function progress(page: Page, revision: number, phase: OperationPhase = "source_verified") {
     await page.evaluate(({ id, revision, phase }) => window.h5Utilities.recordOperation({
         operationId: id, kind: "extensions.install", state: "running", revision,
         createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000 + revision,
-        progress: { phase }
+        progress: { revision: 0, phase }
     }), { id: taskId, revision, phase });
 }
 
@@ -55,7 +56,7 @@ test("1000 progress changes over five seconds stay within the query budget and t
                 const revision = step * 20 + index + 2;
                 window.h5Utilities.recordOperation({ operationId: id, kind: "extensions.install", state: "running", revision,
                     createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000 + revision,
-                    progress: { phase: index % 2 === 0 ? "source_verified" : "prepared" } });
+                    progress: { revision: 0, phase: index % 2 === 0 ? "source_verified" : "prepared" } });
             }
         }, { id: taskId, step });
         await page.clock.runFor(100);

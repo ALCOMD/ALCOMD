@@ -155,7 +155,8 @@ export class AppNotifications {
     start() {
         if (this.active) return;
         this.active = true;
-        this.releaseTasks = this.events.subscribeAcceptedTasks((task) => this.track(task, task.replayed === true));
+        // Batch commands already report their per-item outcomes to the invoking view.
+        this.releaseTasks = this.events.subscribeAcceptedTasks((task) => { if (!task.batch) this.track(task, task.replayed === true); });
         this.releaseConnection = this.events.subscribe(() => {
             const state = this.events.getSnapshot().kind;
             if (state === "ready") this.readyOnce = true;

@@ -1,3 +1,4 @@
+import { compareOperation } from "./core-events";
 import { useGuiWrite } from "./gui-write-attempt";
 import { extensionTaskResult } from "@alcomd/sdk";
 import type { BackupCreateDefaultsResult, BackupCreateParams } from "@alcomd/sdk";
@@ -1385,7 +1386,7 @@ export function OperationFollow({ background = false, children, client, initialO
                 return;
             }
             if (!next) return;
-            setSnapshot((previous) => previous?.scope === scope && previous.operation.revision > next.revision ? previous : { scope, operation: next });
+            setSnapshot((previous) => previous?.scope === scope && compareOperation(previous.operation, next) > 0 ? previous : { scope, operation: next });
             setError(undefined); callbacks.current.onReadError?.(undefined); callbacks.current.onSnapshot?.(next);
             if (isTerminal(next.state) && callbacks.current.onTerminal && !terminalNotice.current.consumed && !(initial && isTerminal(initial.state))) {
                 terminalNotice.current.consumed = true;
@@ -1419,12 +1420,37 @@ export function OperationFollow({ background = false, children, client, initialO
     </>;
 }
 
-export function OperationProgress({ error, operation, title = "Operation" }: { error?: RpcError; operation?: Operation; title?: string }) {
+function formatWorkBytes(bytes: number) {
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    const index = Math.max(0, Math.min(units.length - 1, Math.floor(Math.log2(bytes || 1) / 10)));
+    return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+export function OperationProgress({ error, inlineError = true, operation, title = "Operation" }: {
+    error?: RpcError;
+    inlineError?: boolean;
+    operation?: Operation;
+    title?: string;
+}) {
     const { t } = useTranslation();
     const result = operation && extensionTaskResult(operation);
     const unknown = result?.outcome === "unknown";
-    const percent = result?.source === "extension_report" ? result.progress : undefined;
+    const progress = operation?.progress;
+    const percent = unknown ? undefined : progress?.overallPercent;
+    const items = progress?.items;
+    const events = useCoreEvents();
+    const [expandedId, setExpandedId] = useState<string>();
+    const expanded = !!operation && expandedId === operation.operationId;
+    useEffect(() => {
+        if (expanded && expandedId) return events?.observeProgressItems(expandedId);
+    }, [events, expanded, expandedId]);
     const terminal = operation && isTerminal(operation.state);
+    const waiting = progress?.waitingFor;
+    const showCounts = !terminal && (!waiting || waiting === "file_inventory");
+    const waitLabel = waiting === "unity" ? t("Waiting for Unity to finish")
+        : waiting === "resource_lock" ? t("Waiting for a resource to become available")
+        : waiting === "file_inventory" ? t("Counting files and folders")
+        : waiting === "extension_backend" ? t("Waiting for extension tasks to finish") : undefined;
     const code = operation?.errorCode ?? "internal_error";
     return <>
         <section className="operation-follow" data-notification-task={operation?.operationId} aria-live="polite" aria-atomic="true" role="status">
@@ -1434,12 +1460,46 @@ export function OperationProgress({ error, operation, title = "Operation" }: { e
                     <strong>{unknown ? t("Outcome unknown") : t(humanize(operation.state))}</strong>
                     {result && <> · {t(result.source === "extension_report" ? "Extension report" : "Core observation")}</>}
                     {percent !== undefined && ` · ${percent}%`}
-                    {!terminal && operation.progress?.phase && ` · ${t(humanize(operation.progress.phase))}`}
+                    {!terminal && !result && progress?.phase && ` · ${waitLabel ?? t(humanize(progress.phase))}`}
+                    {!terminal && operation.kind === "extensions.invoke" && !progress && ` · ${t("The extension has not reported progress.")}`}
                 </p>
-                {!result ? <Progress label={t("{title} progress", { title: t(title) })} value={terminal ? 1 : undefined} />
-                    : !terminal || percent !== undefined ? <Progress label={t("{title} progress", { title: t(title) })} max={100} value={percent} /> : null}
+                {!unknown && (!terminal || percent !== undefined) && <Progress label={t("{title} progress", { title: t(title) })} max={100} value={percent} />}
+                {showCounts && progress?.unit === "bytes" && progress.completed !== undefined && <p>
+                    {formatWorkBytes(progress.completed)}{progress.total !== undefined && ` / ${formatWorkBytes(progress.total)}`}
+                </p>}
+                {showCounts && (progress?.unit === "files" || progress?.unit === "steps" || progress?.unit === "tasks") && progress.completed !== undefined && <p>
+                    {t(progress.unit === "files" ? "Files and folders" : progress.unit === "tasks" ? "Subtasks" : "Steps")} · {progress.completed}{progress.total !== undefined && ` / ${progress.total}`}
+                </p>}
+                {progress?.unit === "tasks" && (events || progress.children) && <div className="package-progress-details" aria-live="off">
+                    <Button type="button" variant="text" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? undefined : operation.operationId)}>
+                        {t(expanded ? "Hide subtasks" : "Show subtasks")}
+                    </Button>
+                    {expanded && !progress.children && !error && <p>{t("Reading progress…")}</p>}
+                    {expanded && progress.children && <ul>{progress.children.map((child) => <li key={child.id}>
+                        <span>{child.title}</span><span>{child.percent !== undefined ? `${child.percent}%`
+                            : child.completed === undefined ? t("pending")
+                            : child.unit === "bytes" ? formatWorkBytes(child.completed)
+                            : `${t(child.unit === "files" ? "Files and folders" : "Steps")} · ${child.completed}`}</span>
+                    </li>)}</ul>}
+                </div>}
+                {showCounts && progress?.unit === "packages" && progress.completed !== undefined && progress.total !== undefined && <p>
+                    {t("{ready} of {total} packages ready", { ready: progress.completed, total: progress.total })}
+                    {progress.packageActivity && (["downloading", "verifying", "extracting"] as const).map((stage) => {
+                        const count = progress.packageActivity?.[stage] ?? 0;
+                        return count > 0 ? ` · ${t(stage)} ${count}` : null;
+                    })}
+                </p>}
+                {progress?.unit === "packages" && !!progress.total && (events || items) && <div className="package-progress-details" aria-live="off">
+                    <Button type="button" variant="text" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? undefined : operation.operationId)}>
+                        {t(expanded ? "Hide package progress" : "Show package progress")}
+                    </Button>
+                    {expanded && !items && !error && <p>{t("Reading progress…")}</p>}
+                    {expanded && items && <ul>{items.map((item) => <li key={item.packageId}>
+                        <span>{item.packageId}</span><span>{t(item.stage)} · {item.percent}%</span>
+                    </li>)}</ul>}
+                </div>}
             </>}
-            {error === undefined ? null : <p>{t("Progress is temporarily unavailable. ALCOMD will keep following the same task.")}</p>}
+            {error && inlineError && <p>{t("Progress is temporarily unavailable. ALCOMD will keep following the same task.")}</p>}
         </section>
         {operation?.state !== "failed" ? null : <div role="alert">
             {!unknown && <strong>{t("Operation failed")}</strong>}

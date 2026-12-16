@@ -24,6 +24,8 @@ export const errorMessages: TranslationTable = {
     "The Core started.": { "zh-CN": "Core 已启动。", "ja-JP": "Coreが起動しました。" },
     "Task completed.": { "zh-CN": "任务已完成。", "ja-JP": "タスクが完了しました。" },
     "Task cancelled.": { "zh-CN": "任务已取消。", "ja-JP": "タスクがキャンセルされました。" },
+    "The batch was interrupted. Check which items were processed before retrying.": { "zh-CN": "批处理已中断。请先确认哪些条目已处理，再重试。", "ja-JP": "一括処理が中断されました。処理済みの項目を確認してから再試行してください。" },
+    "The batch failed. Check the operation log for details.": { "zh-CN": "批处理失败。请查看操作日志了解详情。", "ja-JP": "一括処理に失敗しました。詳細は操作ログを確認してください。" },
     "Some information is missing or invalid. Check the inputs before submitting again.": { "zh-CN": "信息缺失或无效，请检查输入后再提交。", "ja-JP": "情報が不足しているか無効です。入力内容を確認してから送信してください。" },
     "Core is unavailable. Reconnect and check any submitted task before repeating a change.": { "zh-CN": "无法连接核心服务。请重连并核对已提交的任务，再决定是否重新操作。", "ja-JP": "コアに接続できません。再接続し、送信済みのタスクを確認してから変更を再実行してください。" },
     "The write result is unknown. Retry with the same details to recover the original request.": { "zh-CN": "写入结果未知。请使用相同内容重试，恢复原请求。", "ja-JP": "書き込み結果を確認できません。同じ内容で再試行して元のリクエストを復元してください。" },

@@ -30,6 +30,19 @@ test("the task center reads consecutive event pages and follows the accepted sta
 const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
 const OPERATION_ID = "00000000-0000-4000-8000-000000000105";
 
+test("project refresh opens one foreground task for the initiating request only", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/projects&state=ready&hold-project-refresh=1");
+    await page.getByRole("button", { name: "Refresh all projects", exact: true }).click();
+    const progress = page.locator('md-dialog[open][data-aria-label="Refresh all projects"]');
+    await expect(progress.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47");
+    await expect(page.locator("md-dialog[open]")).toHaveCount(1);
+    await page.evaluate(() => window.dispatchEvent(new Event("test-project-refresh-ready")));
+    await expect(progress.getByRole("status")).toContainText("succeeded");
+    await progress.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.locator("md-dialog[open]")).toHaveCount(0);
+    expect(await page.evaluate(() => window.resourceRequests.filter(({ method }) => method === "projects.refreshAll"))).toHaveLength(1);
+});
+
 async function startPackageTask(page: Page) {
     await page.goto(`/browser-harness.html?route=/projects/${PROJECT_ID}&hold-core-operation=1`);
     await page.getByRole("button", { name: /^Update All \(\d+\)$/ }).click();

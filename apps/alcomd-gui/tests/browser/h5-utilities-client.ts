@@ -74,7 +74,7 @@ export function withH5UtilitiesClient(base: GuiRpcClient, query: URLSearchParams
     function operation(operationId: string, kind: string, state: string, offset: number): Operation {
         return { operationId, kind, state, revision: 1, createdAtMs: 1_700_000_000_000,
             updatedAtMs: 1_700_000_000_000 + offset,
-            ...(state === "running" ? { progress: { phase: "source_verified" } } : { completedAtMs: 1_700_000_000_000 + offset }) };
+            ...(state === "running" ? { progress: { revision: 0, phase: "source_verified" } } : { completedAtMs: 1_700_000_000_000 + offset }) };
     }
     function error(code: string) { return { code, message: H5_SECRET, diagnosticId: "h5-request-diagnostic" }; }
     async function response<T>(method: string, params: Record<string, unknown>, produce: () => T | Promise<T>): Promise<T> {

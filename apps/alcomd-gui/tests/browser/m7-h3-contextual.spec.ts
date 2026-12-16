@@ -68,6 +68,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
             const { progress, ...task } = window.h3Operation;
             window.h3Operation = {
                 ...task, kind: "extensions.invoke", revision: task.revision + 1,
+                progress: { revision: 1, overallPercent: 37, phase: "extension_report" },
                 result: { source: "extension_report", outcome: "started", progress: 37 }
             } satisfies Operation<"extensions.invoke">;
         });

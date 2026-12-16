@@ -99,6 +99,12 @@ export function requestErrorMessage(code: string): string {
             return "Core could not start because it does not support the local state data version. Your existing data was kept.";
         case "operation_not_found":
             return "This task is unavailable or no longer visible. Refresh the task list.";
+        case "operation_cancelled":
+            return "Task cancelled.";
+        case "batch_interrupted":
+            return "The batch was interrupted. Check which items were processed before retrying.";
+        case "batch_failed":
+            return "The batch failed. Check the operation log for details.";
         case "operation_not_cancellable":
             return "This task can no longer be cancelled. Refresh to see its current result.";
         case "path_encoding_unsupported":

@@ -22,7 +22,7 @@ test("H5 task detail follows one ID through a read failure and the actual failed
     await page.evaluate((operationId) => {
         window.h5Utilities.deny("operations.get", "daemon_unavailable");
         window.h5Utilities.recordOperation({ operationId, kind: "extensions.install", state: "running", revision: 2,
-            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_003_000, progress: { phase: "prepared" } });
+            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_003_000, progress: { revision: 0, phase: "prepared" } });
     }, H5_INSTALL_ID);
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await expect(page.locator(".operation-follow")).not.toContainText("Progress is temporarily unavailable");

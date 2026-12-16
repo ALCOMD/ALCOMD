@@ -162,7 +162,7 @@ export function withH4ManagementClient(base: GuiRpcClient, query: URLSearchParam
         reviewed.state = "applied";
         const operationId = `00000000-0000-4000-8000-${String(900 + ++nextOperation).padStart(12, "0")}`;
         tasks.set(operationId, { plan: reviewed, operation: { operationId, kind: `extensions.${action}`, state: "running", revision: 1,
-            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: action === "install" ? "source_verified" : "stopping" } } });
+            createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { revision: 0, overallPercent: action === "install" ? 5 : 15, phase: action === "install" ? "source_verified" : "draining" } } });
         receipts.set(key, { planId, action, operationId });
         fixture.lastOperationId = operationId;
         browserCoreEvents.emit("operation", operationId, "operation.created", 1);

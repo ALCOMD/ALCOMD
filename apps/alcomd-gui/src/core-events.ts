@@ -1,8 +1,15 @@
 import type { CoreEvent, EventsBatch, EventsCursor, RpcError } from "@alcomd/sdk";
+import { batchTag, type BatchMethod } from "@alcomd/sdk";
 import type { Operation } from "./core-models";
 import type { GuiEventMessage, GuiEventSubscription } from "./event-types";
 import type { GuiRpcClient } from "./rpc";
 import { normalizeRequestError } from "./request-errors";
+
+export function compareOperation(left: Operation, right: Operation) {
+    return left.revision - right.revision
+        || (left.progress?.revision ?? 0) - (right.progress?.revision ?? 0)
+        || Number(!!(left.progress?.items || left.progress?.children)) - Number(!!(right.progress?.items || right.progress?.children));
+}
 
 export const EVENT_LIMITS = { mergeMs: 100, intervalMs: 250, maxWaitMs: 500, concurrency: 4, normalConcurrency: 3, dirtyKeys: 512,
     cachedRows: 5_000, cachedBytes: 8 * 1024 * 1024 } as const;
@@ -10,7 +17,7 @@ export type ChangeScope = "projects" | "operations" | "repositories" | "user-pac
 export interface EventConnectionState { kind: "connecting" | "ready" | "resyncing" | "disconnected" | "failed"; error?: RpcError; retained?: boolean }
 interface Job { key: string; scopes: readonly string[]; run(): Promise<void>; dirty: boolean; blocked: boolean; urgent: boolean; version: number;
     first: number; last: number; running: boolean; retired: boolean }
-interface OperationEntry { value?: Operation; error?: RpcError; version: number; subscribers: Set<() => void>; release?: () => void }
+interface OperationEntry { itemReaders: number; value?: Operation; error?: RpcError; version: number; subscribers: Set<() => void>; release?: () => void }
 interface ViewRecord { data?: unknown; rows: number; bytes: number; visit: number; metadata: Record<string, unknown> }
 
 const terminal = (value: Operation) => ["succeeded", "failed", "cancelled"].includes(value.state);
@@ -35,7 +42,14 @@ export const TASK_TITLES = {
     extensionApplyUpdate: "Update extension",
     extensionApplyUninstall: "Uninstall extension"
 } satisfies Partial<Record<keyof GuiRpcClient, string>>;
-export interface AcceptedGuiTask { operationId: string; title: string; resultPath?: string; resultLabel?: string; replayed?: boolean; progressShownInForm?: boolean }
+const batches: Partial<Record<keyof GuiRpcClient, [BatchMethod, string, boolean]>> = {
+    projectsRefreshAll: ["projects.refreshAll", "Refresh all projects", false],
+    repositoriesRefreshAll: ["repositories.refreshAll", "Refresh all repositories", false],
+    repositoryListImportPreview: ["repositories.listImport.preview", "Preview repositories", true],
+    repositoryListImportApply: ["repositories.listImport.apply", "Import list", true],
+    unityInstallationsRefresh: ["unity.installations.refresh", "Find Unity installations", true]
+};
+export interface AcceptedGuiTask { operationId: string; title: string; resultPath?: string; resultLabel?: string; replayed?: boolean; progressShownInForm?: boolean; batch?: { method: BatchMethod; key: string } }
 
 /** One disposable notification/read coordinator per GUI connection. It owns no business state. */
 export class CoreEvents {
@@ -86,6 +100,7 @@ export class CoreEvents {
     private readonly operations = new Map<string, OperationEntry>();
     private readonly operationListeners = new Set<(value: Operation) => void>();
     private readonly acceptedTaskListeners = new Set<(task: AcceptedGuiTask) => void>();
+    private readonly pendingBatches = new Map<string, Omit<AcceptedGuiTask, "operationId">>();
     private readonly lookups = new Set<string>();
     private readonly consumedTerminal = new Set<string>();
     private readonly views = new Map<string, ViewRecord>();
@@ -98,6 +113,19 @@ export class CoreEvents {
             const value: unknown = Reflect.get(target, key, receiver);
             if (typeof value !== "function") return value;
             const taskTitle = Object.hasOwn(TASK_TITLES, key) ? TASK_TITLES[key as keyof typeof TASK_TITLES] : undefined;
+            const batch = Object.hasOwn(batches, key) ? batches[key as keyof GuiRpcClient] : undefined;
+            if (batch && !methods.has(key)) {
+                methods.set(key, async (...args: unknown[]) => {
+                    const [method, title, progressShownInForm] = batch;
+                    const input = args[0];
+                    const requestKey = typeof input === "string" ? input : (input as { idempotencyKey: string }).idempotencyKey;
+                    const tag = await batchTag(method, requestKey);
+                    const task = { title, progressShownInForm, batch: { method, key: requestKey } };
+                    this.pendingBatches.set(tag, task);
+                    try { return await Reflect.apply(value, target, args); }
+                    finally { if (this.pendingBatches.get(tag) === task) this.pendingBatches.delete(tag); }
+                });
+            }
             if (!methods.has(key)) methods.set(key, READS.has(String(key))
                 ? (...args: unknown[]) => !this.active && (key === "systemStatus" || key === "settingsGet")
                     ? Reflect.apply(value, target, args) : this.read(String(key), args, () => Reflect.apply(value, target, args))
@@ -295,6 +323,14 @@ export class CoreEvents {
     private changed(event: CoreEvent) {
         if (event.aggregateKind === "operation") {
             const id = event.aggregateId;
+            const tag = event.payload?.batchTag;
+            if (event.kind === "operation.created" && typeof tag === "string") {
+                const task = this.pendingBatches.get(tag);
+                if (task && task.batch?.method === event.payload.kind) {
+                    this.pendingBatches.delete(tag);
+                    this.acceptedTaskListeners.forEach(listener => listener({ ...task, operationId: id }));
+                }
+            }
             const progress = event.kind === "operation.progress";
             const urgent = /created|completed|succeeded|failed|cancelled/.test(event.kind);
             if (urgent && this.urgentOperations.size < EVENT_LIMITS.dirtyKeys) this.urgentOperations.set(id, event.aggregateRevision);
@@ -545,7 +581,7 @@ export class CoreEvents {
 
     private operation(id: string) {
         let entry = this.operations.get(id);
-        if (!entry) { entry = { version: 0, subscribers: new Set() }; this.operations.set(id, entry); }
+        if (!entry) { entry = { version: 0, subscribers: new Set(), itemReaders: 0 }; this.operations.set(id, entry); }
         return entry;
     }
     operationSnapshot = (id: string) => this.operation(id);
@@ -553,7 +589,10 @@ export class CoreEvents {
         const urgentRevision = this.urgentOperations.get(value.operationId);
         if (urgentRevision !== undefined && value.revision >= urgentRevision) this.urgentOperations.delete(value.operationId);
         const entry = this.operation(value.operationId);
-        if (entry.value !== undefined && (entry.value.revision > value.revision || entry.value.revision === value.revision && entry.error === undefined)) return;
+        if (entry.value !== undefined) {
+            const order = compareOperation(entry.value, value);
+            if (order > 0 || order === 0 && entry.error === undefined) return;
+        }
         const stateChanged = entry.value?.state !== value.state && (entry.value !== undefined || urgentRevision !== undefined);
         entry.value = value; entry.error = undefined; entry.version++;
         entry.subscribers.forEach((listener) => listener());
@@ -582,10 +621,15 @@ export class CoreEvents {
             }
         };
     }
+    observeProgressItems(id: string) {
+        const entry = this.operation(id);
+        if (++entry.itemReaders === 1) this.invalidate(`operation:${id}`, true);
+        return () => { entry.itemReaders--; };
+    }
     private registerOperation(id: string, entry: OperationEntry, initial: boolean) {
         entry.release = this.register(`operation:${id}`, [`operation:${id}`], async () => {
             const generation = this.generation;
-            try { await this.client.operationGet(id); }
+            try { await (entry.itemReaders > 0 ? this.client.operationGet(id, true) : this.client.operationGet(id)); }
             catch (caught: unknown) {
                 if (generation === this.generation) { entry.error = normalizeRequestError(caught); entry.version++; entry.subscribers.forEach((callback) => callback()); }
                 throw caught;

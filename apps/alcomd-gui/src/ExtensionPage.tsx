@@ -8,7 +8,7 @@ import { useWorkspaceInvalidation } from "./core-events-ui";
 import { acceptPage, supportsPage } from "./extension-pages";
 import { useTranslation } from "./i18n";
 import { localizedDisplayText } from "./localized-display";
-import { Button, Checkbox, Dialog, DialogCloseButton, Icon, LoadingButton, PathField, Progress, TextField } from "./Material";
+import { BusyIndicator, Button, Checkbox, Dialog, DialogCloseButton, Icon, LoadingButton, PathField, Progress, TextField } from "./Material";
 import { NavigationButton } from "./NavigationButton";
 import { PageHeader } from "./PageHeader";
 import { normalizeRequestError, operationRequestOutcomeUnknown, requestErrorMessage, writeRecoveryError } from "./request-errors";
@@ -227,7 +227,7 @@ export function ExtensionPage({ client, extensionId, pageId, locale, navigate, o
         </PageHeader>
         <ScrollArea className="extension-body alcomd-scroll-area">
             <div className="extension-workspace extension-page" aria-busy={busy}>
-                {busy ? <Progress label={t("Loading page…")} /> : null}
+                {busy ? <BusyIndicator label={t("Loading page…")} /> : null}
                 {error ? <div role="alert" className="state-panel state-panel--error">
                     <p>{t(requestErrorMessage(error.code))}</p><code>{error.code}</code>
                     {error.diagnosticId ? <code>{error.diagnosticId}</code> : null}

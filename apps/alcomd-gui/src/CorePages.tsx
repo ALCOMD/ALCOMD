@@ -988,7 +988,7 @@ function CopyProjectDialog({ client, onClose, project }: { client: GuiRpcClient;
                         <OperationFollow client={client} operationId={operation.operationId} onSnapshot={setOperation} onReadError={setError} onTerminal={(next) => {
                             if (next.state === "succeeded") onClose();
                         }}>{() => null}</OperationFollow>
-                        <p role="status">{operation.progress?.phase === undefined ? t("Copy {state}.", { state: humanize(t, operation.state) }) : t("Copy {state}: {phase}.", { state: humanize(t, operation.state), phase: humanize(t, operation.progress.phase) })}</p>
+                        <OperationProgress operation={operation} title={t("Copy project")} />
                         {feedback}
                         <div className="dialog-actions">
                             {!terminal ? <Button disabled={busy} onClick={() => void cancel()} type="button" variant="text">{t("Cancel copy")}</Button> : null}
@@ -2385,7 +2385,7 @@ export function OperationsPage({ client, navigate }: PageProps) {
                 const result = extensionTaskResult(operation);
                 const source = result && t(result.source === "extension_report" ? "Extension report" : "Core observation");
                 const status = result?.outcome === "unknown" ? t("Outcome unknown") : humanize(t, operation.state);
-                const progress = result?.source === "extension_report" ? result.progress : undefined;
+                const progress = result?.outcome === "unknown" ? undefined : operation.progress?.overallPercent;
                 const path = "/operations/" + operation.operationId;
                 return { key: operation.operationId, cells: [
                     <>{humanize(t, operation.kind)}{source && <small>{source}</small>}</>,
@@ -2402,7 +2402,7 @@ export function OperationDetailPage({ client, navigate, operationId }: PageProps
     const load = useCallback(() => client.operationGet(operationId), [client, operationId]);
     return <UtilityWorkspace title={t("Operation detail")} back={<BackTo label={t(navigationLabels.taskCenter)} navigate={navigate} path="/operations" />} load={load}>{(initialOperation, refresh) => <OperationFollow client={client} initialOperation={initialOperation} operationId={operationId}>
         {(operation, error) => operation === undefined ? <OperationProgress error={error} /> : <>
-            <OperationProgress operation={operation} />
+            <OperationProgress error={error} inlineError={false} operation={operation} />
             <dl className="detail-grid"><Detail label={t("Kind")} value={humanize(t, operation.kind)} /><Detail label={t("Updated")} value={formatTime(t, locale, operation.updatedAtMs)} /></dl>
             <OperationResultLinks navigate={navigate} operation={operation} />
             <OperationActions client={client} key={operation.operationId} onChanged={refresh} operation={operation} />
@@ -2462,6 +2462,12 @@ function formatTime(t: Translate, locale: SupportedLocale, value: number): strin
 function shortHash(value: string): string { return value.length <= 24 ? value : `${value.slice(0, 16)}…${value.slice(-8)}`; }
 function humanize(t: Translate, value: string): string {
     const labels: Readonly<Record<string, string>> = {
+        "projects.refreshAll": "Refresh all projects",
+        "projects.discover": "Scan and register projects",
+        "repositories.refreshAll": "Refresh all repositories",
+        "repositories.listImport.preview": "Preview repositories",
+        "repositories.listImport.apply": "Import list",
+        "unity.installations.refresh": "Find Unity installations",
         "projects.create": "Create project",
         "projects.delete-directory": "Delete project directory",
         "extensions.disable": "Disable extension",

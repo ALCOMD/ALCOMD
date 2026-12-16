@@ -193,10 +193,14 @@ async fn gui_operations_list(
 async fn gui_operation_get(
     state: State<'_, GuiClientState>,
     operation_id: String,
+    include_progress_items: bool,
 ) -> Result<alcomd_protocol::Operation, RpcError> {
     let mut client = state.control.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
+        Some(client) if include_progress_items => {
+            client.operation_get_with_items(operation_id).await
+        }
         Some(client) => client.operation_get(operation_id).await,
         None => return Err(daemon_unavailable()),
     };

@@ -1,4 +1,4 @@
-import type { ProjectTemplateRecord } from "@alcomd/sdk";
+import { batchTag, type BatchMethod, type ProjectTemplateRecord } from "@alcomd/sdk";
 import { browserCoreEvents, withBrowserCoreEvents } from "./core-events-client";
 import type {
     CandidateBulkAction,
@@ -122,7 +122,7 @@ window.repositoryPackageRequests = [];
 window.templateRequests = [];
 window.resourceRequests = [];
 window.h3Requests = [];
-window.h3Operation = { operationId: "00000000-0000-4000-8000-000000000105", kind: "backups.create", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "archiving" } };
+window.h3Operation = { operationId: "00000000-0000-4000-8000-000000000105", kind: "backups.create", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { revision: 0, phase: "archiving" } };
 let h3Value = window.h3Operation;
 let h3PublishedRevision = h3Value.revision;
 let h3PublishedState = h3Value.state;
@@ -383,7 +383,11 @@ class DeterministicGuiClient implements GuiRpcClient {
         const attempt = window.resourceRequests.filter(({ method }) => method === "repositories.listImport.preview").length;
         if (query.get("list-preview") === "transport" && attempt === 2) throw { code: "daemon_unavailable" };
         const { overwriteExisting, previousPreviewId } = params;
-        if (query.get("list-preview") === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-preview-ready", () => resolve(), { once: true }));
+        if (query.get("list-preview") === "hold") {
+            const id = await this.beginConcurrentBatches("repositories.listImport.preview", params.idempotencyKey);
+            await new Promise<void>(resolve => window.addEventListener("test-list-preview-ready", () => resolve(), { once: true }));
+            this.completeGuiTask(id, this.listImportStopped ? "cancelled" : "succeeded");
+        }
         const previewId = previousPreviewId === undefined ? "00000000-0000-4000-8000-000000000120" : "00000000-0000-4000-8000-000000000121";
         const native = query.has("native-list");
         const items: RepositoryListImportPreview["items"] = Array.from({ length: native ? 2 : this.listFixtureCount() }, (_, index) => {
@@ -412,7 +416,11 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (items === undefined) throw { code: "repository_list_changed" };
         if (query.has("native-list")) return this.value({items:[{line:1,status:items[0]?.status === "existing" ? "existing" : "updated"},{line:2,status:"added"}]});
         const mode = query.get("list-import");
-        if (mode === "hold") await new Promise<void>((resolve) => window.addEventListener("test-list-register-ready", () => resolve(), { once: true }));
+        if (mode === "hold") {
+            const id = await this.beginConcurrentBatches("repositories.listImport.apply", idempotencyKey);
+            await new Promise<void>(resolve => window.addEventListener("test-list-register-ready", () => resolve(), { once: true }));
+            this.completeGuiTask(id, this.listImportStopped ? "cancelled" : "succeeded");
+        }
         if (mode === "transport") {
             if (window.resourceRequests.filter(({ method }) => method === "repositories.listImport.apply").length === 2) {
                 throw { code: "daemon_unavailable" };
@@ -629,7 +637,7 @@ class DeterministicGuiClient implements GuiRpcClient {
             if (state === "succeeded" && deleting) this.deletedProjectIds.add(deleting);
             if (state === "succeeded" && migration) { this.currentUnityVersion = migration; this.currentProjectRevision++; }
             const next: Operation = { ...operation, state, revision: 2, updatedAtMs: operation.updatedAtMs + 1000,
-                completedAtMs: operation.updatedAtMs + 1000, progress: { phase: "state_committed" },
+                completedAtMs: operation.updatedAtMs + 1000, progress: { revision: 1, phase: "state_committed", overallPercent: state === "succeeded" ? 100 : 42 },
                 ...(state === "succeeded" && project ? { result: { projectId: project.projectId, revision: 1 } } : {}),
                 ...(state === "failed" ? { errorCode: "package_archive_invalid" } : {}) };
             this.genericTasks.set(operationId, next);
@@ -916,8 +924,25 @@ class DeterministicGuiClient implements GuiRpcClient {
         window.resourceRequests.push({ method: "projects.register", params: { source, idempotencyKey } });
         return this.value({ project: project(), replayed: false });
     }
-    projectsRefreshAll(idempotencyKey: string): ReturnType<GuiRpcClient["projectsRefreshAll"]> {
+    private async beginConcurrentBatches(kind: BatchMethod, idempotencyKey: string) {
+        const ownId = crypto.randomUUID();
+        for (const [key, percent] of [[crypto.randomUUID(), 13], [idempotencyKey, 47], [crypto.randomUUID(), 82]] as const) {
+            const operationId = key === idempotencyKey ? ownId : crypto.randomUUID();
+            this.genericTasks.set(operationId, { ...runningOperation(), operationId, kind,
+                progress: { phase: "processing", revision: 1, overallPercent: percent, unit: "steps", completed: 1, total: 2 } });
+            browserCoreEvents.emit("operation", operationId, "operation.created", 1, {
+                state: "running", kind, batchTag: await batchTag(kind, key)
+            });
+        }
+        return ownId;
+    }
+    async projectsRefreshAll(idempotencyKey: string): ReturnType<GuiRpcClient["projectsRefreshAll"]> {
         window.resourceRequests.push({ method: "projects.refreshAll", params: { idempotencyKey } });
+        if (query.has("hold-project-refresh")) {
+            const id = await this.beginConcurrentBatches("projects.refreshAll", idempotencyKey);
+            await new Promise<void>(resolve => window.addEventListener("test-project-refresh-ready", () => resolve(), { once: true }));
+            this.completeGuiTask(id, "succeeded");
+        }
         const failure = query.get("projectRefreshFailure");
         if (failure === "request") return Promise.reject({ code: "daemon_unavailable" });
         const projectFailed = failure === "project";
@@ -1535,8 +1560,9 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.removedUnityInstallations.add(installationId);
         return this.value({ installationId, removed: true, replayed: false });
     }
-    async unityInstallationsRefresh(): ReturnType<GuiRpcClient["unityInstallationsRefresh"]> {
+    async unityInstallationsRefresh(idempotencyKey: string): ReturnType<GuiRpcClient["unityInstallationsRefresh"]> {
         window.unityRequests.push({ method: "unityInstallationsRefresh", params: {} });
+        if (query.has("discovery-batches")) await this.beginConcurrentBatches("unity.installations.refresh", idempotencyKey);
         if (query.has("unity-discovery-hold")) await new Promise<void>((resolve) => window.addEventListener("test-unity-discovery-ready", () => resolve(), {once:true}));
         if (query.has("h3-unity-discovery-error") && window.unityRequests.filter((request) => request.method === "unityInstallationsRefresh").length === 1) return Promise.reject({ code: "unity_version_unverified" });
         if (query.get("hub-refresh") === "error") return Promise.reject({ code: "internal_error" });
@@ -1942,7 +1968,7 @@ function catalogTemplate(index: number) {
     return { ...userTemplate("com.example.catalog-" + suffix, "Catalog template " + suffix), recordId: templateRecordId(100 + index), revision: 10 + index };
 }
 
-function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { phase: "extracting" } }; }
+function runningOperation(): Operation { return { operationId: OPERATION_ID, kind: "packages.apply", state: "running", revision: 3, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000, progress: { revision: 0, phase: "extracting" } }; }
 function packagePlan(action: PackagePlan["action"]): PackagePlan { return { planId: PLAN_ID, action, state: "unapplied", projectId: PROJECT_ID, contentRevision: 2, changeSetFingerprint: HASH, changeSet: { formatVersion: 1, mutations: [{ kind: action === "remove" ? "remove" : "install", packageId: "com.example.avatar", source: null, ...(action === "remove" ? { fromVersion: "1.2.3", toVersion: null } : { fromVersion: null, toVersion: "1.2.3" }) }], dependencyEdges: [], vpmManifestSha256: HASH } }; }
 function extension(extensionId: string): ExtensionRecord { return { extensionId, displayName: extensionId, version: "1.0.0", apiMajor: 1, packageDigest: HASH, desiredState: "enabled", quarantineState: "clear", runtimeState: "running", lifecycleGeneration: 2, revision: 4,
     archiveDigest: HASH, runMode: "on_demand", mcpTools: [], cliCommands: [], resources: { repositories: [], templates: [] },

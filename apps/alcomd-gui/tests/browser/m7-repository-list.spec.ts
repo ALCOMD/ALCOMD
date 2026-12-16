@@ -508,6 +508,8 @@ test("cancelling a pending preview stops its phase key without importing", async
     await host.getByRole("button", { name: "Confirm", exact: true }).click();
     await host.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(host.getByText("Downloading repository previews…", { exact: true })).toBeVisible();
+    await expect(host.getByRole("progressbar", { name: "Repository list progress" })).toHaveAttribute("aria-valuenow", "47");
+    await expect(page.locator("md-dialog[open]")).toHaveCount(1);
     const [preparation] = await requests(page, "repositories.listImport.preview");
     const { idempotencyKey } = preparation!.params as { idempotencyKey: string };
     await host.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -556,6 +558,8 @@ test("stopping forwards the current import key and displays Core outcomes", asyn
     await host.getByRole("button", { name: "Add 67 repositories", exact: true }).click();
     await expect.poll(() => requests(page, "repositories.listImport.apply")).toEqual([expectedImport()]);
     const [submission] = await requests(page, "repositories.listImport.apply");
+    await expect(host.getByRole("progressbar", { name: "Repository list progress" })).toHaveAttribute("aria-valuenow", "47");
+    await expect(page.locator("md-dialog[open]")).toHaveCount(1);
     await host.getByRole("button", { name: "Stop import", exact: true }).click();
     const { idempotencyKey } = submission!.params as { idempotencyKey: string };
     await expect.poll(() => requests(page, "repositories.listImport.cancel")).toEqual([

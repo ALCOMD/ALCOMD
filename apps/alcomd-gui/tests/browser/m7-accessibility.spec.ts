@@ -434,7 +434,7 @@ test("package changes use a v3-style confirmation while the durable Plan stays i
     const follow = page.getByRole("status").filter({ hasText: "Package changes" });
     await expect(follow).toContainText(/running|succeeded/);
     await expect(follow).toContainText("succeeded", { timeout: 3_000 });
-    await expect(follow.getByRole("progressbar", { name: "Package changes progress" })).toHaveAttribute("aria-valuenow", "1");
+    await expect(follow.getByRole("progressbar", { name: "Package changes progress" })).toHaveAttribute("aria-valuenow", "100");
 });
 
 test("a changed project is explained without exposing stale Plan internals", async ({ page }) => {

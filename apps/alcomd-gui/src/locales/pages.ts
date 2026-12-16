@@ -265,14 +265,6 @@ export const pageMessages: TranslationTable = {
         "zh-CN": "复制 ",
         "ja-JP": "コピー "
     },
-    "Copy {state}: {phase}.": {
-        "zh-CN": "复制{state}：{phase}。",
-        "ja-JP": "コピー：{state}（{phase}）。"
-    },
-    "Copy {state}.": {
-        "zh-CN": "复制{state}。",
-        "ja-JP": "コピー：{state}。"
-    },
     "Copy failed: ": {
         "zh-CN": "复制失败：",
         "ja-JP": "コピーに失敗しました："

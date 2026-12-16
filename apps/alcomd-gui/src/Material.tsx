@@ -1129,6 +1129,14 @@ export function Progress({ label, max = 1, value }: { label: string; max?: numbe
     } as MaterialProps);
 }
 
+export function BusyIndicator({ label }: { label: string }) {
+    return createElement(materialElements.circularProgress, {
+        "aria-label": label,
+        className: "inline-busy-indicator",
+        indeterminate: true
+    } as MaterialProps);
+}
+
 export function ButtonProgress({ slot }: { slot?: "icon" }) {
     return <span aria-hidden="true" className="alcomd-button-progress" slot={slot}>
         {createElement(materialElements.circularProgress, { indeterminate: true })}

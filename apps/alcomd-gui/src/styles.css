@@ -245,6 +245,11 @@ md-linear-progress {
 
 .route-content { height: 100%; min-width: 0; min-height: 0; }
 
+.inline-busy-indicator {
+    --md-circular-progress-size: 24px;
+    flex: none;
+}
+
 .page-loading-state,
 .loading-state--bar {
     position: absolute;
@@ -1339,6 +1344,24 @@ md-linear-progress {
 .operation-follow h3,
 .operation-follow p {
     margin: 0;
+}
+
+.package-progress-details ul {
+    margin: 0;
+    padding: 0;
+}
+
+.package-progress-details li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.package-progress-details li span:last-child {
+    flex-shrink: 0;
 }
 
 .operation-follow md-linear-progress {

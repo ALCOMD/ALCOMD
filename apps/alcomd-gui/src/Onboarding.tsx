@@ -128,6 +128,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
     const [installing, setInstalling] = useState(false);
     const [installError, setInstallError] = useState<string>();
     const [installOperation, setInstallOperation] = useState<string>();
+    const [installPercent, setInstallPercent] = useState<number>();
     const installAttempt = useRef<AbortController | undefined>(undefined);
     const events = useCoreEvents();
     const canManageExtensions = useCapability(capabilities.extensionsLifecycle);
@@ -204,6 +205,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
         const attempt = new AbortController();
         installAttempt.current = attempt;
         pending.current = true;
+        setInstallPercent(undefined);
         setInstalling(true);
         setInstallError(undefined);
         setSaveFailed(false);
@@ -217,6 +219,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
             if (accepted.pendingInstall?.operationId) setInstallOperation(accepted.pendingInstall.operationId);
             await setupVrchatResources({
                 client: setupClient, events, canInstall: canInstallExtensions, signal: attempt.signal, pendingInstall: accepted.pendingInstall,
+                onProgress: setInstallPercent,
                 savePending: async (value) => {
                     if (value?.operationId) setInstallOperation(value.operationId);
                     await persist((previous) => ({ ...previous, pendingInstall: value }));
@@ -307,7 +310,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
                                     { value: "vrchat", label: t("VRChat projects"), description: t("Install and enable VRChat Resources for VRChat repositories and project templates.") }
                                 ]} />
                             {installing && <div role="status"><p>{t("Setting up VRChat Resources…")}</p>
-                                <Progress label={t("Setting up VRChat Resources…")} /></div>}
+                                <Progress label={t("Setting up VRChat Resources…")} max={100} value={installPercent} /></div>}
                             {installError && <div>
                                 <p role="alert" data-notification-error={installError}>{t(extensionSetupMessages[installError] ?? requestErrorMessage(installError))}</p>
                                 <Button variant="text" disabled={busy} onClick={() => {

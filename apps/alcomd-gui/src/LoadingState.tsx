@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-import { Progress } from "./Material";
+import { BusyIndicator, Progress } from "./Material";
 
 export const LoadingDeadlineContext = createContext<number | undefined>(undefined);
 
@@ -30,7 +30,7 @@ export function LoadingState({ title, detail, variant = "inline", deadline }: { 
     return (
         <section className={variant === "bar" ? "loading-state loading-state--bar" : "loading-state"} role="status" aria-label={title} aria-live="polite" aria-busy="true">
             <div className="loading-state-indicator" hidden={!visible}>
-                <Progress label={title} />
+                {variant === "bar" ? <Progress label={title} /> : <BusyIndicator label={title} />}
                 {variant === "bar" ? null : <h2>{title}</h2>}
                 {detail === undefined ? null : <p className={variant === "bar" ? "visually-hidden" : undefined}>{detail}</p>}
             </div>

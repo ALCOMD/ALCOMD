@@ -123,6 +123,20 @@ test("a real Unity discovery refresh uses the circular feedback", async ({ page 
     await expect(button.locator("button")).toBeEnabled();
 });
 
+test("discovery follows only the initiating request while other clients run the same task", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings&unity-discovery-hold=1&discovery-batches=1");
+    await selectSettingsSection(page, "associations");
+    const section = page.getByRole("region", { name: "Unity installations", exact: true });
+    const button = section.locator("md-filled-button").filter({ hasText: "Discover and refresh" });
+    await button.click();
+    const progress = section.getByRole("progressbar", { name: "Unity installations", exact: true });
+    await expect(progress).toHaveAttribute("aria-valuenow", "47");
+    await expect(page.locator("md-dialog[open]")).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("test-unity-discovery-ready")));
+    await expect(progress).toHaveCount(0);
+    await expect(button.locator("button")).toBeEnabled();
+});
+
 test("extension-owned refresh actions receive feedback without interpreting their action IDs", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/extensions/org.example.mcp-inspector/ui/main");
     const button = page.getByRole("region", { name: "Client Inspector" }).locator("md-filled-tonal-button").filter({ hasText: "Refresh" });

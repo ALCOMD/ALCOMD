@@ -335,6 +335,10 @@ const label = (t: Translate, map: Readonly<Record<string, string>>, key: string)
 const actions = {
     "projects.register": "Add project",
     "projects.refreshAll": "Refresh all projects",
+    "projects.discover": "Scan and register projects",
+    "repositories.refreshAll": "Refresh all repositories",
+    "repositories.listImport.preview": "Preview repositories",
+    "repositories.listImport.apply": "Import list",
     "projects.initializeVpm": "Initialize VPM",
     "projects.unregister": "Remove project registration",
     "projects.setFavorite": "Change project favorite",

@@ -1,3 +1,4 @@
+import { compareOperation } from "./core-events";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Operation, OperationsListResult } from "./core-models";
 import type { GuiRpcClient } from "./rpc";
@@ -14,7 +15,7 @@ function merge(current: Operation[], incoming: Operation[]) {
     const items = new Map(current.map((item) => [item.operationId, item]));
     for (const item of incoming) {
         const previous = items.get(item.operationId);
-        if (!previous || item.revision >= previous.revision) items.set(item.operationId, item);
+        if (!previous || compareOperation(item, previous) >= 0) items.set(item.operationId, item);
     }
     return [...items.values()].sort((left, right) => compare(right, left));
 }

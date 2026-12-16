@@ -8,10 +8,10 @@ import type { NetworkProxy, OfficialSettings, SettingsGetResult, SettingsLocale,
 import type { GuiRpcClient } from "./rpc";
 import { normalizeRequestError } from "./request-errors";
 import { useTranslation } from "./i18n";
-import { MutationFeedback, useActionScope } from "./CoreActions";
+import { MutationFeedback, OperationFollow, useActionScope } from "./CoreActions";
 import { capabilities, capabilityUnavailableTitle, useCapability } from "./capabilities";
 import { DesktopList, TableLoading } from "./DesktopList";
-import { Button, LoadingButton, Checkbox, Dialog, DialogCloseButton, PathField, Progress, SegmentedButtons, Select, TextField } from "./Material";
+import { BusyIndicator, Button, LoadingButton, Checkbox, Dialog, DialogCloseButton, PathField, Progress, SegmentedButtons, Select, TextField } from "./Material";
 import { UtilityWorkspace } from "./UtilityWorkspace";
 import { LoadingState } from "./LoadingState";
 import { primePageRead, type PageReadResult, type PageReadScope } from "./PageRead";
@@ -742,6 +742,8 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<RpcError | undefined>(initialUnity.status === "rejected" ? normalizeRequestError(initialUnity.reason) : undefined);
     const [mutation, setMutation] = useState<"refresh" | "select" | "register" | "remove">();
+    const taskEvents = useCoreEvents();
+    const [discovery, setDiscovery] = useState<string>();
     const [actionError, setActionError] = useState<RpcError>();
     const [removing, setRemoving] = useState<UnityInstallation>();
     const [detail,setDetail] = useState<UnityInstallation>();
@@ -754,6 +756,11 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
         } catch (error) { if (isCurrent() && request === detailRequest.current) setActionError(normalizeRequestError(error)); }
     }
     const writeRequest = useGuiWrite(client, removing);
+    useEffect(() => taskEvents?.subscribeAcceptedTasks(task => {
+        if (task.batch?.method === "unity.installations.refresh" && writeRequest.owns("unityInstallationsRefresh", task.batch.key)) {
+            setDiscovery(task.operationId);
+        }
+    }), [taskEvents, writeRequest]);
     const actionPending = useRef(false);
     const selectedPath = useRef("");
     const sectionRef = useRef<HTMLElement>(null);
@@ -798,6 +805,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
         if (!manage || actionPending.current || (action === "remove" && removing === undefined)) return;
         actionPending.current = true;
         setMutation(action);
+        setDiscovery(undefined);
         setActionError(undefined);
         try {
             if (action === "select") {
@@ -837,7 +845,9 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
                 <Button disabled={!manage || controlsBusy} title={manageTitle} onClick={() => void mutate("select")} type="button" variant="tonal">{t("Manually select")}</Button>
             </div>
         }>
-            {mutation === undefined || mutation === "remove" ? null : <div className="action-row" role="status"><Progress label={t("Unity installations")} /><span>{t(mutation === "refresh" ? "Searching for Unity installations…" : mutation === "select" ? "Selecting Unity Editor…" : "Registering Unity installation…")}</span></div>}
+            {mutation === undefined || mutation === "remove" ? null : <div className="action-row" role="status">{mutation === "refresh" && discovery
+                ? <OperationFollow client={client} operationId={discovery}>{operation => <Progress label={t("Unity installations")} max={100} value={operation?.progress?.overallPercent} />}</OperationFollow>
+                : <BusyIndicator label={t("Unity installations")} />}<span>{t(mutation === "refresh" ? "Searching for Unity installations…" : mutation === "select" ? "Selecting Unity Editor…" : "Registering Unity installation…")}</span></div>}
             {removing === undefined ? feedback : null}
             {!available ? <p className="field-hint">{t("Unity installations are unavailable on this connection.")}</p> : (
                 <>
@@ -862,7 +872,7 @@ function UnitySettingsSection({ client, initialRead, externalGeneration }: { cli
                 <p className="settings-path" title={displayPath(removing.executablePath)}>{displayPath(removing.executablePath)}</p>
                 <p>{t("Only the ALCOMD registry entry is removed. The editor remains installed.")}</p>
                 {feedback}
-                {mutation === "remove" ? <Progress label={t("Remove installation")} /> : null}
+                {mutation === "remove" ? <BusyIndicator label={t("Remove installation")} /> : null}
             </Dialog>}
         </SettingsSection>
     );

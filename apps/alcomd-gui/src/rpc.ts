@@ -31,7 +31,7 @@ export interface GuiRpcClient {
     stateCheck(idempotencyKey: string): Promise<OperationAccepted>;
     operationsList(cursor?: OperationsListResult["nextCursor"], activeOnly?: boolean): Promise<OperationsListResult>;
     logsRead(params: LogsReadParams): Promise<LogsReadResult>;
-    operationGet(operationId: string): Promise<Operation>;
+    operationGet(operationId: string, includeProgressItems?: boolean): Promise<Operation>;
     operationCancel(operationId: string, expectedRevision: number, idempotencyKey: string): Promise<OperationWriteResult>;
     settingsGet(): Promise<SettingsGetResult>;
     settingsUpdate(expectedRevision: number, update: SettingsUpdate): Promise<SettingsGetResult>;
@@ -242,8 +242,8 @@ class TauriGuiRpcClient implements GuiRpcClient {
         return invokeTyped("gui_operations_list", { params: { cursor, limit: 100, activeOnly } });
     }
 
-    operationGet(operationId: string): Promise<Operation> {
-        return invokeTyped("gui_operation_get", { operationId });
+    operationGet(operationId: string, includeProgressItems = false): Promise<Operation> {
+        return invokeTyped("gui_operation_get", { operationId, includeProgressItems });
     }
 
     operationCancel(operationId: string, expectedRevision: number, idempotencyKey: string): Promise<OperationWriteResult> {

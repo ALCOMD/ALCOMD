@@ -2,7 +2,7 @@ import { displayPath } from "./display-path";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RepositoryListImportItem, RepositoryListImportPreview, RepositoryListImportPreviewParams, RepositoryListInspection, RepositoryListPreview, RepositoryListExportResult, RpcError } from "@alcomd/sdk";
 import type { GuiRpcClient } from "./rpc";
-import { RegisterRepositoryPanel, useActionScope } from "./CoreActions";
+import { OperationFollow, RegisterRepositoryPanel, useActionScope } from "./CoreActions";
 import { Button, Checkbox, Dialog, DialogCloseButton, MenuItem, PathField, Progress, TextField, useDialogActive } from "./Material";
 import { FilePicker } from "./FilePicker";
 import { SplitButton } from "./SplitButton";
@@ -96,6 +96,10 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     const pending = useRef(false);
     const cancelRead = useRef(false);
     const activeImport = useRef<string | undefined>(undefined);
+    const [batchId, setBatchId] = useState<string>();
+    useEffect(() => events?.subscribeAcceptedTasks(task => {
+        if (task.batch?.key === activeImport.current && task.batch?.method.startsWith("repositories.listImport.")) setBatchId(task.operationId);
+    }), [events]);
     const unacknowledgedPreview = useRef<RepositoryListImportPreviewParams | undefined>(undefined);
     const unacknowledgedImport = useRef<string | undefined>(undefined);
     const reviewHeading = useRef<HTMLParagraphElement>(null);
@@ -115,6 +119,7 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
     const failedPreparation = importPreview?.items.some(({ status }) => status === "failed") ?? false;
     const busy = busyAction !== undefined;
     const begin = (action: NonNullable<typeof busyAction>) => {
+        setBatchId(undefined);
         pending.current = true;
         cancelRead.current = false;
         setStopping(false);
@@ -293,7 +298,9 @@ export function ImportRepositoryList({ client, initialPath, onChanged, onClose }
                 </li>;
             })}</ul></ScrollArea>
         </> : null}
-        {busy ? <div className="repository-list-progress" aria-live="polite"><Progress label={t("Repository list progress")} /><span>{busyAction === "reading" ? t("Loading…") : busyAction === "preparing" ? t("Downloading repository previews…") : stopping ? t("Stopping import…") : t("Adding repositories…")}</span></div> : null}
+        {busy ? <div className="repository-list-progress" aria-live="polite">{batchId
+            ? <OperationFollow client={client} operationId={batchId}>{operation => <Progress label={t("Repository list progress")} max={100} value={operation?.progress?.overallPercent} />}</OperationFollow>
+            : <Progress label={t("Repository list progress")} />}<span>{busyAction === "reading" ? t("Loading…") : busyAction === "preparing" ? t("Downloading repository previews…") : stopping ? t("Stopping import…") : t("Adding repositories…")}</span></div> : null}
     </Dialog>;
 }
 

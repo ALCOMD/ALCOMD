@@ -18,10 +18,15 @@ async function readInstallation(client: GuiRpcClient): Promise<ExtensionResult |
     }
 }
 
-async function waitForInstall(client: GuiRpcClient, events: CoreEvents | undefined, operationId: string, signal: AbortSignal) {
+async function waitForInstall(
+    client: GuiRpcClient, events: CoreEvents | undefined, operationId: string, signal: AbortSignal,
+    onProgress: (percent: number | undefined) => void,
+) {
     signal.throwIfAborted();
     if (events === undefined) {
         const operation = await client.operationGet(operationId);
+        signal.throwIfAborted();
+        onProgress(operation.progress?.overallPercent);
         if (!isTerminal(operation)) throw { code: "onboarding_install_pending" };
         return operation;
     }
@@ -33,6 +38,7 @@ async function waitForInstall(client: GuiRpcClient, events: CoreEvents | undefin
             signal.addEventListener("abort", abort, { once: true });
             const update = () => {
                 const { value, error } = events.operationSnapshot(operationId);
+                if (value && !signal.aborted) onProgress(value.progress?.overallPercent);
                 if (value && isTerminal(value)) resolve(value);
                 else if (error) reject(error);
             };
@@ -45,7 +51,7 @@ async function waitForInstall(client: GuiRpcClient, events: CoreEvents | undefin
     }
 }
 
-export async function setupVrchatResources({ client, events, pendingInstall, savePending, enable, canInstall, signal }: {
+export async function setupVrchatResources({ client, events, pendingInstall, savePending, enable, canInstall, signal, onProgress }: {
     client: GuiRpcClient;
     events: CoreEvents | undefined;
     pendingInstall: PendingOnboardingInstall | null;
@@ -53,6 +59,7 @@ export async function setupVrchatResources({ client, events, pendingInstall, sav
     enable(extension: ExtensionRecord): Promise<ExtensionResult>;
     canInstall: boolean;
     signal: AbortSignal;
+    onProgress(percent: number | undefined): void;
 }) {
     let installation = await readInstallation(client);
     let operationId = pendingInstall?.operationId ?? undefined;
@@ -85,7 +92,7 @@ export async function setupVrchatResources({ client, events, pendingInstall, sav
         await savePending({ ...pending, operationId });
     }
     if (operationId !== undefined) {
-        const operation = await waitForInstall(client, events, operationId, signal);
+        const operation = await waitForInstall(client, events, operationId, signal, onProgress);
         signal.throwIfAborted();
         if (operation.kind !== "extensions.install") throw { code: "internal_error" };
         if (operation.state !== "succeeded") {

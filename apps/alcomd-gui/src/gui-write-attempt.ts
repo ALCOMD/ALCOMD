@@ -19,7 +19,7 @@ type WriteResult<Method extends KeyedMethod> = Awaited<ReturnType<GuiRpcClient[M
 export function createGuiWriteAttempt<Methods extends KeyedMethod>(client: Pick<GuiRpcClient, Methods>) {
     const attempts = new Map<KeyedMethod, { args: unknown[]; unknown: boolean }>();
 
-    return async <Method extends Methods>(method: Method, ...input: BusinessArgs<Method>): Promise<WriteResult<Method>> => {
+    const write = async <Method extends Methods>(method: Method, ...input: BusinessArgs<Method>): Promise<WriteResult<Method>> => {
         const previous = attempts.get(method);
         const retry = previous?.unknown && JSON.stringify(input) === JSON.stringify(previous.args.slice(0, -1));
         const attempt = retry ? previous : { args: [...structuredClone(input), crypto.randomUUID()], unknown: false };
@@ -36,6 +36,9 @@ export function createGuiWriteAttempt<Methods extends KeyedMethod>(client: Pick<
             if (!attempt.unknown && attempts.get(method) === attempt) attempts.delete(method);
         }
     };
+    return Object.assign(write, {
+        owns: (method: Methods, key: string) => attempts.get(method)?.args.at(-1) === key
+    });
 }
 
 // A new dialog, target or edited draft owns a separate attempt. Only this view

@@ -14,7 +14,7 @@ import "../../src/styles.css";
 declare global {
     interface Window {
         workspaceReads: { route: string; resolve(value: string): void; reject(error: unknown): void }[];
-        followReads: { client: number; operationId: string; resolve(value: Operation): void; reject(error: unknown): void }[];
+        followReads: { client: number; operationId: string; details: boolean; resolve(value: Operation): void; reject(error: unknown): void }[];
         followTerminals: Operation[];
     }
 }
@@ -55,8 +55,8 @@ function FollowEvidence() {
     const [clientIndex, setClientIndex] = useState(0);
     const [operationId, setOperationId] = useState("00000000-0000-4000-8000-000000000501");
     const [visible, setVisible] = useState(true);
-    const events = useMemo(() => new CoreEvents({ subscribeEvents: browserCoreEvents.subscribe, operationGet: (id: string) => new Promise<Operation>((resolve, reject) => {
-        window.followReads.push({ client: clientIndex, operationId: id, resolve, reject });
+    const events = useMemo(() => new CoreEvents({ subscribeEvents: browserCoreEvents.subscribe, operationGet: (id: string, details = false) => new Promise<Operation>((resolve, reject) => {
+        window.followReads.push({ details, client: clientIndex, operationId: id, resolve, reject });
     }) } as GuiRpcClient), [clientIndex]);
     return <CoreEventsProvider events={events} enabled><main>
         <Button onClick={() => setClientIndex((current) => current + 1)}>Switch client</Button>
