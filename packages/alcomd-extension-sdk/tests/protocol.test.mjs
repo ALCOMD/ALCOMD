@@ -115,6 +115,47 @@ test("independent work retains its operation and reports cancellation after the 
 const handshake = { id: "hello", method: "hello", params: { protocol: 1, extensionId: "dev.test",
     instanceId: "backend", packageDigest: "f".repeat(64), dataDirectory: "/tmp", runMode: "follow_core" } };
 
+test("weighted children send independent work reports on the same task and share cancellation", { timeout: 4000 }, async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const reader = decodeFrames(output);
+    const next = async () => (await reader.next()).value;
+    const send = frame => input.write(encodeFrame(frame));
+    let job;
+    const serving = serve({
+        async invoke(_, ctx) {
+            job = await ctx.task("batch");
+            return {};
+        },
+    }, input, frame => { output.write(frame); });
+    send(handshake);
+    await next();
+    send({ id: "call", method: "entry.invoke", params: { callId: "parent" } });
+    send({ id: (await next()).id, result: { operationId: "operation" } });
+    assert.equal((await next()).id, "call");
+    const check = async (promise, value, cancelRequested = false) => {
+        const frame = await next();
+        assert.equal(frame.method, "task.progress");
+        assert.deepEqual(frame.params, { taskId: "batch", value });
+        send({ id: frame.id, result: { cancelRequested } });
+        return promise;
+    };
+    const a = await check(job.child({ title: "Download", weight: 3 }), { childId: 1, title: "Download", weight: 3 });
+    const b = await check(job.child({ title: "Import", weight: 1 }), { childId: 2, title: "Import", weight: 1 });
+    const received = { completed: 3, unit: "bytes" };
+    await check(a.progress(received), { childId: 1, value: received });
+    const bytes = { completed: 4, total: 10, unit: "bytes" };
+    await check(a.progress(bytes), { childId: 1, value: bytes });
+    await check(b.progress(0.25), { childId: 2, value: 0.25 }, true);
+    assert.equal(job.signal.aborted, true);
+    const done = job.complete("cancelled");
+    send({ id: (await next()).id, result: {} });
+    await done;
+    input.end();
+    await serving;
+    output.end();
+});
+
 test("startup failure closes idle stdin and rejects serve", { timeout: 4000 }, async () => {
     const input = new PassThrough();
     const stopped = [];

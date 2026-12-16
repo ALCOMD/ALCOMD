@@ -71,6 +71,11 @@ function activities(send: Send) {
     return { start, report };
 }
 
+export type TaskProgress = number | { completed: number; total?: number; unit: "files" | "bytes" | "steps" };
+export interface TaskReporter {
+    progress(value: TaskProgress): Promise<{ cancelRequested: boolean }>;
+}
+
 export interface Context {
     readonly hello: Readonly<Hello>;
     readonly signal: AbortSignal;
@@ -89,7 +94,9 @@ export interface Context {
     task(id: string): Promise<{
         operationId: string;
         signal: AbortSignal;
-        progress(value: number): Promise<{ cancelRequested: boolean }>;
+        progress(value: TaskProgress): Promise<{ cancelRequested: boolean }>;
+        /** Register all weighted children before reporting work on any of them. */
+        child(options: { title: string; weight: number }): Promise<TaskReporter>;
         complete(outcome: "succeeded" | "failed" | "cancelled"): Promise<void>;
     }>;
 }
@@ -204,13 +211,20 @@ export async function serve(
                     // The invocation can return while its job continues. The final report
                     // still needs to reach Core after cancellation has been requested.
                     const background = channel({}, lifetime.signal);
+                    const report = async (value: unknown) => {
+                        const status = await background("task.progress", { taskId, value }) as { cancelRequested: boolean };
+                        if (status.cancelRequested) controller.abort();
+                        return status;
+                    };
+                    let nextChild = 1;
                     return {
                         operationId,
                         signal: AbortSignal.any([lifetime.signal, controller.signal]),
-                        async progress(value) {
-                            const status = await background("task.progress", { taskId, value }) as { cancelRequested: boolean };
-                            if (status.cancelRequested) controller.abort();
-                            return status;
+                        progress: report,
+                        async child({ title, weight }) {
+                            const childId = nextChild++;
+                            await report({ childId, title, weight });
+                            return { progress: value => report({ childId, value }) };
                         },
                         async complete(outcome) {
                             await channel({}, transport.signal)("task.complete", { taskId, outcome });
