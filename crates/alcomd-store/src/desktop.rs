@@ -1,7 +1,7 @@
-use crate::{StateStoreHandle, m3, m8_workflows, sqlite};
+use crate::{StateStoreHandle, m3, m8_workflows, operation_logs};
 use alcomd_application::{
     DesktopAcceptance, DesktopAction, DesktopError, DesktopProject, DesktopRequest, DesktopStore,
-    M3ErrorCode, OperationId, PrincipalId, Revision, workflow_resource_owner,
+    M3ErrorCode, OperationId, PrincipalId, workflow_resource_owner,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -88,7 +88,7 @@ impl DesktopStore for StateStoreHandle {
                 VALUES (?1,?2,'running',1,?3,?4,?5,?5,?5)", params![id.to_string(),request.action.method(),request.owner.as_str(),fp,now]).map_err(unavailable)?;
             tx.execute("INSERT INTO idempotency_records(principal_id,method,idempotency_key,request_fingerprint,state,operation_id,created_at_ms)
                 VALUES (?1,?2,?3,?4,'pending',?5,?6)", params![request.owner.as_str(),request.action.method(),request.key.as_str(),fp,id.to_string(),now]).map_err(unavailable)?;
-            sqlite::insert_event(&tx,&request.owner,id,Revision::INITIAL,"operation.created",r#"{"state":"running"}"#,now).map_err(unavailable)?;
+            operation_logs::operation_edge(&tx,&request.owner,id,"operation.created","{}",now).map_err(unavailable)?;
             tx.commit().map_err(unavailable)?;
             Ok(DesktopAcceptance::Accepted(id))
         }, || DesktopError::StoreUnavailable).await
@@ -151,14 +151,10 @@ fn complete(
     if count != 1 {
         return Err(DesktopError::StoreUnavailable);
     }
-    let revision = Revision::INITIAL
-        .checked_next()
-        .ok_or(DesktopError::StoreUnavailable)?;
-    sqlite::insert_event(
+    operation_logs::operation_edge(
         tx,
         owner,
         id,
-        revision,
         "operation.state_changed",
         &serde_json::json!({"state":state}).to_string(),
         now,

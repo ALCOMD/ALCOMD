@@ -232,6 +232,95 @@ async fn stale_revision_and_cancel_completion_races_have_stable_outcomes() {
 }
 
 #[tokio::test]
+async fn batch_restart_closes_unfinished_work_and_preserves_the_last_observation() {
+    use alcomd_application::{BatchKind, BatchStore, Work, WorkUnit};
+    let directory = TestDirectory::new();
+    let database = directory.database();
+    let owner = PrincipalId::local_owner();
+    let (id, timestamp) = {
+        let store = StateStoreHandle::open(database.clone()).expect("open store");
+        let id = OperationId::new();
+        store
+            .start_batch(
+                id,
+                owner.clone(),
+                BatchKind::ImportRepositories,
+                Some("9".repeat(64)),
+            )
+            .await
+            .expect("accept");
+        let duplicate = store
+            .start_batch(
+                OperationId::new(),
+                owner.clone(),
+                BatchKind::ImportRepositories,
+                Some("9".repeat(64)),
+            )
+            .await
+            .expect_err("same active batch");
+        assert_eq!(duplicate.kind(), StoreErrorKind::IdempotencyConflict);
+        let actor = alcomd_application::AccessContext::local_mcp();
+        let denied = store
+            .start_batch(
+                OperationId::new(),
+                actor.principal().clone(),
+                BatchKind::DiscoverEditors,
+                None,
+            )
+            .await
+            .expect_err("a principal alone is insufficient for a workflow");
+        assert_eq!(denied.kind(), StoreErrorKind::PermissionDenied);
+        let work = Work::new(0, 95);
+        work.report(2, Some(4));
+        work.flush(&store, id, WorkUnit::Steps).await;
+        let task = store
+            .get_operation(owner.clone(), id)
+            .await
+            .expect("read batch");
+        assert_eq!(task.overall_percent(), Some(47));
+        let events = store
+            .list_events(owner.clone(), 0, 10)
+            .await
+            .expect("events");
+        let created = events
+            .events
+            .iter()
+            .find(|event| event.kind == "operation.created")
+            .expect("acceptance");
+        assert_eq!(created.aggregate_id, id.to_string());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&created.payload_json).expect("payload"),
+            serde_json::json!({"kind":"repositories.listImport.apply","state":"running","batchTag":"9".repeat(64)})
+        );
+        (id, task.updated_at_ms)
+    };
+    wait_until_unlocked(&database);
+    let store = StateStoreHandle::open(database).expect("reopen");
+    assert!(
+        store
+            .recover(timestamp + 1000)
+            .await
+            .expect("recover")
+            .is_empty()
+    );
+    let task = store
+        .get_operation(owner.clone(), id)
+        .await
+        .expect("read after recovery");
+    assert_eq!(task.state, OperationState::Failed);
+    assert_eq!(task.error_code.as_deref(), Some("batch_interrupted"));
+    assert_eq!(task.overall_percent(), Some(47));
+    assert_eq!(
+        store
+            .list_operations(owner, None, 5, true)
+            .await
+            .expect("tasks")
+            .active_count,
+        0
+    );
+}
+
+#[tokio::test]
 async fn running_operation_recovers_through_interrupted_and_recovering() {
     let directory = TestDirectory::new();
     let database = directory.database();
@@ -536,4 +625,220 @@ fn wait_until_unlocked(database: &Path) {
         thread::sleep(Duration::from_millis(10));
     }
     panic!("store worker did not release database");
+}
+
+#[tokio::test]
+async fn waits_preserve_progress_and_inventory_reports_counts_before_a_total() {
+    use alcomd_application::{FilesystemPhase, Work, WorkUnit, WorkWait, await_resource};
+    let directory = TestDirectory::new();
+    let owner = PrincipalId::local_owner();
+    let store = StateStoreHandle::open(directory.database()).expect("store");
+    let id = store
+        .create_state_check(owner.clone(), key("wait"), 1)
+        .await
+        .expect("create")
+        .operation_id;
+    let running = store.begin_state_check(id, 2).await.expect("running");
+    assert_eq!(running.overall_percent(), Some(0));
+    let scan = Work::new(0, 0);
+    scan.advance(123);
+    let observe = |reason| {
+        let store = store.clone();
+        let owner = owner.clone();
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let read = store.get_operation(owner.clone(), id).await.expect("read");
+                    if read
+                        .measurement
+                        .as_ref()
+                        .is_some_and(|m| m.waiting == Some(reason))
+                    {
+                        return read;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("wait state")
+        }
+    };
+    let mut counting = scan
+        .track_inventory(&store, id, observe(WorkWait::FileInventory))
+        .await;
+    counting.kind = "projects.copy".into();
+    counting.progress_phase = Some(FilesystemPhase::Accepted);
+    assert_eq!(counting.overall_percent(), None);
+    let sample = counting.measurement.expect("count");
+    assert_eq!(
+        (sample.unit, sample.completed, sample.total),
+        (WorkUnit::Files, 123, None)
+    );
+    let work = Work::new(0, 100);
+    work.report(42, Some(100));
+    work.flush(&store, id, WorkUnit::Bytes).await;
+    let waiting = await_resource(&store, id, observe(WorkWait::ResourceLock)).await;
+    assert_eq!(waiting.overall_percent(), Some(42));
+    let resumed = store.get_operation(owner, id).await.expect("resumed");
+    assert_eq!(resumed.overall_percent(), Some(42));
+    assert_eq!(resumed.revision, running.revision);
+    assert!(resumed.progress_revision > waiting.progress_revision);
+    assert_eq!(resumed.measurement.expect("sample").waiting, None);
+}
+
+#[tokio::test]
+async fn measurements_are_durable_evented_and_do_not_invalidate_cancel() {
+    use alcomd_application::{Measurement, ProgressStore, WorkUnit};
+    let directory = TestDirectory::new();
+    let owner = PrincipalId::local_owner();
+    let store = StateStoreHandle::open(directory.database()).expect("store");
+    let id = store
+        .create_state_check(owner.clone(), key("measured"), 1)
+        .await
+        .expect("create")
+        .operation_id;
+    let running = store.begin_state_check(id, 2).await.expect("running");
+    let sample = Measurement {
+        waiting: None,
+        percent: 42,
+        unit: WorkUnit::Bytes,
+        completed: 42,
+        total: Some(100),
+        activity: None,
+        items: Vec::new(),
+        children: Vec::new(),
+    };
+    for _ in 0..2 {
+        store
+            .record_progress(id, sample.clone())
+            .await
+            .expect("sample");
+    }
+    let events = store
+        .list_events(owner.clone(), 0, 100)
+        .await
+        .expect("events")
+        .events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "operation.progress")
+            .count(),
+        1
+    );
+    assert_eq!(
+        events.last().expect("progress event").aggregate_revision,
+        running.revision
+    );
+    drop(store);
+    let store = StateStoreHandle::open(directory.database()).expect("reopen");
+    let read = store.get_operation(owner.clone(), id).await.expect("get");
+    assert_eq!(read.progress_revision, 1);
+    assert_eq!(read.measurement, Some(sample.clone()));
+    assert_eq!(read.overall_percent(), Some(42));
+    assert_eq!(read.revision, running.revision);
+    store
+        .cancel_operation(
+            owner.clone(),
+            id,
+            running.revision,
+            key("cancel-measured"),
+            3,
+        )
+        .await
+        .expect("cancel using original revision");
+    store.finish_cancelled(id, 4).await.expect("cancelled");
+    store
+        .record_progress(
+            id,
+            Measurement {
+                percent: 88,
+                ..sample
+            },
+        )
+        .await
+        .expect("late update");
+    let terminal = store
+        .get_operation(owner, id)
+        .await
+        .expect("query terminal");
+    assert_eq!(terminal.state, OperationState::Cancelled);
+    assert_eq!(terminal.overall_percent(), Some(42));
+    assert_eq!(terminal.progress_revision, 1);
+}
+
+#[tokio::test]
+async fn large_item_snapshots_are_private_and_do_not_overflow_cancellation_receipts() {
+    use alcomd_application::{Work, WorkStage, WorkUnit};
+    let directory = TestDirectory::new();
+    let owner = PrincipalId::local_owner();
+    let store = StateStoreHandle::open(directory.database()).expect("store");
+    let id = store
+        .create_state_check(owner.clone(), key("large-progress"), 1)
+        .await
+        .expect("create")
+        .operation_id;
+    let running = store.begin_state_check(id, 2).await.expect("running");
+
+    let root = Work::new(5, 90);
+    let jobs = root.packages((0..1024).map(|index| format!("com.example.package-{index}")));
+    jobs[0].package_stage(WorkStage::Downloading);
+    jobs[0].report(1, Some(1000));
+    root.track(&store, id, WorkUnit::Packages, async {}).await;
+    let summary = store
+        .get_operation(owner.clone(), id)
+        .await
+        .expect("summary");
+    let counts = summary.measurement.as_ref().expect("counts");
+    assert!(counts.items.is_empty());
+    assert_eq!(counts.activity.expect("activity").downloading, 1);
+    assert_eq!(counts.total, Some(1024));
+    jobs[0].advance(1);
+    root.track(&store, id, WorkUnit::Packages, async {}).await;
+    let detailed = store
+        .get_operation_with_items(owner.clone(), id)
+        .await
+        .expect("details");
+    assert_eq!(detailed.overall_percent(), summary.overall_percent());
+    assert_eq!(
+        detailed.progress_revision,
+        summary.progress_revision + 1,
+        "a byte change below one percent is still observable"
+    );
+    let items = detailed.measurement.expect("items").items;
+    assert_eq!(items.len(), 1024);
+    assert_eq!(items[0].completed, 2);
+    assert!(serde_json::to_vec(&items).expect("serialize items").len() > 65_536);
+    let other = PrincipalId::parse("synthetic:other").expect("other caller");
+    assert!(store.get_operation_with_items(other, id).await.is_err());
+    let (cancel, replayed) = store
+        .cancel_operation(owner.clone(), id, running.revision, key("cancel-large"), 3)
+        .await
+        .expect("bounded cancel");
+    assert!(!replayed);
+    assert!(
+        cancel
+            .measurement
+            .as_ref()
+            .expect("cancel summary")
+            .items
+            .is_empty()
+    );
+    store.finish_cancelled(id, 4).await.expect("finish");
+    let (saved, replayed) = store
+        .cancel_operation(owner.clone(), id, running.revision, key("cancel-large"), 5)
+        .await
+        .expect("replay");
+    assert!(replayed);
+    assert_eq!(saved, cancel);
+    assert_eq!(
+        store
+            .get_operation_with_items(owner, id)
+            .await
+            .expect("terminal details")
+            .measurement
+            .expect("measurement")
+            .items,
+        items
+    );
 }

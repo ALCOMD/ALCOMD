@@ -223,7 +223,7 @@ impl std::error::Error for M7DeleteError {
     }
 }
 
-pub trait M7DeleteStore: Clone + Send + Sync + 'static {
+pub trait M7DeleteStore: crate::ProgressStore + Clone + Send + Sync + 'static {
     fn create_project_delete_plan(
         &self,
         owner: PrincipalId,
@@ -329,6 +329,7 @@ pub trait M7DeleteAdapter: Clone + Send + Sync + 'static {
         operation_id: OperationId,
         plan: ProjectDeletePlanRecord,
         evidence: ProjectDeleteFilesystemEvidence,
+        progress: crate::Work,
     ) -> impl Future<Output = Result<ProjectDeleteFilesystemEvidence, M7DeleteError>> + Send;
     fn discard(
         &self,
@@ -538,10 +539,12 @@ where
             .await?;
         project_delete_kill_gate(ProjectDeletePhase::Accepted.as_str());
         project_delete_pause_gate(ProjectDeletePhase::Accepted.as_str()).await;
-        let _guard = self
-            .locks
-            .acquire(self.adapter.resources(&operation.plan))
-            .await;
+        let _guard = crate::await_resource(
+            &self.store,
+            operation_id,
+            self.locks.acquire(self.adapter.resources(&operation.plan)),
+        )
+        .await;
         if operation.phase == ProjectDeletePhase::CleanupComplete {
             return self
                 .store
@@ -676,9 +679,16 @@ where
             )
             .await?;
         project_delete_kill_gate(ProjectDeletePhase::Deleting.as_str());
-        evidence = self
-            .adapter
-            .cleanup(operation_id, operation.plan.clone(), evidence)
+        let progress = crate::Work::new(70, 99);
+        progress.report(0, evidence.entry_count);
+        let cleanup = self.adapter.cleanup(
+            operation_id,
+            operation.plan.clone(),
+            evidence,
+            progress.clone(),
+        );
+        evidence = progress
+            .track(&self.store, operation_id, crate::WorkUnit::Files, cleanup)
             .await?;
         self.store
             .record_project_delete_checkpoint(

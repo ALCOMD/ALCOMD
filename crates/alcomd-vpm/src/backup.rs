@@ -238,6 +238,7 @@ impl M5BackupAdapter for BackupEngine {
         &self,
         project: ProjectRecord,
         request: BackupCreateRequest,
+        progress: alcomd_application::Work,
     ) -> Result<Self::Inventory, M5BackupError> {
         let limits = self.limits;
         tokio::task::spawn_blocking(move || {
@@ -250,7 +251,7 @@ impl M5BackupAdapter for BackupEngine {
                 return Err(unsafe_source());
             }
             ensure_restore_absent(&directory.join(output_name(&request, &project)?))?;
-            build_inventory(project, &request, limits)
+            build_counted_inventory(project, &request, limits, Some(&progress))
         })
         .await
         .map_err(|cause| internal().with_source(cause))?
@@ -261,6 +262,7 @@ impl M5BackupAdapter for BackupEngine {
         operation_id: OperationId,
         request: BackupCreateRequest,
         inventory: Self::Inventory,
+        progress: alcomd_application::Work,
         cancellation: BackupCancellation,
     ) -> Result<BackupArchiveEvidence, M5BackupError> {
         let limits = self.limits;
@@ -268,7 +270,14 @@ impl M5BackupAdapter for BackupEngine {
             let directory = validate_destination(&request.destination)?;
             let path = partial_path(&directory, operation_id);
             discard_backup_partial(&path)?;
-            let result = write_archive(&path, &request, &inventory, &cancellation, limits);
+            let result = write_archive(
+                &path,
+                &request,
+                &inventory,
+                &progress,
+                &cancellation,
+                limits,
+            );
             if result.is_err() {
                 let _ = std::fs::remove_file(&path);
             }
@@ -347,11 +356,12 @@ impl M5BackupAdapter for BackupEngine {
         &self,
         operation_id: OperationId,
         request: BackupRestoreRequest,
+        progress: alcomd_application::Work,
         cancellation: BackupCancellation,
     ) -> Result<StagedBackupRestore, M5BackupError> {
         let limits = self.limits;
         tokio::task::spawn_blocking(move || {
-            stage_restore(operation_id, request, limits, &cancellation)
+            stage_restore(operation_id, request, limits, &progress, &cancellation)
         })
         .await
         .map_err(|cause| internal().with_source(cause))?
@@ -624,6 +634,7 @@ fn stage_restore(
     operation_id: OperationId,
     request: BackupRestoreRequest,
     limits: ArchiveLimits,
+    progress: &alcomd_application::Work,
     cancellation: &BackupCancellation,
 ) -> Result<StagedBackupRestore, M5BackupError> {
     verify_restore_parent(&request)?;
@@ -696,6 +707,7 @@ fn stage_restore(
             limits,
             validate_project_layout,
             || cancellation.cancelled(),
+            Some(progress),
         )
         .map_err(archive_error)?;
         if hash_restore_file(&mut file, Some(cancellation))? != archive_sha256
@@ -1097,6 +1109,15 @@ fn build_inventory(
     request: &BackupCreateRequest,
     limits: ArchiveLimits,
 ) -> Result<BackupInventory, M5BackupError> {
+    build_counted_inventory(project, request, limits, None)
+}
+
+fn build_counted_inventory(
+    project: ProjectRecord,
+    request: &BackupCreateRequest,
+    limits: ArchiveLimits,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<BackupInventory, M5BackupError> {
     let root = PathBuf::from(&project.observation.root_path);
     if !root.is_absolute()
         || alcomd_platform::file_identity_key(&root)
@@ -1127,6 +1148,7 @@ fn build_inventory(
         request.include_library,
         &mut entries,
         limits,
+        progress,
     )?;
     entries.sort_by(|left, right| left.relative.cmp(&right.relative));
     if entries.len() > limits.entries {
@@ -1175,6 +1197,7 @@ fn walk(
     include_library: bool,
     entries: &mut Vec<InventoryEntry>,
     limits: ArchiveLimits,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<(), M5BackupError> {
     let mut children = std::fs::read_dir(path)
         .map_err(|cause| unsafe_source().with_source(cause))?
@@ -1202,6 +1225,9 @@ fn walk(
                             name.eq_ignore_ascii_case("LastSceneManagerSetup.txt")
                         }) {
                             add_file(root, &candidate.path(), entries)?;
+                            if let Some(progress) = progress {
+                                progress.advance(1);
+                            }
                         }
                     }
                 }
@@ -1216,6 +1242,9 @@ fn walk(
             if entries.len() > limits.entries {
                 return Err(limit());
             }
+            if let Some(progress) = progress {
+                progress.advance(1);
+            }
             walk(
                 root,
                 &child_path,
@@ -1223,6 +1252,7 @@ fn walk(
                 include_library,
                 entries,
                 limits,
+                progress,
             )?;
         } else if metadata.is_file() {
             verify_single_link(&child_path, &metadata)?;
@@ -1232,6 +1262,9 @@ fn walk(
                 EntryKind::File,
                 &metadata,
             )?);
+            if let Some(progress) = progress {
+                progress.advance(1);
+            }
         } else {
             return Err(unsafe_source());
         }
@@ -1301,6 +1334,7 @@ fn write_archive(
     path: &Path,
     request: &BackupCreateRequest,
     inventory: &BackupInventory,
+    progress: &alcomd_application::Work,
     cancellation: &BackupCancellation,
     limits: ArchiveLimits,
 ) -> Result<BackupArchiveEvidence, M5BackupError> {
@@ -1329,6 +1363,10 @@ fn write_archive(
         BackupCompression::Level7 => Some(7),
         BackupCompression::Maximum => Some(9),
     };
+    progress.inventory(
+        inventory.entries.iter().map(|entry| entry.bytes).sum(),
+        inventory.entries.len() as u64,
+    );
     let file_options = SimpleFileOptions::default()
         .compression_method(method)
         .compression_level(level)
@@ -1361,6 +1399,7 @@ fn write_archive(
                     .with_source(cause)
                     .with_path(path.display().to_string())
             })?;
+            progress.finish_entry();
             continue;
         }
         let before = evidence_for(&entry.path)?;
@@ -1403,6 +1442,7 @@ fn write_archive(
                     .with_path(path.display().to_string())
             })?;
             remaining -= read as u64;
+            progress.advance(read as u64);
             if !archiving_gate_reached {
                 archiving_gate_reached = true;
                 kill_gate("archiving");
@@ -1416,6 +1456,7 @@ fn write_archive(
         {
             return Err(changed());
         }
+        progress.finish_entry();
     }
     let output = zip.finish().map_err(|cause| limit().with_source(cause))?;
     output.file.sync_all().map_err(|cause| {
@@ -2009,7 +2050,11 @@ mod tests {
                 request.include_library = include_library;
                 let operation = OperationId::new();
                 let inventory = engine
-                    .inventory(project.clone(), request.clone())
+                    .inventory(
+                        project.clone(),
+                        request.clone(),
+                        alcomd_application::Work::new(0, 0),
+                    )
                     .await
                     .expect("inventory");
                 let evidence = engine
@@ -2017,6 +2062,7 @@ mod tests {
                         operation,
                         request.clone(),
                         inventory,
+                        alcomd_application::Work::new(10, 85),
                         BackupCancellation::default(),
                     )
                     .await
@@ -2077,7 +2123,12 @@ mod tests {
                     .expect("restore request");
                 let operation = OperationId::new();
                 let stage = engine
-                    .stage_restore(operation, restore.clone(), BackupCancellation::default())
+                    .stage_restore(
+                        operation,
+                        restore.clone(),
+                        alcomd_application::Work::new(10, 85),
+                        BackupCancellation::default(),
+                    )
                     .await
                     .expect("stage");
                 assert!(!target.exists());
@@ -2088,7 +2139,12 @@ mod tests {
                 std::fs::remove_file(&archive)
                     .expect("selected ZIP may be moved after publication");
                 let recovered = engine
-                    .stage_restore(operation, restore.clone(), BackupCancellation::default())
+                    .stage_restore(
+                        operation,
+                        restore.clone(),
+                        alcomd_application::Work::new(10, 85),
+                        BackupCancellation::default(),
+                    )
                     .await
                     .expect("recover published target without source");
                 assert!(recovered.already_published);
@@ -2165,21 +2221,35 @@ mod tests {
         );
         let operation = OperationId::new();
         let inventory = engine
-            .inventory(project.clone(), request.clone())
+            .inventory(
+                project.clone(),
+                request.clone(),
+                alcomd_application::Work::new(0, 0),
+            )
             .await
             .expect("inventory");
         let cancellation = BackupCancellation::default();
         cancellation.cancel();
         assert!(
             engine
-                .archive(operation, request.clone(), inventory, cancellation)
+                .archive(
+                    operation,
+                    request.clone(),
+                    inventory,
+                    alcomd_application::Work::new(10, 85),
+                    cancellation
+                )
                 .await
                 .is_err()
         );
         assert!(!partial_path(&case, operation).exists());
 
         let inventory = engine
-            .inventory(project.clone(), request.clone())
+            .inventory(
+                project.clone(),
+                request.clone(),
+                alcomd_application::Work::new(0, 0),
+            )
             .await
             .expect("inventory");
         let evidence = engine
@@ -2187,6 +2257,7 @@ mod tests {
                 operation,
                 request.clone(),
                 inventory,
+                alcomd_application::Work::new(10, 85),
                 BackupCancellation::default(),
             )
             .await
@@ -2218,7 +2289,7 @@ mod tests {
             .expect("path is superficially valid");
         assert_eq!(
             engine
-                .inventory(project, request)
+                .inventory(project, request, alcomd_application::Work::new(0, 0))
                 .await
                 .expect_err("reject archive inside source")
                 .code(),

@@ -278,6 +278,7 @@ impl ImportControls {
 struct ImportGuard<'a> {
     controls: &'a Mutex<ImportControls>,
     key: ImportKey,
+    stop: tokio::sync::watch::Sender<bool>,
 }
 
 impl<'a> ImportGuard<'a> {
@@ -302,8 +303,15 @@ impl<'a> ImportGuard<'a> {
             .and_then(|index| state.recent.remove(index))
             .is_some_and(|(_, _, stopped)| stopped);
         let (sender, receiver) = tokio::sync::watch::channel(stopped);
-        state.active.insert(key.clone(), sender);
-        Ok((Self { controls, key }, receiver))
+        state.active.insert(key.clone(), sender.clone());
+        Ok((
+            Self {
+                controls,
+                key,
+                stop: sender,
+            },
+            receiver,
+        ))
     }
 }
 

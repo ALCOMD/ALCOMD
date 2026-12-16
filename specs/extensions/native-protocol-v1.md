@@ -19,9 +19,22 @@ Core 直接执行当前平台的包内入口，工作目录为扩展自己的资
 | 程序 → Core | `core.request` | method 和 params 指向公开业务方法。回调传回该方法的结果或错误。 |
 | 程序 → Core | `activity.report` | eventId、action、step、outcome 和可选 details、executionId。返回 accepted 与 executionId。 |
 | 程序 → Core | `lifecycle.setMode` | 传入 mode 和可选 callId。Core 核对当前实例后保存并返回 { "mode": "follow_gui" } 等实际值。支持的值见[生命周期](lifecycle-v1.md)。不创建任务。 |
-| 程序 → Core | `task.start`、`task.progress`、`task.complete` | taskId 在实例内唯一，含 1 至 64 个 ASCII 字母、数字、横线或下划线。启动返回 operationId。进度 value 介于 0 与 1，响应含 cancelRequested。完成时 outcome 为 succeeded、failed 或 cancelled，释放保活。 |
+| 程序 → Core | `task.start`、`task.progress`、`task.complete` | taskId 在实例内唯一，含 1 至 64 个 ASCII 字母、数字、横线或下划线。启动返回 operationId。进度 value 见下文，响应含 cancelRequested。完成时 outcome 为 succeeded、failed 或 cancelled，释放保活。 |
 
 普通调用限时 30 秒，包含等待队列的时间。每实例最多 8 个在途和 64 个排队请求，反向调用独立限流。读写分离，拒绝超限请求。控制请求无需业务并发槽。按需实例在会话、调用和独立活动均结束后空闲 30 秒退出。协作退出等待 5 秒。主动更新先排空在途调用。安装维护持续报告占用者。完整规则见[生命周期](lifecycle-v1.md)。
+
+## 独立任务进度
+
+每次 `task.progress` 包含 taskId 和 value。每个任务在以下两种方式中选一种。如果连已完成量也无法测量，可以从 `task.start` 直接到 `task.complete`，无需额外声明。没有报告不表示失败，也不等于完成零项。
+
+1. 单项直接报告 0 到 1 的比例，或 `{"completed":2,"total":5,"unit":"files"}`。unit 可为 bytes、files 或 steps。计数是 0 至 9007199254740991 的安全整数。总量未知时省略 total，例如 `{"completed":2,"unit":"files"}`。可以稍后补上正整数 total，不能传 null 或 0。completed 不得超过已知总量。同一计数器的单位固定，完成量只增不减。总量一旦确定不得更改或省略。比例换算为最接近的整数百分比，仅 1 表示计量完成。
+2. 分组时先为每个子项分别发送 `{"childId":1,"title":"读取文件","weight":3}`，再发送 `{"childId":1,"value":{"completed":2,"total":5,"unit":"files"}}` 或 `{"childId":2,"value":1}`。childId 为 1 至 64 的整数，weight 为 1 至 1000000 的整数。title 为 1 至 128 个字符的非空单行名称，沿用活动摘要的检查，不得包含路径、地址、凭据、文件内容或请求正文。首次报告子项工作量后冻结分组。不同子项可以并行执行和独立上报。
+
+直接计数没有 total 时，Core 提供 completed 和 unit，不返回整体百分比或 result.progress。子项也可只报告累计量。在其总量确定前保留子项权重和计数，尚不能折算的部分不增加整体完成度。其余子项正常推进。
+
+相同登记或进度可以重复发送。首次报告前，子项权重已计入分母，完成度为零。Core 将各项已完成比例按权重求平均，向下取整为整体百分比。权重 3 和 1 的两项分别完成 40% 和 100% 时，整体为 55%。同一整数百分比下的计数变化仍会更新进度序号。非法输入返回 `invalid_input`，改变冻结内容或回退已报告的计数返回 `revision_conflict`。
+
+所有子项共享父任务的 operationId、取消请求和终态。每次响应都含 `cancelRequested`。收到取消请求后停止后续工作，并用 `task.complete` 报告实际结果。在成功确认前整体至多显示 99%。`operations.get` 默认返回整体进度，指定 `includeProgressItems: true` 可读取 `progress.children`。不单独登记、取消或恢复子项。
 
 ## 业务关联
 

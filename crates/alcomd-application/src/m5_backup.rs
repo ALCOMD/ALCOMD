@@ -500,12 +500,14 @@ pub trait M5BackupAdapter: Clone + Send + Sync + 'static {
         &self,
         project: ProjectRecord,
         request: BackupCreateRequest,
+        progress: crate::Work,
     ) -> impl Future<Output = Result<Self::Inventory, M5BackupError>> + Send;
     fn archive(
         &self,
         operation_id: OperationId,
         request: BackupCreateRequest,
         inventory: Self::Inventory,
+        progress: crate::Work,
         cancellation: BackupCancellation,
     ) -> impl Future<Output = Result<BackupArchiveEvidence, M5BackupError>> + Send;
     fn publish_or_recover(
@@ -529,6 +531,7 @@ pub trait M5BackupAdapter: Clone + Send + Sync + 'static {
         &self,
         operation_id: OperationId,
         request: BackupRestoreRequest,
+        progress: crate::Work,
         cancellation: BackupCancellation,
     ) -> impl Future<Output = Result<StagedBackupRestore, M5BackupError>> + Send;
     fn discard_staged_restore(
@@ -879,7 +882,12 @@ where
             return Ok(());
         }
         let resource = self.adapter.restore_resource(&operation.request);
-        let _guard = self.locks.acquire(vec![resource]).await;
+        let _guard = crate::await_resource(
+            &self.store,
+            operation_id,
+            self.locks.acquire(vec![resource]),
+        )
+        .await;
         if operation.phase == BackupRestorePhase::Accepted {
             self.store
                 .record_backup_restore_checkpoint(
@@ -927,12 +935,18 @@ where
             let cancellation = BackupCancellation::default();
             let polling = (operation.phase != BackupRestorePhase::PublishIntent)
                 .then(|| monitor_cancellation(&self.store, operation_id, cancellation.clone()));
-            let staged = self
-                .adapter
-                .stage_restore(
+            let progress = crate::Work::new(10, 85);
+            let staged = progress
+                .track(
+                    &self.store,
                     operation_id,
-                    operation.request.clone(),
-                    cancellation.clone(),
+                    crate::WorkUnit::Bytes,
+                    self.adapter.stage_restore(
+                        operation_id,
+                        operation.request.clone(),
+                        progress.clone(),
+                        cancellation.clone(),
+                    ),
                 )
                 .await;
             cancellation.stop();
@@ -1076,7 +1090,8 @@ where
         let keys = std::iter::once(ResourceKey::Project(operation.request.project_id))
             .chain(self.adapter.backup_resource(&operation.request.destination))
             .collect();
-        let _guard = self.locks.acquire(keys).await;
+        let _guard =
+            crate::await_resource(&self.store, operation_id, self.locks.acquire(keys)).await;
 
         if matches!(
             operation.phase,
@@ -1099,9 +1114,12 @@ where
             if writer.state == UnityWriterStateKind::RunningConfirmed {
                 return Err(error(M5BackupErrorCode::UnityProjectRunning));
             }
-            let inventory = self
+            let count = crate::Work::new(0, 0);
+            let scan = self
                 .adapter
-                .inventory(project, operation.request.clone())
+                .inventory(project, operation.request.clone(), count.clone());
+            let inventory = count
+                .track_inventory(&self.store, operation_id, scan)
                 .await?;
             self.store
                 .record_backup_checkpoint(
@@ -1121,13 +1139,19 @@ where
                 .await?;
             let cancellation = BackupCancellation::default();
             let polling = monitor_cancellation(&self.store, operation_id, cancellation.clone());
-            let archived = self
-                .adapter
-                .archive(
+            let progress = crate::Work::new(10, 85);
+            let archived = progress
+                .track(
+                    &self.store,
                     operation_id,
-                    operation.request.clone(),
-                    inventory,
-                    cancellation.clone(),
+                    crate::WorkUnit::Bytes,
+                    self.adapter.archive(
+                        operation_id,
+                        operation.request.clone(),
+                        inventory,
+                        progress.clone(),
+                        cancellation.clone(),
+                    ),
                 )
                 .await;
             cancellation.stop();

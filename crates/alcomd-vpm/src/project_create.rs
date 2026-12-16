@@ -193,6 +193,10 @@ struct OwnerMarker {
 }
 
 impl<S: RepositoryArchivePinStore> ProjectCreateAdapter for ProjectCreateEngine<S> {
+    fn tracking(mut self, progress: alcomd_application::Work) -> Self {
+        self.templates.progress = Some(progress);
+        self
+    }
     fn template_attachments(
         &self,
         declaration: &ProjectTemplateDeclaration,
@@ -443,16 +447,14 @@ impl<S: RepositoryArchivePinStore> ProjectCreateAdapter for ProjectCreateEngine<
         stage: &Self::Stage,
         packages: ProjectCreatePackages,
         locks: Arc<ResourceLockCoordinator>,
+        progress: alcomd_application::Work,
     ) -> Result<(), ProjectCreateError> {
         let final_vpm_manifest_sha256 = packages.change_set.vpm_manifest_sha256;
-        let prepared = self
-            .materializer
-            .prefetch(packages.change_set, packages.source_set, locks)
-            .await
-            .map_err(|cause| dependency_error().with_source(cause))?;
         self.materializer
             .materialize_template(
-                prepared,
+                packages,
+                locks,
+                progress,
                 StagingProjectEvidence {
                     root: stage.root.clone(),
                     root_identity: stage.identity.clone(),
@@ -1722,6 +1724,7 @@ mod tests {
                     &stage,
                     packages,
                     Arc::new(ResourceLockCoordinator::default()),
+                    alcomd_application::Work::new(20, 85),
                 )
                 .await
                 .expect("materialize frozen packages");

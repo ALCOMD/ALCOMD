@@ -1899,12 +1899,18 @@ fn m4_error_codes_are_machine_readable_and_have_no_expiry_error() {
 }
 
 #[test]
-fn m4_operation_and_data_schema_are_compatible_additions() {
+fn operation_schema_contains_only_tasks_and_uses_state_one() {
     let operation = schema("operation");
     assert_eq!(
         operation["properties"]["kind"]["enum"],
         json!([
             "state.check",
+            "repositories.refreshAll",
+            "repositories.listImport.preview",
+            "repositories.listImport.apply",
+            "projects.refreshAll",
+            "projects.discover",
+            "unity.installations.refresh",
             "packages.apply",
             "projects.create",
             "backups.create",
@@ -1912,10 +1918,33 @@ fn m4_operation_and_data_schema_are_compatible_additions() {
             "extensions.install",
             "extensions.update",
             "extensions.uninstall",
-            "extensions.invoke"
+            "extensions.invoke",
+            "projects.copy",
+            "projects.delete-directory",
+            "projects.unity-migration",
+            "projectTemplates.save",
+            "projectTemplates.export"
         ])
     );
     assert!(operation["properties"].get("progress").is_some());
+    let progress = &operation["$defs"]["operationProgress"];
+    assert_eq!(progress["required"], json!(["phase", "revision"]));
+    assert_eq!(progress["properties"]["overallPercent"]["maximum"], 100);
+    assert_eq!(progress["properties"]["items"]["maxItems"], 1024);
+    assert_eq!(progress["properties"]["children"]["maxItems"], 64);
+    assert_eq!(
+        progress["properties"]["waitingFor"]["enum"],
+        json!([
+            "unity",
+            "resource_lock",
+            "file_inventory",
+            "extension_backend"
+        ])
+    );
+    assert_eq!(
+        progress["properties"]["children"]["items"]["properties"]["weight"]["maximum"],
+        1_000_000
+    );
 
     let hello = schema("system-hello.response");
     assert_eq!(

@@ -44,6 +44,11 @@ pub struct ProjectRefreshItem {
 }
 
 pub trait ProjectRefreshStore: M3RegistryStore {
+    fn project_count(
+        &self,
+        caller: PrincipalId,
+    ) -> impl Future<Output = Result<u64, M3Error>> + Send;
+
     fn read_project_refresh(
         &self,
         caller: PrincipalId,
@@ -76,32 +81,47 @@ impl<S: ProjectRefreshStore, R: M3ReadAdapter> M3Application<S, R> {
         discovery: &ProjectDiscoveryApplication<S, R, P>,
     ) -> Result<(ProjectRefreshSummary, bool), M3Error> {
         let _refresh = self.project_refresh.lock().await;
-        let mut progress = self.refresh_registered_projects(access, &key).await?;
-        if matches!(progress.phase, ProjectRefreshPhase::Complete) {
-            return Ok((progress.summary, true));
-        }
-
-        let caller = access.principal();
-        if crate::workflow_resource_owner(caller) == PrincipalId::local_owner() {
-            let discovery_result = discovery.scan_for_refresh(caller, &key).await;
-            // Discoveries update the same receipt in the transaction that registers each project.
-            progress = self
-                .store
-                .read_project_refresh(caller.clone(), key.clone())
-                .await?
-                .ok_or_else(|| M3Error::new(M3ErrorCode::Internal))?;
-            progress.summary.discovery_incomplete = discovery_result.map_or(true, |report| {
-                report.reached_limit
-                    || report.configuration_changed
-                    || report.startup_recovery_pending
-            });
-        }
-        progress.phase = ProjectRefreshPhase::Complete;
-        let progress = self
+        require_m3(access, Permission::ProjectsRead)?;
+        require_m3(access, Permission::ProjectsManage)?;
+        if let Some(saved) = self
             .store
-            .record_project_refresh(caller.clone(), key, progress, None, m3_time_ms()?)
-            .await?;
-        Ok((progress.summary, false))
+            .read_project_refresh(access.principal().clone(), key.clone())
+            .await?
+            && matches!(saved.phase, ProjectRefreshPhase::Complete)
+        {
+            return Ok((saved.summary, true));
+        }
+        let caller = access.principal();
+        let batch = crate::Batch::new(crate::BatchKind::RefreshProjects, Some(&key));
+        batch
+            .run(&self.store, caller, async {
+                let mut progress = self.refresh_registered(access, &key, &batch, 70).await?;
+                if crate::workflow_resource_owner(caller) == PrincipalId::local_owner() {
+                    let discovery_result = discovery.scan_for_refresh(caller, &key, &batch).await;
+                    if batch.stopped() {
+                        return Err(M3Error::new(M3ErrorCode::OperationCancelled));
+                    }
+                    // Discoveries update the same receipt in the transaction that registers each project.
+                    progress = self
+                        .store
+                        .read_project_refresh(caller.clone(), key.clone())
+                        .await?
+                        .ok_or_else(|| M3Error::new(M3ErrorCode::Internal))?;
+                    progress.summary.discovery_incomplete =
+                        discovery_result.map_or(true, |report| {
+                            report.reached_limit
+                                || report.configuration_changed
+                                || report.startup_recovery_pending
+                        });
+                }
+                progress.phase = ProjectRefreshPhase::Complete;
+                let progress = self
+                    .store
+                    .record_project_refresh(caller.clone(), key, progress, None, m3_time_ms()?)
+                    .await?;
+                Ok((progress.summary, false))
+            })
+            .await
     }
 
     /// Refreshes registered projects before optional discovery. Each committed observation and its
@@ -113,20 +133,49 @@ impl<S: ProjectRefreshStore, R: M3ReadAdapter> M3Application<S, R> {
     ) -> Result<ProjectRefreshProgress, M3Error> {
         require_m3(access, Permission::ProjectsRead)?;
         require_m3(access, Permission::ProjectsManage)?;
+        let batch = crate::Batch::new(crate::BatchKind::RefreshProjects, Some(key));
+        batch
+            .run(
+                &self.store,
+                access.principal(),
+                self.refresh_registered(access, key, &batch, 95),
+            )
+            .await
+    }
+
+    async fn refresh_registered(
+        &self,
+        access: &AccessContext,
+        key: &IdempotencyKey,
+        batch: &crate::Batch,
+        end: u8,
+    ) -> Result<ProjectRefreshProgress, M3Error> {
         let caller = access.principal();
         let mut progress = self
             .store
             .read_project_refresh(caller.clone(), key.clone())
             .await?
             .unwrap_or_default();
+        let total = self.store.project_count(caller.clone()).await?;
+        let done = u64::from(progress.summary.updated)
+            + u64::from(progress.summary.unchanged)
+            + u64::from(progress.summary.failed);
+        batch.work.stage(crate::WorkStage::Pending, 0, end);
+        batch.work.report(done, Some(total.max(done)));
         while matches!(progress.phase, ProjectRefreshPhase::RegisteredProjects) {
             let page = self
                 .store
                 .list_projects(caller.clone(), progress.cursor.clone(), 32)
                 .await?;
             for project in page.projects {
+                if batch.stopped() {
+                    return Err(M3Error::new(M3ErrorCode::OperationCancelled));
+                }
                 let id = project.project_id;
                 let _project = self.locks.acquire(vec![ResourceKey::Project(id)]).await;
+                if batch.stopped() {
+                    return Err(M3Error::new(M3ErrorCode::OperationCancelled));
+                }
                 let path = project.observation.root_path;
                 let observation = match self.reader.inspect_project(path.clone()).await {
                     Ok(observation) => Ok(observation),
@@ -158,6 +207,7 @@ impl<S: ProjectRefreshStore, R: M3ReadAdapter> M3Application<S, R> {
                         m3_time_ms()?,
                     )
                     .await?;
+                batch.work.advance(1);
             }
             if page.next_cursor.is_none() {
                 progress.phase = ProjectRefreshPhase::Discovery;

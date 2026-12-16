@@ -225,6 +225,7 @@ pub struct UnityLaunchRecord {
 /// Stable M5 Unity error code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum M5UnityErrorCode {
+    OperationCancelled,
     InvalidInput,
     PermissionDenied,
     RevisionConflict,
@@ -392,6 +393,8 @@ pub trait M5UnityPlatform: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<UnityInstallationObservation, M5UnityError>> + Send;
     fn discover_installations(
         &self,
+        progress: crate::Work,
+        stop: tokio::sync::watch::Receiver<bool>,
     ) -> impl Future<Output = Result<Vec<UnityInstallationObservation>, M5UnityError>> + Send;
     fn observe_processes(
         &self,
@@ -644,16 +647,31 @@ impl<S: M5UnityStore + M3RegistryStore, P: M5UnityPlatform> M5UnityApplication<S
         key: IdempotencyKey,
     ) -> Result<(UnityInstallationPage, bool), M5UnityError> {
         require(access, Permission::UnityManage)?;
-        let observations = crate::log_execution_step(
-            "unity.installations.refresh",
-            "find_editors",
-            None,
-            self.platform.discover_installations(),
-            |error| error.path().map(str::to_owned),
-        )
-        .await?;
-        self.store
-            .synchronize_installations(access.principal().clone(), observations, key, now_ms()?)
+        let batch = crate::Batch::new(crate::BatchKind::DiscoverEditors, Some(&key));
+        batch
+            .run(&self.store, access.principal(), async {
+                let observations = crate::log_execution_step(
+                    "unity.installations.refresh",
+                    "find_editors",
+                    None,
+                    self.platform
+                        .discover_installations(batch.work.clone(), batch.stop.subscribe()),
+                    |error| error.path().map(str::to_owned),
+                )
+                .await;
+                if batch.stopped() {
+                    return Err(M5UnityError::new(M5UnityErrorCode::OperationCancelled));
+                }
+                let observations = observations?;
+                self.store
+                    .synchronize_installations(
+                        access.principal().clone(),
+                        observations,
+                        key,
+                        now_ms()?,
+                    )
+                    .await
+            })
             .await
     }
 
@@ -1281,6 +1299,8 @@ mod tests {
 
         async fn discover_installations(
             &self,
+            _: crate::Work,
+            _: tokio::sync::watch::Receiver<bool>,
         ) -> Result<Vec<UnityInstallationObservation>, M5UnityError> {
             Ok(Vec::new())
         }

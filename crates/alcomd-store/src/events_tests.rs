@@ -556,6 +556,34 @@ async fn active_only_pages_find_old_tasks_and_counts_ignore_page_and_owner() {
     let directory = Directory::new();
     let store = StateStoreHandle::open(directory.database()).expect("open isolated store");
     let owner = PrincipalId::local_owner();
+    for kind in [
+        "desktop.focusProjectUnity",
+        "desktop.openProjectDirectory",
+        "desktop.openUnityHubDownload",
+        "settings.update",
+        "unity.hub.open",
+        "repositories.exportListFile",
+    ] {
+        let id = OperationId::new();
+        store.request_worker(move |db| {
+            db.execute("INSERT INTO operations(operation_id,kind,state,revision,owner_principal_id,request_json,created_at_ms,updated_at_ms)
+                VALUES(?1,?2,'running',1,'builtin:local-owner','{}',500,500)", params![id.to_string(),kind]).expect("private receipt");
+            Ok::<_,StoreError>(())
+        }, sqlite::unavailable).await.expect("insert");
+        for read in [
+            store.get_operation(owner.clone(), id).await,
+            store.get_operation_with_items(owner.clone(), id).await,
+            store
+                .cancel_operation(owner.clone(), id, Revision::INITIAL, key(kind), 501)
+                .await
+                .map(|(op, _)| op),
+        ] {
+            assert_eq!(
+                read.expect_err("ordinary action is not a task").kind(),
+                alcomd_application::StoreErrorKind::OperationNotFound
+            );
+        }
+    }
     let mut active = vec![];
     for i in 0..125 {
         let operation = store

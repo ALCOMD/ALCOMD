@@ -135,6 +135,7 @@
                 "extension_plan_stale",
                 "extension_recovery_required",
                 "operation_not_found",
+                "operation_cancelled",
                 "operation_not_cancellable",
                 "operation_cancelled",
                 "event_cursor_expired",

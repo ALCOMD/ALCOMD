@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::package::{LegacyMetadata, validate_extracted_package};
 use crate::staging_package::{
-    PACKAGE_DOWNLOAD_CONCURRENCY, extract_package_objects, fetch_package_objects, run_ordered_jobs,
+    PACKAGE_DOWNLOAD_CONCURRENCY, fetch_package_object, run_ordered_jobs, stage_packages,
 };
 use crate::{
     PackageCache, ResolveError, ResolveRequest, VpmReader, build_bulk_plan, build_reinstall_plan,
@@ -571,6 +571,19 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             .next_filesystem_journal_step(operation_id)
             .await?;
         let attempt = transaction_root.join(format!("attempt-{next_step:020}"));
+        // Acceptance belongs to the original Apply transaction. Each preparation
+        // attempt reserves its own step before a worker can write to staging.
+        append_phase(
+            &self.store,
+            &plan,
+            operation_id,
+            &mut next_step,
+            FilesystemPhase::PreflightComplete,
+            JournalState::Completed,
+            &project_identity_key,
+            "{}".into(),
+        )
+        .await?;
         std::fs::create_dir(&attempt)
             .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
         let staging = attempt.join("staging");
@@ -580,8 +593,16 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
         sync_directories(&[&attempt, &transaction_root])?;
 
-        let sources = pin_apply_archives(
-            &self.cache,
+        write_marker(
+            &attempt,
+            &AttemptMarker::new(
+                &plan,
+                FilesystemPhase::PreflightComplete,
+                JournalState::Completed,
+            ),
+            next_step - 1,
+        )?;
+        let sources = resolve_apply_sources(
             &self.store,
             &source_owner,
             self.reader.package_settings().await?,
@@ -592,7 +613,55 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
                 .collect(),
         )
         .await?;
-        let archives = fetch_package_objects(&self.cache, Some(&locks), sources).await?;
+        crate::staging_package::validate_package_targets(&plan.change_set)?;
+        let count = sources.len();
+        // Removal moves each package directory as one atomic unit. Don't scan
+        // or delete the rollback copy merely to simulate byte progress.
+        let removal = (count == 0 && !plan.change_set.mutations.is_empty())
+            .then(|| alcomd_application::Work::new(5, 92));
+        if let Some(work) = &removal {
+            work.report(
+                0,
+                Some(
+                    (plan.change_set.mutations.len() + plan.change_set.legacy_removals.len())
+                        as u64,
+                ),
+            );
+            work.flush(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Files,
+            )
+            .await;
+        }
+        if count > 0 {
+            let root = alcomd_application::Work::new(5, 90);
+            let jobs = crate::staging_package::package_jobs(sources, &root);
+            let prepare = stage_packages(&staging, jobs, |source, work| {
+                let owner = source_owner.clone();
+                let store = self.store.clone();
+                let cache = self.cache.tracking(&work);
+                let locks = locks.clone();
+                async move {
+                    if store
+                        .cancellation_requested(operation_id)
+                        .await
+                        .map_err(|err| M4Error::from(err.kind()))?
+                    {
+                        return Err(M4Error::new(M4ErrorCode::OperationCancelled));
+                    }
+                    let source = pin_apply_archive(&cache, &store, owner, source).await?;
+                    fetch_package_object(&cache, Some(&locks), &source).await
+                }
+            });
+            root.track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Packages,
+                prepare,
+            )
+            .await?;
+        }
         append_phase(
             &self.store,
             &plan,
@@ -601,7 +670,7 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             FilesystemPhase::ArchiveReady,
             JournalState::Completed,
             &project_identity_key,
-            format!("{{\"objects\":{}}}", archives.len()),
+            format!("{{\"objects\":{}}}", count),
         )
         .await
         .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
@@ -616,7 +685,6 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
         )?;
         test_kill_gate(&attempt, "archive_ready")?;
 
-        extract_package_objects(&staging, &plan.change_set, &archives).await?;
         append_phase(
             &self.store,
             &plan,
@@ -761,8 +829,36 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
             &installed_legacy,
             false,
         )?;
-        let replaced = quarantine_legacy(&root, &attempt, &plan)
-            .and_then(|()| replace_packages(&packages_root, &staging, &backup, &attempt, &plan));
+        let replaced = if let Some(work) = removal {
+            let mutation_plan = plan.clone();
+            let directory = root.clone();
+            let workspace = attempt.clone();
+            let packages = packages_root.clone();
+            let reporter = work.clone();
+            let replace = tokio::task::spawn_blocking(move || {
+                quarantine_legacy(&directory, &workspace, &mutation_plan, Some(&reporter))?;
+                replace_packages(
+                    &packages,
+                    &staging,
+                    &backup,
+                    &workspace,
+                    &mutation_plan,
+                    Some(&reporter),
+                )
+            });
+            work.track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Files,
+                replace,
+            )
+            .await
+            .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?
+        } else {
+            quarantine_legacy(&root, &attempt, &plan, None).and_then(|()| {
+                replace_packages(&packages_root, &staging, &backup, &attempt, &plan, None)
+            })
+        };
         if let Err(error) = replaced {
             rollback_attempt(&packages_root, &manifest_path, &attempt, &plan)?;
             append_phase(
@@ -941,12 +1037,15 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
         root: &Path,
         locks: &ResourceLockCoordinator,
     ) -> Result<(ProjectRecord, ResourceLockGuards), M4Error> {
-        let guards = locks
-            .acquire(vec![
+        let guards = alcomd_application::await_resource(
+            &self.store,
+            operation_id,
+            locks.acquire(vec![
                 ResourceKey::Project(plan.project_id),
                 ResourceKey::Operation(operation_id),
-            ])
-            .await;
+            ]),
+        )
+        .await;
         let project = self
             .store
             .get_package_operation_project(operation_id)
@@ -1566,8 +1665,7 @@ fn legacy_package_ids(
 /// Resolve unknown archive digests only after the user has accepted the plan.
 /// The immutable plan retains its original source observation; the existing
 /// source pin store binds every observed digest to that exact observation.
-async fn pin_apply_archives(
-    cache: &PackageCache,
+async fn resolve_apply_sources(
     store: &impl M4Store,
     owner: &PrincipalId,
     settings: alcomd_application::ConfigPackageSettings,
@@ -1604,50 +1702,42 @@ async fn pin_apply_archives(
             }
         }
     }
-    let acquired = run_ordered_jobs(sources, PACKAGE_DOWNLOAD_CONCURRENCY, |mut source| {
-        let cache = cache.clone();
-        async move {
-            let mut observed = false;
-            if let alcomd_application::PackageSourcePin::Repository(pin) = &mut source
-                && pin.archive_sha256.is_none()
-            {
-                let digest = cache
-                    .download_first(
-                        &pin.artifact_url,
-                        &pin.package_id,
-                        &pin.version,
-                        crate::cache::ArchiveHeaders {
-                            repository: pin.credential_reference.as_deref(),
-                            package: pin.download_headers.as_ref().map(|headers| {
-                                crate::cache::PackageHeaderLookup {
-                                    source_identity: &pin.source_identity,
-                                    local_path: headers.local_path.as_deref(),
-                                    package_id: &pin.package_id,
-                                    version: &pin.version,
-                                    fingerprint: &pin.manifest_fingerprint,
-                                }
-                            }),
-                        },
-                    )
-                    .await
-                    .map_err(map_cache_error)?;
-                pin.archive_sha256 = Some(digest);
-                observed = true;
-            }
-            Ok((source, observed))
-        }
-    })
-    .await?;
-    let mut sources = Vec::with_capacity(acquired.len());
-    for (source, observed) in acquired {
-        if observed && let alcomd_application::PackageSourcePin::Repository(pin) = &source {
-            store
-                .pin_repository_archive(owner.clone(), pin.clone())
-                .await?;
-        }
-        sources.push(source);
-    }
     Ok(sources)
+}
+
+async fn pin_apply_archive(
+    cache: &PackageCache,
+    store: &impl M4Store,
+    owner: PrincipalId,
+    mut source: alcomd_application::PackageSourcePin,
+) -> Result<alcomd_application::PackageSourcePin, M4Error> {
+    if let alcomd_application::PackageSourcePin::Repository(pin) = &mut source
+        && pin.archive_sha256.is_none()
+    {
+        let digest = cache
+            .download_first(
+                &pin.artifact_url,
+                &pin.package_id,
+                &pin.version,
+                crate::cache::ArchiveHeaders {
+                    repository: pin.credential_reference.as_deref(),
+                    package: pin.download_headers.as_ref().map(|headers| {
+                        crate::cache::PackageHeaderLookup {
+                            source_identity: &pin.source_identity,
+                            local_path: headers.local_path.as_deref(),
+                            package_id: &pin.package_id,
+                            version: &pin.version,
+                            fingerprint: &pin.manifest_fingerprint,
+                        }
+                    }),
+                },
+            )
+            .await
+            .map_err(map_cache_error)?;
+        pin.archive_sha256 = Some(digest);
+        store.pin_repository_archive(owner, pin.clone()).await?;
+    }
+    Ok(source)
 }
 
 pub(crate) async fn pin_resolution_archives(
@@ -1912,6 +2002,7 @@ fn replace_packages(
     backup: &Path,
     attempt: &Path,
     plan: &PackagePlanRecord,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<(), M4Error> {
     for mutation in &plan.change_set.mutations {
         let target = packages_root.join(&mutation.package_id);
@@ -1926,6 +2017,9 @@ fn replace_packages(
                     .contains(&mutation.package_id))
         {
             require_absent(&target)?;
+            if let Some(work) = progress {
+                work.advance(1);
+            }
             continue;
         }
         let backup_target = backup.join(&mutation.package_id);
@@ -1958,6 +2052,9 @@ fn replace_packages(
         }
         alcomd_platform::sync_directory(packages_root)
             .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
+        if let Some(work) = progress {
+            work.advance(1);
+        }
     }
     Ok(())
 }
@@ -2024,7 +2121,12 @@ fn require_absent(path: &Path) -> Result<(), M4Error> {
     }
 }
 
-fn quarantine_legacy(root: &Path, attempt: &Path, plan: &PackagePlanRecord) -> Result<(), M4Error> {
+fn quarantine_legacy(
+    root: &Path,
+    attempt: &Path,
+    plan: &PackagePlanRecord,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<(), M4Error> {
     if plan.change_set.legacy_removals.is_empty() {
         return Ok(());
     }
@@ -2053,6 +2155,9 @@ fn quarantine_legacy(root: &Path, attempt: &Path, plan: &PackagePlanRecord) -> R
                 .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
             sync_directories(&[parent, &vault])?;
             return stale("project_snapshot_changed");
+        }
+        if let Some(work) = progress {
+            work.advance(1);
         }
         test_kill_gate(attempt, "legacy_asset_quarantined")?;
     }
@@ -2113,7 +2218,7 @@ fn cleanup_legacy(root: &Path, attempt: &Path, plan: &PackagePlanRecord) -> Resu
                 std::fs::remove_file(&slot).map_err(recovery)?
             }
             alcomd_application::LegacyRemovalKind::Directory => {
-                alcomd_platform::project_delete_cleanup(&slot).map_err(|cause| {
+                alcomd_platform::project_delete_cleanup(&slot, || {}).map_err(|cause| {
                     M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause)
                 })?;
             }
@@ -2840,12 +2945,12 @@ mod tests {
         plan.change_set
             .validate_bounds()
             .expect("bound absent evidence");
-        replace_packages(&packages, &staging, &backup, &attempt, &plan)
+        replace_packages(&packages, &staging, &backup, &attempt, &plan, None)
             .expect("frozen absent target needs no filesystem mutation");
         let later = packages.join("com.example.fixture");
         std::fs::create_dir(&later).expect("later external package");
         std::fs::write(later.join("sentinel"), b"preserve later data").expect("external content");
-        assert!(replace_packages(&packages, &staging, &backup, &attempt, &plan).is_err());
+        assert!(replace_packages(&packages, &staging, &backup, &attempt, &plan, None).is_err());
         for _ in 0..2 {
             rollback_attempt(
                 &packages,

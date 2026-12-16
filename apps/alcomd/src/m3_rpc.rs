@@ -895,6 +895,7 @@ fn package(value: app::RepositoryPackageVersion) -> rpc::RepositoryPackageVersio
 pub(super) fn m3_error(id: String, error: app::M3Error) -> DispatchAction {
     use app::M3ErrorCode as C;
     let rpc_error = match error.code() {
+        C::OperationCancelled => rpc::RpcError::operation_cancelled(),
         C::PermissionDenied => rpc::RpcError::permission_denied(),
         C::RevisionConflict => rpc::RpcError::revision_conflict(),
         C::IdempotencyConflict => rpc::RpcError::idempotency_conflict(),
@@ -912,6 +913,7 @@ pub(super) fn m3_error(id: String, error: app::M3Error) -> DispatchAction {
 pub(super) fn m3_code(code: app::M3ErrorCode) -> &'static str {
     use app::M3ErrorCode as C;
     match code {
+        C::OperationCancelled => rpc::error_code::OPERATION_CANCELLED,
         C::PathEncodingUnsupported => rpc::error_code::PATH_ENCODING_UNSUPPORTED,
         C::ProjectNotFound => rpc::error_code::PROJECT_NOT_FOUND,
         C::ProjectNotRegistered => rpc::error_code::PROJECT_NOT_REGISTERED,

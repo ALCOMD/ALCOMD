@@ -177,7 +177,7 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         require(access, true)?;
         require_import_manage(access)?;
         let owner = ReviewOwner::current(access);
-        let (_control, stop) =
+        let (control, stop) =
             ImportGuard::start(&self.imports, (owner.0.clone(), request.key.clone()))?;
         let fingerprint = Sha256::digest(
             serde_json::to_vec(&(
@@ -251,107 +251,121 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         {
             return Err(CHANGED);
         }
-        let mut rows = prior
-            .as_ref()
-            .map_or_else(BTreeMap::new, |review| review.rows.clone());
-        let mut jobs = tokio::task::JoinSet::new();
-        let records: Arc<[_]> = records.into();
-        for entry in inspection.entries {
-            let line = entry.line;
-            if rows.get(&line).is_some_and(|row| {
-                !matches!(
-                    row.item.status,
-                    ImportReviewStatus::Failed | ImportReviewStatus::Unprocessed
-                )
-            }) {
-                continue;
-            }
-            if entry.source.is_none()
-                || (inspection.format == RepositoryListFormat::Legacy
-                    && entry.status != RepositoryListEntryStatus::Candidate)
-            {
-                continue;
-            }
-            let existing = records
-                .iter()
-                .find(|record| Some(&record.source) == entry.source.as_ref());
-            if existing.is_some()
-                && (inspection.format == RepositoryListFormat::Legacy
-                    || !request.overwrite_existing)
-            {
-                rows.insert(line, empty_row(line, ImportReviewStatus::Existing, None));
-                continue;
-            }
-            if *stop.borrow() {
-                rows.insert(line, empty_row(line, ImportReviewStatus::Unprocessed, None));
-                continue;
-            }
-            let (registry, access, records) =
-                (registry.clone(), access.clone(), Arc::clone(&records));
-            jobs.spawn(crate::m8_workflows::carry_workflow_authentication(
-                async move {
-                    match read_review_row(&access, &registry, entry, &records).await {
-                        Ok((observation, evidence)) => ready_row(line, observation, evidence),
-                        Err(error) => {
-                            empty_row(line, ImportReviewStatus::Failed, Some(error.code()))
-                        }
+        let mut batch = crate::Batch::new(crate::BatchKind::ReviewRepositories, Some(&request.key));
+        batch.stop = control.stop.clone();
+        batch.work.report(0, Some(inspection.entries.len() as u64));
+        batch
+            .run(&self.store, access.principal(), async {
+                let mut rows = prior
+                    .as_ref()
+                    .map_or_else(BTreeMap::new, |review| review.rows.clone());
+                let mut jobs = tokio::task::JoinSet::new();
+                let records: Arc<[_]> = records.into();
+                for entry in inspection.entries {
+                    let line = entry.line;
+                    if rows.get(&line).is_some_and(|row| {
+                        !matches!(
+                            row.item.status,
+                            ImportReviewStatus::Failed | ImportReviewStatus::Unprocessed
+                        )
+                    }) {
+                        batch.work.advance(1);
+                        continue;
                     }
-                },
-            ));
-            if jobs.len() == DOWNLOAD_CONCURRENCY {
-                collect_review_row(&mut jobs, &mut rows).await?;
-            }
-        }
-        while !jobs.is_empty() {
-            collect_review_row(&mut jobs, &mut rows).await?;
-        }
-        let mut budget = INITIAL_PACKAGE_BUDGET;
-        for row in rows.values_mut() {
-            if let Some(packages) = &mut row.item.packages {
-                packages.truncate(budget);
-                budget -= packages.len();
-            }
-        }
-        let id = OperationId::new();
-        let expires = Instant::now() + REVIEW_LIFETIME;
-        let items = rows.values().map(|row| row.item.clone()).collect();
-        let review = Review {
-            id,
-            owner: owner.clone(),
-            expires,
-            path: request.path,
-            fingerprint: request.fingerprint,
-            format: inspection.format,
-            overwrite: request.overwrite_existing,
-            rows,
-            configuration,
-            applying: tokio::sync::Mutex::new(()),
-        };
-        let mut state = self
-            .reviews
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state
-            .previews
-            .retain(|value| value.expires > Instant::now() && Some(value.id) != request.previous);
-        if state.previews.len() >= REVIEW_LIMIT {
-            state.previews.pop_front();
-        }
-        state.previews.push_back(Arc::new(review));
-        state
-            .receipts
-            .retain(|receipt| receipt.expires > Instant::now());
-        if state.receipts.len() >= REVIEW_LIMIT * 4 {
-            state.receipts.pop_front();
-        }
-        state.receipts.push_back(PreviewReceipt {
-            owner,
-            key: request.key,
-            fingerprint,
-            preview: id,
-            expires: expires + REVIEW_LIFETIME,
-        });
-        Ok(ImportReviewResult { id, items })
+                    if entry.source.is_none()
+                        || (inspection.format == RepositoryListFormat::Legacy
+                            && entry.status != RepositoryListEntryStatus::Candidate)
+                    {
+                        batch.work.advance(1);
+                        continue;
+                    }
+                    let existing = records
+                        .iter()
+                        .find(|record| Some(&record.source) == entry.source.as_ref());
+                    if existing.is_some()
+                        && (inspection.format == RepositoryListFormat::Legacy
+                            || !request.overwrite_existing)
+                    {
+                        rows.insert(line, empty_row(line, ImportReviewStatus::Existing, None));
+                        batch.work.advance(1);
+                        continue;
+                    }
+                    if *stop.borrow() {
+                        rows.insert(line, empty_row(line, ImportReviewStatus::Unprocessed, None));
+                        continue;
+                    }
+                    let (registry, access, records) =
+                        (registry.clone(), access.clone(), Arc::clone(&records));
+                    jobs.spawn(crate::m8_workflows::carry_workflow_authentication(
+                        async move {
+                            match read_review_row(&access, &registry, entry, &records).await {
+                                Ok((observation, evidence)) => {
+                                    ready_row(line, observation, evidence)
+                                }
+                                Err(error) => {
+                                    empty_row(line, ImportReviewStatus::Failed, Some(error.code()))
+                                }
+                            }
+                        },
+                    ));
+                    if jobs.len() == DOWNLOAD_CONCURRENCY {
+                        collect_review_row(&mut jobs, &mut rows).await?;
+                        batch.work.advance(1);
+                    }
+                }
+                while !jobs.is_empty() {
+                    collect_review_row(&mut jobs, &mut rows).await?;
+                    batch.work.advance(1);
+                }
+                let mut budget = INITIAL_PACKAGE_BUDGET;
+                for row in rows.values_mut() {
+                    if let Some(packages) = &mut row.item.packages {
+                        packages.truncate(budget);
+                        budget -= packages.len();
+                    }
+                }
+                let id = OperationId::new();
+                let expires = Instant::now() + REVIEW_LIFETIME;
+                let items = rows.values().map(|row| row.item.clone()).collect();
+                let review = Review {
+                    id,
+                    owner: owner.clone(),
+                    expires,
+                    path: request.path,
+                    fingerprint: request.fingerprint,
+                    format: inspection.format,
+                    overwrite: request.overwrite_existing,
+                    rows,
+                    configuration,
+                    applying: tokio::sync::Mutex::new(()),
+                };
+                let mut state = self
+                    .reviews
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.previews.retain(|value| {
+                    value.expires > Instant::now() && Some(value.id) != request.previous
+                });
+                if state.previews.len() >= REVIEW_LIMIT {
+                    state.previews.pop_front();
+                }
+                state.previews.push_back(Arc::new(review));
+                state
+                    .receipts
+                    .retain(|receipt| receipt.expires > Instant::now());
+                if state.receipts.len() >= REVIEW_LIMIT * 4 {
+                    state.receipts.pop_front();
+                }
+                state.receipts.push_back(PreviewReceipt {
+                    owner,
+                    key: request.key,
+                    fingerprint,
+                    preview: id,
+                    expires: expires + REVIEW_LIFETIME,
+                });
+                Ok(ImportReviewResult { id, items })
+            })
+            .await
     }
 
     pub async fn list_import_packages<R: M3ReadAdapter>(
@@ -410,7 +424,7 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         require(access, true)?;
         require_import_manage(access)?;
         let owner = ReviewOwner::current(access);
-        let (_control, stop) = ImportGuard::start(&self.imports, (owner.0.clone(), key.clone()))?;
+        let (control, stop) = ImportGuard::start(&self.imports, (owner.0.clone(), key.clone()))?;
         let fingerprint =
             serde_json::json!({"previewId": id, "credentialBinding": owner.1}).to_string();
         if let Some(receipt) = self
@@ -448,85 +462,101 @@ impl<S: RepositoryListStore + M3RegistryStore, F: RepositoryListFiles>
         {
             return Err(RepositoryListError("store_unavailable"));
         }
-        self.store
-            .save_repository_import_receipt(
-                owner.0.clone(),
-                key.clone(),
-                fingerprint.clone(),
-                RepositoryImportReceipt::pending(native),
-                crate::m3_time_ms().map_err(receipt_error)?,
-            )
+        let mut batch = crate::Batch::new(crate::BatchKind::ImportRepositories, Some(&key));
+        batch.stop = control.stop.clone();
+        batch.work.report(0, Some(inspection.entries.len() as u64));
+        batch
+            .run(&self.store, access.principal(), async {
+                self.store
+                    .save_repository_import_receipt(
+                        owner.0.clone(),
+                        key.clone(),
+                        fingerprint.clone(),
+                        RepositoryImportReceipt::pending(native),
+                        crate::m3_time_ms().map_err(receipt_error)?,
+                    )
+                    .await
+                    .map_err(receipt_error)?;
+                self.reviews
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .previews
+                    .retain(|value| value.id != id);
+                let result = if inspection.entries.is_empty() {
+                    Ok(Vec::new())
+                } else if native {
+                    self.import_configuration(
+                        access,
+                        registry,
+                        inspection,
+                        key.clone(),
+                        stop,
+                        review.overwrite,
+                        &evidence,
+                        review.configuration.ok_or(CHANGED)?,
+                        &batch.work,
+                    )
+                    .await
+                } else {
+                    let lines: Vec<_> = inspection.entries.iter().map(|entry| entry.line).collect();
+                    let urls = inspection
+                        .entries
+                        .into_iter()
+                        .filter_map(|entry| {
+                            let (
+                                Some(RepositorySource::Remote { url }),
+                                ReviewedRepository::New(digest),
+                            ) = (entry.source, evidence[&entry.line])
+                            else {
+                                return None;
+                            };
+                            Some((url, entry.credentials, Some(digest)))
+                        })
+                        .collect();
+                    registry
+                        .register_reviewed_repository_list(
+                            access,
+                            urls,
+                            key.clone(),
+                            Some(stop),
+                            Some(&batch.work),
+                        )
+                        .await
+                        .map(|items| lines.into_iter().zip(items).collect())
+                        .map_err(|error| {
+                            RepositoryListError(match error.code() {
+                                M3ErrorCode::PermissionDenied => "permission_denied",
+                                M3ErrorCode::RepositorySourceInvalid => "repository_list_invalid",
+                                M3ErrorCode::StoreUnavailable => "store_unavailable",
+                                _ => "internal_error",
+                            })
+                        })
+                }
+                .map(|mut applied| {
+                    applied.extend(
+                        review
+                            .rows
+                            .values()
+                            .filter(|row| row.item.status == ImportReviewStatus::Existing)
+                            .map(|row| (row.item.line, RepositoryBatchItem::Existing)),
+                    );
+                    applied.sort_by_key(|(line, _)| *line);
+                    applied
+                });
+                let items = result?;
+                self.store
+                    .save_repository_import_receipt(
+                        owner.0,
+                        key,
+                        fingerprint,
+                        RepositoryImportReceipt::completed(native, &items),
+                        crate::m3_time_ms().map_err(receipt_error)?,
+                    )
+                    .await
+                    .map_err(receipt_error)?;
+                Ok(items)
+            })
             .await
-            .map_err(receipt_error)?;
-        self.reviews
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .previews
-            .retain(|value| value.id != id);
-        let result = if inspection.entries.is_empty() {
-            Ok(Vec::new())
-        } else if native {
-            self.import_configuration(
-                access,
-                registry,
-                inspection,
-                key.clone(),
-                stop,
-                review.overwrite,
-                &evidence,
-                review.configuration.ok_or(CHANGED)?,
-            )
-            .await
-        } else {
-            let lines: Vec<_> = inspection.entries.iter().map(|entry| entry.line).collect();
-            let urls = inspection
-                .entries
-                .into_iter()
-                .filter_map(|entry| {
-                    let (Some(RepositorySource::Remote { url }), ReviewedRepository::New(digest)) =
-                        (entry.source, evidence[&entry.line])
-                    else {
-                        return None;
-                    };
-                    Some((url, entry.credentials, Some(digest)))
-                })
-                .collect();
-            registry
-                .register_reviewed_repository_list(access, urls, key.clone(), Some(stop))
-                .await
-                .map(|items| lines.into_iter().zip(items).collect())
-                .map_err(|error| {
-                    RepositoryListError(match error.code() {
-                        M3ErrorCode::PermissionDenied => "permission_denied",
-                        M3ErrorCode::RepositorySourceInvalid => "repository_list_invalid",
-                        M3ErrorCode::StoreUnavailable => "store_unavailable",
-                        _ => "internal_error",
-                    })
-                })
-        }
-        .map(|mut applied| {
-            applied.extend(
-                review
-                    .rows
-                    .values()
-                    .filter(|row| row.item.status == ImportReviewStatus::Existing)
-                    .map(|row| (row.item.line, RepositoryBatchItem::Existing)),
-            );
-            applied.sort_by_key(|(line, _)| *line);
-            applied
-        });
-        let items = result?;
-        self.store
-            .save_repository_import_receipt(
-                owner.0,
-                key,
-                fingerprint,
-                RepositoryImportReceipt::completed(native, &items),
-                crate::m3_time_ms().map_err(receipt_error)?,
-            )
-            .await
-            .map_err(receipt_error)?;
-        Ok(items)
     }
 
     fn review(

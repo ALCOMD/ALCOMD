@@ -106,39 +106,51 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> RepositoryAutoRefresh<S, R> {
             .map(|record| record.repository_id)
             .collect::<Vec<_>>();
         drop(attempts);
-        let mut pending = jobs.into_iter();
-        let mut running = tokio::task::JoinSet::new();
-        let mut outcomes = Vec::new();
-        loop {
-            while running.len() < DOWNLOAD_CONCURRENCY {
-                let Some(id) = pending.next() else {
-                    break;
-                };
-                let registry = self.registry.clone();
-                let access = access.clone();
-                running.spawn(async move {
-                    let key = IdempotencyKey::parse(OperationId::new().to_string())
-                        .map_err(|_| M3ErrorCode::Internal);
-                    let result = match key {
-                        Ok(key) => with_log_caller(
-                            registry.store.clone(),
-                            &access,
-                            registry.refresh_repository_if_stale(&access, id, key),
-                        )
-                        .await
-                        .map_err(|error| error.code()),
-                        Err(code) => Err(code),
-                    };
-                    (id, result)
-                });
-            }
-            match running.join_next().await {
-                Some(Ok(outcome)) => outcomes.push(outcome),
-                Some(Err(_)) => return Err(M3Error::new(M3ErrorCode::Internal)),
-                None => break,
-            }
+        if jobs.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(outcomes)
+        let batch = crate::Batch::new(crate::BatchKind::RefreshRepositories, None);
+        batch.work.report(0, Some(jobs.len() as u64));
+        batch
+            .run(&self.registry.store, access.principal(), async {
+                let mut pending = jobs.into_iter();
+                let mut running = tokio::task::JoinSet::new();
+                let mut outcomes = Vec::new();
+                loop {
+                    while !batch.stopped() && running.len() < DOWNLOAD_CONCURRENCY {
+                        let Some(id) = pending.next() else {
+                            break;
+                        };
+                        let registry = self.registry.clone();
+                        let access = access.clone();
+                        running.spawn(async move {
+                            let key = IdempotencyKey::parse(OperationId::new().to_string())
+                                .map_err(|_| M3ErrorCode::Internal);
+                            let result = match key {
+                                Ok(key) => with_log_caller(
+                                    registry.store.clone(),
+                                    &access,
+                                    registry.refresh_repository_if_stale(&access, id, key),
+                                )
+                                .await
+                                .map_err(|error| error.code()),
+                                Err(code) => Err(code),
+                            };
+                            (id, result)
+                        });
+                    }
+                    match running.join_next().await {
+                        Some(Ok(outcome)) => {
+                            outcomes.push(outcome);
+                            batch.work.advance(1);
+                        }
+                        Some(Err(_)) => return Err(M3Error::new(M3ErrorCode::Internal)),
+                        None => break,
+                    }
+                }
+                Ok(outcomes)
+            })
+            .await
     }
 }
 

@@ -22,9 +22,9 @@ use alcomd_protocol::{
     ConnectionRole, ErrorResponse, Event, EventsListParams, EventsListResult, HelloParams,
     HelloResult, METHOD_EVENTS_LIST, METHOD_OPERATIONS_CANCEL, METHOD_OPERATIONS_GET,
     METHOD_OPERATIONS_LIST, METHOD_STATE_CHECK, METHOD_SYSTEM_HELLO, METHOD_SYSTEM_STATUS,
-    Operation, OperationAccepted, OperationProgress, OperationState, OperationWriteResult,
-    OperationsCancelParams, OperationsGetParams, OperationsListCursor, OperationsListParams,
-    OperationsListResult, PackageOperationPhase, RPC_VERSION, RequestEnvelope, RpcError,
+    Operation, OperationAccepted, OperationPhase, OperationProgress, OperationState,
+    OperationWriteResult, OperationsCancelParams, OperationsGetParams, OperationsListCursor,
+    OperationsListParams, OperationsListResult, RPC_VERSION, RequestEnvelope, RpcError,
     StateCheckParams, SuccessResponse, SystemStatusResult, decode_frame_length, encode_frame,
 };
 use alcomd_store::StateStoreHandle;
@@ -1190,14 +1190,14 @@ async fn dispatch_authenticated(
             applications.store.clone(),
             access,
             context,
-            dispatch_m2(request, state, applications, access),
+            Box::pin(dispatch_m2(request, state, applications, access)),
         )
         .await
     } else {
         alcomd_application::with_log_caller(
             applications.store.clone(),
             access,
-            dispatch_m2(request, state, applications, access),
+            Box::pin(dispatch_m2(request, state, applications, access)),
         )
         .await
     };
@@ -1383,8 +1383,11 @@ async fn dispatch_m2(
                 Ok(value) => value,
                 Err(_) => return invalid(request.id),
             };
-            match application.get_operation(access, operation_id).await {
-                Ok(operation) => match operation_to_rpc(operation) {
+            match application
+                .get_operation(access, operation_id, params.include_progress_items)
+                .await
+            {
+                Ok(operation) => match operation_snapshot(operation) {
                     Ok(operation) => success_action(request.id, operation, None),
                     Err(error) => error_action(Some(request.id), error, false),
                 },
@@ -1416,7 +1419,7 @@ async fn dispatch_m2(
                     let operations = page
                         .operations
                         .into_iter()
-                        .map(operation_to_rpc)
+                        .map(operation_snapshot)
                         .collect::<Result<Vec<_>, _>>();
                     match operations {
                         Ok(operations) => success_action(
@@ -1458,7 +1461,7 @@ async fn dispatch_m2(
                 .cancel_operation(access, operation_id, revision, key)
                 .await
             {
-                Ok((operation, replayed)) => match operation_to_rpc(operation) {
+                Ok((operation, replayed)) => match operation_snapshot(operation) {
                     Ok(operation) => success_action(
                         request.id,
                         OperationWriteResult {
@@ -1630,7 +1633,128 @@ fn require_capability(
     })
 }
 
-fn operation_to_rpc(record: OperationRecord) -> Result<Operation, RpcError> {
+fn operation_snapshot(record: OperationRecord) -> Result<Operation, RpcError> {
+    use alcomd_application::{WorkStage, WorkUnit};
+    use alcomd_protocol::{PackageProgress, PackageStage, ProgressUnit};
+    let measurement = record.measurement.as_ref();
+    // A weighted checkpoint carries no work counter. Do not turn a percentage
+    // into a second, fictitious number of steps alongside the overall bar.
+    let counter =
+        measurement.filter(|value| value.unit != WorkUnit::Percent || value.total.is_some());
+    let overall_percent = record.overall_percent();
+    let progress = if measurement.is_some()
+        || record.progress_phase.is_some()
+        || record.worker_phase.is_some()
+        || overall_percent.is_some()
+    {
+        let phase = if measurement
+            .is_some_and(|m| m.unit == WorkUnit::Packages && m.completed < m.total.unwrap_or(0))
+            && !record.state.is_terminal()
+        {
+            OperationPhase::PreparingPackages
+        } else if record.worker_phase.as_deref() == Some("archive_verified")
+            && measurement.is_some_and(|m| m.unit == WorkUnit::Bytes)
+            && !record.state.is_terminal()
+        {
+            OperationPhase::Extracting
+        } else if measurement.is_some_and(|m| m.unit == WorkUnit::Steps)
+            && record.progress_phase == Some(alcomd_application::FilesystemPhase::Accepted)
+        {
+            OperationPhase::Processing
+        } else if let Some(phase) = record
+            .worker_phase
+            .as_deref()
+            .or_else(|| record.progress_phase.map(|p| p.as_str()))
+        {
+            serde_json::from_value(serde_json::Value::String(phase.to_owned()))
+                .map_err(|_| RpcError::internal(OperationId::new().to_string()))?
+        } else if record.kind == "extensions.invoke" {
+            OperationPhase::ExtensionReport
+        } else {
+            OperationPhase::Processing
+        };
+        let items = measurement
+            .map(|value| value.items.as_slice())
+            .unwrap_or_default();
+        let package_activity = measurement.and_then(|m| m.activity).map(|activity| {
+            if record.state.is_terminal() {
+                alcomd_protocol::PackageActivity::default()
+            } else {
+                alcomd_protocol::PackageActivity {
+                    downloading: activity.downloading,
+                    verifying: activity.verifying,
+                    extracting: activity.extracting,
+                }
+            }
+        });
+        let unit = |value| match value {
+            WorkUnit::Bytes => ProgressUnit::Bytes,
+            WorkUnit::Files => ProgressUnit::Files,
+            WorkUnit::Packages => ProgressUnit::Packages,
+            WorkUnit::Percent => ProgressUnit::Percent,
+            WorkUnit::Steps => ProgressUnit::Steps,
+            WorkUnit::Tasks => ProgressUnit::Tasks,
+        };
+        Some(OperationProgress {
+            waiting_for: if record.state.is_terminal() {
+                None
+            } else {
+                use alcomd_application::WorkWait;
+                use alcomd_protocol::ProgressWait;
+                match measurement.and_then(|m| m.waiting) {
+                    Some(WorkWait::ResourceLock) => Some(ProgressWait::ResourceLock),
+                    Some(WorkWait::FileInventory) => Some(ProgressWait::FileInventory),
+                    None if phase == OperationPhase::UnityStarted => Some(ProgressWait::Unity),
+                    None if phase == OperationPhase::Draining => {
+                        Some(ProgressWait::ExtensionBackend)
+                    }
+                    None => None,
+                }
+            },
+            children: measurement
+                .into_iter()
+                .flat_map(|m| &m.children)
+                .map(|child| alcomd_protocol::ChildProgress {
+                    id: child.id,
+                    title: child.title.clone(),
+                    weight: child.weight,
+                    completed: child.work.map(|w| w.completed),
+                    total: child.work.and_then(|w| w.total),
+                    percent: child.work.and_then(|w| w.percentage()),
+                    unit: child.work.map(|w| unit(w.unit)),
+                })
+                .collect(),
+            phase,
+            revision: record.progress_revision,
+            overall_percent,
+            // Success seals the overall bar. A counter is always the last
+            // measured amount, including for partially reported child tasks.
+            completed: counter.map(|value| value.completed),
+            total: counter.and_then(|value| value.total),
+            unit: counter.map(|value| unit(value.unit)),
+            active_items: package_activity
+                .map(|counts| counts.downloading + counts.verifying + counts.extracting),
+            package_activity,
+            items: items
+                .iter()
+                .map(|item| PackageProgress {
+                    package_id: item.package_id.clone(),
+                    stage: match item.stage {
+                        WorkStage::Pending => PackageStage::Pending,
+                        WorkStage::Downloading => PackageStage::Downloading,
+                        WorkStage::Verifying => PackageStage::Verifying,
+                        WorkStage::Extracting => PackageStage::Extracting,
+                        WorkStage::Ready => PackageStage::Ready,
+                    },
+                    percent: item.percent,
+                    completed: item.completed,
+                    total: item.total,
+                })
+                .collect(),
+        })
+    } else {
+        None
+    };
     let result = record
         .result_json
         .map(|json| serde_json::from_str(&json))
@@ -1659,79 +1783,7 @@ fn operation_to_rpc(record: OperationRecord) -> Result<Operation, RpcError> {
         result,
         error_code: record.error_code,
         diagnostic_id: record.diagnostic_id,
-        progress: record.progress_phase.map(|phase| OperationProgress {
-            phase: match phase {
-                alcomd_application::FilesystemPhase::Accepted => PackageOperationPhase::Accepted,
-                alcomd_application::FilesystemPhase::PreflightComplete => {
-                    PackageOperationPhase::PreflightComplete
-                }
-                alcomd_application::FilesystemPhase::QuarantineIntent => {
-                    PackageOperationPhase::QuarantineIntent
-                }
-                alcomd_application::FilesystemPhase::RootQuarantined => {
-                    PackageOperationPhase::RootQuarantined
-                }
-                alcomd_application::FilesystemPhase::RegistryCommitIntent => {
-                    PackageOperationPhase::RegistryCommitIntent
-                }
-                alcomd_application::FilesystemPhase::InventoryReady => {
-                    PackageOperationPhase::InventoryReady
-                }
-                alcomd_application::FilesystemPhase::Archiving => PackageOperationPhase::Archiving,
-                alcomd_application::FilesystemPhase::ArchiveReady => {
-                    PackageOperationPhase::ArchiveReady
-                }
-                alcomd_application::FilesystemPhase::PublishIntent => {
-                    PackageOperationPhase::PublishIntent
-                }
-                alcomd_application::FilesystemPhase::ArchivePublished => {
-                    PackageOperationPhase::ArchivePublished
-                }
-                alcomd_application::FilesystemPhase::ArchiveVerified => {
-                    PackageOperationPhase::ArchiveVerified
-                }
-                alcomd_application::FilesystemPhase::Extracting => {
-                    PackageOperationPhase::Extracting
-                }
-                alcomd_application::FilesystemPhase::Staging => PackageOperationPhase::Staging,
-                alcomd_application::FilesystemPhase::StagingComplete => {
-                    PackageOperationPhase::StagingComplete
-                }
-                alcomd_application::FilesystemPhase::TargetPublished => {
-                    PackageOperationPhase::TargetPublished
-                }
-                alcomd_application::FilesystemPhase::ProjectRegistryCommitIntent => {
-                    PackageOperationPhase::ProjectRegistryCommitIntent
-                }
-                alcomd_application::FilesystemPhase::Extracted => PackageOperationPhase::Extracted,
-                alcomd_application::FilesystemPhase::Prepared => PackageOperationPhase::Prepared,
-                alcomd_application::FilesystemPhase::PackagesReplaced => {
-                    PackageOperationPhase::PackagesReplaced
-                }
-                alcomd_application::FilesystemPhase::VpmManifestCommitted => {
-                    PackageOperationPhase::VpmManifestCommitted
-                }
-                alcomd_application::FilesystemPhase::FilesystemCommitted => {
-                    PackageOperationPhase::FilesystemCommitted
-                }
-                alcomd_application::FilesystemPhase::StateCommitted => {
-                    PackageOperationPhase::StateCommitted
-                }
-                alcomd_application::FilesystemPhase::Deleting => PackageOperationPhase::Deleting,
-                alcomd_application::FilesystemPhase::CleanupComplete => {
-                    PackageOperationPhase::CleanupComplete
-                }
-                alcomd_application::FilesystemPhase::RollingBack => {
-                    PackageOperationPhase::RollingBack
-                }
-                alcomd_application::FilesystemPhase::RolledBack => {
-                    PackageOperationPhase::RolledBack
-                }
-                alcomd_application::FilesystemPhase::RecoveryRequired => {
-                    PackageOperationPhase::RecoveryRequired
-                }
-            },
-        }),
+        progress,
     })
 }
 

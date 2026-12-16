@@ -299,8 +299,71 @@ GUI 和 CLI 使用受平台保护的同账号端点，对应 `builtin:local-owne
 
 ### operations.get
 
-需要 capability `operations.v1` 与 permission `operations.read`。params 只有 `operationId`；只
-返回当前 Principal 可见的 Operation。结果字段由 `operation.schema.json` 冻结。
+任务接口只暴露 Core 受理的任务。同步命令 `desktop.focusProjectUnity`、`desktop.openProjectDirectory`、
+`desktop.openUnityHubDownload`、`settings.update`、`unity.hub.open` 和 `repositories.exportListFile`
+只写操作日志和内部执行回执，不产生任务事件。其内部标识对 get 和 cancel 返回 `operation_not_found`。
+list 在排序分页和计算 activeCount 之前排除普通操作。普通查询不会创建任务。
+
+需要 capability `operations.v1` 与 permission `operations.read`。必填 `operationId`。只返回当前 Principal
+可见的 Operation。可选布尔值 `includeProgressItems` 默认关闭，开启后返回该任务的逐包或扩展子任务明细。
+结果字段由 [Operation Schema](operation.schema.json) 冻结。
+
+#### 任务整体进度
+
+Core 以同一个 operationId 管理全过程。默认 `operations.get`、`operations.list` 和取消回执只给摘要。
+`progress.overallPercent` 是按已完成工作量和业务检查点聚合的整数百分比，缺省表示无法计量。
+只有 succeeded 可以达到 100。没有快照时不得推算进度。失败、取消和恢复不代表工作完成。
+`phase` 是当前工作或事务检查点，不能用来推算子任务的执行顺序。
+`completed` 和可选 `total` 表示当前计量阶段的实际读数，单位 `unit` 可以是 bytes、files、packages、steps、tasks 或 percent。
+切换阶段可改变单位和总数。总数未知时仍可显示计数。只有阶段检查点时可以有整体百分比而没有局部计数，例如不使用模板创建项目时的暂存完成。任务成功时整体为 100，计数保留最后的实际值。用户界面默认展示一条整体进度。
+没有 overallPercent 时允许显示线性忙碌条，同时展示已知的 completed 和 unit。不可据此推断百分比。没有上报计量的扩展任务也可正常完成。
+`waitingFor` 可为 `file_inventory`（清点文件，显示本阶段已清点条目数）、`resource_lock`（等待资源锁）、`unity`（等待 Unity 进程）或 `extension_backend`（等待扩展工作结束）。后三种等待保留整体进度，隐藏之前的局部计数。等待时不按时间填充进度。
+
+扩展可以通过[原生后端协议](../extensions/native-protocol-v1.md#独立任务进度)报告比例或工作量，也可以先登记一组有权重的子任务。
+分组时单位为 tasks，计数表示已完成的子任务数和总数。`children` 仅在请求明细时返回，最多 64 项。每项含 id、title、weight。
+尚未报告的子项没有计数。已报告的子项至少有 completed 和 unit，总量确定后才有 total 和 percent。权重只用于整体进度。
+
+多包操作使用 `packageActivity` 给出 downloading、verifying、extracting 的并发数量，
+`activeItems` 表示当前活跃项总数，`completed` 表示已经验证并暂存就绪的包数。
+明细 `items` 最多 1024 项，每项给出 packageId、stage、包内 percent 及当前阶段已处理字节 completed，
+已知总字节数时给出 total。pending 和 ready 阶段没有正在处理的字节。包内 100 表示准备就绪，
+项目写入和登记仍由父任务统一提交。终态的明细是最后一次观察，活跃数量为零。
+Core 按各阶段工作量汇总整体百分比。缓存命中不计入下载总量，校验按压缩字节、解压按未压缩字节加权。
+未知总量可随传输和归档检查更新估算。客户端直接呈现整体百分比，不能从就绪包数或包内百分比的平均值推算。
+进度中不传文件路径、凭据、地址或归档内容。
+
+按 `(operation.revision, operation.progress.revision)` 依次比较快照。生命周期和持久业务检查点
+沿用 Operation 修订。高频计量按任务约 150 ms 合并，工作结束时刷新，独立更新 progress.revision，
+不改变取消命令使用的 expectedRevision。事件和进度同事务提交。按事件 sequence 去重，收到
+`operation.progress` 后按 ID 重读，即便 aggregateRevision 未改变。断线重连重新取得活跃快照，
+不能将通知数量或到达时间当作完成量。重启后恢复依据仍为各业务事务日志。
+
+CLI 的 `operation follow` 和发起批次的命令在交互终端的 stderr 刷新整体进度，`--quiet` 关闭该显示。
+NDJSON 依次输出结构化快照与进度。使用 `operation get <id> --include-progress-items` 读取明细。
+MCP 的 `alcomd_get_operation` 接受 `include_progress_items`，字段使用 snake_case，
+`alcomd_list_operations` 只返回摘要。扩展任务运行时，可折算为百分比的报告在 `result.progress` 中提供整数百分比，
+可以先于任务完成达到 100。各客户端用 `progress.overallPercent` 显示整体进度，未成功时至多 99。
+外部结果未知时不再把此前报告当作已确认的进度。
+
+#### 批量任务
+
+以下批量工作在处理期间登记可查询的任务。调用者仍从对应 RPC 取得业务结果。项目刷新和清单导入可直接重放完整回执，重放时不再登记任务。仓库刷新依次核对各仓库的回执，Unity 安装发现需重新核对候选身份集合，这两种批次重新执行检查时会登记任务。失败行、跳过项和部分成功以各业务结果为准，批次成功表示处理结束。
+
+| kind | Core 计量 |
+| --- | --- |
+| `repositories.refreshAll` | 按本批仓库刷新结束数计量，单仓失败也计入已处理。独立的定期刷新只在有到期仓库时受理。 |
+| `repositories.listImport.preview` | 按读取、复用或筛除的清单项计量。 |
+| `repositories.listImport.apply` | 按确认后需处理的条目计量，未处理项不计入已处理。 |
+| `projects.refreshAll` | 从已登记项目的刷新数量推进到目录发现与登记数量，扫描复用同一任务。 |
+| `projects.discover` | 自动扫描产生候选目录时登记，按已检查的候选数计量。该标识只用于任务类型，没有同名 RPC。 |
+| `unity.installations.refresh` | 按已核验的安装候选项计量。 |
+
+调用前订阅事件。显式请求的 `operation.created` 以 aggregateId 标识任务，payload 包含 state、kind 和 batchTag。
+batchTag 是方法名、一个 LF 和原幂等键拼接后的 UTF-8 字节的 SHA-256 小写十六进制摘要。
+调用者核对 kind 和 batchTag 后按 ID 读进度，不依据时间、列表首项或同名方法猜测。
+自动扫描与维护没有 batchTag。任务事件和查询均遵循 Principal 可见性。业务结果和敏感输入不进入关联标签。
+停止操作只阻止后续工作，已发出的写入以实际结果为准。清单导入的专用停止命令与 `operations.cancel` 使用同一停止信号。
+批次执行失败用 `batch_failed`，丢失执行上下文用 `batch_interrupted`。原请求返回对应业务错误或逐项结果。
 
 ### operations.list
 
@@ -386,7 +449,7 @@ events.closed 携带明确错误和 retryable。非法帧、未知通知、协�
 Operation 状态为：queued、planning、waiting_for_input、running、cancelling、succeeded、failed、
 cancelled、interrupted、recovering。M2 `state.check` 不进入 planning/waiting_for_input。终态不可变。
 
-- revision 从 1 开始，公开变化递增；no-op 与幂等重放不递增。
+- revision 从 1 开始，生命周期与事务检查点变化递增。progress.revision 从 0 开始，独立计量变化递增。no-op 与幂等重放不递增。
 - 既有 Operation 写命令必须携带 expectedRevision；stale 返回 `revision_conflict`。
 - Event aggregateRevision 等于提交后的 revision。
 - 公开 u64 在 store 限制为 SQLite signed i64 正整数范围。
@@ -424,6 +487,7 @@ Core 返回的业务结果继续使用业务错误码，包括 `external_write_o
 | `idempotency_conflict` | 同 scope key 对应不同 fingerprint |
 | `operation_not_found` | 当前 Principal 可见范围中不存在该 Operation |
 | `operation_not_cancellable` | Operation 已终态或当前转换不能取消 |
+| `operation_cancelled` | 批量刷新或发现已按取消请求停止 |
 | `event_cursor_expired` | 未来 retention 后 cursor 过旧；M2 当前不产生 |
 | `data_schema_unsupported` | store Schema 高于当前支持版本；启动期 fail closed |
 | `store_unavailable` | daemon ready 后 store 操作失败 |
@@ -634,7 +698,8 @@ identity、manifest fingerprint、package version、artifact URL 与 SHA-256。�
 成功接受返回 `{operationId,replayed}`。永久幂等 scope 仍为
 `(PrincipalId, packages.applyPlan, idempotencyKey)`；fingerprint 绑定 planId 和原计划的内容修订。
 请求连接断开不取消已返回的 OperationId。Apply Operation kind 是 `packages.apply`，复用 M2 state、
-revision、Event、cancel/recovery 语义；公开 progress 只暴露脱敏 phase，不含完整 path/URL/entry。
+revision、Event、cancel/recovery 语义。每个包在自身归档就绪后即可解压并验证，下载与解压分别限制并发。
+缓存命中仍须验证。全部包都就绪后才允许项目提交。任务整体进度遵循 operations.get 的进度合同。
 
 仓库声明 `zipSHA256` 时接受 64-lower-hex SHA-256 并严格比对，畸形值返回 `package_hash_required`。
 字段缺省时在确认后的首次下载中本地固定摘要；Plan 中的仓库 `archiveSha256` 可省略。
@@ -680,8 +745,7 @@ Unity/source/hash/cache/archive/path、Plan、refresh 与 project transaction �
 允许安全 subreason、opaque ID 和 revision，不得包含完整路径、credential/header、raw manifest、
 archive、SQL 或 parser/OS debug。未知错误仍为 `internal_error + diagnosticId`。
 
-完整 DTO、长度与枚举由 `m4-package-transaction.schema.json` 冻结。新增 method/capability/可选
-Operation progress 是兼容增加；M1-M3 字段与方法语义不变。
+包计划 DTO、长度与枚举由 `m4-package-transaction.schema.json` 冻结。任务进度由 `operation.schema.json` 统一定义。
 
 ## 19. M5 contract-first 兼容增加：Unity registry 与 launch
 
@@ -1137,7 +1201,7 @@ owner仅为内部归属，不在条目中暴露；operationId仅关联已接受�
 
 更新计划的 `updateReview` 绑定原安装版本记录。它给出前一版本、来源、运行模式、新旧作者联系方式与发生变化的页面、CLI、MCP、仓库 URL 和模板键。仓库改源时显示受影响的旧、新地址。模板按键和归档摘要比较，同名内容变化也会列出。确认和稍后恢复查看同一冻结快照。缺少 previousSource 表示原包来自本地文件。
 
-程序独立工作使用[后端协议](../extensions/native-protocol-v1.md)的 task.start 登记为 `extensions.invoke` 任务。使用 operations.get、operations.list、operations.cancel 查询或请求取消。任务结果中的 progress 是 0–100 的整数百分比。扩展完成报告使用 extension_report。进程中断后由 Core 确认的未知外部效果使用 core_observation 与 write_outcome_unknown。
+程序独立工作使用[后端协议](../extensions/native-protocol-v1.md)的 task.start 登记为 `extensions.invoke` 任务。使用 operations.get、operations.list、operations.cancel 查询或请求取消。上报比例、计数和子任务的显示遵循[任务整体进度](#任务整体进度)。扩展完成报告使用 extension_report。进程中断后由 Core 确认的未知外部效果使用 core_observation 与 write_outcome_unknown。
 
 ## M8 directory subscriptions and transport observations
 

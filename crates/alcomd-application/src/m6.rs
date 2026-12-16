@@ -604,7 +604,7 @@ pub trait M6RuntimeAdapter: Clone + Send + Sync + 'static {
         installation_maintenance: bool,
     ) -> impl Future<Output = Result<(), M6Error>> + Send;
 }
-pub trait M6Store: Clone + Send + Sync + 'static {
+pub trait M6Store: crate::ProgressStore + Clone + Send + Sync + 'static {
     fn list_extensions(
         &self,
         owner: PrincipalId,
@@ -1515,10 +1515,12 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
     async fn run(&self, operation: OperationId) -> Result<(), M6Error> {
         let plan = self.store.begin_apply(operation, m6_time_ms()?).await?;
         let id = plan.evidence.extension_id.clone();
-        let _guard = self
-            .locks
-            .acquire(vec![ResourceKey::Extension(id.clone())])
-            .await;
+        let _guard = crate::await_resource(
+            &self.store,
+            operation,
+            self.locks.acquire(vec![ResourceKey::Extension(id.clone())]),
+        )
+        .await;
         if !self
             .store
             .filesystem_journal_has_phase(operation, ExtensionJournalPhase::StateCommitted)

@@ -104,7 +104,12 @@ async fn restore_accepts_an_independent_zip_and_rejects_a_wrapped_or_changed_sou
     let operation = OperationId::new();
     assert_eq!(
         engine
-            .stage_restore(operation, request, BackupCancellation::default())
+            .stage_restore(
+                operation,
+                request,
+                alcomd_application::Work::new(10, 85),
+                BackupCancellation::default()
+            )
             .await
             .expect_err("operation must reject invalid input")
             .code(),
@@ -118,7 +123,12 @@ async fn restore_accepts_an_independent_zip_and_rejects_a_wrapped_or_changed_sou
         .expect("valid isolated fixture or result");
     let operation = OperationId::new();
     let staged = engine
-        .stage_restore(operation, request.clone(), BackupCancellation::default())
+        .stage_restore(
+            operation,
+            request.clone(),
+            alcomd_application::Work::new(10, 85),
+            BackupCancellation::default(),
+        )
         .await
         .expect("valid isolated fixture or result");
     fs::create_dir(&target).expect("valid isolated fixture or result");
@@ -171,7 +181,12 @@ async fn restore_reads_payload_after_acceptance_and_never_publishes_corrupt_cont
         .expect("bounded admission only reads authority and ZIP structure");
     let operation = OperationId::new();
     let failure = engine
-        .stage_restore(operation, request, BackupCancellation::default())
+        .stage_restore(
+            operation,
+            request,
+            alcomd_application::Work::new(10, 85),
+            BackupCancellation::default(),
+        )
         .await
         .expect_err("task must reject damaged file bytes");
     assert_eq!(failure.code(), M5BackupErrorCode::BackupIntegrityMismatch);
@@ -197,7 +212,12 @@ async fn stale_restore_stage_cannot_remove_an_unowned_directory() {
         .expect("valid project archive");
     let operation = OperationId::new();
     let staged = engine
-        .stage_restore(operation, request.clone(), BackupCancellation::default())
+        .stage_restore(
+            operation,
+            request.clone(),
+            alcomd_application::Work::new(10, 85),
+            BackupCancellation::default(),
+        )
         .await
         .expect("owned stage ready");
     fs::rename(&staged.staging_root, fixture.0.join("Previous stage"))

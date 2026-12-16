@@ -35,23 +35,30 @@ impl app::M5UnityPlatform for PlatformUnityAdapter {
 
     async fn discover_installations(
         &self,
+        progress: app::Work,
+        stop: tokio::sync::watch::Receiver<bool>,
     ) -> Result<Vec<app::UnityInstallationObservation>, app::M5UnityError> {
-        tokio::task::spawn_blocking(alcomd_platform::discover_unity_executables)
-            .await
-            .map_err(|error| invalid_installation().with_source(error))?
-            .map_err(|error| installation_validation_error(error.kind()).with_source(error))?
-            .into_iter()
-            .map(|discovered| {
-                let value = discovered.executable;
-                let path = value.executable_path().to_path_buf();
-                let source = if discovered.from_official_list {
-                    app::UnitySourceKind::UnityCliHint
-                } else {
-                    app::UnitySourceKind::KnownInstallRoot
-                };
-                observation(value, source).map_err(|error| error.with_path(path.to_string_lossy()))
+        tokio::task::spawn_blocking(move || {
+            alcomd_platform::discover_unity_executables(|done, total| {
+                progress.report(done, Some(total));
+                !*stop.borrow()
             })
-            .collect()
+        })
+        .await
+        .map_err(|error| invalid_installation().with_source(error))?
+        .map_err(|error| installation_validation_error(error.kind()).with_source(error))?
+        .into_iter()
+        .map(|discovered| {
+            let value = discovered.executable;
+            let path = value.executable_path().to_path_buf();
+            let source = if discovered.from_official_list {
+                app::UnitySourceKind::UnityCliHint
+            } else {
+                app::UnitySourceKind::KnownInstallRoot
+            };
+            observation(value, source).map_err(|error| error.with_path(path.to_string_lossy()))
+        })
+        .collect()
     }
 
     async fn observe_processes(

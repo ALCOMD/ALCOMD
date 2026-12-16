@@ -827,7 +827,7 @@ pub trait RepositoryArchivePinStore: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), M4Error>> + Send;
 }
 
-pub trait M4Store: RepositoryArchivePinStore {
+pub trait M4Store: RepositoryArchivePinStore + crate::ProgressStore {
     fn resolver_catalog(
         &self,
         owner: PrincipalId,

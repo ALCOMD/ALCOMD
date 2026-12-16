@@ -1120,6 +1120,18 @@ fn authorize_project_refresh(db: &Connection, caller: &PrincipalId) -> Result<()
     .map_err(|cause| M3Error::new(M3ErrorCode::PermissionDenied).with_source(cause))
 }
 
+pub(super) fn project_count(db: &Connection, caller: &PrincipalId) -> Result<u64, M3Error> {
+    authorize_project_refresh(db, caller)?;
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM projects WHERE owner_principal_id=?1",
+            [app::workflow_resource_owner(caller).as_str()],
+            |row| row.get(0),
+        )
+        .map_err(sql_failure)?;
+    u64::try_from(count).map_err(|_| internal())
+}
+
 pub(super) fn read_project_refresh(
     db: &Connection,
     caller: &PrincipalId,

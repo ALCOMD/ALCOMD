@@ -284,7 +284,7 @@ pub enum UnityMigrationTarget {
     Copy { operation_id: OperationId },
 }
 
-pub trait M7UnityMigrationStore: Clone + Send + Sync + 'static {
+pub trait M7UnityMigrationStore: crate::ProgressStore + Clone + Send + Sync + 'static {
     fn create_unity_migration_plan(
         &self,
         owner: PrincipalId,
@@ -662,12 +662,14 @@ where
             // This is an already-recorded waiting state, not a new execution failure.
             return Ok(());
         }
-        let _guard = self
-            .locks
-            .acquire(vec![ResourceKey::Project(
+        let _guard = crate::await_resource(
+            &self.store,
+            operation_id,
+            self.locks.acquire(vec![ResourceKey::Project(
                 record.plan.draft.project.project_id,
-            )])
-            .await;
+            )]),
+        )
+        .await;
         if record.phase == UnityMigrationPhase::Accepted
             && self
                 .store

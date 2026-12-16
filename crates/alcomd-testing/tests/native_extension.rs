@@ -108,7 +108,14 @@ async fn install(
                 .await
                 .expect("isolated Core request");
             match op.state {
-                OperationState::Succeeded => break,
+                OperationState::Succeeded => {
+                    let progress = op.progress.expect("extension installation progress");
+                    assert_eq!(progress.overall_percent, Some(100));
+                    assert_eq!(progress.unit, Some(alcomd_protocol::ProgressUnit::Bytes));
+                    assert!(progress.total.is_some_and(|total| total > 0));
+                    assert_eq!(progress.completed, progress.total);
+                    break;
+                }
                 OperationState::Queued | OperationState::Running => {
                     tokio::time::sleep(Duration::from_millis(20)).await
                 }
@@ -847,14 +854,27 @@ async fn extension_operation_survives_disconnect_until_terminal_state() {
     let mut observer = AlcomdClient::connect(config)
         .await
         .expect("task kept Core alive");
-    assert_eq!(
-        observer
-            .operation_get(operation.clone())
-            .await
-            .expect("read running operation")
-            .state,
-        OperationState::Running
-    );
+    let running = observer
+        .operation_get(operation.clone())
+        .await
+        .expect("read running operation");
+    assert_eq!(running.state, OperationState::Running);
+    let summary = running.progress.expect("weighted summary");
+    assert_eq!(summary.overall_percent, Some(55));
+    assert_eq!(summary.unit, Some(alcomd_protocol::ProgressUnit::Tasks));
+    assert_eq!((summary.completed, summary.total), (Some(1), Some(2)));
+    assert!(summary.children.is_empty());
+    let progress = observer
+        .operation_get_with_items(operation.clone())
+        .await
+        .expect("read child progress")
+        .progress
+        .expect("detailed progress");
+    assert_eq!(progress.revision, summary.revision);
+    assert_eq!(progress.children.len(), 2);
+    assert_eq!(progress.children[0].title, "Read");
+    assert_eq!(progress.children[0].percent, Some(40));
+    assert_eq!(progress.children[1].percent, Some(100));
     tokio::time::timeout(Duration::from_secs(6), async {
         loop {
             let state = observer

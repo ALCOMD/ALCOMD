@@ -38,6 +38,11 @@ use alcomd_application::{ProjectRefreshItem, ProjectRefreshProgress, ProjectRefr
 use tokio::sync::{mpsc, oneshot, watch};
 
 impl ProjectRefreshStore for StateStoreHandle {
+    async fn project_count(&self, caller: PrincipalId) -> Result<u64, M3Error> {
+        self.request_m3(move |connection| m3::project_count(connection, &caller))
+            .await
+    }
+
     async fn read_project_refresh(
         &self,
         caller: PrincipalId,
@@ -2156,6 +2161,28 @@ impl M7UnityMigrationStore for StateStoreHandle {
     }
 }
 
+impl alcomd_application::ProgressStore for StateStoreHandle {
+    async fn set_lock_wait(&self, id: OperationId, waiting: bool) -> Result<(), StoreError> {
+        self.request_worker(
+            move |db| sqlite::set_lock_wait(db, id, waiting),
+            sqlite::unavailable,
+        )
+        .await
+    }
+
+    async fn record_progress(
+        &self,
+        id: OperationId,
+        measurement: alcomd_application::Measurement,
+    ) -> Result<(), StoreError> {
+        self.request_worker(
+            move |connection| sqlite::record_progress(connection, id, measurement),
+            sqlite::unavailable,
+        )
+        .await
+    }
+}
+
 impl StateStore for StateStoreHandle {
     async fn has_unfinished_operations(&self) -> Result<bool, StoreError> {
         self.request(|reply| Command::HasUnfinishedOperations { reply })
@@ -2191,6 +2218,20 @@ impl StateStore for StateStoreHandle {
             operation_id,
             reply,
         })
+        .await
+    }
+
+    async fn get_operation_with_items(
+        &self,
+        owner: PrincipalId,
+        operation_id: OperationId,
+    ) -> Result<OperationRecord, StoreError> {
+        self.request_worker(
+            move |connection| {
+                sqlite::load_owned_operation_with_items(connection, &owner, operation_id)
+            },
+            sqlite::unavailable,
+        )
         .await
     }
 

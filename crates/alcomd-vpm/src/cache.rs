@@ -107,9 +107,17 @@ pub struct PackageCache {
     root: PathBuf,
     http: HttpClients,
     max_archive_bytes: u64,
+    progress: Option<alcomd_application::Work>,
 }
 
 impl PackageCache {
+    pub(crate) fn tracking(&self, work: &alcomd_application::Work) -> Self {
+        Self {
+            progress: Some(work.clone()),
+            ..self.clone()
+        }
+    }
+
     pub fn new(root: PathBuf) -> Result<Self, CacheError> {
         Self::with_proxy_source(root, None)
     }
@@ -145,6 +153,7 @@ impl PackageCache {
             root,
             http,
             max_archive_bytes: MAX_ARCHIVE_BYTES,
+            progress: None,
         })
     }
 
@@ -182,6 +191,7 @@ impl PackageCache {
                 authenticated,
             }),
             max_archive_bytes: MAX_ARCHIVE_BYTES,
+            progress: None,
         })
     }
 
@@ -196,6 +206,7 @@ impl PackageCache {
             root,
             http,
             max_archive_bytes: MAX_ARCHIVE_BYTES,
+            progress: None,
         })
     }
     #[must_use]
@@ -249,7 +260,14 @@ impl PackageCache {
             .acquire(vec![ResourceKey::PackageCache(digest)])
             .await;
         let object = self.object_path(&digest);
-        match verify_object(&object, &digest, self.max_archive_bytes).await {
+        match verify_object(
+            &object,
+            &digest,
+            self.max_archive_bytes,
+            self.progress.as_ref(),
+        )
+        .await
+        {
             Ok(true) => return Ok(object),
             Ok(false) => {}
             Err(error) if offline || !repair_corrupt => return Err(error),
@@ -334,11 +352,11 @@ impl PackageCache {
         {
             return Err(cache_error(CacheErrorCode::QuotaExceeded));
         }
-        if !verify_object(source, &digest, self.max_archive_bytes).await? {
+        if !verify_object(source, &digest, self.max_archive_bytes, None).await? {
             return Err(cache_error(CacheErrorCode::IntegrityMismatch));
         }
         let object = self.object_path(&digest);
-        match verify_object(&object, &digest, self.max_archive_bytes).await {
+        match verify_object(&object, &digest, self.max_archive_bytes, None).await {
             Ok(true) => {
                 tokio::fs::remove_file(source).await.map_err(|cause| {
                     cache_error(CacheErrorCode::Io)
@@ -375,7 +393,7 @@ impl PackageCache {
                     .with_source(cause)
                     .with_path(source.display().to_string())
             })?;
-        if verify_object(&object, &digest, self.max_archive_bytes).await? {
+        if verify_object(&object, &digest, self.max_archive_bytes, None).await? {
             Ok(object)
         } else {
             Err(cache_error(CacheErrorCode::Corrupt))
@@ -401,7 +419,7 @@ impl PackageCache {
         }
         guard.sync().await?;
         if tokio::fs::symlink_metadata(object).await.is_ok() {
-            if verify_object(object, expected_digest, self.max_archive_bytes).await? {
+            if verify_object(object, expected_digest, self.max_archive_bytes, None).await? {
                 return Ok(());
             }
             return Err(cache_error(CacheErrorCode::Corrupt));
@@ -428,7 +446,7 @@ impl PackageCache {
                     .with_source(cause)
                     .with_path(object.display().to_string())
             })?;
-        if verify_object(object, expected_digest, self.max_archive_bytes).await? {
+        if verify_object(object, expected_digest, self.max_archive_bytes, None).await? {
             Ok(())
         } else {
             Err(cache_error(CacheErrorCode::Corrupt))
@@ -476,6 +494,11 @@ impl PackageCache {
             let _publication = CACHE_PUBLICATION.lock().await;
             cache_size(&self.root).await?
         };
+        let total = response.content_length();
+        if let Some(work) = &self.progress {
+            work.package_stage(alcomd_application::WorkStage::Downloading);
+            work.report(0, total);
+        }
         let mut received = 0_u64;
         let mut hasher = Sha256::new();
         while let Some(chunk) = response.chunk().await.map_err(|cause| {
@@ -494,6 +517,12 @@ impl PackageCache {
                     .with_source(cause)
                     .with_path(partial.path.display().to_string())
             })?;
+            if let Some(work) = &self.progress {
+                work.report(received, total);
+            }
+        }
+        if let Some(work) = &self.progress {
+            work.package_stage(alcomd_application::WorkStage::Verifying);
         }
         Ok((hasher.finalize().into(), received))
     }
@@ -583,7 +612,12 @@ impl Drop for PartialDownload {
     }
 }
 
-async fn verify_object(path: &Path, expected: &[u8; 32], maximum: u64) -> Result<bool, CacheError> {
+async fn verify_object(
+    path: &Path,
+    expected: &[u8; 32],
+    maximum: u64,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<bool, CacheError> {
     let metadata = match tokio::fs::symlink_metadata(path).await {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -597,6 +631,10 @@ async fn verify_object(path: &Path, expected: &[u8; 32], maximum: u64) -> Result
             .with_source(cause)
             .with_path(path.display().to_string())
     })?;
+    if let Some(work) = progress {
+        work.package_stage(alcomd_application::WorkStage::Verifying);
+        work.report(0, Some(metadata.len()));
+    }
     let mut hasher = Sha256::new();
     // This buffer survives reads across await. Keep it off the nested Plan/RPC
     // futures so their construction and polling fit the normal worker stack.
@@ -616,6 +654,9 @@ async fn verify_object(path: &Path, expected: &[u8; 32], maximum: u64) -> Result
             .filter(|size| *size <= maximum)
             .ok_or_else(|| cache_error(CacheErrorCode::Corrupt))?;
         hasher.update(&buffer[..read]);
+        if let Some(work) = progress {
+            work.report(total, Some(metadata.len()));
+        }
     }
     let actual: [u8; 32] = hasher.finalize().into();
     if &actual == expected {
@@ -839,9 +880,13 @@ mod tests {
         let bytes = b"four";
         tokio::fs::write(&path, bytes).await.expect("owned object");
         let digest: [u8; 32] = Sha256::digest(bytes).into();
-        assert!(verify_object(&path, &digest, 4).await.expect("exact bound"));
+        assert!(
+            verify_object(&path, &digest, 4, None)
+                .await
+                .expect("exact bound")
+        );
         assert_eq!(
-            verify_object(&path, &digest, 3)
+            verify_object(&path, &digest, 3, None)
                 .await
                 .expect_err("oversized cache")
                 .code(),

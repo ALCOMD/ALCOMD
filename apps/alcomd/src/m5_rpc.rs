@@ -451,6 +451,7 @@ fn format_cursor(value: app::UnityInstallationCursor) -> String {
 fn m5_error(id: String, error: app::M5UnityError) -> DispatchAction {
     let diagnostic_id = error.diagnostic_id().map(str::to_owned);
     let mut rpc_error = match error.code() {
+        app::M5UnityErrorCode::OperationCancelled => rpc::RpcError::operation_cancelled(),
         app::M5UnityErrorCode::InvalidInput => rpc::RpcError::invalid_request(),
         app::M5UnityErrorCode::PermissionDenied => rpc::RpcError::permission_denied(),
         app::M5UnityErrorCode::RevisionConflict => rpc::RpcError::revision_conflict(),

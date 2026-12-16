@@ -12,7 +12,10 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["operationId"],
-            "properties": {"operationId": {"type": "string", "format": "uuid"}}
+            "properties": {
+                "operationId": {"type": "string", "format": "uuid"},
+                "includeProgressItems": {"type": "boolean", "default": false}
+            }
         }
     }
 }

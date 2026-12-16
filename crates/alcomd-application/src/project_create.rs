@@ -491,6 +491,7 @@ pub trait ProjectCreateStore: M4Store + M5UnityStore + Clone + Send + Sync + 'st
 }
 
 pub trait ProjectCreateAdapter: Clone + Send + Sync + 'static {
+    fn tracking(self, progress: crate::Work) -> Self;
     fn template_attachments(
         &self,
         declaration: &ProjectTemplateDeclaration,
@@ -505,7 +506,7 @@ pub trait ProjectCreateAdapter: Clone + Send + Sync + 'static {
     fn source_settings(
         &self,
     ) -> impl Future<Output = Result<crate::ConfigPackageSettings, ProjectCreateError>> + Send;
-    type Stage: Send + Sync;
+    type Stage: Send + Sync + 'static;
 
     fn prepare_template(
         &self,
@@ -596,6 +597,7 @@ pub trait ProjectCreateAdapter: Clone + Send + Sync + 'static {
         stage: &Self::Stage,
         packages: ProjectCreatePackages,
         locks: Arc<ResourceLockCoordinator>,
+        progress: crate::Work,
     ) -> impl Future<Output = Result<(), ProjectCreateError>> + Send;
 
     fn publish(
@@ -1197,9 +1199,12 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                 } = &source
                 {
                     project_guard = Some(
-                        self.locks
-                            .acquire(vec![ResourceKey::Project(*project_id)])
-                            .await,
+                        crate::await_resource(
+                            &self.store,
+                            id,
+                            self.locks.acquire(vec![ResourceKey::Project(*project_id)]),
+                        )
+                        .await,
                     );
                     let record = self
                         .store
@@ -1217,7 +1222,10 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                 } else {
                     None
                 };
-                let _archive_write = self.template_archive_writes.lock().await;
+                let _archive_write =
+                    crate::await_resource(&self.store, id, self.template_archive_writes.lock())
+                        .await;
+                self.store.report_checkpoint(id, 10).await;
                 let external = if let ProjectTemplateSource::File { source_file } = &source {
                     let source_file = source_file.clone();
                     let reader = adapter.clone();
@@ -1225,6 +1233,8 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                 } else {
                     None
                 };
+                let progress = crate::Work::new(20, 90);
+                let adapter = adapter.tracking(progress.clone());
                 let declaration = if let Some(input) = external {
                     let owner = crate::workflow_resource_owner(&work.owner);
                     let mut base = None;
@@ -1271,15 +1281,19 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                             }
                         }
                     }
-                    template_io(move || {
+                    let materialize = template_io(move || {
                         adapter.materialize_external_template(input, base, &registered_editors)
-                    })
-                    .await?
+                    });
+                    progress
+                        .track(&self.store, id, crate::WorkUnit::Bytes, materialize)
+                        .await?
                 } else {
-                    template_io(move || {
+                    let prepare = template_io(move || {
                         adapter.prepare_template(source, project, work.base_declaration)
-                    })
-                    .await?
+                    });
+                    progress
+                        .track(&self.store, id, crate::WorkUnit::Bytes, prepare)
+                        .await?
                 };
                 let result = self
                     .store
@@ -1302,7 +1316,12 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                     return self.store.project_template_job_cancel(id, now_ms()?).await;
                 }
                 let destination = destination_file.clone();
-                template_io(move || adapter.export_template(&declaration, &destination, id))
+                let progress = crate::Work::new(5, 95);
+                let adapter = adapter.tracking(progress.clone());
+                let export =
+                    template_io(move || adapter.export_template(&declaration, &destination, id));
+                progress
+                    .track(&self.store, id, crate::WorkUnit::Bytes, export)
                     .await?;
                 self.store
                     .project_template_job_finish_export(id, now_ms()?)
@@ -1349,7 +1368,7 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
     async fn run_work(
         &self,
         id: OperationId,
-        mut work: ProjectCreateWork,
+        work: ProjectCreateWork,
     ) -> Result<(), ProjectCreateError> {
         if work.cancel_requested && !work.publishing {
             self.adapter.discard(id, &work)?;
@@ -1357,7 +1376,12 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
         }
         let target_lock = self.adapter.target_resource(&work);
         if work.publishing {
-            let _target = self.locks.acquire(vec![target_lock.clone()]).await;
+            let _target = crate::await_resource(
+                &self.store,
+                id,
+                self.locks.acquire(vec![target_lock.clone()]),
+            )
+            .await;
             if let Some(observation) = self.adapter.recover_published(id, &work).await? {
                 return self
                     .store
@@ -1373,10 +1397,20 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
             self.check_template_packages(&work.owner, declaration, &work.input.unity_version)
                 .await?;
         }
-        let stage = self.adapter.stage(id, &work)?;
-        if work.declaration.as_ref().is_some_and(|value| {
+        let has_packages = work.declaration.as_ref().is_some_and(|value| {
             !value.dependencies.is_empty() || !value.locked_versions.is_empty()
-        }) {
+        });
+        let end = if has_packages { 20 } else { 85 };
+        let progress = crate::Work::new(0, end);
+        let adapter = self.adapter.clone().tracking(progress.clone());
+        let staging = template_io(move || Ok((adapter.stage(id, &work)?, work)));
+        let (stage, mut work) = progress
+            .track(&self.store, id, crate::WorkUnit::Bytes, staging)
+            .await?;
+        if work.declaration.is_none() {
+            self.store.report_checkpoint(id, end).await;
+        }
+        if has_packages {
             if work.packages.is_none() {
                 let catalog = self
                     .store
@@ -1397,12 +1431,20 @@ impl<S: ProjectCreateStore, A: ProjectCreateAdapter> ProjectCreateApplication<S,
                 work.packages = Some(packages);
             }
             if let Some(packages) = &work.packages {
-                self.adapter
-                    .materialize(&stage, packages.clone(), Arc::clone(&self.locks))
+                let progress = crate::Work::new(20, 85);
+                let materialize = self.adapter.materialize(
+                    &stage,
+                    packages.clone(),
+                    Arc::clone(&self.locks),
+                    progress.clone(),
+                );
+                progress
+                    .track(&self.store, id, crate::WorkUnit::Packages, materialize)
                     .await?;
             }
         }
-        let _target = self.locks.acquire(vec![target_lock]).await;
+        let _target =
+            crate::await_resource(&self.store, id, self.locks.acquire(vec![target_lock])).await;
         if !self
             .store
             .project_create_publish_intent(id, now_ms()?)

@@ -83,17 +83,29 @@ async fn desktop_dispatch_replays_success_failure_and_uncertain_crash_without_an
     let operations = store
         .list_operations(access.principal().clone(), None, 10, false)
         .await
-        .expect("list completed desktop actions");
-    let focus_receipt = operations
-        .operations
-        .iter()
-        .find(|operation| operation.kind == focus.method())
-        .expect("completed Unity activation request");
-    assert_eq!(focus_receipt.state, OperationState::Succeeded);
-    assert_eq!(
-        focus_receipt.result_json.as_deref(),
-        Some(r#"{"outcome":"requested"}"#)
+        .expect("list user tasks");
+    assert!(operations.operations.is_empty());
+    assert_eq!(operations.active_count, 0);
+    assert!(
+        store
+            .list_events(access.principal().clone(), 0, 100)
+            .await
+            .expect("events")
+            .events
+            .iter()
+            .all(|event| event.aggregate_kind != "operation")
     );
+    let receipt =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("read private activation receipt")
+            .query_row(
+                "SELECT state,result_json FROM operations WHERE kind=?1",
+                [focus.method()],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .expect("completed Unity activation request");
+    assert_eq!(receipt.0, "succeeded");
+    assert_eq!(receipt.1, r#"{"outcome":"requested"}"#);
     assert_eq!(
         desktop
             .calls

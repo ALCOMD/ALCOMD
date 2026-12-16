@@ -176,6 +176,28 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
         created.operation_id
     );
     assert!(owner.project_get(created.project_id).await.is_ok());
+    let scaffold = actor
+        .projects_create(ProjectsCreateParams {
+            target: ProjectTarget::Absolute {
+                parent_path: text(&external),
+                name: "未使用模板".into(),
+            },
+            template: None,
+            idempotency_key: "create-scaffold".into(),
+            ..create.clone()
+        })
+        .await
+        .expect("create without an archive");
+    succeeded(&mut actor, &scaffold.operation_id).await;
+    let checkpoint = actor
+        .operation_get(scaffold.operation_id)
+        .await
+        .expect("scaffold task")
+        .progress
+        .expect("staging checkpoint");
+    assert_eq!(checkpoint.overall_percent, Some(100));
+    assert_eq!(checkpoint.unit, None);
+    assert_eq!((checkpoint.completed, checkpoint.total), (None, None));
     let occupied = actor
         .projects_create(ProjectsCreateParams {
             idempotency_key: "create-over-existing".into(),

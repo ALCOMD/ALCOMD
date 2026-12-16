@@ -13,12 +13,11 @@ use tokio::task::JoinSet;
 
 use crate::package::validate_extracted_package;
 use crate::{
-    PROJECT_MANIFEST_LIMIT, PackageCache, extract_archive, materialize_vpm_manifest,
-    parse_project_version,
+    PROJECT_MANIFEST_LIMIT, PackageCache, materialize_vpm_manifest, parse_project_version,
 };
 
 pub(crate) use crate::cache::PACKAGE_DOWNLOAD_CONCURRENCY;
-const PACKAGE_STAGING_CONCURRENCY: usize = 32;
+pub(crate) const PACKAGE_STAGING_CONCURRENCY: usize = 32;
 static PACKAGE_STAGING_SLOTS: Semaphore = Semaphore::const_new(PACKAGE_STAGING_CONCURRENCY);
 
 pub(crate) async fn run_ordered_jobs<J, T, F>(
@@ -63,6 +62,44 @@ where
     results.into_values().collect()
 }
 
+pub(crate) async fn fetch_package_object(
+    cache: &PackageCache,
+    locks: Option<&Arc<ResourceLockCoordinator>>,
+    source: &PackageSourcePin,
+) -> Result<PathBuf, M4Error> {
+    let digest = source
+        .archive_sha256()
+        .ok_or_else(|| M4Error::new(M4ErrorCode::PackageHashRequired))?;
+    let _guard = match locks {
+        Some(locks) => Some(locks.acquire(vec![ResourceKey::PackageCache(digest)]).await),
+        None => None,
+    };
+    let archive = cache
+        .get_for_apply(
+            digest,
+            source.artifact_url().unwrap_or(""),
+            source.is_user_package(),
+            match source {
+                PackageSourcePin::Repository(pin) => crate::cache::ArchiveHeaders {
+                    repository: pin.credential_reference.as_deref(),
+                    package: pin.download_headers.as_ref().map(|headers| {
+                        crate::cache::PackageHeaderLookup {
+                            source_identity: &pin.source_identity,
+                            local_path: headers.local_path.as_deref(),
+                            package_id: &pin.package_id,
+                            version: &pin.version,
+                            fingerprint: &pin.manifest_fingerprint,
+                        }
+                    }),
+                },
+                PackageSourcePin::UserPackage(_) => crate::cache::ArchiveHeaders::default(),
+            },
+        )
+        .await
+        .map_err(crate::engine::map_cache_error)?;
+    Ok(archive)
+}
+
 pub(crate) async fn fetch_package_objects(
     cache: &PackageCache,
     locks: Option<&Arc<ResourceLockCoordinator>>,
@@ -72,41 +109,112 @@ pub(crate) async fn fetch_package_objects(
         let cache = cache.clone();
         let locks = locks.cloned();
         async move {
-            let digest = source
-                .archive_sha256()
-                .ok_or_else(|| M4Error::new(M4ErrorCode::PackageHashRequired))?;
-            let _guard = match locks {
-                Some(locks) => Some(locks.acquire(vec![ResourceKey::PackageCache(digest)]).await),
-                None => None,
-            };
-            let archive = cache
-                .get_for_apply(
-                    digest,
-                    source.artifact_url().unwrap_or(""),
-                    source.is_user_package(),
-                    match &source {
-                        PackageSourcePin::Repository(pin) => crate::cache::ArchiveHeaders {
-                            repository: pin.credential_reference.as_deref(),
-                            package: pin.download_headers.as_ref().map(|headers| {
-                                crate::cache::PackageHeaderLookup {
-                                    source_identity: &pin.source_identity,
-                                    local_path: headers.local_path.as_deref(),
-                                    package_id: &pin.package_id,
-                                    version: &pin.version,
-                                    fingerprint: &pin.manifest_fingerprint,
-                                }
-                            }),
-                        },
-                        PackageSourcePin::UserPackage(_) => crate::cache::ArchiveHeaders::default(),
-                    },
-                )
-                .await
-                .map_err(crate::engine::map_cache_error)?;
+            let archive = fetch_package_object(&cache, locks.as_ref(), &source).await?;
             Ok((source.package_id().to_owned(), archive))
         }
     })
     .await?;
     Ok(objects.into_iter().collect())
+}
+
+pub(crate) fn package_jobs(
+    sources: Vec<PackageSourcePin>,
+    root: &alcomd_application::Work,
+) -> Vec<(PackageSourcePin, alcomd_application::Work)> {
+    let items = root.packages(sources.iter().map(PackageSourcePin::package_id));
+    sources.into_iter().zip(items).collect()
+}
+
+pub(crate) fn validate_package_targets(change_set: &PackageChangeSet) -> Result<(), M4Error> {
+    if change_set.mutations.iter().any(|change| {
+        change.source.as_ref().is_some_and(|source| {
+            source.package_id() != change.package_id
+                || change.to_version.as_deref() != Some(source.version())
+        })
+    }) {
+        return Err(M4Error::new(M4ErrorCode::PlanStale));
+    }
+    Ok(())
+}
+
+/// Each admitted package continues straight from acquisition to isolated staging.
+/// No download slot is held while waiting for the independent extraction pool.
+pub(crate) async fn stage_packages<F>(
+    stage: &Path,
+    jobs: Vec<(PackageSourcePin, alcomd_application::Work)>,
+    fetch: impl Fn(PackageSourcePin, alcomd_application::Work) -> F,
+) -> Result<(), M4Error>
+where
+    F: Future<Output = Result<PathBuf, M4Error>> + Send + 'static,
+{
+    use alcomd_application::WorkStage;
+    let slots = Arc::new(Semaphore::new(PACKAGE_DOWNLOAD_CONCURRENCY));
+    run_ordered_jobs(
+        jobs,
+        PACKAGE_DOWNLOAD_CONCURRENCY + PACKAGE_STAGING_CONCURRENCY,
+        |(source, work)| {
+            let slots = slots.clone();
+            let package = source.package_id().to_owned();
+            let version = source.version().to_owned();
+            let destination = stage.join(&package);
+            let acquire = fetch(source, work.clone());
+            async move {
+                let archive = {
+                    let _slot = slots
+                        .acquire()
+                        .await
+                        .map_err(|_| M4Error::new(M4ErrorCode::Internal))?;
+                    acquire.await?
+                };
+                work.archive_verified();
+                extract_package_object(destination, package, version, archive, Some(work.clone()))
+                    .await?;
+                work.package_stage(WorkStage::Ready);
+                Ok(())
+            }
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn extract_package_object(
+    destination: PathBuf,
+    package: String,
+    version: String,
+    archive: PathBuf,
+    work: Option<alcomd_application::Work>,
+) -> Result<(), M4Error> {
+    let slot = PACKAGE_STAGING_SLOTS
+        .acquire()
+        .await
+        .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        std::fs::create_dir(&destination)
+            .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
+        if let Some(progress) = &work {
+            progress.package_stage(alcomd_application::WorkStage::Extracting);
+        }
+        let mut file = std::fs::File::open(&archive)
+            .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?;
+        crate::archive::extract_archive_from_file(
+            &mut file,
+            &destination,
+            crate::ArchiveLimits::package(),
+            |_| Ok(()),
+            || false,
+            work.as_ref(),
+        )
+        .map_err(crate::engine::map_archive_error)?;
+        if let Some(progress) = &work {
+            progress.package_stage(alcomd_application::WorkStage::Verifying);
+        }
+        validate_extracted_package(&destination, &package, &version)
+            .map_err(|cause| M4Error::new(M4ErrorCode::PackageManifestInvalid).with_source(cause))
+    })
+    .await
+    .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?
 }
 
 pub(crate) async fn extract_package_objects(
@@ -133,26 +241,7 @@ pub(crate) async fn extract_package_objects(
         jobs,
         PACKAGE_STAGING_CONCURRENCY,
         |(package, version, archive)| {
-            let destination = stage.join(&package);
-            async move {
-                let slot = PACKAGE_STAGING_SLOTS
-                    .acquire()
-                    .await
-                    .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?;
-                tokio::task::spawn_blocking(move || {
-                    let _slot = slot;
-                    std::fs::create_dir(&destination).map_err(|cause| {
-                        M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause)
-                    })?;
-                    extract_archive(&archive, &destination)
-                        .map_err(crate::engine::map_archive_error)?;
-                    validate_extracted_package(&destination, &package, &version).map_err(|cause| {
-                        M4Error::new(M4ErrorCode::PackageManifestInvalid).with_source(cause)
-                    })
-                })
-                .await
-                .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?
-            }
+            extract_package_object(stage.join(&package), package, version, archive, None)
         },
     )
     .await?;
@@ -227,31 +316,43 @@ impl FrozenPackageMaterializer {
         prepared: PreparedFrozenPackages,
         evidence: StagingProjectEvidence,
     ) -> Result<StagingPackageEvidence, M4Error> {
-        self.materialize_with_ranges(prepared, evidence, false)
-            .await
-    }
-
-    pub(crate) async fn materialize_template(
-        &self,
-        prepared: PreparedFrozenPackages,
-        evidence: StagingProjectEvidence,
-    ) -> Result<StagingPackageEvidence, M4Error> {
-        self.materialize_with_ranges(prepared, evidence, true).await
-    }
-
-    async fn materialize_with_ranges(
-        &self,
-        prepared: PreparedFrozenPackages,
-        evidence: StagingProjectEvidence,
-        preserve_input_ranges: bool,
-    ) -> Result<StagingPackageEvidence, M4Error> {
         let (prepared, work) = tokio::task::spawn_blocking(move || {
-            prepare_materialization(prepared, evidence, preserve_input_ranges)
+            let work = prepare_materialization(&prepared.change_set, evidence, false)?;
+            Ok::<_, M4Error>((prepared, work))
         })
         .await
         .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))??;
         extract_package_objects(&work.stage, &prepared.change_set, &prepared.objects).await?;
         tokio::task::spawn_blocking(move || finish_materialization(prepared.change_set, work))
+            .await
+            .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?
+    }
+
+    pub(crate) async fn materialize_template(
+        &self,
+        packages: alcomd_application::ProjectCreatePackages,
+        locks: Arc<ResourceLockCoordinator>,
+        progress: alcomd_application::Work,
+        evidence: StagingProjectEvidence,
+    ) -> Result<StagingPackageEvidence, M4Error> {
+        let changes = packages.change_set;
+        changes.validate_bounds()?;
+        validate_package_targets(&changes)?;
+        validate_frozen_sources(&changes, &packages.source_set)?;
+        let jobs = package_jobs(packages.source_set, &progress);
+        let (changes, work) = tokio::task::spawn_blocking(move || {
+            let work = prepare_materialization(&changes, evidence, true)?;
+            Ok::<_, M4Error>((changes, work))
+        })
+        .await
+        .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))??;
+        stage_packages(&work.stage, jobs, |source, item| {
+            let cache = self.cache.tracking(&item);
+            let locks = locks.clone();
+            async move { fetch_package_object(&cache, Some(&locks), &source).await }
+        })
+        .await?;
+        tokio::task::spawn_blocking(move || finish_materialization(changes, work))
             .await
             .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))?
     }
@@ -297,10 +398,10 @@ struct PackageMaterialization {
 }
 
 fn prepare_materialization(
-    prepared: PreparedFrozenPackages,
+    changes: &PackageChangeSet,
     evidence: StagingProjectEvidence,
     preserve_input_ranges: bool,
-) -> Result<(PreparedFrozenPackages, PackageMaterialization), M4Error> {
+) -> Result<PackageMaterialization, M4Error> {
     validate_staging_root(&evidence)?;
     let packages = evidence.root.join("Packages");
     let vpm = packages.join("vpm-manifest.json");
@@ -315,14 +416,14 @@ fn prepare_materialization(
     let initial_upm = read_regular_file(&upm, PROJECT_MANIFEST_LIMIT)?;
     if digest(&initial_vpm) != evidence.initial_vpm_manifest_sha256
         || digest(&initial_upm) != evidence.initial_upm_manifest_sha256
-        || evidence.final_vpm_manifest_sha256 != prepared.change_set.vpm_manifest_sha256
+        || evidence.final_vpm_manifest_sha256 != changes.vpm_manifest_sha256
     {
         return Err(M4Error::new(M4ErrorCode::PlanStale));
     }
     let final_vpm = if preserve_input_ranges {
-        crate::plan::materialize_template_manifest(&initial_vpm, &prepared.change_set)?
+        crate::plan::materialize_template_manifest(&initial_vpm, changes)?
     } else {
-        materialize_vpm_manifest(&initial_vpm, &prepared.change_set)?
+        materialize_vpm_manifest(&initial_vpm, changes)?
     };
     if digest(&final_vpm) != evidence.final_vpm_manifest_sha256 {
         return Err(M4Error::new(M4ErrorCode::PlanStale));
@@ -339,18 +440,15 @@ fn prepare_materialization(
     }
     std::fs::create_dir(&work)
         .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
-    for mutation in &prepared.change_set.mutations {
+    for mutation in &changes.mutations {
         validate_existing_state(&packages, mutation)?;
     }
-    Ok((
-        prepared,
-        PackageMaterialization {
-            stage: work,
-            packages,
-            initial_upm,
-            final_vpm,
-        },
-    ))
+    Ok(PackageMaterialization {
+        stage: work,
+        packages,
+        initial_upm,
+        final_vpm,
+    })
 }
 
 fn finish_materialization(
@@ -573,6 +671,52 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     static NEXT_TEMPORARY_PATH: AtomicU64 = AtomicU64::new(0);
+
+    #[tokio::test]
+    async fn fast_package_is_extracted_while_the_other_download_is_blocked() {
+        use alcomd_application::Work;
+        let fixture = fixture("overlap");
+        let stage = fixture.root.join("stage");
+        std::fs::create_dir(&stage).expect("stage");
+        let mut slow = fixture.source.clone();
+        let PackageSourcePin::Repository(pin) = &mut slow else {
+            panic!("repository")
+        };
+        pin.package_id = "com.example.slow".into();
+        let archive = fixture
+            .materializer
+            .object_path(&fixture.source.archive_sha256().expect("hash"));
+        let jobs = vec![
+            (slow, Work::new(0, 100)),
+            (fixture.source.clone(), Work::new(0, 100)),
+        ];
+        let fast_file = stage.join("com.example.fixture/Runtime/fixture.txt");
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            stage_packages(&stage, jobs, |source, _| {
+                let archive = archive.clone();
+                let fast_file = fast_file.clone();
+                async move {
+                    if source.package_id() == "com.example.slow" {
+                        // The slow transfer can never finish behind a batch download barrier.
+                        while std::fs::read(&fast_file).ok().as_deref() != Some(b"fixture") {
+                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        }
+                        return Err(M4Error::new(M4ErrorCode::PackageCacheCorrupt));
+                    }
+                    Ok(archive)
+                }
+            }),
+        )
+        .await
+        .expect("fast package must not wait for the slow transfer");
+        assert_eq!(
+            result.expect_err("slow transfer failed").code(),
+            M4ErrorCode::PackageCacheCorrupt
+        );
+        assert!(!fixture.root.join("Packages/com.example.fixture").exists());
+        cleanup(&fixture);
+    }
 
     #[tokio::test]
     async fn package_jobs_are_bounded_and_return_in_input_order() {

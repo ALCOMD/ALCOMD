@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn discovery_registers_only_direct_projects_and_duplicate_scans_do_not_write_events() {
+    async fn discovery_registers_only_direct_projects_and_repeat_scans_only_emit_task_events() {
         let fixture = Fixture::new();
         let files = project(&fixture.0.join("Projects/Direct"));
         project(&fixture.0.join("Projects/Group/Nested"));
@@ -367,13 +367,12 @@ mod tests {
                 .expect("projects"),
             before
         );
-        assert_eq!(
-            store
-                .list_events(app::PrincipalId::local_owner(), 0, 100)
-                .await
-                .expect("events"),
-            events_before
-        );
+        let after = store
+            .list_events(app::PrincipalId::local_owner(), 0, 100)
+            .await
+            .expect("events");
+        assert!(after.events.starts_with(&events_before.events));
+        assert_scan_events(&after.events[events_before.events.len()..]);
         for (path, bytes) in files {
             assert_eq!(fs::read(path).expect("unchanged project"), bytes);
         }
@@ -557,7 +556,7 @@ mod tests {
             .await
             .expect("committed registration")
             .events;
-        assert_eq!(events.len(), 1);
+        assert_single_registration_and_scan(&events);
         assert_eq!(
             events
                 .iter()
@@ -659,7 +658,7 @@ mod tests {
             .await
             .expect("recovery committed registration")
             .events;
-        assert_eq!(events.len(), 1);
+        assert_single_registration_and_scan(&events);
         assert_eq!(
             events
                 .iter()
@@ -667,6 +666,38 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    fn assert_single_registration_and_scan(events: &[app::EventRecord]) {
+        let (tasks, registrations): (Vec<_>, Vec<_>) = events
+            .iter()
+            .cloned()
+            .partition(|event| event.aggregate_kind == "operation");
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].kind, "project.registered");
+        assert_scan_events(&tasks);
+    }
+
+    fn assert_scan_events(events: &[app::EventRecord]) {
+        let first = events.first().expect("scan acceptance");
+        assert_eq!(first.kind, "operation.created");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&first.payload_json)
+                .expect("created payload")["kind"],
+            "projects.discover"
+        );
+        assert!(events.len() >= 3);
+        assert!(
+            events
+                .iter()
+                .all(|e| e.aggregate_kind == "operation" && e.aggregate_id == first.aggregate_id)
+        );
+        assert!(
+            events[1..events.len() - 1]
+                .iter()
+                .all(|event| event.kind == "operation.progress")
+        );
+        assert_eq!(events.last().expect("terminal").kind, "operation.completed");
     }
 
     impl M3ReadAdapter for HeldReader {

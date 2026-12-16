@@ -120,6 +120,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         overwrite_existing: bool,
         reviewed: &BTreeMap<u32, ReviewedRepository>,
         reviewed_configuration: [u8; 32],
+        progress: &crate::Work,
     ) -> Result<Vec<(u32, RepositoryBatchItem)>, RepositoryListError>
     where
         S: M3RegistryStore,
@@ -378,6 +379,9 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         while let Some(result) = jobs.join_next().await {
             let (line, outcome, configuration) =
                 result.map_err(|_| RepositoryListError("repository_list_import_incomplete"))?;
+            if outcome != RepositoryBatchItem::Unprocessed {
+                progress.advance(1);
+            }
             if let Some((id, configuration)) = configuration {
                 imported.insert(id, (line, configuration));
             }

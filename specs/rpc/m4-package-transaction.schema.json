@@ -290,20 +290,6 @@
                 "repository_revision_changed", "source_identity_changed", "manifest_fingerprint_changed",
                 "artifact_url_changed", "archive_digest_changed", "plan_already_applied"
             ]
-        },
-        "operationProgress": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["phase"],
-            "properties": {
-                "phase": {
-                    "enum": [
-                        "accepted", "archive_ready", "extracted", "prepared", "packages_replaced",
-                        "vpm_manifest_committed", "filesystem_committed", "state_committed",
-                        "rolling_back", "rolled_back", "recovery_required"
-                    ]
-                }
-            }
         }
     },
     "type": "object",

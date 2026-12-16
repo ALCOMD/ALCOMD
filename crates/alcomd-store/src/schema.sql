@@ -369,7 +369,7 @@ CREATE TABLE package_filesystem_journal (
         AND replace(project_id, '-', '') NOT GLOB '*[^0-9a-f]*'
     ),
     phase TEXT NOT NULL CHECK (phase IN (
-        'accepted', 'archive_ready', 'extracted', 'prepared',
+        'accepted', 'preflight_complete', 'archive_ready', 'extracted', 'prepared',
         'packages_replaced', 'vpm_manifest_committed', 'filesystem_committed',
         'state_committed', 'rolling_back', 'rolled_back', 'recovery_required'
     )),
@@ -772,6 +772,13 @@ CREATE UNIQUE INDEX project_template_extension_key ON project_templates(owner_pr
     WHERE extension_id IS NOT NULL;
 
 CREATE TABLE operations (
+    progress_revision INTEGER NOT NULL DEFAULT 0 CHECK (progress_revision BETWEEN 0 AND 9007199254740991),
+    progress_json TEXT CHECK (progress_json IS NULL OR (json_valid(progress_json) AND length(progress_json)<=1024)),
+    progress_items_json TEXT CHECK (progress_items_json IS NULL OR (
+        progress_json IS NOT NULL AND json_valid(progress_items_json)
+        AND json_type(progress_items_json)='array' AND json_array_length(progress_items_json)<=1024
+        AND length(progress_items_json)<=524288
+    )),
     operation_id TEXT PRIMARY KEY CHECK (length(operation_id) = 36),
     kind TEXT NOT NULL CHECK (kind IN (
         'state.check', 'packages.apply',
@@ -779,6 +786,8 @@ CREATE TABLE operations (
         'extensions.install', 'extensions.update', 'extensions.uninstall', 'extensions.invoke',
         'projects.create', 'projects.copy', 'projects.delete-directory', 'projects.unity-migration',
         'projectTemplates.save', 'projectTemplates.export',
+        'repositories.refreshAll', 'repositories.listImport.preview', 'repositories.listImport.apply',
+        'projects.refreshAll', 'projects.discover', 'unity.installations.refresh',
         'desktop.focusProjectUnity', 'desktop.openProjectDirectory', 'desktop.openUnityHubDownload',
         'settings.update', 'unity.hub.open', 'repositories.exportListFile'
     )),

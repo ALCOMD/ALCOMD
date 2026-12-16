@@ -71,6 +71,7 @@ struct BuiltinVariant {
 pub(crate) struct TemplateArchiveStore {
     root: PathBuf,
     root_identity: Vec<u8>,
+    pub(crate) progress: Option<alcomd_application::Work>,
 }
 
 impl TemplateArchiveStore {
@@ -82,7 +83,14 @@ impl TemplateArchiveStore {
         Ok(Self {
             root,
             root_identity,
+            progress: None,
         })
+    }
+
+    fn range(&self, start: u8, end: u8) -> Option<&alcomd_application::Work> {
+        self.progress
+            .as_ref()
+            .inspect(|work| work.stage(alcomd_application::WorkStage::Pending, start, end))
     }
 
     pub(crate) fn prepare(
@@ -129,7 +137,7 @@ impl TemplateArchiveStore {
                     .add_bytes("package.json", template_metadata(&id, &name)?)?;
                 let scratch = Scratch::new(&self.root)?;
                 let path = scratch.path.join("template.zip");
-                capture.archive.write(&path)?;
+                capture.archive.write(&path, self.range(20, 80))?;
                 capture.verify()?;
                 self.publish(&path)
             }
@@ -165,7 +173,7 @@ impl TemplateArchiveStore {
         let scratch = Scratch::new(&self.root)?;
         let unpacked = scratch.path.join("original");
         fs::create_dir(&unpacked).map_err(|error| io_error(&unpacked, error))?;
-        unpack(&self.verified_object(&declaration)?, &unpacked)?;
+        unpack(&self.verified_object(&declaration)?, &unpacked, None)?;
         let mut inventory = Inventory::default();
         for folder in ROOTS {
             inventory.add_tree(&unpacked, folder)?;
@@ -258,7 +266,7 @@ impl TemplateArchiveStore {
             }
             remaining = remaining.checked_sub(expected.len).ok_or_else(invalid)?;
             let mut output = new_file(&staged)?;
-            copy_stamped(&input, &expected, &mut output)?;
+            copy_stamped(&input, &expected, &mut output, None)?;
             output
                 .sync_all()
                 .map_err(|error| io_error(&staged, error))?;
@@ -326,7 +334,7 @@ impl TemplateArchiveStore {
     fn import_file(&self, source: &Path) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         let scratch = Scratch::new(&self.root)?;
         let copy = scratch.path.join("input.zip");
-        copy_checked_file(source, &copy, LIMITS.archive_bytes)?;
+        copy_checked_file(source, &copy, LIMITS.archive_bytes, self.range(20, 35))?;
         self.import_staged(&scratch, &copy)
     }
 
@@ -355,7 +363,7 @@ impl TemplateArchiveStore {
     ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         let unpacked = scratch.path.join("input");
         fs::create_dir(&unpacked).map_err(|error| io_error(&unpacked, error))?;
-        unpack(copy, &unpacked)?;
+        unpack(copy, &unpacked, self.range(35, 55))?;
         // Canonicalize container metadata and entry order without changing file content.
         let mut contents = Inventory::default();
         contents.add_file(&unpacked, "package.json")?;
@@ -373,7 +381,7 @@ impl TemplateArchiveStore {
             contents.add_tree(&unpacked, folder)?;
         }
         let canonical = scratch.path.join("template.zip");
-        contents.write(&canonical)?;
+        contents.write(&canonical, self.range(55, 80))?;
         self.publish(&canonical)
     }
 
@@ -449,7 +457,7 @@ impl TemplateArchiveStore {
                 inventory.add_bytes("LICENSE", BUILTIN_PROJECT_LICENSE.to_vec())?;
                 let scratch = Scratch::new(&self.root)?;
                 let archive = scratch.path.join("builtin.zip");
-                inventory.write(&archive)?;
+                inventory.write(&archive, None)?;
                 let declaration = self.import_file(&archive)?;
                 if declaration.editor_version.as_deref() != Some(variant.editor_version.as_str()) {
                     return Err(invalid());
@@ -608,7 +616,8 @@ impl TemplateArchiveStore {
         }
         let unpacked = scratch.path.join("base");
         fs::create_dir(&unpacked).map_err(|error| io_error(&unpacked, error))?;
-        unpack(&self.verified_object(&base)?, &unpacked)?;
+        self.range(20, 25);
+        unpack(&self.verified_object(&base)?, &unpacked, self.range(25, 55))?;
         let mut inventory = Inventory::default();
         for folder in ROOTS {
             inventory.add_tree(&unpacked, folder)?;
@@ -663,7 +672,7 @@ impl TemplateArchiveStore {
     ) -> Result<ProjectTemplateDeclaration, ProjectCreateError> {
         let scratch = Scratch::new(&self.root)?;
         let path = scratch.path.join("template.zip");
-        inventory.write(&path)?;
+        inventory.write(&path, self.range(55, 80))?;
         self.publish(&path)
     }
 
@@ -675,7 +684,7 @@ impl TemplateArchiveStore {
                 "template entries do not match the VCC directory layout",
             )
         })?;
-        let digest = digest_file(path)?;
+        let digest = digest_file(path, self.range(80, 85))?;
         let declaration = read_declaration(path, digest.clone())?;
         let object = self.object(&digest)?;
         if !optional_exists(&object)? {
@@ -687,7 +696,7 @@ impl TemplateArchiveStore {
             alcomd_platform::sync_directory(&self.root)
                 .map_err(|error| io_error(&self.root, error))?;
         }
-        if digest_file(&object)? != digest {
+        if digest_file(&object, self.range(85, 90))? != digest {
             return Err(invalid_at(&object, "template archive digest mismatch"));
         }
         Ok(declaration)
@@ -698,8 +707,18 @@ impl TemplateArchiveStore {
         declaration: &ProjectTemplateDeclaration,
         destination: &Path,
     ) -> Result<(), ProjectCreateError> {
+        let interval = self.progress.as_ref().map(|work| {
+            let (start, end) = work.bounds();
+            let split = start + (end - start) / 5;
+            work.stage(alcomd_application::WorkStage::Verifying, start, split);
+            (split, end)
+        });
         let path = self.verified_object(declaration)?;
-        unpack(&path, destination)?;
+        unpack(
+            &path,
+            destination,
+            interval.and_then(|(split, end)| self.range(split, end)),
+        )?;
         for entry in fs::read_dir(destination).map_err(|error| io_error(destination, error))? {
             let entry = entry.map_err(|error| io_error(destination, error))?;
             if entry.file_name().to_str().is_some_and(|name| {
@@ -778,7 +797,7 @@ impl TemplateArchiveStore {
         declaration: &ProjectTemplateDeclaration,
     ) -> Result<PathBuf, ProjectCreateError> {
         let path = self.object(&declaration.archive_sha256)?;
-        if digest_file(&path)? != declaration.archive_sha256 {
+        if digest_file(&path, self.progress.as_ref())? != declaration.archive_sha256 {
             return Err(invalid_at(&path, "template archive digest mismatch"));
         }
         Ok(path)
@@ -790,6 +809,7 @@ impl TemplateArchiveStore {
         destination_file: &str,
         id: OperationId,
     ) -> Result<(), ProjectCreateError> {
+        self.range(5, 20);
         let object = self.verified_object(declaration)?;
         let export = Export::resolve(destination_file, id)?;
         if export.parent_identity == self.root_identity || export.parent.starts_with(&self.root) {
@@ -804,7 +824,8 @@ impl TemplateArchiveStore {
                 let identity = export.published_identity()?;
                 if stamp(&export.target, false)
                     .is_ok_and(|target| identity.as_ref() == Some(&target.identity))
-                    && digest_file(&export.target)? == declaration.archive_sha256
+                    && digest_file(&export.target, self.range(20, 95))?
+                        == declaration.archive_sha256
                 {
                     return export
                         .sync_parent()
@@ -819,8 +840,8 @@ impl TemplateArchiveStore {
         }
         export.create_stage()?;
         let published = (|| {
-            copy_checked_file(&object, &stage, LIMITS.archive_bytes)?;
-            if digest_file(&stage)? != declaration.archive_sha256 {
+            copy_checked_file(&object, &stage, LIMITS.archive_bytes, self.range(20, 80))?;
+            if digest_file(&stage, self.range(80, 95))? != declaration.archive_sha256 {
                 return Err(invalid_at(&stage, "template archive digest mismatch"));
             }
             let identity = stamp(&stage, false)?.identity;
@@ -1333,10 +1354,28 @@ impl Inventory {
         Ok(())
     }
 
-    fn write(&mut self, destination: &Path) -> Result<(), ProjectCreateError> {
+    fn write(
+        &mut self,
+        destination: &Path,
+        progress: Option<&alcomd_application::Work>,
+    ) -> Result<(), ProjectCreateError> {
         // VCC requires an Assets directory even when the archive has no assets.
         if !self.entries.contains_key("Assets") {
             self.insert("Assets", Content::Directory)?;
+        }
+        if let Some(work) = progress {
+            let bytes = self
+                .entries
+                .values()
+                .try_fold(0u64, |total, content| {
+                    total.checked_add(match content {
+                        Content::Directory => 0,
+                        Content::Bytes(bytes) => bytes.len() as u64,
+                        Content::File(_, stamp) => stamp.len,
+                    })
+                })
+                .ok_or_else(invalid)?;
+            work.inventory(bytes, self.entries.len() as u64);
         }
         let mut archive = zip::ZipWriter::new(new_file(destination)?);
         let options = SimpleFileOptions::default()
@@ -1353,6 +1392,9 @@ impl Inventory {
                     archive
                         .add_directory(format!("{name}/"), options)
                         .map_err(|error| invalid().with_source(error))?;
+                    if let Some(work) = progress {
+                        work.finish_entry();
+                    }
                     continue;
                 }
                 Content::Bytes(bytes) => bytes.len() as u64,
@@ -1368,11 +1410,21 @@ impl Inventory {
                 .start_file(name, options)
                 .map_err(|error| invalid().with_source(error))?;
             match content {
-                Content::Bytes(bytes) => archive
-                    .write_all(bytes)
-                    .map_err(|error| io_error(destination, error))?,
-                Content::File(path, expected) => copy_stamped(path, expected, &mut archive)?,
+                Content::Bytes(bytes) => {
+                    archive
+                        .write_all(bytes)
+                        .map_err(|error| io_error(destination, error))?;
+                    if let Some(work) = progress {
+                        work.advance(size);
+                    }
+                }
+                Content::File(path, expected) => {
+                    copy_stamped(path, expected, &mut archive, progress)?
+                }
                 Content::Directory => unreachable!(),
+            }
+            if let Some(work) = progress {
+                work.finish_entry();
             }
         }
         archive
@@ -1708,8 +1760,12 @@ fn validate_local_dependency(
     Ok(())
 }
 
-fn unpack(path: &Path, destination: &Path) -> Result<(), ProjectCreateError> {
-    extract_archive_checked(path, destination, LIMITS, validate_layout)
+fn unpack(
+    path: &Path,
+    destination: &Path,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<(), ProjectCreateError> {
+    extract_archive_checked(path, destination, LIMITS, validate_layout, progress)
         .map_err(|error| invalid().with_source(error))?;
     Ok(())
 }
@@ -1888,7 +1944,7 @@ fn read_bounded_stamped(
         return Err(invalid_at(path, "template metadata exceeds its size limit"));
     }
     let mut bytes = Vec::new();
-    copy_stamped(path, expected, &mut bytes)?;
+    copy_stamped(path, expected, &mut bytes, None)?;
     Ok(bytes)
 }
 
@@ -1896,6 +1952,7 @@ fn copy_stamped(
     path: &Path,
     expected: &Stamp,
     output: &mut impl Write,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<(), ProjectCreateError> {
     if &stamp(path, false)? != expected {
         return Err(stale());
@@ -1909,15 +1966,36 @@ fn copy_stamped(
     {
         return Err(stale());
     }
-    let read = io::copy(&mut file.take(expected.len + 1), output)
-        .map_err(|error| io_error(path, error))?;
+    let mut input = file.take(expected.len + 1);
+    let read = if let Some(work) = progress {
+        struct CountingWriter<'a, W>(&'a mut W, &'a alcomd_application::Work);
+        impl<W: Write> Write for CountingWriter<'_, W> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                let written = self.0.write(bytes)?;
+                self.1.advance(written as u64);
+                Ok(written)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.flush()
+            }
+        }
+        io::copy(&mut input, &mut CountingWriter(output, work))
+    } else {
+        io::copy(&mut input, output)
+    }
+    .map_err(|error| io_error(path, error))?;
     if read != expected.len || &stamp(path, false)? != expected {
         return Err(stale());
     }
     Ok(())
 }
 
-fn copy_checked_file(source: &Path, target: &Path, limit: u64) -> Result<(), ProjectCreateError> {
+fn copy_checked_file(
+    source: &Path,
+    target: &Path,
+    limit: u64,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<(), ProjectCreateError> {
     let expected = stamp(source, false)?;
     if expected.len > limit {
         return Err(invalid_at(
@@ -1926,11 +2004,17 @@ fn copy_checked_file(source: &Path, target: &Path, limit: u64) -> Result<(), Pro
         ));
     }
     let mut output = new_file(target)?;
-    copy_stamped(source, &expected, &mut output)?;
+    if let Some(work) = progress {
+        work.report(0, Some(expected.len));
+    }
+    copy_stamped(source, &expected, &mut output, progress)?;
     output.sync_all().map_err(|error| io_error(target, error))
 }
 
-fn digest_file(path: &Path) -> Result<String, ProjectCreateError> {
+fn digest_file(
+    path: &Path,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<String, ProjectCreateError> {
     let expected = stamp(path, false)?;
     if expected.len > LIMITS.archive_bytes {
         return Err(invalid_at(path, "template archive exceeds its size limit"));
@@ -1949,7 +2033,10 @@ fn digest_file(path: &Path) -> Result<String, ProjectCreateError> {
     }
 
     let mut hash = DigestWriter(Sha256::new());
-    copy_stamped(path, &expected, &mut hash)?;
+    if let Some(work) = progress {
+        work.report(0, Some(expected.len));
+    }
+    copy_stamped(path, &expected, &mut hash, progress)?;
     Ok(digest_hex(&hash.0.finalize()))
 }
 

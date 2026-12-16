@@ -29,7 +29,9 @@ use crate::resolver::{
     LegacyCleanupObligation, PackageSourceAuthority, ResolveRequest,
     resolve_unity_migration_packages,
 };
-use crate::staging_package::{extract_package_objects, fetch_package_objects};
+use crate::staging_package::{
+    fetch_package_object, package_jobs, stage_packages, validate_package_targets,
+};
 use crate::{PackageCache, VpmReader, candidates_from_catalog, materialize_vpm_manifest};
 
 use alcomd_application::{
@@ -717,23 +719,49 @@ where
         write_new_synced_file(&materialized.join("vpm-manifest.new"), &next_vpm)?;
         write_new_synced_file(&materialized.join("upm-manifest.new"), &next_upm)?;
 
-        let archives = fetch_package_objects(
-            &self.cache,
-            None,
-            package_plan
-                .change_set
-                .mutations
-                .iter()
-                .filter_map(|mutation| mutation.source.clone())
-                .collect(),
-        )
-        .await
-        .map_err(|cause| error(M7UnityMigrationErrorCode::SourceChanged).with_source(cause))?;
-        extract_package_objects(&package_staging, &package_plan.change_set, &archives)
-            .await
+        validate_package_targets(&package_plan.change_set)
             .map_err(|cause| error(M7UnityMigrationErrorCode::Unsupported).with_source(cause))?;
+        let sources: Vec<_> = package_plan
+            .change_set
+            .mutations
+            .iter()
+            .filter_map(|mutation| mutation.source.clone())
+            .collect();
+        let package_ids = sources
+            .iter()
+            .map(|source| source.package_id().to_owned())
+            .collect::<BTreeSet<_>>();
+        if !sources.is_empty() {
+            let root = alcomd_application::Work::new(10, 40);
+            let jobs = package_jobs(sources, &root);
+            let prepare = stage_packages(&package_staging, jobs, |source, item| {
+                let cache = self.cache.tracking(&item);
+                async move { fetch_package_object(&cache, None, &source).await }
+            });
+            root.track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Packages,
+                prepare,
+            )
+            .await
+            .map_err(|cause| {
+                use alcomd_application::M4ErrorCode::*;
+                let code = match cause.code() {
+                    PackageArchiveInvalid
+                    | PackageArchiveUnsupportedCompression
+                    | PackageArchiveUnsafePath
+                    | PackageArchiveLimitExceeded
+                    | PackagePathCollision
+                    | PackageManifestInvalid
+                    | RecoveryRequired => M7UnityMigrationErrorCode::Unsupported,
+                    _ => M7UnityMigrationErrorCode::SourceChanged,
+                };
+                error(code).with_source(cause)
+            })?;
+        }
         let mut prepared_package_trees = BTreeMap::new();
-        for package_id in archives.keys() {
+        for package_id in &package_ids {
             let destination = package_staging.join(package_id);
             prepared_package_trees.insert(
                 package_id.clone(),

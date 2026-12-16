@@ -118,32 +118,33 @@ impl ExtensionActivityReport {
                 .execution_id
                 .as_ref()
                 .is_none_or(|id| id == &context.execution_id)
-            && self.details.as_deref().is_none_or(|text| {
-                // A short, single-line summary. Protocol payloads, paths, URLs and
-                // credential material do not belong in the activity channel.
-                let lower = text.to_ascii_lowercase();
-                !text.trim().is_empty()
-                    && text.len() <= 512
-                    && !text.chars().any(|c| {
-                        c.is_control()
-                            || matches!(c, '{' | '}' | '[' | ']' | '\\' | '/' | '=' | '"')
-                    })
-                    && ![
-                        "authorization",
-                        "bearer",
-                        "password",
-                        "secret",
-                        "token",
-                        "api_key",
-                        "api-key",
-                        "cookie",
-                        "private key",
-                        "credential",
-                    ]
-                    .iter()
-                    .any(|keyword| lower.contains(keyword))
-            })
+            && self.details.as_deref().is_none_or(valid_extension_summary)
     }
+}
+
+pub(crate) fn valid_extension_summary(text: &str) -> bool {
+    // A short, single-line summary. Protocol payloads, paths, URLs and
+    // credential material do not belong in the activity channel.
+    let lower = text.to_ascii_lowercase();
+    !text.trim().is_empty()
+        && text.len() <= 512
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '{' | '}' | '[' | ']' | '\\' | '/' | '=' | '"'))
+        && ![
+            "authorization",
+            "bearer",
+            "password",
+            "secret",
+            "token",
+            "api_key",
+            "api-key",
+            "cookie",
+            "private key",
+            "credential",
+        ]
+        .iter()
+        .any(|keyword| lower.contains(keyword))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -214,15 +215,19 @@ impl OperationLogEntry {
         match self.action.as_str() {
             "projects.register" if self.actor == "Core" => Some(Passive),
             "extensions.invoke" | "extensions.activity" => Some(Passive),
-            "projects.refreshAll" | "repositories.refresh" | "packages.userPackages.refresh" => {
-                Some(Read)
-            }
+            "projects.refreshAll"
+            | "projects.discover"
+            | "repositories.refreshAll"
+            | "repositories.listImport.preview"
+            | "repositories.refresh"
+            | "packages.userPackages.refresh" => Some(Read),
             "unity.launch" | "unity.hub.open" => Some(Open),
             "state.check" | "unity.installations.refresh" => Some(Maintenance),
             "projects.register"
             | "projects.unregister"
             | "projects.setFavorite"
             | "repositories.register"
+            | "repositories.listImport.apply"
             | "repositories.unregister"
             | "repositories.exportListFile"
             | "packages.apply"

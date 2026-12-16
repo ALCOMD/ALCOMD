@@ -411,8 +411,29 @@ impl AlcomdClient {
 
     /// Returns one visible Operation.
     pub async fn operation_get(&mut self, operation_id: String) -> Result<Operation, ClientError> {
-        self.call(METHOD_OPERATIONS_GET, OperationsGetParams { operation_id })
-            .await
+        self.call(
+            METHOD_OPERATIONS_GET,
+            OperationsGetParams {
+                operation_id,
+                include_progress_items: false,
+            },
+        )
+        .await
+    }
+
+    /// Read the per-package measurements in addition to the overall operation snapshot.
+    pub async fn operation_get_with_items(
+        &mut self,
+        operation_id: String,
+    ) -> Result<Operation, ClientError> {
+        self.call(
+            METHOD_OPERATIONS_GET,
+            OperationsGetParams {
+                operation_id,
+                include_progress_items: true,
+            },
+        )
+        .await
     }
 
     /// Lists visible Operations using the frozen tuple cursor.

@@ -1085,6 +1085,7 @@ impl alcomd_application::UnityLaunchDefaultsSource for TestLaunchDefaults {
 
 #[derive(Clone, Default)]
 struct CapturingUnityPlatform {
+    hold_discovery: bool,
     launches: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
     processes: std::sync::Arc<std::sync::Mutex<Vec<alcomd_application::UnityProcessObservation>>>,
     inspection_fails: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1100,7 +1101,15 @@ impl alcomd_application::M5UnityPlatform for CapturingUnityPlatform {
     }
     async fn discover_installations(
         &self,
+        work: alcomd_application::Work,
+        mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> Result<Vec<UnityInstallationObservation>, alcomd_application::M5UnityError> {
+        work.report(1, Some(4));
+        if self.hold_discovery {
+            drop(stop.wait_for(|value| *value).await.expect("cancellation"));
+        } else {
+            work.report(4, Some(4));
+        }
         Ok(Vec::new())
     }
     async fn observe_processes(
@@ -1139,6 +1148,78 @@ impl alcomd_application::M5UnityPlatform for CapturingUnityPlatform {
         self.launches.lock().expect("captures").push(arguments);
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn cancelling_editor_discovery_preserves_real_work_and_releases_the_active_task() {
+    use alcomd_application::{AccessContext, M5UnityApplication, OperationState};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let directory = TestDirectory::new();
+    let store = StateStoreHandle::open(directory.0.join("discovery.db")).expect("store");
+    let owner = PrincipalId::local_owner();
+    let app = M5UnityApplication::new(
+        store.clone(),
+        CapturingUnityPlatform {
+            hold_discovery: true,
+            ..Default::default()
+        },
+        Arc::new(TestLaunchDefaults(Mutex::new(None))),
+    );
+    let task = tokio::spawn(async move {
+        app.refresh_installations(&AccessContext::local_owner(), key("editor-scan"))
+            .await
+    });
+    let running = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let mut page = store
+                .list_operations(owner.clone(), None, 10, true)
+                .await
+                .expect("active tasks");
+            if let Some(task) = page.operations.pop()
+                && task.overall_percent() == Some(23)
+            {
+                assert_eq!(page.active_count, 1);
+                break task;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("observed in-progress discovery");
+    assert_eq!(running.kind, "unity.installations.refresh");
+    let id = running.operation_id;
+    store
+        .cancel_operation(
+            owner.clone(),
+            id,
+            running.revision,
+            key("cancel-scan"),
+            running.updated_at_ms + 1,
+        )
+        .await
+        .expect("request stop");
+    let error = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stop delivered")
+        .expect("join")
+        .expect_err("discovery stopped");
+    assert_eq!(error.code(), M5UnityErrorCode::OperationCancelled);
+    let stopped = store
+        .get_operation(owner.clone(), id)
+        .await
+        .expect("terminal snapshot");
+    assert_eq!(stopped.state, OperationState::Cancelled);
+    assert_eq!(stopped.overall_percent(), Some(23));
+    assert_eq!(
+        store
+            .list_operations(owner, None, 10, true)
+            .await
+            .expect("tasks")
+            .active_count,
+        0
+    );
 }
 
 fn project() -> ProjectObservation {

@@ -740,25 +740,43 @@ pub(super) fn append_filesystem_journal(
     if !evidence.is_object() || entry.evidence_json.len() > 1_048_576 {
         return Err(error(M6ErrorCode::InvalidInput));
     }
-    connection
-        .execute(
-            "INSERT INTO extension_filesystem_journal
+    let tx = connection.transaction().map_err(store_error)?;
+    tx.execute(
+        "INSERT INTO extension_filesystem_journal
              (operation_id, step, plan_id, extension_id, action, phase, state,
               evidence_json, updated_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                entry.operation_id.to_string(),
-                sqlite_integer(entry.step)?,
-                entry.plan_id.to_string(),
-                entry.extension_id,
-                entry.action,
-                entry.phase.as_str(),
-                entry.state.as_str(),
-                entry.evidence_json,
-                sqlite_integer(entry.updated_at_ms)?
-            ],
+        params![
+            entry.operation_id.to_string(),
+            sqlite_integer(entry.step)?,
+            entry.plan_id.to_string(),
+            entry.extension_id,
+            entry.action,
+            entry.phase.as_str(),
+            entry.state.as_str(),
+            entry.evidence_json,
+            sqlite_integer(entry.updated_at_ms)?
+        ],
+    )
+    .map_err(store_error)?;
+    let owner: String = tx
+        .query_row(
+            "UPDATE operations SET progress_revision=progress_revision+1
+        WHERE operation_id=?1 RETURNING owner_principal_id",
+            [entry.operation_id.to_string()],
+            |row| row.get(0),
         )
         .map_err(store_error)?;
+    let owner = PrincipalId::parse(owner).map_err(|_| internal())?;
+    insert_operation_event(
+        &tx,
+        &owner,
+        entry.operation_id,
+        operation_revision(&tx, entry.operation_id)?,
+        "operation.progress",
+        sqlite_integer(entry.updated_at_ms)?,
+    )?;
+    tx.commit().map_err(store_error)?;
     Ok(())
 }
 

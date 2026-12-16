@@ -454,7 +454,7 @@ mod tests {
             .expect("second command");
         tokio::time::timeout(
             Duration::from_secs(2),
-            application.get_operation(&AccessContext::local_owner(), accepted.operation_id),
+            application.get_operation(&AccessContext::local_owner(), accepted.operation_id, false),
         )
         .await
         .expect("store read is not network gated")

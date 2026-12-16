@@ -1,7 +1,7 @@
-use crate::{StateStoreHandle, m8_workflows, sqlite};
+use crate::{StateStoreHandle, m8_workflows, operation_logs};
 use alcomd_application::{
     ExternalAdmission, ExternalError, ExternalReceipt, ExternalRequest, ExternalWriteStore,
-    OperationId, PrincipalId, Revision,
+    OperationId, PrincipalId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -59,7 +59,7 @@ impl ExternalWriteStore for StateStoreHandle {
                 params![id.to_string(),request.method.name(),request.caller.as_str(),request.fingerprint,now]).map_err(unavailable)?;
             tx.execute("INSERT INTO idempotency_records(principal_id,method,idempotency_key,request_fingerprint,state,operation_id,created_at_ms) VALUES (?1,?2,?3,?4,'pending',?5,?6)",
                 params![request.caller.as_str(),request.method.name(),request.key.as_str(),fp,id.to_string(),now]).map_err(unavailable)?;
-            sqlite::insert_event(&tx,&request.caller,id,Revision::INITIAL,"operation.created",r#"{"state":"running"}"#,now).map_err(unavailable)?;
+            operation_logs::operation_edge(&tx,&request.caller,id,"operation.created","{}",now).map_err(unavailable)?;
             tx.commit().map_err(unavailable)?;
             Ok(ExternalAdmission::Accepted(id))
         },||ExternalError::Unavailable).await
@@ -127,13 +127,10 @@ fn complete(
         return Err(ExternalError::Unavailable);
     }
     if tx.execute("UPDATE idempotency_records SET state='completed',response_json=?1 WHERE operation_id=?2 AND principal_id=?3 AND state='pending'",params![stored,id.to_string(),owner.as_str()]).map_err(unavailable)? !=1 {return Err(ExternalError::Unavailable);}
-    sqlite::insert_event(
+    operation_logs::operation_edge(
         tx,
         owner,
         id,
-        Revision::INITIAL
-            .checked_next()
-            .ok_or(ExternalError::Unavailable)?,
         "operation.state_changed",
         &serde_json::json!({"state":state}).to_string(),
         now,

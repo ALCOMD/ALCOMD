@@ -42,7 +42,7 @@ fn check_paired_release_assets() {
             case["candidate"]["manifest"]
         );
         let destination = scratch.join(id);
-        let extracted = extract_extension_package(&archive, &destination).expect("extract");
+        let extracted = extract_extension_package(&archive, &destination, None).expect("extract");
         assert_eq!(extracted, package);
         assert_eq!(
             inspect_extension_directory(&destination).expect("inspect directory"),

@@ -219,7 +219,7 @@ where
 
     /// One bounded scan using the existing automatic registration path.
     pub async fn scan(&self) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError> {
-        self.scan_inner(move |observation, now| async move {
+        self.scan_inner(None, move |observation, now| async move {
             let key = IdempotencyKey::parse(format!("project-discovery:{}", ProjectId::new()))
                 .map_err(|source| M3Error::new(M3ErrorCode::Internal).with_source(source))?;
             self.store
@@ -234,11 +234,12 @@ where
         &self,
         caller: &PrincipalId,
         key: &IdempotencyKey,
+        batch: &crate::Batch,
     ) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError>
     where
         S: ProjectRefreshStore,
     {
-        self.scan_inner(move |observation, now| async move {
+        self.scan_inner(Some(batch), move |observation, now| async move {
             self.store
                 .register_project_from_refresh(caller.clone(), key.clone(), observation, now)
                 .await
@@ -248,6 +249,7 @@ where
 
     async fn scan_inner<F>(
         &self,
+        parent: Option<&crate::Batch>,
         register: impl FnMut(ProjectObservation, u64) -> F + Send,
     ) -> Result<ProjectDiscoveryReport, ProjectDiscoveryError>
     where
@@ -279,80 +281,116 @@ where
         let entries = self.platform.entries(directories.project_directory).await?;
         report.reached_limit =
             entries.reached_limit || entries.candidates.len() >= PROJECT_DISCOVERY_ENTRY_LIMIT;
-        for candidate in entries
-            .candidates
-            .into_iter()
-            .take(PROJECT_DISCOVERY_ENTRY_LIMIT)
-        {
-            if self.locks.project_recovery_pending() {
-                report.startup_recovery_pending = true;
-                break;
-            }
-            // Do not keep the configuration lock while reading project files.
-            let Some(fence) = self
-                .settings
-                .project_discovery_fence(snapshot.revision)
-                .await
-                .map_err(configuration_error)?
-            else {
-                report.configuration_changed = true;
-                break;
-            };
-            drop(fence);
-            let resource = self.platform.creation_resource(&entries.root, &candidate)?;
-            let _creation_guard = self.locks.acquire(vec![resource]).await;
-            if !self
-                .platform
-                .still_current(entries.root.clone(), candidate.clone())
-                .await?
+        let count = entries.candidates.len().min(PROJECT_DISCOVERY_ENTRY_LIMIT);
+        if count == 0 {
+            return Ok(report);
+        }
+        let standalone;
+        let batch = if let Some(batch) = parent {
+            batch.work.stage(crate::WorkStage::Pending, 70, 95);
+            batch
+        } else {
+            standalone = crate::Batch::new(crate::BatchKind::DiscoverProjects, None);
+            &standalone
+        };
+        batch.work.report(0, Some(count as u64));
+        let scan = async {
+            for (index, candidate) in entries
+                .candidates
+                .into_iter()
+                .take(PROJECT_DISCOVERY_ENTRY_LIMIT)
+                .enumerate()
             {
-                report.rejected += 1;
-                continue;
-            }
-            let observation = match self.reader.inspect_project(candidate.path.clone()).await {
-                Ok(observation)
-                    if observation.root_path == candidate.path
-                        && observation.path_identity_key == candidate.identity =>
-                {
-                    observation
+                batch.work.report(index as u64, Some(count as u64));
+                if batch.stopped() {
+                    return Ok(report);
                 }
-                Ok(_) | Err(_) => {
+                if self.locks.project_recovery_pending() {
+                    report.startup_recovery_pending = true;
+                    break;
+                }
+                // Do not keep the configuration lock while reading project files.
+                let Some(fence) = self
+                    .settings
+                    .project_discovery_fence(snapshot.revision)
+                    .await
+                    .map_err(configuration_error)?
+                else {
+                    report.configuration_changed = true;
+                    break;
+                };
+                drop(fence);
+                let resource = self.platform.creation_resource(&entries.root, &candidate)?;
+                let _creation_guard = self.locks.acquire(vec![resource]).await;
+                if !self
+                    .platform
+                    .still_current(entries.root.clone(), candidate.clone())
+                    .await?
+                {
                     report.rejected += 1;
                     continue;
                 }
-            };
-            if !self
-                .platform
-                .still_current(entries.root.clone(), candidate)
-                .await?
-            {
-                report.rejected += 1;
-                continue;
-            }
-            let Some(_fence) = self
-                .settings
-                .project_discovery_fence(snapshot.revision)
-                .await
-                .map_err(configuration_error)?
-            else {
-                report.configuration_changed = true;
-                break;
-            };
-            let now = m3_time_ms().map_err(registration_error)?;
-            // Share the exact registry identity/transaction/event rules of explicit registration.
-            // The short configuration fence orders acceptance before any disabling/path update.
-            match register(observation, now).await {
-                Ok(_) => report.registered += 1,
-                Err(error) if error.code() == M3ErrorCode::ProjectAlreadyRegistered => {
-                    report.already_registered += 1;
-                }
-                Err(error) if error.code() == M3ErrorCode::ProjectInaccessible => {
+                let observation = match self.reader.inspect_project(candidate.path.clone()).await {
+                    Ok(observation)
+                        if observation.root_path == candidate.path
+                            && observation.path_identity_key == candidate.identity =>
+                    {
+                        observation
+                    }
+                    Ok(_) | Err(_) => {
+                        report.rejected += 1;
+                        continue;
+                    }
+                };
+                if !self
+                    .platform
+                    .still_current(entries.root.clone(), candidate)
+                    .await?
+                {
                     report.rejected += 1;
+                    continue;
                 }
-                Err(error) => return Err(registration_error(error)),
+                let Some(_fence) = self
+                    .settings
+                    .project_discovery_fence(snapshot.revision)
+                    .await
+                    .map_err(configuration_error)?
+                else {
+                    report.configuration_changed = true;
+                    break;
+                };
+                let now = m3_time_ms().map_err(registration_error)?;
+                // Share the exact registry identity/transaction/event rules of explicit registration.
+                // The short configuration fence orders acceptance before any disabling/path update.
+                match register(observation, now).await {
+                    Ok(_) => report.registered += 1,
+                    Err(error) if error.code() == M3ErrorCode::ProjectAlreadyRegistered => {
+                        report.already_registered += 1;
+                    }
+                    Err(error) if error.code() == M3ErrorCode::ProjectInaccessible => {
+                        report.rejected += 1;
+                    }
+                    Err(error) => return Err(registration_error(error)),
+                }
             }
+            if !report.configuration_changed && !report.startup_recovery_pending {
+                batch.work.report(count as u64, Some(count as u64));
+            }
+            Ok(report)
+        };
+        if parent.is_some() {
+            scan.await
+        } else {
+            batch
+                .run(&self.store, &PrincipalId::local_owner(), scan)
+                .await
         }
-        Ok(report)
+    }
+}
+
+impl crate::batch::BatchError for ProjectDiscoveryError {
+    fn store(error: crate::StoreError) -> Self {
+        Self::RegistrationUnavailable.with_source(error)
     }
 }
 

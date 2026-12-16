@@ -230,7 +230,9 @@ pub struct DiscoveredUnityExecutable {
 }
 
 /// Query the official list first, then merge the OS registrations.
-pub fn discover_unity_executables() -> io::Result<Vec<DiscoveredUnityExecutable>> {
+pub fn discover_unity_executables(
+    progress: impl Fn(u64, u64) -> bool,
+) -> io::Result<Vec<DiscoveredUnityExecutable>> {
     let official = official_editor_paths();
     let system = unity_registration::query(UnityApp::Editor);
     let system_paths = system
@@ -252,7 +254,7 @@ pub fn discover_unity_executables() -> io::Result<Vec<DiscoveredUnityExecutable>
                 .take(DISCOVERY_ENTRY_LIMIT)
                 .map(|path| (path, false)),
         );
-    let found = discover_registered(paths)?;
+    let found = discover_registered(paths, progress)?;
     if found.is_empty() && (system.unavailable || official_error.is_some()) {
         return Err(io::Error::other(
             "Unity installation registration could not be read",
@@ -328,11 +330,17 @@ fn valid_unity_cli(tool: &Path) -> bool {
 
 fn discover_registered(
     paths: impl IntoIterator<Item = (PathBuf, bool)>,
+    progress: impl Fn(u64, u64) -> bool,
 ) -> io::Result<Vec<DiscoveredUnityExecutable>> {
     let mut installations = Vec::<DiscoveredUnityExecutable>::new();
     let mut seen_paths = std::collections::HashSet::new();
     let mut first_error = None;
-    for (path, from_official_list) in paths {
+    let paths = paths.into_iter().collect::<Vec<_>>();
+    let total = paths.len() as u64;
+    for (index, (path, from_official_list)) in paths.into_iter().enumerate() {
+        if !progress(index as u64, total) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if !path.is_absolute() || !seen_paths.insert(path.clone()) {
             continue;
         }
@@ -361,6 +369,9 @@ fn discover_registered(
             }
             Err(_) => {}
         }
+    }
+    if !progress(total, total) {
+        return Err(io::ErrorKind::Interrupted.into());
     }
     if installations.is_empty()
         && let Some(error) = first_error
@@ -553,9 +564,11 @@ mod tests {
     fn discovery_reads_editor_binary_and_deduplicates_root_identity() {
         let fixture = DiscoveryFixture::new();
         let executable = fixture.editor("directory-name-is-not-version", "Unity");
-        let installations =
-            discover_registered([(executable.clone(), true), (executable.clone(), false)])
-                .expect("discover native metadata");
+        let installations = discover_registered(
+            [(executable.clone(), true), (executable.clone(), false)],
+            |_, _| true,
+        )
+        .expect("discover native metadata");
         assert_eq!(installations.len(), 1);
         assert!(installations[0].from_official_list);
         assert_eq!(
@@ -573,9 +586,11 @@ mod tests {
         let fixture = DiscoveryFixture::new();
         let first = fixture.editor("first", "Unity");
         let second = fixture.editor("second", "Unity");
-        let installations =
-            discover_registered([(first.clone(), true), (second, false), (first, false)])
-                .expect("registered Editors");
+        let installations = discover_registered(
+            [(first.clone(), true), (second, false), (first, false)],
+            |_, _| true,
+        )
+        .expect("registered Editors");
         assert_eq!(installations.len(), 2);
         assert_eq!(
             installations
@@ -594,8 +609,8 @@ mod tests {
     fn discovery_does_not_silently_drop_an_existing_rejected_editor() {
         let fixture = DiscoveryFixture::new();
         let rejected = fixture.editor("b-rejected", "Unity Hub");
-        let error =
-            discover_registered([(rejected.clone(), true)]).expect_err("report rejected candidate");
+        let error = discover_registered([(rejected.clone(), true)], |_, _| true)
+            .expect_err("report rejected candidate");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert!(
             error
@@ -614,8 +629,9 @@ mod tests {
         let fixture = DiscoveryFixture::new();
         std::fs::create_dir(fixture.root().join("unrelated-directory"))
             .expect("unrelated directory");
-        let installations = discover_registered([(fixture.root().join("missing"), false)])
-            .expect("no Editor candidates");
+        let installations =
+            discover_registered([(fixture.root().join("missing"), false)], |_, _| true)
+                .expect("no Editor candidates");
         assert!(installations.is_empty());
     }
 }

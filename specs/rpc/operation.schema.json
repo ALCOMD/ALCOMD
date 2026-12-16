@@ -11,6 +11,12 @@
             "type": "string",
             "enum": [
                 "state.check",
+                "repositories.refreshAll",
+                "repositories.listImport.preview",
+                "repositories.listImport.apply",
+                "projects.refreshAll",
+                "projects.discover",
+                "unity.installations.refresh",
                 "packages.apply",
                 "projects.create",
                 "backups.create",
@@ -18,7 +24,12 @@
                 "extensions.install",
                 "extensions.update",
                 "extensions.uninstall",
-                "extensions.invoke"
+                "extensions.invoke",
+                "projects.copy",
+                "projects.delete-directory",
+                "projects.unity-migration",
+                "projectTemplates.save",
+                "projectTemplates.export"
             ]
         },
         "state": {
@@ -33,7 +44,196 @@
         "result": {"type": "object"},
         "errorCode": {"type": "string", "minLength": 1, "maxLength": 128},
         "diagnosticId": {"type": "string", "format": "uuid"},
-        "progress": {"$ref": "m4-package-transaction.schema.json#/$defs/operationProgress"}
+        "progress": {"$ref": "#/$defs/operationProgress"}
+    },
+    "$defs": {
+        "operationProgress": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "phase",
+                "revision"
+            ],
+            "properties": {
+                "phase": {
+                    "enum": [
+                        "processing",
+                        "preparing_packages",
+                        "extension_report",
+                        "preparation_intent",
+                        "preparation_complete",
+                        "launch_intent",
+                        "unity_started",
+                        "unity_exited",
+                        "project_reobserved",
+                        "source_verified",
+                        "package_published",
+                        "draining",
+                        "entries_withdrawn",
+                        "backend_stopped",
+                        "package_backup_intent",
+                        "package_moved_to_backup",
+                        "data_delete_intent",
+                        "data_deleted",
+                        "state_commit_intent",
+                        "accepted",
+                        "preflight_complete",
+                        "quarantine_intent",
+                        "root_quarantined",
+                        "registry_commit_intent",
+                        "inventory_ready",
+                        "archiving",
+                        "archive_ready",
+                        "publish_intent",
+                        "archive_published",
+                        "archive_verified",
+                        "extracting",
+                        "staging",
+                        "staging_complete",
+                        "target_published",
+                        "project_registry_commit_intent",
+                        "extracted",
+                        "prepared",
+                        "packages_replaced",
+                        "vpm_manifest_committed",
+                        "filesystem_committed",
+                        "state_committed",
+                        "deleting",
+                        "cleanup_complete",
+                        "rolling_back",
+                        "rolled_back",
+                        "recovery_required"
+                    ]
+                },
+                "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "overallPercent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                "completed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "unit": {
+                    "enum": [
+                        "bytes",
+                        "files",
+                        "packages",
+                        "tasks",
+                        "percent",
+                        "steps"
+                    ]
+                },
+                "waitingFor": { "enum": ["unity", "resource_lock", "file_inventory", "extension_backend"] },
+                "children": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["id", "title", "weight"],
+                        "properties": {
+                            "id": { "type": "integer", "minimum": 1, "maximum": 64 },
+                            "title": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "weight": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+                            "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+                            "completed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                            "total": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                            "unit": { "enum": ["percent", "files", "steps", "bytes"] }
+                        }
+                    }
+                },
+                "activeItems": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1024
+                },
+                "packageActivity": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "downloading",
+                        "verifying",
+                        "extracting"
+                    ],
+                    "properties": {
+                        "downloading": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        },
+                        "verifying": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        },
+                        "extracting": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        }
+                    }
+                },
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1024,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "packageId",
+                            "stage",
+                            "percent",
+                            "completed"
+                        ],
+                        "properties": {
+                            "packageId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "stage": {
+                                "enum": [
+                                    "pending",
+                                    "downloading",
+                                    "verifying",
+                                    "extracting",
+                                    "ready"
+                                ]
+                            },
+                            "percent": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100
+                            },
+                            "completed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                            }
+                        }
+                    }
+                }
+            }
+        }
     },
     "allOf": [{
         "if": {"properties": {"kind": {"const": "extensions.invoke"}}},

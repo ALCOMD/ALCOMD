@@ -61,8 +61,11 @@ pub fn project_delete_preflight(root: &Path) -> Result<u64, ProjectDeleteFilesys
 }
 
 /// Streaming, no-follow removal of one quarantine payload directory.
-pub fn project_delete_cleanup(root: &Path) -> Result<u64, ProjectDeleteFilesystemError> {
-    platform::cleanup(root)
+pub fn project_delete_cleanup(
+    root: &Path,
+    removed: impl Fn(),
+) -> Result<u64, ProjectDeleteFilesystemError> {
+    platform::cleanup(root, &removed)
 }
 
 /// Check an existing path below a trusted root without crossing links or mounts.
@@ -85,7 +88,11 @@ pub fn verify_project_path_boundary(
 #[cfg(windows)]
 mod platform {
     use std::fs;
-    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
+    };
 
     use super::*;
 
@@ -118,9 +125,44 @@ mod platform {
         scan(root)
     }
 
-    pub(super) fn cleanup(root: &Path) -> Result<u64, ProjectDeleteFilesystemError> {
-        let count = preflight(root)?;
-        fs::remove_dir_all(root).map_err(ProjectDeleteFilesystemError::io)?;
+    pub(super) fn cleanup(
+        root: &Path,
+        removed: &dyn Fn(),
+    ) -> Result<u64, ProjectDeleteFilesystemError> {
+        // Pin every ancestor without write/delete sharing while walking its
+        // children. Never traverse a link, even if a directory was swapped
+        // between enumeration and opening the handle.
+        let guard = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root)
+            .map_err(ProjectDeleteFilesystemError::io)?;
+        let metadata = guard.metadata().map_err(ProjectDeleteFilesystemError::io)?;
+        if !metadata.is_dir() || reparse(&metadata) {
+            return Err(ProjectDeleteFilesystemError::classified(
+                ProjectDeleteFilesystemErrorKind::UnsafeEntry,
+            ));
+        }
+        let mut count = 0_u64;
+        for entry in fs::read_dir(root).map_err(ProjectDeleteFilesystemError::io)? {
+            let entry = entry.map_err(ProjectDeleteFilesystemError::io)?;
+            let path = entry.path();
+            let meta = entry.metadata().map_err(ProjectDeleteFilesystemError::io)?;
+            if meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                if reparse(&meta) {
+                    fs::remove_dir(path).map_err(ProjectDeleteFilesystemError::io)?;
+                } else {
+                    count = count.saturating_add(cleanup(&path, removed)?);
+                }
+            } else {
+                fs::remove_file(path).map_err(ProjectDeleteFilesystemError::io)?;
+            }
+            count = count.saturating_add(1);
+            removed();
+        }
+        drop(guard);
+        fs::remove_dir(root).map_err(ProjectDeleteFilesystemError::io)?;
         Ok(count)
     }
 
@@ -154,6 +196,23 @@ mod tests {
     };
 
     #[test]
+    fn progress_counts_successful_unlinks_including_empty_directories() {
+        let fixture = TestDirectory::new();
+        let payload = fixture.path().join("payload");
+        fs::create_dir_all(payload.join("a/empty")).expect("directories");
+        fs::write(payload.join("a/file"), b"payload").expect("file");
+        let count = project_delete_preflight(&payload).expect("inventory");
+        let completed = std::cell::Cell::new(0);
+        assert_eq!(
+            project_delete_cleanup(&payload, || completed.set(completed.get() + 1))
+                .expect("cleanup"),
+            3
+        );
+        assert_eq!(completed.get(), count);
+        assert!(!payload.exists());
+    }
+
+    #[test]
     fn nested_directory_link_is_unlinked_without_touching_external_target() {
         let fixture = TestDirectory::new();
         let payload = fixture.path().join("payload");
@@ -164,7 +223,7 @@ mod tests {
         create_directory_link(&external, &payload.join("linked"));
 
         assert_eq!(project_delete_preflight(&payload).expect("preflight"), 1);
-        assert_eq!(project_delete_cleanup(&payload).expect("cleanup"), 1);
+        assert_eq!(project_delete_cleanup(&payload, || {}).expect("cleanup"), 1);
         assert!(!payload.exists());
         assert_eq!(
             fs::read(external.join("sentinel.txt")).expect("external sentinel"),
@@ -182,7 +241,7 @@ mod tests {
         fs::hard_link(&external, payload.join("linked.txt")).expect("hard link");
 
         assert_eq!(project_delete_preflight(&payload).expect("preflight"), 1);
-        assert_eq!(project_delete_cleanup(&payload).expect("cleanup"), 1);
+        assert_eq!(project_delete_cleanup(&payload, || {}).expect("cleanup"), 1);
         assert!(!payload.exists());
         assert_eq!(
             fs::read(external).expect("external content"),
@@ -265,7 +324,7 @@ mod tests {
         assert!(status.success(), "junction fixture creation failed");
 
         assert_eq!(project_delete_preflight(&payload).expect("preflight"), 1);
-        assert_eq!(project_delete_cleanup(&payload).expect("cleanup"), 1);
+        assert_eq!(project_delete_cleanup(&payload, || {}).expect("cleanup"), 1);
         assert!(!payload.exists());
         assert_eq!(
             fs::read(external.join("sentinel.txt")).expect("external sentinel"),
@@ -351,15 +410,18 @@ mod platform {
         let parent_fd = open_parent(parent)?;
         verify_root_directory(&parent_fd, leaf)?;
         let root_fd = open_directory(&parent_fd, leaf)?;
-        walk(&root_fd, false)
+        walk(&root_fd, None)
     }
 
-    pub(super) fn cleanup(root: &Path) -> Result<u64, ProjectDeleteFilesystemError> {
+    pub(super) fn cleanup(
+        root: &Path,
+        removed: &dyn Fn(),
+    ) -> Result<u64, ProjectDeleteFilesystemError> {
         let (parent, leaf) = split_root(root)?;
         let parent_fd = open_parent(parent)?;
         verify_root_directory(&parent_fd, leaf)?;
         let root_fd = open_directory(&parent_fd, leaf)?;
-        let count = walk(&root_fd, true)?;
+        let count = walk(&root_fd, Some(removed))?;
         unlinkat(&parent_fd, leaf, AtFlags::REMOVEDIR).map_err(map_errno)?;
         Ok(count)
     }
@@ -418,7 +480,10 @@ mod platform {
         .map_err(map_errno)
     }
 
-    fn walk(directory: &OwnedFd, remove: bool) -> Result<u64, ProjectDeleteFilesystemError> {
+    fn walk(
+        directory: &OwnedFd,
+        remove: Option<&dyn Fn()>,
+    ) -> Result<u64, ProjectDeleteFilesystemError> {
         let entries = Dir::read_from(directory).map_err(map_errno)?;
         let mut count = 0_u64;
         for entry in entries {
@@ -433,15 +498,17 @@ mod platform {
             if kind == FileType::Directory {
                 let child = open_directory(directory, name)?;
                 count = count.saturating_add(walk(&child, remove)?);
-                if remove {
+                if let Some(removed) = remove {
                     unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(map_errno)?;
+                    removed();
                 }
             } else {
                 if kind != FileType::Symlink {
                     verify_non_directory(directory, name)?;
                 }
-                if remove {
+                if let Some(removed) = remove {
                     unlinkat(directory, name, AtFlags::empty()).map_err(map_errno)?;
+                    removed();
                 }
             }
         }
@@ -528,17 +595,20 @@ mod platform {
         verify_root_directory(&parent_fd, leaf)?;
         let root_fd = open_directory(&parent_fd, leaf)?;
         verify_mount(&root_fd, &root_token)?;
-        walk(&root_fd, &root_token, false)
+        walk(&root_fd, &root_token, None)
     }
 
-    pub(super) fn cleanup(root: &Path) -> Result<u64, ProjectDeleteFilesystemError> {
+    pub(super) fn cleanup(
+        root: &Path,
+        removed: &dyn Fn(),
+    ) -> Result<u64, ProjectDeleteFilesystemError> {
         let (parent, leaf) = split_root(root)?;
         let parent_fd = open_parent(parent)?;
         let root_token = mount_token(&parent_fd)?;
         verify_root_directory(&parent_fd, leaf)?;
         let root_fd = open_directory(&parent_fd, leaf)?;
         verify_mount(&root_fd, &root_token)?;
-        let count = walk(&root_fd, &root_token, true)?;
+        let count = walk(&root_fd, &root_token, Some(removed))?;
         unlinkat(&parent_fd, leaf, AtFlags::REMOVEDIR).map_err(map_errno)?;
         Ok(count)
     }
@@ -585,7 +655,7 @@ mod platform {
     fn walk(
         directory: &OwnedFd,
         root_token: &MacMountToken,
-        remove: bool,
+        remove: Option<&dyn Fn()>,
     ) -> Result<u64, ProjectDeleteFilesystemError> {
         verify_mount(directory, root_token)?;
         let entries = Dir::read_from(directory).map_err(map_errno)?;
@@ -603,11 +673,13 @@ mod platform {
                 let child = open_directory(directory, name)?;
                 verify_mount(&child, root_token)?;
                 count = count.saturating_add(walk(&child, root_token, remove)?);
-                if remove {
+                if let Some(removed) = remove {
                     unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(map_errno)?;
+                    removed();
                 }
-            } else if remove {
+            } else if let Some(removed) = remove {
                 unlinkat(directory, name, AtFlags::empty()).map_err(map_errno)?;
+                removed();
             }
         }
         Ok(count)
@@ -678,7 +750,7 @@ mod platform {
         ))
     }
 
-    pub(super) fn cleanup(_: &Path) -> Result<u64, ProjectDeleteFilesystemError> {
+    pub(super) fn cleanup(_: &Path, _: &dyn Fn()) -> Result<u64, ProjectDeleteFilesystemError> {
         Err(ProjectDeleteFilesystemError::classified(
             ProjectDeleteFilesystemErrorKind::MountGuardUnavailable,
         ))

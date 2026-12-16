@@ -7,7 +7,7 @@ use std::time::Duration;
 use alcomd_application::{
     AccessContext, IdempotencyKey, M3Application, M3Error, M3ErrorCode, M3ReadAdapter,
     M3RegistryStore, ProjectObservation, RepositoryId, RepositoryListStore, RepositoryObservation,
-    RepositoryReadOutcome, RepositorySource, RepositoryValidators, Revision,
+    RepositoryReadOutcome, RepositorySource, RepositoryValidators, Revision, StateStore, WorkUnit,
 };
 use alcomd_store::StateStoreHandle;
 use tokio::sync::{Semaphore, mpsc};
@@ -151,6 +151,33 @@ async fn refresh_all_refills_the_window_and_retries_one_revision_conflict() {
     assert!(started.try_recv().is_err());
     gates[&ordered[1].1].add_permits(1);
     assert_eq!(next_started(&mut started).await, ordered[64].1);
+    let active = store
+        .list_operations(owner.clone(), None, 8, true)
+        .await
+        .expect("active batches");
+    assert_eq!(active.active_count, 1);
+    let task = &active.operations[0];
+    assert_eq!(task.kind, "repositories.refreshAll");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let sample = store
+                .get_operation(owner.clone(), task.operation_id)
+                .await
+                .expect("batch");
+            assert_eq!(sample.revision, task.revision);
+            if let Some(progress) = sample.measurement
+                && progress.completed == 1
+            {
+                assert_eq!(progress.unit, WorkUnit::Steps);
+                assert_eq!(progress.total, Some(65));
+                assert_eq!(progress.percent, 1);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("a completed request advances the batch even while 64 reads are still blocked");
 
     let (changed_id, changed_url) = &ordered[2];
     store
@@ -189,6 +216,12 @@ async fn refresh_all_refills_the_window_and_retries_one_revision_conflict() {
         })
         .collect::<Vec<_>>();
     assert_eq!(outcomes, expected);
+    let done = store
+        .get_operation(owner.clone(), task.operation_id)
+        .await
+        .expect("completed batch");
+    assert_eq!(done.overall_percent(), Some(100));
+    assert_eq!(done.measurement.expect("completed count").completed, 65);
     let changed = store
         .get_repository(owner, *changed_id)
         .await

@@ -247,17 +247,19 @@ impl M7DeleteAdapter for ProjectDeleteEngine {
         operation_id: OperationId,
         plan: ProjectDeletePlanRecord,
         mut evidence: ProjectDeleteFilesystemEvidence,
+        progress: alcomd_application::Work,
     ) -> Result<ProjectDeleteFilesystemEvidence, M7DeleteError> {
         let wrapper = verified_locator(operation_id, &plan, &evidence)?;
         let payload = wrapper.join("payload");
         if identity(&payload, recovery())? != plan.draft.root_identity {
             return Err(recovery());
         }
-        let count =
-            tokio::task::spawn_blocking(move || alcomd_platform::project_delete_cleanup(&payload))
-                .await
-                .map_err(|cause| internal().with_source(cause))?
-                .map_err(map_filesystem)?;
+        let count = tokio::task::spawn_blocking(move || {
+            alcomd_platform::project_delete_cleanup(&payload, || progress.advance(1))
+        })
+        .await
+        .map_err(|cause| internal().with_source(cause))?
+        .map_err(map_filesystem)?;
         let owner = wrapper.join("owner.json");
         fs::remove_file(owner).map_err(|cause| recovery().with_source(cause))?;
         if fs::read_dir(&wrapper)

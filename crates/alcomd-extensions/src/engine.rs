@@ -443,7 +443,17 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
 
         let pinned = plan.evidence.archive_digest;
         let archive = source.clone();
-        if tokio::task::spawn_blocking(move || archive_sha256(&archive))
+        let verification = alcomd_application::Work::new(5, 10);
+        let reporter = verification.clone();
+        let hashing =
+            tokio::task::spawn_blocking(move || archive_sha256(&archive, Some(&reporter)));
+        if verification
+            .track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Bytes,
+                hashing,
+            )
             .await
             .map_err(|_| error(M6ErrorCode::Internal))??
             != pinned
@@ -471,17 +481,27 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
         let extract_source = source;
         let extract_staging = staging.clone();
         let expected = plan.clone();
-        tokio::task::spawn_blocking(move || {
+        let progress = alcomd_application::Work::new(10, 85);
+        let writer = progress.clone();
+        let extraction = tokio::task::spawn_blocking(move || {
             if extract_staging.exists() {
                 std::fs::remove_dir_all(&extract_staging)
                     .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?;
             }
-            let extracted = extract_extension_package(&extract_source, &extract_staging)
-                .map_err(map_package_error)?;
+            let extracted =
+                extract_extension_package(&extract_source, &extract_staging, Some(&writer))
+                    .map_err(map_package_error)?;
             verify_plan(&expected, &extracted)
-        })
-        .await
-        .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))??;
+        });
+        progress
+            .track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Bytes,
+                extraction,
+            )
+            .await
+            .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))??;
         self.journal(
             operation_id,
             &plan,
@@ -631,20 +651,46 @@ impl<S: M6Store> M6PackageAdapter for ExtensionEngine<S> {
                     .join(hex(&digest))
             });
         let backup = self.backup_path(operation_id);
-        tokio::task::spawn_blocking(move || {
+        let progress =
+            alcomd_application::Work::new(if plan.action == "uninstall" { 50 } else { 96 }, 99);
+        let reporter = progress.clone();
+        let cleanup = tokio::task::spawn_blocking(move || {
+            let mut paths = vec![];
+            let mut total = 0u64;
             for path in [Some(staging), Some(backup), previous, data]
                 .into_iter()
                 .flatten()
             {
-                if path.exists() {
-                    std::fs::remove_dir_all(path)
-                        .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?;
+                if !path
+                    .try_exists()
+                    .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?
+                {
+                    continue;
                 }
+                let entries = alcomd_platform::project_delete_preflight(&path)
+                    .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?;
+                total = total.saturating_add(entries).saturating_add(1);
+                paths.push(path);
+            }
+            if total != 0 {
+                reporter.report(0, Some(total));
+            }
+            for path in paths {
+                alcomd_platform::project_delete_cleanup(&path, || reporter.advance(1))
+                    .map_err(|cause| error(M6ErrorCode::RecoveryRequired).with_source(cause))?;
+                reporter.advance(1);
             }
             Ok(())
-        })
-        .await
-        .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))??;
+        });
+        progress
+            .track(
+                &self.store,
+                operation_id,
+                alcomd_application::WorkUnit::Files,
+                cleanup,
+            )
+            .await
+            .map_err(|cause| error(M6ErrorCode::Internal).with_source(cause))??;
         self.journal(
             operation_id,
             &plan,
@@ -661,7 +707,7 @@ fn package_evidence(
     source_identity: Vec<u8>,
     package: VerifiedExtensionPackage,
 ) -> Result<ExtensionPackageEvidence, M6Error> {
-    let archive_digest = archive_sha256(&source)?;
+    let archive_digest = archive_sha256(&source, None)?;
     let source_locator = source
         .to_str()
         .map(ToOwned::to_owned)
@@ -812,11 +858,17 @@ fn test_kill_gate(_checkpoint: &str) -> Result<(), M6Error> {
     Ok(())
 }
 
-fn archive_sha256(path: &std::path::Path) -> Result<[u8; 32], M6Error> {
+fn archive_sha256(
+    path: &std::path::Path,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<[u8; 32], M6Error> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut file =
         std::fs::File::open(path).map_err(|e| error(M6ErrorCode::PlanStale).with_source(e))?;
+    if let Some(work) = progress {
+        work.report(0, file.metadata().ok().map(|m| m.len()));
+    }
     let mut hash = Sha256::new();
     let mut buffer = [0; 65536];
     let mut total = 0;
@@ -832,6 +884,9 @@ fn archive_sha256(path: &std::path::Path) -> Result<[u8; 32], M6Error> {
             return Err(error(M6ErrorCode::DownloadTooLarge));
         }
         hash.update(&buffer[..n]);
+        if let Some(work) = progress {
+            work.advance(n as u64);
+        }
     }
     Ok(hash.finalize().into())
 }

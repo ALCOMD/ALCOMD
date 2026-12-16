@@ -309,6 +309,7 @@ fn inspect_archive(
 pub fn extract_extension_package(
     source: &Path,
     destination: &Path,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<VerifiedExtensionPackage, PackageError> {
     let expected_digest = inspect_extension_package(source)?.package_digest;
     if destination.exists() {
@@ -316,7 +317,7 @@ pub fn extract_extension_package(
     }
     std::fs::create_dir(destination)
         .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
-    let result = extract_into(source, destination).and_then(|()| {
+    let result = extract_into(source, destination, progress).and_then(|()| {
         let extracted = inspect_extension_directory(destination)?;
         if extracted.package_digest != expected_digest {
             return Err(error(PackageErrorCode::InvalidArchive));
@@ -547,9 +548,16 @@ fn directory_digest(
     Ok((digest.finalize().into(), resource_archives))
 }
 
-fn extract_into(source: &Path, destination: &Path) -> Result<(), PackageError> {
+fn extract_into(
+    source: &Path,
+    destination: &Path,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<(), PackageError> {
     let mut archive = open_archive(source)?;
     let plans = preflight(&mut archive)?;
+    if let Some(work) = progress {
+        work.report(0, Some(plans.iter().map(|entry| entry.size).sum()));
+    }
     let mut buffer = [0_u8; 64 * 1024];
     for plan in plans {
         let target = safe_target(destination, &plan.path)?;
@@ -580,6 +588,9 @@ fn extract_into(source: &Path, destination: &Path) -> Result<(), PackageError> {
             output
                 .write_all(&buffer[..count])
                 .map_err(|cause| error(PackageErrorCode::Io).with_source(cause))?;
+            if let Some(work) = progress {
+                work.advance(count as u64);
+            }
         }
         if written != plan.size {
             return Err(error(PackageErrorCode::InvalidArchive));
@@ -1405,7 +1416,7 @@ mod tests {
         assert!(reader.read_verified(archive, &[0; 32]).is_err());
         drop(reader);
         let directory = temporary_path("resource-with-frozen-digest");
-        extract_extension_package(&package, &directory).expect("extract checked resources");
+        extract_extension_package(&package, &directory, None).expect("extract checked resources");
         let mut reader = ResourceArchiveReader::from_directory(directory.clone());
         assert_eq!(
             reader
@@ -1577,7 +1588,8 @@ mod tests {
         assert_eq!(package.manifest.version, "1.0.0");
         assert_eq!(package.manifest.api, 1);
         let extracted = temporary_path("extracted-package");
-        let from_directory = extract_extension_package(&path, &extracted).expect("extract package");
+        let from_directory =
+            extract_extension_package(&path, &extracted, None).expect("extract package");
         let manifest = std::fs::read(extracted.join(MANIFEST_PATH)).expect("manifest");
         let entries = [
             (MANIFEST_PATH, manifest.as_slice()),
@@ -1639,7 +1651,7 @@ mod tests {
         });
         let directory = temporary_path("large-package-files");
         let package =
-            extract_extension_package(&path, &directory).expect("files within package size");
+            extract_extension_package(&path, &directory, None).expect("files within package size");
         assert_eq!(package.manifest.license.as_deref(), Some(license.as_str()));
         let payload = directory.join(payload_path);
         assert_eq!(
@@ -1671,8 +1683,8 @@ mod tests {
 
         let path = package_with_manifest(&[(LICENSE_PATH, b"License text")], omit_license);
         let directory = temporary_path("package-with-license");
-        let package =
-            extract_extension_package(&path, &directory).expect("package with a license file");
+        let package = extract_extension_package(&path, &directory, None)
+            .expect("package with a license file");
         assert_eq!(package.manifest.license, None);
         let license_path = directory.join(LICENSE_PATH);
         assert_eq!(

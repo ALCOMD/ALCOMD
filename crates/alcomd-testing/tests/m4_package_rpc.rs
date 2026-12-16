@@ -11,7 +11,7 @@ use alcomd_application::{M4Store, StateStore};
 use alcomd_client::{AlcomdClient, ClientConfig, ClientError};
 use alcomd_domain::{OperationId, PlanId, PrincipalId};
 use alcomd_platform::{DataConfig, IpcConfig};
-use alcomd_protocol::{OperationState, PackageOperationPhase, RepositorySource};
+use alcomd_protocol::{OperationPhase, OperationState, RepositorySource};
 use alcomd_store::StateStoreHandle;
 use sha2::{Digest, Sha256};
 use zip::CompressionMethod;
@@ -193,7 +193,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     create_project(&project);
 
     let archive = fixture.path().join("package.zip");
-    create_package_archive(&archive);
+    create_package_archive(&archive, "com.example.fixture", 0);
     let digest: [u8; 32] = Sha256::digest(fs::read(&archive).expect("read archive")).into();
     let repository = fixture.path().join("repository.json");
     let mut document: serde_json::Value =
@@ -323,10 +323,44 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
         installed_time,
         "Apply replay must not advance last modified"
     );
-    assert_eq!(
-        completed.progress.expect("package progress").phase,
-        PackageOperationPhase::StateCommitted
+    assert!(
+        completed
+            .progress
+            .as_ref()
+            .expect("default summary")
+            .items
+            .is_empty()
     );
+    let detailed = client
+        .operation_get_with_items(accepted.operation_id.clone())
+        .await
+        .expect("request details");
+    let progress = detailed.progress.as_ref().expect("package progress");
+    assert_eq!(progress.phase, OperationPhase::StateCommitted);
+    assert_eq!(progress.overall_percent, Some(100));
+    assert!(progress.revision > 0);
+    assert_eq!(progress.completed, Some(1));
+    assert_eq!(progress.total, Some(1));
+    assert_eq!(progress.active_items, Some(0));
+    assert_eq!(progress.items.len(), 1);
+    assert_eq!(progress.items[0].package_id, "com.example.fixture");
+    assert_eq!(
+        progress.items[0].stage,
+        alcomd_protocol::PackageStage::Ready
+    );
+    let page = client
+        .operations_list(None, Some(10), false)
+        .await
+        .expect("operation summaries");
+    let summary = page
+        .operations
+        .iter()
+        .find(|row| row.operation_id == accepted.operation_id)
+        .and_then(|row| row.progress.as_ref())
+        .expect("matching summary");
+    assert_eq!(summary.overall_percent, progress.overall_percent);
+    assert_eq!(summary.revision, progress.revision);
+    assert!(summary.items.is_empty());
     assert!(
         project
             .join("Packages/com.example.fixture/package.json")
@@ -402,7 +436,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     assert_eq!(completed.state, OperationState::Succeeded);
     assert_eq!(
         completed.progress.expect("package progress").phase,
-        PackageOperationPhase::StateCommitted
+        OperationPhase::StateCommitted
     );
     assert!(!project.join("Packages/com.example.fixture").exists());
     assert_manifest_version(&project, None);
@@ -413,6 +447,260 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
         .expect("daemon stop timeout")
         .expect("join daemon");
     assert!(result.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bulk_apply_observes_independent_packages_across_reconnect() {
+    observe_bulk_progress(0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bulk_apply_weights_a_small_ready_zip_against_a_large_half_downloaded_zip() {
+    observe_bulk_progress(1024 * 1024).await;
+}
+
+async fn observe_bulk_progress(extra_bytes: usize) {
+    use alcomd_protocol::{PackageBulkIntent, PackageStage};
+    use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let _serial = RPC_TEST_LOCK.lock().await;
+    let fixture = TestDirectory::new();
+    let runtime = fixture.path().join("runtime");
+    let data = fixture.path().join("data");
+    let project = fixture.path().join("Project");
+    fs::create_dir(&runtime).expect("runtime");
+    fs::create_dir(&data).expect("data");
+    create_project(&project);
+
+    const SLOW: &str = "com.example.slow";
+    const FAST: &str = "com.example.fast";
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let fast_gate = Arc::new(tokio::sync::Notify::new());
+    let mut document = json!({"id":"overlap","name":"Overlap","packages":{}});
+    let mut servers = tokio::task::JoinSet::new();
+    for id in [SLOW, FAST] {
+        let archive = fixture.path().join(format!("{id}.zip"));
+        create_package_archive(&archive, id, if id == SLOW { extra_bytes } else { 0 });
+        let bytes = fs::read(archive).expect("read archive");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let url = format!(
+            "http://{}/package.zip",
+            listener.local_addr().expect("address")
+        );
+        let mut manifest = json!({"name":id, "version":"1.0.0", "displayName":id, "url":url});
+        // The slow unpinned archive must not delay a different, pinned package.
+        if id == FAST {
+            manifest["zipSHA256"] = json!(hex(&Sha256::digest(&bytes).into()));
+        }
+        document["packages"][id] = json!({"versions":{"1.0.0":manifest}});
+        let gate = gate.clone();
+        let fast_gate = fast_gate.clone();
+        servers.spawn(async move {
+            let (stream, _) = listener.accept().await.expect("download");
+            let mut stream = tokio::io::BufReader::new(stream);
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.expect("request") > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let mut stream = stream.into_inner();
+            if id == FAST && extra_bytes > 0 {
+                fast_gate.notified().await;
+            }
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .expect("headers");
+            let half = bytes.len() / 2;
+            stream.write_all(&bytes[..half]).await.expect("first half");
+            if id == SLOW {
+                gate.acquire()
+                    .await
+                    .expect("release slow download")
+                    .forget();
+            }
+            stream.write_all(&bytes[half..]).await.expect("second half");
+        });
+    }
+    let repository = fixture.path().join("repository.json");
+    fs::write(&repository, document.to_string()).expect("local repository");
+    let (ipc, config) = isolated_ipc(runtime);
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let daemon = alcomd_daemon::test_support::start_with_data_until(
+        ipc,
+        DataConfig::isolated(data),
+        wait_for_shutdown(shutdown.clone()),
+    )
+    .await
+    .expect("start isolated Core");
+    let mut client = connect_with_retry(config.clone()).await;
+    let registered = client
+        .project_register(alcomd_protocol::ProjectRegisterParams {
+            source: alcomd_protocol::ProjectSource::Absolute {
+                path: project.to_string_lossy().into_owned(),
+            },
+            idempotency_key: "overlap-project".to_owned(),
+        })
+        .await
+        .expect("register project")
+        .project;
+    let preview = client
+        .repository_inspect(RepositorySource::Local {
+            path: repository.to_string_lossy().into_owned(),
+        })
+        .await
+        .expect("inspect")
+        .preview_id
+        .expect("preview");
+    let repo = client
+        .repository_register(preview, "overlap-index".into())
+        .await
+        .expect("register")
+        .repository;
+    client
+        .repository_refresh(
+            repo.repository_id.expect("ID"),
+            repo.revision.expect("revision"),
+            "overlap-refresh".into(),
+        )
+        .await
+        .expect("refresh");
+    let plan = client
+        .package_plan_bulk(alcomd_protocol::PackagePlanBulkParams {
+            project_id: registered.project_id.expect("project ID"),
+            expected_content_revision: 1,
+            intents: [SLOW, FAST]
+                .map(|id| PackageBulkIntent::Install {
+                    package_id: id.into(),
+                    version_range: Some("1.0.0".into()),
+                    source: None,
+                    include_prerelease: Some(false),
+                })
+                .to_vec(),
+        })
+        .await
+        .expect("bulk plan");
+    let id = client
+        .package_apply_plan(alcomd_protocol::PackageApplyPlanParams {
+            plan_id: plan.plan_id,
+            idempotency_key: "overlap-apply".into(),
+        })
+        .await
+        .expect("apply")
+        .operation_id;
+
+    let summary = tokio::time::timeout(Duration::from_secs(12), async {
+        if extra_bytes > 0 {
+            // Resolve the large denominator first, independent of OS scheduling.
+            loop {
+                let op = client
+                    .operation_get_with_items(id.clone())
+                    .await
+                    .expect("partial transfer");
+                if op.progress.is_some_and(|p| {
+                    p.items.iter().any(|item| {
+                        item.package_id == SLOW
+                            && item.total.is_some_and(|n| item.completed == n / 2)
+                    })
+                }) {
+                    fast_gate.notify_one();
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+        loop {
+            let op = client.operation_get(id.clone()).await.expect("summary");
+            assert!(
+                matches!(op.state, OperationState::Queued | OperationState::Running),
+                "{op:?}"
+            );
+            if let Some(p) = op.progress
+                && p.completed == Some(1)
+                && p.package_activity.is_some_and(|a| a.downloading == 1)
+            {
+                break p;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("fast ZIP must be ready while the other HTTP response is incomplete");
+    assert_eq!(summary.total, Some(2));
+    assert_eq!(summary.active_items, Some(1));
+    assert!(summary.items.is_empty());
+    if extra_bytes == 0 {
+        assert!(matches!(summary.overall_percent, Some(43..=79)));
+    } else {
+        // 5% preflight + half the download budget. The tiny ready ZIP
+        // contributes less than one percentage point to all three stages.
+        assert_eq!(summary.overall_percent, Some(35));
+    }
+    assert!(!project.join("Packages").join(FAST).exists());
+    drop(client);
+    let mut observer = connect_with_retry(config).await;
+    let details = observer
+        .operation_get_with_items(id.clone())
+        .await
+        .expect("reconnect")
+        .progress
+        .expect("progress");
+    assert_eq!(details.overall_percent, summary.overall_percent);
+    assert_eq!(details.revision, summary.revision);
+    assert_eq!(details.items.len(), 2);
+    let fast = details
+        .items
+        .iter()
+        .find(|item| item.package_id == FAST)
+        .expect("fast item");
+    assert_eq!((fast.stage, fast.percent), (PackageStage::Ready, 100));
+    let slow = details
+        .items
+        .iter()
+        .find(|item| item.package_id == SLOW)
+        .expect("slow item");
+    assert_eq!(slow.stage, PackageStage::Downloading);
+    assert_eq!(slow.completed, slow.total.expect("content length") / 2);
+    assert!(slow.completed > 0);
+    gate.add_permits(1);
+    while let Some(task) = servers.join_next().await {
+        task.expect("server");
+    }
+    let completed = wait_for_terminal(&mut observer, &id, &project).await;
+    assert_eq!(completed.state, OperationState::Succeeded);
+    assert_eq!(
+        completed
+            .progress
+            .expect("terminal progress")
+            .overall_percent,
+        Some(100)
+    );
+    for package in [FAST, SLOW] {
+        assert_eq!(
+            fs::read(
+                project
+                    .join("Packages")
+                    .join(package)
+                    .join("Runtime/fixture.txt")
+            )
+            .expect("published content"),
+            b"fixture"
+        );
+    }
+    shutdown.store(true, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(3), daemon)
+        .await
+        .expect("shutdown timeout")
+        .expect("daemon")
+        .expect("exit");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -954,7 +1242,7 @@ async fn run_kill_restart_case(checkpoint: KillCheckpoint) {
     assert_eq!(completed.state, OperationState::Succeeded);
     assert_eq!(
         completed.progress.expect("recovery progress").phase,
-        PackageOperationPhase::StateCommitted
+        OperationPhase::StateCommitted
     );
     assert_eq!(
         completed
@@ -1028,7 +1316,7 @@ fn create_installed_package(project: &Path, version: &str, content: &[u8]) {
     .expect("installed VPM manifest");
 }
 
-fn create_package_archive(path: &Path) {
+fn create_package_archive(path: &Path, id: &str, extra_bytes: usize) {
     let file = fs::File::create(path).expect("archive");
     let mut writer = zip::ZipWriter::new(file);
     writer
@@ -1038,7 +1326,11 @@ fn create_package_archive(path: &Path) {
         )
         .expect("package entry");
     writer
-        .write_all(b"{\"name\":\"com.example.fixture\",\"version\":\"1.0.0\"}")
+        .write_all(
+            serde_json::json!({"name":id,"version":"1.0.0"})
+                .to_string()
+                .as_bytes(),
+        )
         .expect("package manifest");
     writer
         .start_file(
@@ -1047,6 +1339,17 @@ fn create_package_archive(path: &Path) {
         )
         .expect("runtime entry");
     writer.write_all(b"fixture").expect("runtime content");
+    if extra_bytes > 0 {
+        writer
+            .start_file(
+                "Runtime/extra.bin",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .expect("large entry");
+        writer
+            .write_all(&vec![0; extra_bytes])
+            .expect("large payload");
+    }
     writer.finish().expect("finish archive");
 }
 

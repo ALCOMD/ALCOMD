@@ -322,9 +322,11 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let current = after_settings_operations["operations"]
         .as_array()
         .expect("current tasks");
-    assert_eq!(current.len(), previous.len() + 1);
-    assert_eq!(current[0]["kind"], "settings.update");
-    assert_eq!(&current[1..], previous);
+    assert_eq!(current, previous, "settings writes are not user tasks");
+    assert_eq!(
+        before_operations["activeCount"],
+        after_settings_operations["activeCount"]
+    );
     assert_eq!(
         remote_code(
             client
@@ -438,6 +440,33 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
         .await
         .expect("refresh all projects");
     assert_eq!(refresh.updated, 1);
+    let after_refresh = wire(
+        client
+            .operations_list(None, Some(200), false)
+            .await
+            .expect("operations after project refresh"),
+    );
+    let refreshed_tasks = after_refresh["operations"]
+        .as_array()
+        .expect("refresh tasks");
+    assert_eq!(refreshed_tasks.len(), current.len() + 1);
+    assert_eq!(&refreshed_tasks[1..], current.as_slice());
+    assert_eq!(refreshed_tasks[0]["kind"], "projects.refreshAll");
+    assert_eq!(refreshed_tasks[0]["state"], "succeeded");
+    assert_eq!(refreshed_tasks[0]["progress"]["overallPercent"], 100);
+    assert_eq!(
+        after_refresh["activeCount"],
+        before_operations["activeCount"]
+    );
+    assert!(
+        client
+            .projects_refresh_all(alcomd_protocol::ProjectRefreshAllParams {
+                idempotency_key: "candidate-project-refresh".into(),
+            })
+            .await
+            .expect("refresh receipt")
+            .replayed
+    );
     assert_eq!(
         remote_code(
             client
@@ -534,7 +563,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
                 .await
                 .expect("operations")
         ),
-        after_settings_operations
+        after_refresh
     );
     assert!(matches!(network.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
 

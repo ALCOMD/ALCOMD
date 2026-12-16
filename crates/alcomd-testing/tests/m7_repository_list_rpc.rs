@@ -618,6 +618,39 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             })
     );
     assert_delayed_import_package_page(&mut client, &fixture.0).await;
+    let tasks = actor
+        .operations_list(None, Some(100), false)
+        .await
+        .expect("actor's tasks");
+    for kind in [
+        "repositories.listImport.preview",
+        "repositories.listImport.apply",
+        "repositories.refreshAll",
+    ] {
+        let mut matching = tasks.operations.iter().filter(|task| task.kind == kind);
+        let task = matching.next().expect("one task per admitted batch");
+        assert!(
+            matching.next().is_none(),
+            "replays cannot add tasks for {kind}"
+        );
+        assert_eq!(task.state, alcomd_protocol::OperationState::Succeeded);
+        let progress = task.progress.as_ref().expect("measured rows");
+        assert_eq!(progress.overall_percent, Some(100));
+        assert_eq!(progress.unit, Some(alcomd_protocol::ProgressUnit::Steps));
+        assert_eq!(progress.completed, progress.total);
+        assert!(progress.total.is_some_and(|count| count > 0));
+        assert!(
+            task.result.is_none(),
+            "no private import details in the task"
+        );
+        assert!(
+            client
+                .operation_get(task.operation_id.clone())
+                .await
+                .is_err(),
+            "a different principal cannot read {kind}"
+        );
+    }
     drop(actor);
     drop(client);
     stop.send(()).expect("stop");

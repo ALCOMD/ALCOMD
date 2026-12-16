@@ -166,6 +166,7 @@ impl M7CopyAdapter for ProjectCopyEngine {
         &self,
         operation_id: OperationId,
         plan: ProjectCopyPlanRecord,
+        progress: alcomd_application::Work,
     ) -> Result<ProjectCopyInventoryEvidence, M7CopyError> {
         let source = PathBuf::from(&plan.draft.source_project.observation.root_path);
         let (shell, payload, owner, inventory_path) = workspace(operation_id, &plan)?;
@@ -178,7 +179,10 @@ impl M7CopyAdapter for ProjectCopyEngine {
         if !payload.exists() {
             fs::create_dir(&payload).map_err(|cause| recovery_error().with_source(cause))?;
         }
-        let entries = scan(&source, false)?;
+        let entries =
+            tokio::task::spawn_blocking(move || scan_counted(&source, false, Some(&progress)))
+                .await
+                .map_err(|cause| recovery_error().with_source(cause))??;
         let total = regular_bytes(&entries);
         let header = InventoryHeader {
             format_version: 1,
@@ -200,44 +204,53 @@ impl M7CopyAdapter for ProjectCopyEngine {
         operation_id: OperationId,
         plan: ProjectCopyPlanRecord,
         inventory: ProjectCopyInventoryEvidence,
+        progress: alcomd_application::Work,
     ) -> Result<ProjectCopyInventoryEvidence, M7CopyError> {
-        let source = PathBuf::from(&plan.draft.source_project.observation.root_path);
-        let (_, payload, owner, inventory_path) = workspace(operation_id, &plan)?;
-        verify_owner(&owner, operation_id, plan.draft.plan_id)?;
-        if payload.exists() {
-            fs::remove_dir_all(&payload).map_err(|cause| recovery_error().with_source(cause))?;
-        }
-        fs::create_dir(&payload).map_err(|cause| recovery_error().with_source(cause))?;
-        let (header, mut entries) = read_inventory(Path::new(&inventory.private_locator))?;
-        for entry in &mut entries {
-            let relative = path_from_normalized(&entry.normalized_relative_path)?;
-            let source_path = source.join(&relative);
-            let target_path = payload.join(relative);
-            match entry.entry_kind {
-                EntryKind::Directory => {
-                    fs::create_dir_all(&target_path)
-                        .map_err(|cause| recovery_error().with_source(cause))?;
-                }
-                EntryKind::RegularFile => {
-                    if let Some(parent) = target_path.parent() {
-                        fs::create_dir_all(parent)
+        tokio::task::spawn_blocking(move || {
+            let source = PathBuf::from(&plan.draft.source_project.observation.root_path);
+            let (_, payload, owner, inventory_path) = workspace(operation_id, &plan)?;
+            verify_owner(&owner, operation_id, plan.draft.plan_id)?;
+            if payload.exists() {
+                fs::remove_dir_all(&payload)
+                    .map_err(|cause| recovery_error().with_source(cause))?;
+            }
+            fs::create_dir(&payload).map_err(|cause| recovery_error().with_source(cause))?;
+            let (header, mut entries) = read_inventory(Path::new(&inventory.private_locator))?;
+            progress.inventory(header.total_regular_file_bytes, header.entry_count);
+            for entry in &mut entries {
+                let relative = path_from_normalized(&entry.normalized_relative_path)?;
+                let source_path = source.join(&relative);
+                let target_path = payload.join(relative);
+                match entry.entry_kind {
+                    EntryKind::Directory => {
+                        fs::create_dir_all(&target_path)
                             .map_err(|cause| recovery_error().with_source(cause))?;
                     }
-                    verify_entry_metadata(&source_path, entry)?;
-                    entry.content_sha256 = Some(copy_and_hash(&source_path, &target_path)?);
-                    preserve_executable(&source_path, &target_path)?;
+                    EntryKind::RegularFile => {
+                        if let Some(parent) = target_path.parent() {
+                            fs::create_dir_all(parent)
+                                .map_err(|cause| recovery_error().with_source(cause))?;
+                        }
+                        verify_entry_metadata(&source_path, entry)?;
+                        entry.content_sha256 =
+                            Some(copy_and_hash(&source_path, &target_path, &progress)?);
+                        preserve_executable(&source_path, &target_path)?;
+                    }
                 }
+                progress.finish_entry();
             }
-        }
-        write_inventory(&inventory_path, &header, &entries)?;
-        alcomd_platform::sync_directory(&payload)
-            .map_err(|cause| recovery_error().with_source(cause))?;
-        evidence(
-            &inventory_path,
-            &owner,
-            header.entry_count,
-            header.total_regular_file_bytes,
-        )
+            write_inventory(&inventory_path, &header, &entries)?;
+            alcomd_platform::sync_directory(&payload)
+                .map_err(|cause| recovery_error().with_source(cause))?;
+            evidence(
+                &inventory_path,
+                &owner,
+                header.entry_count,
+                header.total_regular_file_bytes,
+            )
+        })
+        .await
+        .map_err(|cause| recovery_error().with_source(cause))?
     }
 
     async fn verify_source(
@@ -335,9 +348,25 @@ impl M7CopyAdapter for ProjectCopyEngine {
 }
 
 fn scan(root: &Path, hash_content: bool) -> Result<Vec<InventoryEntry>, M7CopyError> {
+    scan_counted(root, hash_content, None)
+}
+
+fn scan_counted(
+    root: &Path,
+    hash_content: bool,
+    progress: Option<&alcomd_application::Work>,
+) -> Result<Vec<InventoryEntry>, M7CopyError> {
     let mut result = Vec::new();
     let mut collisions = BTreeMap::<String, String>::new();
-    walk(root, root, 0, hash_content, &mut collisions, &mut result)?;
+    walk(
+        root,
+        root,
+        0,
+        hash_content,
+        &mut collisions,
+        &mut result,
+        progress,
+    )?;
     result.sort_by(|a, b| a.normalized_relative_path.cmp(&b.normalized_relative_path));
     Ok(result)
 }
@@ -349,6 +378,7 @@ fn walk(
     hash_content: bool,
     collisions: &mut BTreeMap<String, String>,
     result: &mut Vec<InventoryEntry>,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<(), M7CopyError> {
     if depth > MAX_DEPTH {
         return Err(limit_error());
@@ -413,6 +443,9 @@ fn walk(
             executable_bit: executable(&metadata),
             content_sha256,
         });
+        if let Some(progress) = progress {
+            progress.advance(1);
+        }
         if kind == EntryKind::Directory {
             walk(
                 root,
@@ -421,6 +454,7 @@ fn walk(
                 hash_content,
                 collisions,
                 result,
+                progress,
             )?;
         }
     }
@@ -653,7 +687,11 @@ fn published(
     })
 }
 
-fn copy_and_hash(source: &Path, target: &Path) -> Result<[u8; 32], M7CopyError> {
+fn copy_and_hash(
+    source: &Path,
+    target: &Path,
+    progress: &alcomd_application::Work,
+) -> Result<[u8; 32], M7CopyError> {
     let mut input =
         BufReader::new(File::open(source).map_err(|cause| source_error().with_source(cause))?);
     let output = OpenOptions::new()
@@ -675,6 +713,7 @@ fn copy_and_hash(source: &Path, target: &Path) -> Result<[u8; 32], M7CopyError> 
         output
             .write_all(&buffer[..read])
             .map_err(|cause| recovery_error().with_source(cause))?;
+        progress.advance(read as u64);
     }
     output
         .flush()

@@ -219,7 +219,7 @@ impl std::error::Error for M7CopyError {
     }
 }
 
-pub trait M7CopyStore: Clone + Send + Sync + 'static {
+pub trait M7CopyStore: crate::ProgressStore + Clone + Send + Sync + 'static {
     fn replay_project_copy_plan(
         &self,
         owner: PrincipalId,
@@ -317,12 +317,14 @@ pub trait M7CopyAdapter: Clone + Send + Sync + 'static {
         &self,
         operation_id: OperationId,
         plan: ProjectCopyPlanRecord,
+        progress: crate::Work,
     ) -> impl Future<Output = Result<ProjectCopyInventoryEvidence, M7CopyError>> + Send;
     fn stage(
         &self,
         operation_id: OperationId,
         plan: ProjectCopyPlanRecord,
         inventory: ProjectCopyInventoryEvidence,
+        progress: crate::Work,
     ) -> impl Future<Output = Result<ProjectCopyInventoryEvidence, M7CopyError>> + Send;
     fn verify_source(
         &self,
@@ -575,10 +577,12 @@ where
             .store
             .begin_project_copy(operation_id, now_ms()?)
             .await?;
-        let _guard = self
-            .locks
-            .acquire(self.adapter.resources(&operation.plan))
-            .await;
+        let _guard = crate::await_resource(
+            &self.store,
+            operation_id,
+            self.locks.acquire(self.adapter.resources(&operation.plan)),
+        )
+        .await;
         if operation.phase == ProjectCopyPhase::CleanupComplete {
             return Ok(());
         }
@@ -586,9 +590,12 @@ where
             Some(value) => value,
             None => {
                 self.adapter.revalidate_plan(&operation.plan).await?;
-                let value = self
-                    .adapter
-                    .inventory(operation_id, operation.plan.clone())
+                let count = crate::Work::new(0, 0);
+                let inventory =
+                    self.adapter
+                        .inventory(operation_id, operation.plan.clone(), count.clone());
+                let value = count
+                    .track_inventory(&self.store, operation_id, inventory)
                     .await?;
                 self.store
                     .record_project_copy_checkpoint(
@@ -634,9 +641,19 @@ where
             project_copy_kill_gate(ProjectCopyPhase::Staging.as_str());
             #[cfg(feature = "test-kill-gates")]
             project_copy_pause_gate(ProjectCopyPhase::Staging.as_str()).await;
-            inventory = self
-                .adapter
-                .stage(operation_id, operation.plan.clone(), inventory)
+            let progress = crate::Work::new(10, 85);
+            inventory = progress
+                .track(
+                    &self.store,
+                    operation_id,
+                    crate::WorkUnit::Bytes,
+                    self.adapter.stage(
+                        operation_id,
+                        operation.plan.clone(),
+                        inventory,
+                        progress.clone(),
+                    ),
+                )
                 .await?;
             self.store
                 .record_project_copy_checkpoint(

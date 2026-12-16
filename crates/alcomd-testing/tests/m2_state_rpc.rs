@@ -120,6 +120,12 @@ async fn m2_state_check_round_trips_through_real_ipc_and_durable_store() {
     let completed = wait_for_terminal(&mut client, &accepted.operation_id).await;
     assert_eq!(completed.state, OperationState::Succeeded);
     assert!(completed.result.is_some());
+    let progress = completed
+        .progress
+        .expect("both consistency checks measured");
+    assert_eq!(progress.unit, Some(alcomd_protocol::ProgressUnit::Steps));
+    assert_eq!((progress.completed, progress.total), (Some(2), Some(2)));
+    assert_eq!(progress.overall_percent, Some(100));
 
     let replay = client
         .state_check("m2-e2e-check".to_owned())

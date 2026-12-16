@@ -243,7 +243,7 @@ async fn terminal_operation(
     tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let operation = operations
-                .get_operation(access, id)
+                .get_operation(access, id, false)
                 .await
                 .expect("operation");
             if operation.state.is_terminal() {

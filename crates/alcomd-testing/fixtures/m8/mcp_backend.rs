@@ -140,8 +140,26 @@ fn main() {
                 let id = request["params"]["callId"].clone();
                 let task =
                     callback("task.start", json!({"callId":id,"taskId":id})).expect("start task");
+                for value in [
+                    json!({"childId":1,"title":"Read","weight":3}),
+                    json!({"childId":2,"title":"Write","weight":1}),
+                    json!({"childId":2,"value":1}),
+                    json!({"childId":1,"value":{"completed":1,"unit":"files"}}),
+                    json!({"childId":1,"value":{"completed":2,"total":5,"unit":"files"}}),
+                ] {
+                    let reply = callback("task.progress", json!({"taskId":id,"value":value}))
+                        .expect("register and report child work");
+                    assert_eq!(reply["cancelRequested"], false);
+                }
                 send(json!({"id":request["id"],"result":task}));
                 std::thread::sleep(std::time::Duration::from_secs(4));
+                callback(
+                    "task.progress",
+                    json!({"taskId":id,"value":{
+                        "childId":1,"value":{"completed":5,"total":5,"unit":"files"}
+                    }}),
+                )
+                .expect("finish remaining work");
                 callback("task.complete", json!({"taskId":id,"outcome":"succeeded"}))
                     .expect("complete task");
                 continue;

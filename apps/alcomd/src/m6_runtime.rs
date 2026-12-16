@@ -709,11 +709,75 @@ fn callback_failure(error: app::ToolError) -> Value {
     callback_error(match error {
         app::ToolError::ResourceLimit => "resource_limit",
         app::ToolError::IdempotencyConflict => "idempotency_conflict",
+        app::ToolError::RevisionConflict => "revision_conflict",
         app::ToolError::InvalidInput => "invalid_input",
         app::ToolError::Unavailable => "unavailable",
         _ => "extension_instance_stale",
     })
 }
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ReportValue {
+    Ratio(f64),
+    Count {
+        completed: u64,
+        total: u64,
+        unit: app::WorkUnit,
+    },
+    Unbounded {
+        completed: u64,
+        unit: app::WorkUnit,
+    },
+}
+
+impl ReportValue {
+    fn work(self) -> Option<app::WorkCount> {
+        match self {
+            Self::Ratio(value) if (0.0..=1.0).contains(&value) => {
+                let percent = if value == 1.0 {
+                    100
+                } else {
+                    ((100.0 * value).round() as u8).min(99)
+                };
+                Some(app::WorkCount::percent(percent))
+            }
+            Self::Count {
+                completed,
+                total,
+                unit: unit @ (app::WorkUnit::Bytes | app::WorkUnit::Files | app::WorkUnit::Steps),
+            } => Some(app::WorkCount {
+                completed,
+                total: Some(total),
+                unit,
+            }),
+            Self::Unbounded {
+                completed,
+                unit: unit @ (app::WorkUnit::Bytes | app::WorkUnit::Files | app::WorkUnit::Steps),
+            } => Some(app::WorkCount {
+                completed,
+                total: None,
+                unit,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
+enum TaskProgress {
+    Register {
+        child_id: u32,
+        title: String,
+        weight: u32,
+    },
+    Child {
+        child_id: u32,
+        value: ReportValue,
+    },
+    Direct(ReportValue),
+}
+
 async fn callback(
     p: &Process,
     live: Weak<Live>,
@@ -858,15 +922,27 @@ async fn callback(
                 return Err(stale());
             }
             let (outcome, progress) = if method == "task.progress" {
-                let value = object
-                    .remove("value")
-                    .and_then(|v| v.as_f64())
-                    .filter(|n| (0.0..=1.0).contains(n))
-                    .ok_or_else(invalid)?;
-                (
-                    app::LogOutcome::Started,
-                    Some((100.0 * value).round() as u8),
-                )
+                let value = serde_json::from_value(object.remove("value").ok_or_else(invalid)?)
+                    .map_err(|_| invalid())?;
+                let report = match value {
+                    TaskProgress::Register {
+                        child_id,
+                        title,
+                        weight,
+                    } => app::ExtensionProgress::Register {
+                        id: child_id,
+                        title,
+                        weight,
+                    },
+                    TaskProgress::Child { child_id, value } => app::ExtensionProgress::Report {
+                        id: child_id,
+                        work: value.work().ok_or_else(invalid)?,
+                    },
+                    TaskProgress::Direct(value) => {
+                        app::ExtensionProgress::Direct(value.work().ok_or_else(invalid)?)
+                    }
+                };
+                (app::LogOutcome::Started, Some(report))
             } else {
                 let outcome = match object.remove("outcome").as_ref().and_then(Value::as_str) {
                     Some("succeeded") => app::LogOutcome::Succeeded,
@@ -884,7 +960,7 @@ async fn callback(
                 .extension_task_update(p.instance.clone(), id.clone(), outcome, progress, now)
                 .await
                 .map_err(callback_failure)?;
-            if progress.is_none() {
+            if method == "task.complete" {
                 let mut state = locked(&p.activity);
                 state.tasks.remove(&id);
                 state.cancelling.remove(&id);

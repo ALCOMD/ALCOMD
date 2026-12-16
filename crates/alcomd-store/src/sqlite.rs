@@ -5,10 +5,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use alcomd_application::{
-    CancelOperationFingerprintV1, CheckClassification, CreateOperationOutcome, EventPage,
-    EventRecord, FilesystemPhase, IdempotencyKey, OperationCursor, OperationId, OperationPage,
-    OperationRecord, OperationState, PrincipalId, Revision, StateCheckFingerprintV1,
-    StateCheckResult, StoreError, StoreErrorKind,
+    BatchKind, BatchOutcome, BatchStore, CancelOperationFingerprintV1, CheckClassification,
+    CreateOperationOutcome, EventPage, EventRecord, FilesystemPhase, IdempotencyKey,
+    OperationCursor, OperationId, OperationPage, OperationRecord, OperationState, PrincipalId,
+    Revision, StateCheckFingerprintV1, StateCheckResult, StoreError, StoreErrorKind,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -290,6 +290,106 @@ pub(crate) fn current_schema_fixture() -> Connection {
     connection
 }
 
+fn time_ms() -> Result<u64, StoreError> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| unavailable())?
+        .as_millis()
+        .try_into()
+        .map_err(|_| unavailable())
+}
+
+impl BatchStore for super::StateStoreHandle {
+    async fn start_batch(
+        &self,
+        id: OperationId,
+        owner: PrincipalId,
+        kind: BatchKind,
+        tag: Option<String>,
+    ) -> Result<(), StoreError> {
+        self.request_worker(move |db| {
+            let tx = db.transaction().map_err(store_failure)?;
+            super::m8_workflows::require(&tx, &owner, kind.permissions())
+                .map_err(|_| StoreError::new(StoreErrorKind::PermissionDenied))?;
+            let now = sqlite_integer(time_ms()?)?;
+            let mut payload = serde_json::json!({"state":"running","kind":kind.name()});
+            let mut request = serde_json::json!({});
+            if let Some(tag) = tag {
+                // A single creation event must identify exactly one active
+                // invocation under this principal. Automatic work has no tag.
+                let active: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM operations
+                     WHERE owner_principal_id=?1 AND kind=?2 AND state IN ('running','cancelling')
+                     AND json_extract(request_json,'$.batchTag')=?3)",
+                    params![owner.as_str(), kind.name(), tag], |r| r.get(0)
+                ).map_err(store_failure)?;
+                if active {
+                    return Err(StoreError::new(StoreErrorKind::IdempotencyConflict));
+                }
+                request["batchTag"] = serde_json::Value::String(tag);
+                payload["batchTag"] = request["batchTag"].clone();
+            }
+            tx.execute(
+                "INSERT INTO operations(operation_id,kind,state,revision,owner_principal_id,request_json,created_at_ms,updated_at_ms,started_at_ms)
+                 VALUES (?1,?2,'running',1,?3,?4,?5,?5,?5)",
+                params![id.to_string(),kind.name(),owner.as_str(),request.to_string(),now],
+            ).map_err(store_failure)?;
+            insert_event(&tx,&owner,id,Revision::INITIAL,"operation.created",&payload.to_string(),now)?;
+            tx.commit().map_err(store_failure)
+        }, unavailable).await
+    }
+
+    async fn finish_batch(&self, id: OperationId, outcome: BatchOutcome) -> Result<(), StoreError> {
+        self.request_worker(
+            move |db| finish_batch(db, id, outcome, time_ms()?),
+            unavailable,
+        )
+        .await
+    }
+}
+
+fn finish_batch(
+    db: &mut Connection,
+    id: OperationId,
+    outcome: BatchOutcome,
+    now: u64,
+) -> Result<(), StoreError> {
+    let op = load_operation(db, id)?;
+    if !BatchKind::matches(&op.kind) {
+        return Err(corrupt_state());
+    }
+    if op.state.is_terminal() {
+        return Ok(());
+    }
+    let (terminal, code) = match outcome {
+        BatchOutcome::Completed => (OperationState::Succeeded, None),
+        BatchOutcome::Cancelled => {
+            // The list-import stop command and operations.cancel share the same
+            // worker signal. Preserve the cancelling edge on both paths.
+            if !op.cancel_requested {
+                let tx = db.transaction().map_err(store_failure)?;
+                let revision = op.revision.checked_next().ok_or_else(corrupt_state)?;
+                tx.execute("UPDATE operations SET state='cancelling',cancel_requested=1,revision=?1,updated_at_ms=?2 WHERE operation_id=?3",
+                    params![sqlite_revision(revision),sqlite_integer(now)?,id.to_string()]).map_err(store_failure)?;
+                insert_event(
+                    &tx,
+                    &op.owner,
+                    id,
+                    revision,
+                    "operation.cancel_requested",
+                    r#"{"state":"cancelling"}"#,
+                    sqlite_integer(now)?,
+                )?;
+                tx.commit().map_err(store_failure)?;
+            }
+            (OperationState::Cancelled, None)
+        }
+        BatchOutcome::Failed => (OperationState::Failed, Some("batch_failed")),
+        BatchOutcome::Interrupted => (OperationState::Failed, Some("batch_interrupted")),
+    };
+    finish_operation(db, id, terminal, None, code, None, now).map(|_| ())
+}
+
 pub(super) fn create_state_check(
     connection: &mut Connection,
     owner: &PrincipalId,
@@ -424,10 +524,7 @@ pub(super) fn cancel_operation(
     if operation.revision != expected_revision {
         return Err(StoreError::new(StoreErrorKind::RevisionConflict));
     }
-    if operation.state.is_terminal()
-        || super::desktop::is_desktop(&operation.kind)
-        || alcomd_application::ExternalMethod::parse(&operation.kind).is_some()
-    {
+    if operation.state.is_terminal() {
         return Err(StoreError::new(StoreErrorKind::OperationNotCancellable));
     }
     if matches!(
@@ -700,6 +797,7 @@ pub(super) fn recover(
     recovered_at_ms: u64,
 ) -> Result<Vec<OperationId>, StoreError> {
     super::extension_tasks::recover(connection, recovered_at_ms)?;
+    let recovery_time = recovered_at_ms;
     let recovered_at_ms = sqlite_integer(recovered_at_ms)?;
     let candidates = {
         let mut statement = connection
@@ -725,6 +823,23 @@ pub(super) fn recover(
     for (operation_id, state, kind) in candidates {
         let operation_id = OperationId::parse(&operation_id).map_err(|_| corrupt_state())?;
         // Each dedicated handler owns recovery for its durable operation and journal.
+        if load_operation(connection, operation_id)?
+            .measurement
+            .is_some_and(|m| m.waiting.is_some())
+        {
+            set_lock_wait(connection, operation_id, false)?;
+        }
+        if BatchKind::matches(&kind) {
+            // The business receipt owns per-item commits. Never reissue an input
+            // file, network request or discovery automatically on task recovery.
+            finish_batch(
+                connection,
+                operation_id,
+                BatchOutcome::Interrupted,
+                recovery_time,
+            )?;
+            continue;
+        }
         if super::desktop::is_desktop(&kind) {
             super::desktop::recover(connection, operation_id, recovered_at_ms)
                 .map_err(|_| corrupt_state())?;
@@ -890,14 +1005,7 @@ fn transition_recovery(
     transaction.commit().map_err(store_failure)
 }
 
-pub(super) fn load_owned_operation(
-    connection: &Connection,
-    owner: &PrincipalId,
-    operation_id: OperationId,
-) -> Result<OperationRecord, StoreError> {
-    query_operation(
-        connection,
-        "SELECT operation_id, kind, state, revision, owner_principal_id,
+const OPERATION_SELECT: &str = "SELECT operation_id, kind, state, revision, owner_principal_id,
             cancel_requested, created_at_ms, updated_at_ms, started_at_ms,
             completed_at_ms, result_json, error_code, diagnostic_id,
             coalesce((SELECT phase FROM package_filesystem_journal j
@@ -909,10 +1017,66 @@ pub(super) fn load_owned_operation(
              (SELECT json_extract(payload_json,'$.phase') FROM operation_journal j
               WHERE j.operation_id=operations.operation_id AND j.kind IN (
                   'backups.create','backups.restore','projects.create','projectTemplates.save','projectTemplates.export')
-              ORDER BY step DESC LIMIT 1))
-         FROM operations WHERE operation_id=?1 AND owner_principal_id=?2",
+              ORDER BY step DESC LIMIT 1)),
+            coalesce((SELECT phase FROM project_unity_migration_journal j
+              WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
+             (SELECT phase FROM extension_filesystem_journal j
+              WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1)),
+            progress_revision, progress_json FROM operations";
+
+// These synchronous commands keep private recovery and replay receipts. Apply the
+// same visibility rule before paging, counting, reading details or cancelling.
+const TASK_FILTER: &str = "kind NOT IN (
+    'desktop.focusProjectUnity','desktop.openProjectDirectory','desktop.openUnityHubDownload',
+    'settings.update','unity.hub.open','repositories.exportListFile'
+)";
+
+pub(super) fn load_owned_operation(
+    connection: &Connection,
+    owner: &PrincipalId,
+    operation_id: OperationId,
+) -> Result<OperationRecord, StoreError> {
+    query_operation(
+        connection,
+        &format!(
+            "{OPERATION_SELECT} WHERE operation_id=?1 AND owner_principal_id=?2 AND {TASK_FILTER}"
+        ),
         params![operation_id.to_string(), owner.as_str()],
     )
+}
+
+pub(super) fn load_owned_operation_with_items(
+    connection: &mut Connection,
+    owner: &PrincipalId,
+    id: OperationId,
+) -> Result<OperationRecord, StoreError> {
+    let tx = connection.transaction().map_err(store_failure)?;
+    let operation = read_task_details(&tx, owner, id)?;
+    tx.commit().map_err(store_failure)?;
+    Ok(operation)
+}
+
+pub(super) fn read_task_details(
+    tx: &Connection,
+    owner: &PrincipalId,
+    id: OperationId,
+) -> Result<OperationRecord, StoreError> {
+    let mut operation = load_owned_operation(tx, owner, id)?;
+    if let Some(sample) = operation.measurement.as_mut()
+        && (sample.activity.is_some() || sample.unit == alcomd_application::WorkUnit::Tasks)
+    {
+        let items: String = tx.query_row(
+            "SELECT progress_items_json FROM operations WHERE operation_id=?1 AND owner_principal_id=?2",
+            params![id.to_string(), owner.as_str()],
+            |row| row.get(0),
+        ).map_err(store_failure)?;
+        if sample.unit == alcomd_application::WorkUnit::Tasks {
+            sample.children = serde_json::from_str(&items).map_err(|_| corrupt_state())?;
+        } else {
+            sample.items = serde_json::from_str(&items).map_err(|_| corrupt_state())?;
+        }
+    }
+    Ok(operation)
 }
 
 fn load_operation(
@@ -921,20 +1085,7 @@ fn load_operation(
 ) -> Result<OperationRecord, StoreError> {
     query_operation(
         connection,
-        "SELECT operation_id, kind, state, revision, owner_principal_id,
-            cancel_requested, created_at_ms, updated_at_ms, started_at_ms,
-            completed_at_ms, result_json, error_code, diagnostic_id,
-            coalesce((SELECT phase FROM package_filesystem_journal j
-             WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-             (SELECT phase FROM project_copy_filesystem_journal j
-              WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-             (SELECT phase FROM project_delete_filesystem_journal j
-              WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-             (SELECT json_extract(payload_json,'$.phase') FROM operation_journal j
-              WHERE j.operation_id=operations.operation_id AND j.kind IN (
-                  'backups.create','backups.restore','projects.create','projectTemplates.save','projectTemplates.export')
-              ORDER BY step DESC LIMIT 1))
-         FROM operations WHERE operation_id=?1",
+        &format!("{OPERATION_SELECT} WHERE operation_id=?1"),
         [operation_id.to_string()],
     )
 }
@@ -976,12 +1127,96 @@ fn map_operation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OperationRecor
         result_json: row.get(10)?,
         error_code: row.get(11)?,
         diagnostic_id: row.get(12)?,
+        worker_phase: row.get(14)?,
+        progress_revision: positive_or_zero(row.get(15)?)?,
+        measurement: row
+            .get::<_, Option<String>>(16)?
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
         progress_phase: row
             .get::<_, Option<String>>(13)?
             .map(|value| parse_filesystem_phase(&value))
             .transpose()
             .map_err(|()| rusqlite::Error::InvalidQuery)?,
     })
+}
+
+pub(super) fn set_lock_wait(
+    connection: &mut Connection,
+    id: OperationId,
+    waiting: bool,
+) -> Result<(), StoreError> {
+    use alcomd_application::{Measurement, WorkUnit, WorkWait};
+    let tx = connection.transaction().map_err(store_failure)?;
+    let operation = load_operation(&tx, id)?;
+    if operation.state.is_terminal() {
+        return Ok(());
+    }
+    let mut sample = operation.measurement.unwrap_or(Measurement {
+        waiting: None,
+        percent: 0,
+        unit: WorkUnit::Percent,
+        completed: 0,
+        total: None,
+        activity: None,
+        items: vec![],
+        children: vec![],
+    });
+    sample.waiting = waiting.then_some(WorkWait::ResourceLock);
+    // The item snapshot and business revision are unchanged during a wait.
+    let json = serde_json::to_string(&sample).map_err(|_| corrupt_state())?;
+    if tx.execute("UPDATE operations SET progress_revision=progress_revision+1, progress_json=?1 WHERE operation_id=?2 AND progress_json IS NOT ?1", params![json,id.to_string()]).map_err(store_failure)? != 0 {
+        insert_event(&tx,&operation.owner,id,operation.revision,"operation.progress","{}",sqlite_integer(time_ms()?)?)?;
+    }
+    tx.commit().map_err(store_failure)
+}
+
+pub(super) fn record_progress(
+    connection: &mut Connection,
+    id: OperationId,
+    mut sample: alcomd_application::Measurement,
+) -> Result<(), StoreError> {
+    let tx = connection.transaction().map_err(store_failure)?;
+    let operation = load_operation(&tx, id)?;
+    if operation.state.is_terminal() {
+        return Ok(());
+    }
+    sample.percent = sample
+        .percent
+        .max(operation.overall_percent().unwrap_or(0))
+        .min(99);
+    let items = if sample.items.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&sample.items).map_err(|_| corrupt_state())?)
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| unavailable())?
+        .as_millis();
+    let json = serde_json::to_string(&sample).map_err(|_| corrupt_state())?;
+    let changed = tx
+        .execute(
+            "UPDATE operations SET progress_revision=progress_revision+1, progress_json=?1,
+            progress_items_json=?2 WHERE operation_id=?3
+            AND (progress_json IS NOT ?1 OR progress_items_json IS NOT ?2)",
+            params![json, items, id.to_string()],
+        )
+        .map_err(store_failure)?;
+    if changed == 0 {
+        return Ok(());
+    }
+    insert_event(
+        &tx,
+        &operation.owner,
+        id,
+        operation.revision,
+        "operation.progress",
+        "{}",
+        i64::try_from(now).map_err(|_| unavailable())?,
+    )?;
+    tx.commit().map_err(store_failure)
 }
 
 pub(super) fn has_unfinished_operations(connection: &Connection) -> Result<bool, StoreError> {
@@ -1010,26 +1245,13 @@ pub(super) fn list_operations(
         None => (i64::MAX, "ffffffff-ffff-ffff-ffff-ffffffffffff".to_owned()),
     };
     let mut statement = connection
-        .prepare(
-            "SELECT operation_id, kind, state, revision, owner_principal_id,
-                cancel_requested, created_at_ms, updated_at_ms, started_at_ms,
-                completed_at_ms, result_json, error_code, diagnostic_id,
-                coalesce((SELECT phase FROM package_filesystem_journal j
-                 WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-                 (SELECT phase FROM project_copy_filesystem_journal j
-                  WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-                 (SELECT phase FROM project_delete_filesystem_journal j
-                  WHERE j.operation_id=operations.operation_id ORDER BY step DESC LIMIT 1),
-                 (SELECT json_extract(payload_json,'$.phase') FROM operation_journal j
-                  WHERE j.operation_id=operations.operation_id AND j.kind IN (
-                      'backups.create','backups.restore','projects.create','projectTemplates.save','projectTemplates.export')
-                  ORDER BY step DESC LIMIT 1))
-             FROM operations
-             WHERE owner_principal_id=?1
+        .prepare(&format!(
+            "{OPERATION_SELECT}
+             WHERE owner_principal_id=?1 AND {TASK_FILTER}
                AND (?5=0 OR state NOT IN ('succeeded','failed','cancelled'))
                AND (created_at_ms < ?2 OR (created_at_ms = ?2 AND operation_id < ?3))
-             ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?4",
-        )
+             ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?4"
+        ))
         .map_err(store_failure)?;
     let mut operations = statement
         .query_map(
@@ -1057,7 +1279,7 @@ pub(super) fn list_operations(
     // The single worker owns the only writer; both SELECTs execute in the same
     // uninterrupted command and cannot observe different committed states.
     let active_count: i64 = connection.query_row(
-        "SELECT count(*) FROM operations WHERE owner_principal_id=?1 AND state NOT IN ('succeeded','failed','cancelled')",
+        &format!("SELECT count(*) FROM operations WHERE owner_principal_id=?1 AND {TASK_FILTER} AND state NOT IN ('succeeded','failed','cancelled')"),
         [owner.as_str()], |row| row.get(0),
     ).map_err(store_failure)?;
     let active_count = u64::try_from(active_count).map_err(|_| corrupt_state())?;

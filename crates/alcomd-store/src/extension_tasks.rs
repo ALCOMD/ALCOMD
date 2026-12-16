@@ -2,8 +2,9 @@
 //! report its own outcome, but cannot change a Core operation or another task.
 use super::{StateStoreHandle, operation_logs, sqlite};
 use alcomd_application::{
-    ExtensionInstance, ExtensionLogContext, LogOutcome, OperationId, OperationRecord, PrincipalId,
-    Revision, StoreError, ToolError as E, encode_hex, tool_request_fingerprint,
+    ExtensionInstance, ExtensionLogContext, ExtensionProgress, LogOutcome, OperationId,
+    OperationRecord, PrincipalId, Revision, StoreError, ToolError as E, encode_hex,
+    tool_request_fingerprint,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -157,7 +158,7 @@ fn transition(
     tx: &Transaction<'_>,
     op: &OperationRecord,
     outcome: LogOutcome,
-    progress: Option<u8>,
+    progress: Option<ExtensionProgress>,
     now: u64,
 ) -> Result<(), E> {
     let (state, error, event) = match outcome {
@@ -187,35 +188,43 @@ fn transition(
         "extension_report"
     };
     let mut result = json!({"source":source,"outcome":outcome});
-    if let Some(percent) = progress {
-        result["progress"] = json!(percent);
+    let sample = progress
+        .map(|p| p.measure(op.measurement.as_ref()))
+        .transpose()?;
+    if let Some(sample) = &sample
+        && sample.total.is_some()
+    {
+        result["progress"] = json!(sample.percent);
     }
     let encoded = result.to_string();
-    if op.result_json.as_deref() == Some(encoded.as_str()) {
+    if op.result_json.as_deref() == Some(encoded.as_str())
+        && (sample.is_none() || sample == op.measurement)
+    {
         return Ok(());
     }
     if op.state.is_terminal() {
         return Err(E::RevisionConflict);
     }
-    if let Some(percent) = progress
-        && let Some(previous) = op.result_json.as_deref()
-    {
-        let previous: Value = serde_json::from_str(previous).map_err(unavailable)?;
-        if previous["progress"]
-            .as_u64()
-            .is_some_and(|n| n > u64::from(percent))
-        {
-            return Err(E::RevisionConflict);
-        }
-    }
     let timestamp = number(now)?;
     let id = op.operation_id;
-    let mut revision = op.revision.checked_next().ok_or(E::Unavailable)?;
+    let mut revision = if outcome == LogOutcome::Started {
+        op.revision
+    } else {
+        op.revision.checked_next().ok_or(E::Unavailable)?
+    };
+    if let Some(sample) = sample {
+        let children = (!sample.children.is_empty())
+            .then(|| serde_json::to_string(&sample.children))
+            .transpose()
+            .map_err(unavailable)?;
+        tx.execute("UPDATE operations SET progress_revision=progress_revision+1,progress_json=?1,progress_items_json=?3 WHERE operation_id=?2",
+            params![serde_json::to_string(&sample).map_err(unavailable)?, id.to_string(), children]).map_err(unavailable)?;
+    }
     if interrupted {
         // Interrupted is a nonterminal recovery state. An external task cannot
         // be restarted automatically; release the idle blocker in the same tx.
         tx.execute(
-            "UPDATE operations SET state='interrupted',revision=?1,updated_at_ms=?2 WHERE operation_id=?3",
+            "UPDATE operations SET state='interrupted',revision=?1,updated_at_ms=?2,progress_json=NULL,progress_items_json=NULL WHERE operation_id=?3",
             params![number(revision.get())?,timestamp,id.to_string()],
         ).map_err(unavailable)?;
         sqlite::insert_event(
@@ -267,13 +276,11 @@ fn update(
     instance: &ExtensionInstance,
     task: &str,
     outcome: LogOutcome,
-    progress: Option<u8>,
+    progress: Option<ExtensionProgress>,
     now: u64,
 ) -> Result<bool, E> {
     validate_task_id(task)?;
-    if progress.is_some_and(|n| n > 100)
-        || matches!(outcome, LogOutcome::Waiting | LogOutcome::Unknown)
-    {
+    if matches!(outcome, LogOutcome::Waiting | LogOutcome::Unknown) {
         return Err(E::InvalidInput);
     }
     let tx = db.transaction().map_err(unavailable)?;
@@ -289,7 +296,7 @@ fn update(
             instance.package_digest,instance.daemon_epoch,number(instance.lifecycle_generation.get())?],
         operation
     ).optional().map_err(unavailable)?.ok_or(E::ProviderUnavailable)?;
-    let op = sqlite::load_owned_operation(&tx, &owner, id).map_err(unavailable)?;
+    let op = sqlite::read_task_details(&tx, &owner, id).map_err(unavailable)?;
     transition(&tx, &op, outcome, progress, now)?;
     tx.commit().map_err(unavailable)?;
     Ok(op.cancel_requested)
@@ -346,7 +353,7 @@ impl StateStoreHandle {
         instance: ExtensionInstance,
         task_id: String,
         outcome: LogOutcome,
-        progress: Option<u8>,
+        progress: Option<ExtensionProgress>,
         now_ms: u64,
     ) -> Result<bool, E> {
         self.request_worker(

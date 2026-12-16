@@ -122,6 +122,7 @@
         "operationCancel": [
             "idempotency_conflict",
             "internal_error",
+            "operation_cancelled",
             "operation_not_cancellable",
             "operation_not_found",
             "permission_denied",

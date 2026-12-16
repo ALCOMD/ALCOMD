@@ -161,7 +161,7 @@ pub fn extract_archive_with_limits(
     destination: &Path,
     limits: ArchiveLimits,
 ) -> Result<ArchivePreflight, ArchiveError> {
-    extract_archive_checked(archive_path, destination, limits, |_| Ok(()))
+    extract_archive_checked(archive_path, destination, limits, |_| Ok(()), None)
 }
 
 pub(crate) fn extract_archive_checked(
@@ -169,10 +169,11 @@ pub(crate) fn extract_archive_checked(
     destination: &Path,
     limits: ArchiveLimits,
     validate: impl FnOnce(&ArchivePreflight) -> Result<(), ArchiveErrorCode>,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<ArchivePreflight, ArchiveError> {
     let mut file = File::open(archive_path)
         .map_err(|cause| archive_error(ArchiveErrorCode::Io).with_source(cause))?;
-    extract_archive_from_file(&mut file, destination, limits, validate, || false)
+    extract_archive_from_file(&mut file, destination, limits, validate, || false, progress)
 }
 
 pub(crate) fn extract_archive_from_file(
@@ -181,6 +182,7 @@ pub(crate) fn extract_archive_from_file(
     limits: ArchiveLimits,
     validate: impl FnOnce(&ArchivePreflight) -> Result<(), ArchiveErrorCode>,
     cancelled: impl Fn() -> bool,
+    progress: Option<&alcomd_application::Work>,
 ) -> Result<ArchivePreflight, ArchiveError> {
     validate_empty_destination(destination)?;
     let metadata = file
@@ -193,6 +195,12 @@ pub(crate) fn extract_archive_from_file(
         .map_err(|cause| archive_error(ArchiveErrorCode::Invalid).with_source(cause))?;
     let preflight = preflight_zip(&mut archive, limits)?;
     validate(&preflight).map_err(archive_error)?;
+    if let Some(work) = progress {
+        work.inventory(
+            preflight.total_uncompressed_bytes,
+            preflight.entries.len() as u64,
+        );
+    }
     let mut streamed_total = 0_u64;
     for planned in &preflight.entries {
         check_cancelled(&cancelled)
@@ -208,6 +216,9 @@ pub(crate) fn extract_archive_from_file(
         let target = destination.join(&planned.relative_path);
         if planned.directory {
             create_directory_path(destination, &planned.relative_path)?;
+            if let Some(work) = progress {
+                work.finish_entry();
+            }
             continue;
         }
         let parent = planned
@@ -221,7 +232,7 @@ pub(crate) fn extract_archive_from_file(
             .open(&target)
             .map_err(|cause| archive_error(ArchiveErrorCode::Io).with_source(cause))?;
         let copied = copy_bounded(
-            &mut CancelCheckedRead(&mut entry, &cancelled),
+            &mut CancelCheckedRead(&mut entry, &cancelled, progress),
             &mut output,
             planned.uncompressed_size,
             limits.entry_bytes,
@@ -237,6 +248,9 @@ pub(crate) fn extract_archive_from_file(
             .flush()
             .and_then(|()| output.sync_all())
             .map_err(|cause| archive_error(ArchiveErrorCode::Io).with_source(cause))?;
+        if let Some(work) = progress {
+            work.finish_entry();
+        }
     }
     if streamed_total
         != preflight
@@ -252,12 +266,16 @@ pub(crate) fn extract_archive_from_file(
     Ok(preflight)
 }
 
-struct CancelCheckedRead<R, C>(R, C);
+struct CancelCheckedRead<'a, R, C>(R, C, Option<&'a alcomd_application::Work>);
 
-impl<R: Read, C: Fn() -> bool> Read for CancelCheckedRead<R, C> {
+impl<R: Read, C: Fn() -> bool> Read for CancelCheckedRead<'_, R, C> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         check_cancelled(&self.1)?;
-        self.0.read(buffer)
+        let read = self.0.read(buffer)?;
+        if let Some(work) = self.2 {
+            work.advance(read as u64);
+        }
+        Ok(read)
     }
 }
 

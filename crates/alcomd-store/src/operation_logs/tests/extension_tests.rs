@@ -1,7 +1,7 @@
 use super::*;
 use alcomd_application::{
-    ExtensionActivityReport, ExtensionInstance, ExtensionLogContext, LogFilter, Revision,
-    ToolError, with_extension_log_caller,
+    ExtensionActivityReport, ExtensionInstance, ExtensionLogContext, ExtensionProgress, LogFilter,
+    Revision, ToolError, WorkCount, with_extension_log_caller,
 };
 
 const EXTENSION: &str = "dev.example.import";
@@ -59,6 +59,170 @@ fn report(event: &str) -> ExtensionActivityReport {
 }
 
 #[tokio::test]
+async fn extension_counts_allow_late_totals_without_inventing_percentages() {
+    use alcomd_application::WorkUnit;
+    let directory = crate::events_tests::Directory::new();
+    let store = StateStoreHandle::open(directory.database()).expect("store");
+    let (mut context, _) = install(&store).await;
+    context.execution_id = OperationId::new().to_string();
+    let task = store
+        .extension_task_start(context.clone(), "scan".into(), 2)
+        .await
+        .expect("registered");
+    let id = OperationId::parse(&task).expect("id");
+    let report = |completed, total| {
+        store.extension_task_update(
+            context.instance.clone(),
+            "scan".into(),
+            LogOutcome::Started,
+            Some(ExtensionProgress::Direct(WorkCount {
+                completed,
+                total,
+                unit: WorkUnit::Files,
+            })),
+            3,
+        )
+    };
+    for count in [0, 120] {
+        report(count, None).await.expect("count");
+        let running = store
+            .get_operation(context.owner.clone(), id)
+            .await
+            .expect("task");
+        assert_eq!(running.overall_percent(), None);
+        let sample = running.measurement.expect("measurement");
+        assert_eq!((sample.completed, sample.total), (count, None));
+        let result: serde_json::Value =
+            serde_json::from_str(&running.result_json.expect("result")).expect("json");
+        assert!(result.get("progress").is_none());
+    }
+    assert_eq!(report(119, None).await, Err(ToolError::RevisionConflict));
+    assert_eq!(report(120, Some(100)).await, Err(ToolError::InvalidInput));
+    report(120, Some(300)).await.expect("late total");
+    assert_eq!(report(121, None).await, Err(ToolError::RevisionConflict));
+    assert_eq!(
+        store
+            .get_operation(context.owner, id)
+            .await
+            .expect("task")
+            .overall_percent(),
+        Some(40)
+    );
+}
+
+#[tokio::test]
+async fn extension_task_child_updates_are_atomic_bounded_and_visible_on_demand() {
+    use alcomd_application::WorkUnit;
+    let directory = crate::events_tests::Directory::new();
+    let store = StateStoreHandle::open(directory.database()).expect("store");
+    let (mut context, _) = install(&store).await;
+    context.execution_id = OperationId::new().to_string();
+    let task = store
+        .extension_task_start(context.clone(), "group".into(), 2)
+        .await
+        .expect("registered");
+    let id = OperationId::parse(&task).expect("id");
+    let send = |p| {
+        store.extension_task_update(
+            context.instance.clone(),
+            "group".into(),
+            LogOutcome::Started,
+            Some(p),
+            3,
+        )
+    };
+    let register = |id, weight| ExtensionProgress::Register {
+        id,
+        title: format!("child {id}"),
+        weight,
+    };
+    let report = |id, completed| ExtensionProgress::Report {
+        id,
+        work: WorkCount {
+            completed,
+            total: Some(1000),
+            unit: WorkUnit::Files,
+        },
+    };
+    assert_eq!(send(register(1, 0)).await, Err(ToolError::InvalidInput));
+    assert_eq!(send(register(65, 1)).await, Err(ToolError::InvalidInput));
+    for title in [
+        "   ",
+        "stage\n2",
+        "path/to/input",
+        "Bearer example",
+        &"a".repeat(129),
+    ] {
+        assert_eq!(
+            send(ExtensionProgress::Register {
+                id: 1,
+                title: title.to_owned(),
+                weight: 1
+            })
+            .await,
+            Err(ToolError::InvalidInput)
+        );
+    }
+    assert_eq!(send(report(1, 1)).await, Err(ToolError::InvalidInput));
+    assert_eq!(send(register(1, 3)).await, Ok(false));
+    assert_eq!(send(register(2, 1)).await, Ok(false));
+    assert_eq!(send(register(2, 1)).await, Ok(false));
+    assert_eq!(
+        send(ExtensionProgress::Direct(WorkCount::percent(20))).await,
+        Err(ToolError::RevisionConflict)
+    );
+    let updates = tokio::join!(send(report(1, 500)), send(report(2, 1000)));
+    assert_eq!(updates, (Ok(false), Ok(false)));
+    assert_eq!(send(report(1, 501)).await, Ok(false));
+    assert_eq!(send(report(1, 500)).await, Err(ToolError::RevisionConflict));
+    assert_eq!(send(report(1, 1001)).await, Err(ToolError::InvalidInput));
+    for (total, unit, error) in [
+        (999, WorkUnit::Files, ToolError::RevisionConflict),
+        (1000, WorkUnit::Steps, ToolError::RevisionConflict),
+        (1 << 53, WorkUnit::Files, ToolError::InvalidInput),
+        (0, WorkUnit::Files, ToolError::InvalidInput),
+    ] {
+        assert_eq!(
+            send(ExtensionProgress::Report {
+                id: 1,
+                work: WorkCount {
+                    completed: 501,
+                    total: Some(total),
+                    unit
+                }
+            })
+            .await,
+            Err(error)
+        );
+    }
+    assert_eq!(send(register(3, 9)).await, Err(ToolError::RevisionConflict));
+    let summary = store
+        .get_operation(context.owner.clone(), id)
+        .await
+        .expect("summary");
+    assert_eq!(summary.overall_percent(), Some(62));
+    assert_eq!(summary.progress_revision, 5);
+    assert!(summary.measurement.expect("counts").children.is_empty());
+    let details = store
+        .get_operation_with_items(context.owner.clone(), id)
+        .await
+        .expect("children");
+    let measurement = details.measurement.expect("sample");
+    assert_eq!((measurement.completed, measurement.total), (1, Some(2)));
+    assert_eq!(measurement.children[0].work.expect("count").completed, 501);
+    store
+        .extension_tasks_interrupt(context.instance, 6)
+        .await
+        .expect("stop");
+    let lost = store
+        .get_operation_with_items(context.owner, id)
+        .await
+        .expect("unknown");
+    assert_eq!(lost.overall_percent(), None);
+    assert!(lost.measurement.is_none());
+}
+
+#[tokio::test]
 async fn extension_task_owns_its_receipt_and_completion_after_cancel_is_a_report() {
     use alcomd_application::{IdempotencyKey, OperationState};
     let directory = crate::events_tests::Directory::new();
@@ -105,8 +269,14 @@ async fn extension_task_owns_its_receipt_and_completion_after_cancel_is_a_report
             .await,
         Err(ToolError::ProviderUnavailable)
     );
-    let update = |outcome, percent, now| {
-        store.extension_task_update(mcp.instance.clone(), "parse".into(), outcome, percent, now)
+    let update = |outcome, percent: Option<u8>, now| {
+        store.extension_task_update(
+            mcp.instance.clone(),
+            "parse".into(),
+            outcome,
+            percent.map(|p| ExtensionProgress::Direct(WorkCount::percent(p))),
+            now,
+        )
     };
     assert_eq!(
         update(LogOutcome::Started, Some(101), 4).await,
@@ -122,6 +292,8 @@ async fn extension_task_owns_its_receipt_and_completion_after_cancel_is_a_report
         .await
         .expect("task");
     assert_eq!(running.kind, "extensions.invoke");
+    assert_eq!(running.progress_revision, 1);
+    assert_eq!(running.overall_percent(), Some(40));
     let progress: serde_json::Value =
         serde_json::from_str(&running.result_json.expect("progress")).expect("bounded report");
     assert_eq!(progress["progress"], 40);
@@ -152,6 +324,7 @@ async fn extension_task_owns_its_receipt_and_completion_after_cancel_is_a_report
         .await
         .expect("task");
     assert_eq!(complete.state, OperationState::Succeeded);
+    assert_eq!(complete.overall_percent(), Some(100));
     assert_eq!(complete.completed_at_ms, Some(8));
     assert!(!store.has_unfinished_operations().await.expect("no blocker"));
     let page = logs(
@@ -298,6 +471,21 @@ async fn extension_task_exit_and_restart_preserve_unknown_outcome_without_replay
             .await
             .expect("autonomous");
         let id = OperationId::parse(&task).expect("operation id");
+        store
+            .extension_task_update(
+                context.instance.clone(),
+                "background".into(),
+                LogOutcome::Started,
+                Some(ExtensionProgress::Direct(WorkCount::percent(100))),
+                3,
+            )
+            .await
+            .expect("backend reports full work before confirming its outcome");
+        let running = store
+            .get_operation(context.owner.clone(), id)
+            .await
+            .expect("running");
+        assert_eq!(running.overall_percent(), Some(99));
         if restart {
             drop(store);
             store = StateStoreHandle::open(directory.database()).expect("reopen");
@@ -318,6 +506,8 @@ async fn extension_task_exit_and_restart_preserve_unknown_outcome_without_replay
             .expect("receipt");
         assert_eq!(op.state, OperationState::Failed);
         assert_eq!(op.error_code.as_deref(), Some("write_outcome_unknown"));
+        assert_eq!(op.overall_percent(), None);
+        assert!(op.measurement.is_none());
         assert_eq!(op.completed_at_ms, Some(10));
         assert!(
             store

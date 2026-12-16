@@ -252,6 +252,8 @@ pub mod error_code {
     pub const OPERATION_NOT_FOUND: &str = "operation_not_found";
     /// The requested operation can no longer accept cancellation.
     pub const OPERATION_NOT_CANCELLABLE: &str = "operation_not_cancellable";
+    /// A cooperative cancellation stopped admission of new batch work.
+    pub const OPERATION_CANCELLED: &str = "operation_cancelled";
     /// A future retained-event implementation no longer has the requested cursor.
     pub const EVENT_CURSOR_EXPIRED: &str = "event_cursor_expired";
     /// The data schema is newer than this daemon supports.
@@ -629,6 +631,11 @@ impl RpcError {
         )
     }
 
+    /// The batch stopped admitting work after a cancellation request.
+    pub fn operation_cancelled() -> Self {
+        Self::simple(error_code::OPERATION_CANCELLED, "The task was cancelled.")
+    }
+
     /// Creates a ready-daemon `store_unavailable` error.
     #[must_use]
     pub fn store_unavailable() -> Self {
@@ -963,6 +970,8 @@ pub struct OperationAccepted {
 pub struct OperationsGetParams {
     /// Operation UUID visible to the current Principal.
     pub operation_id: String,
+    #[serde(default)]
+    pub include_progress_items: bool,
 }
 
 /// Public Operation representation.
@@ -996,23 +1005,125 @@ pub struct Operation {
     /// Non-sensitive diagnostic correlation ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic_id: Option<String>,
-    /// Latest durable, non-sensitive package transaction phase.
+    /// Authoritative overall progress and bounded work counters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<OperationProgress>,
 }
 
-/// Bounded progress exposed for a package transaction Operation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageActivity {
+    pub downloading: u32,
+    pub verifying: u32,
+    pub extracting: u32,
+}
+
+/// Core-computed overall progress. A missing percentage means unknown work.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperationProgress {
-    /// Latest durable filesystem transaction phase.
-    pub phase: PackageOperationPhase,
+    pub phase: OperationPhase,
+    pub revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overall_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ProgressUnit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_items: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_activity: Option<PackageActivity>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub items: Vec<PackageProgress>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub children: Vec<ChildProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<ProgressWait>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressWait {
+    Unity,
+    ResourceLock,
+    FileInventory,
+    ExtensionBackend,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChildProgress {
+    pub id: u32,
+    pub title: String,
+    pub weight: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<ProgressUnit>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressUnit {
+    Bytes,
+    Files,
+    Packages,
+    Percent,
+    Steps,
+    Tasks,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageStage {
+    Pending,
+    Downloading,
+    Verifying,
+    Extracting,
+    Ready,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageProgress {
+    pub package_id: String,
+    pub stage: PackageStage,
+    pub percent: u8,
+    pub completed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 /// Public package transaction phases. These names are stable RPC values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PackageOperationPhase {
+pub enum OperationPhase {
+    Processing,
+    PreparingPackages,
+    ExtensionReport,
+    PreparationIntent,
+    PreparationComplete,
+    LaunchIntent,
+    UnityStarted,
+    UnityExited,
+    ProjectReobserved,
+    SourceVerified,
+    PackagePublished,
+    Draining,
+    EntriesWithdrawn,
+    BackendStopped,
+    PackageBackupIntent,
+    PackageMovedToBackup,
+    DataDeleteIntent,
+    DataDeleted,
+    StateCommitIntent,
     Accepted,
     PreflightComplete,
     QuarantineIntent,

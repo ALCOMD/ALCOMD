@@ -22,9 +22,12 @@ pub use external_write::*;
 pub use project_inventory::*;
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 
+mod batch;
 mod client_registry;
 mod error_context;
 mod events;
+use batch::Batch;
+pub use batch::{BatchKind, BatchOutcome, BatchStore};
 mod m4;
 mod m5;
 mod m5_backup;
@@ -49,6 +52,10 @@ mod m8_transport;
 mod m8_transport_types;
 mod m8_workflows;
 mod operation_logs;
+mod progress;
+pub use progress::*;
+mod task_progress;
+pub use task_progress::*;
 pub mod package_archive_limits;
 mod project_authority;
 mod project_create;
@@ -554,6 +561,7 @@ pub struct UnregisterResult<I> {
 /// Stable M3 failure code; messages and technical sources stay adapter-private.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum M3ErrorCode {
+    OperationCancelled,
     PathEncodingUnsupported,
     ProjectNotFound,
     ProjectNotRegistered,
@@ -724,7 +732,7 @@ pub enum RepositoryWriteRequest {
 }
 
 /// M3 persistence port implemented only by the authoritative state store.
-pub trait M3RegistryStore: Clone + Send + Sync + 'static {
+pub trait M3RegistryStore: BatchStore {
     fn replay_repository_write(
         &self,
         caller: PrincipalId,
@@ -1025,8 +1033,14 @@ pub struct OperationRecord {
     pub error_code: Option<String>,
     /// Safe diagnostic correlation identifier.
     pub diagnostic_id: Option<String>,
-    /// Latest durable package filesystem phase, absent for non-package Operations.
+    /// Latest durable filesystem phase for package, backup and project workflows.
     pub progress_phase: Option<FilesystemPhase>,
+    /// Domain-specific journal phase for extension and migration workers.
+    pub worker_phase: Option<String>,
+    /// Sequence independent of the optimistic write revision.
+    pub progress_revision: u64,
+    /// Latest committed measurement, independent of recovery evidence.
+    pub measurement: Option<Measurement>,
 }
 
 /// Opaque Operation pagination cursor used inside the application layer.
@@ -1154,7 +1168,7 @@ impl std::error::Error for StoreError {
 }
 
 /// Narrow asynchronous persistence port required by the M2 vertical slice.
-pub trait StateStore: Clone + Send + Sync + 'static {
+pub trait StateStore: ProgressStore + Clone + Send + Sync + 'static {
     /// Whether any Principal owns a durable nonterminal Operation.
     fn has_unfinished_operations(&self) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
@@ -1171,6 +1185,13 @@ pub trait StateStore: Clone + Send + Sync + 'static {
 
     /// Loads one owned Operation.
     fn get_operation(
+        &self,
+        owner: PrincipalId,
+        operation_id: OperationId,
+    ) -> impl Future<Output = Result<OperationRecord, StoreError>> + Send;
+
+    /// Loads an owned Operation and its item counters from one read transaction.
+    fn get_operation_with_items(
         &self,
         owner: PrincipalId,
         operation_id: OperationId,
@@ -1547,12 +1568,18 @@ impl<S: StateStore> Application<S> {
         &self,
         access: &AccessContext,
         operation_id: OperationId,
+        include_progress_items: bool,
     ) -> Result<OperationRecord, ApplicationError> {
         access.require(Permission::OperationsRead)?;
-        self.store
-            .get_operation(access.principal().clone(), operation_id)
-            .await
-            .map_err(Into::into)
+        let owner = access.principal().clone();
+        if include_progress_items {
+            self.store
+                .get_operation_with_items(owner, operation_id)
+                .await
+        } else {
+            self.store.get_operation(owner, operation_id).await
+        }
+        .map_err(Into::into)
     }
 
     /// Lists visible Operations with the frozen M2 cursor semantics.
@@ -1628,7 +1655,12 @@ impl<S: StateStore> Application<S> {
     }
 
     async fn run_state_check(&self, operation_id: OperationId) -> Result<(), ApplicationError> {
-        let _guard = self.locks.acquire(vec![ResourceKey::StateStore]).await;
+        let _guard = await_resource(
+            &self.store,
+            operation_id,
+            self.locks.acquire(vec![ResourceKey::StateStore]),
+        )
+        .await;
         if self.store.cancellation_requested(operation_id).await? {
             let _ = self
                 .store
@@ -1640,10 +1672,19 @@ impl<S: StateStore> Application<S> {
             .store
             .begin_state_check(operation_id, unix_time_ms()?)
             .await?;
+        let checks = Work::new(0, 100);
+        checks.report(0, Some(2));
+        checks
+            .flush(&self.store, operation_id, WorkUnit::Steps)
+            .await;
         let integrity = match self.store.check_integrity().await {
             Ok(value) => value,
             Err(error) => return self.persist_worker_failure(operation_id, error).await,
         };
+        checks.advance(1);
+        checks
+            .flush(&self.store, operation_id, WorkUnit::Steps)
+            .await;
         if self.store.cancellation_requested(operation_id).await? {
             let _ = self
                 .store
@@ -1655,6 +1696,10 @@ impl<S: StateStore> Application<S> {
             Ok(value) => value,
             Err(error) => return self.persist_worker_failure(operation_id, error).await,
         };
+        checks.advance(1);
+        checks
+            .flush(&self.store, operation_id, WorkUnit::Steps)
+            .await;
         if self.store.cancellation_requested(operation_id).await? {
             let _ = self
                 .store
@@ -2407,6 +2452,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
             urls.into_iter().map(|url| (url, None, None)).collect(),
             key,
             stop,
+            None,
         )
         .await
     }
@@ -2417,6 +2463,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
         urls: Vec<(String, Option<RepositoryCredentials>, Option<[u8; 32]>)>,
         key: IdempotencyKey,
         mut stop: Option<tokio::sync::watch::Receiver<bool>>,
+        progress: Option<&Work>,
     ) -> Result<Vec<RepositoryBatchItem>, M3Error>
     where
         S: RepositoryListStore,
@@ -2543,6 +2590,7 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                 } => {
                     commit = None;
                     outcomes.push(outcome);
+                    if let Some(work) = progress { work.advance(1); }
                     if matches!(outcome, RepositoryBatchItem::Unknown(_)) {
                         // Remaining jobs are read-only. An ambiguous store result
                         // prevents any further registrations for this import.
@@ -2778,53 +2826,65 @@ impl<S: M3RegistryStore, R: M3ReadAdapter> M3Application<S, R> {
                 Ok((id, revision, first, retry))
             })
             .collect::<Result<Vec<_>, M3Error>>()?;
-        let mut outcomes = jobs
-            .iter()
-            .map(|(id, ..)| (*id, Ok(())))
-            .collect::<Vec<_>>();
-        let mut pending = jobs.into_iter().enumerate();
-        let mut running = tokio::task::JoinSet::new();
-        let mut indices = HashMap::new();
-        loop {
-            while running.len() < DOWNLOAD_CONCURRENCY {
-                let Some((index, (id, revision, first, retry))) = pending.next() else {
-                    break;
-                };
-                let application = self.clone();
-                let access = access.clone();
-                let refresh = async move {
-                    with_log_caller(application.store.clone(), &access, async {
-                        match application
-                            .refresh_repository(&access, id, revision, first)
-                            .await
-                        {
-                            Err(error) if error.code() == M3ErrorCode::RevisionConflict => {
-                                let latest = application.get_repository(&access, id).await?;
-                                application
-                                    .refresh_repository(&access, id, latest.revision, retry)
+        let batch = Batch::new(BatchKind::RefreshRepositories, Some(&key));
+        batch.work.report(0, Some(jobs.len() as u64));
+        batch
+            .run(&self.store, access.principal(), async {
+                let mut outcomes = jobs
+                    .iter()
+                    .map(|(id, ..)| (*id, Ok(())))
+                    .collect::<Vec<_>>();
+                let mut pending = jobs.into_iter().enumerate();
+                let mut running = tokio::task::JoinSet::new();
+                let mut indices = HashMap::new();
+                loop {
+                    while !batch.stopped() && running.len() < DOWNLOAD_CONCURRENCY {
+                        let Some((index, (id, revision, first, retry))) = pending.next() else {
+                            break;
+                        };
+                        let application = self.clone();
+                        let access = access.clone();
+                        let refresh = async move {
+                            with_log_caller(application.store.clone(), &access, async {
+                                match application
+                                    .refresh_repository(&access, id, revision, first)
                                     .await
-                            }
-                            result => result,
-                        }
-                    })
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| error.code())
-                };
-                let task = running.spawn(m8_workflows::carry_workflow_authentication(refresh));
-                indices.insert(task.id(), index);
-            }
-            let Some(joined) = running.join_next_with_id().await else {
-                break;
-            };
-            let (id, result) = match joined {
-                Ok(result) => result,
-                Err(error) => (error.id(), Err(M3ErrorCode::Internal)),
-            };
-            let index = indices.remove(&id).ok_or_else(invalid_snapshot)?;
-            outcomes[index].1 = result;
-        }
-        Ok(outcomes)
+                                {
+                                    Err(error) if error.code() == M3ErrorCode::RevisionConflict => {
+                                        let latest =
+                                            application.get_repository(&access, id).await?;
+                                        application
+                                            .refresh_repository(&access, id, latest.revision, retry)
+                                            .await
+                                    }
+                                    result => result,
+                                }
+                            })
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.code())
+                        };
+                        let task =
+                            running.spawn(m8_workflows::carry_workflow_authentication(refresh));
+                        indices.insert(task.id(), index);
+                    }
+                    let Some(joined) = running.join_next_with_id().await else {
+                        break;
+                    };
+                    let (id, result) = match joined {
+                        Ok(result) => result,
+                        Err(error) => (error.id(), Err(M3ErrorCode::Internal)),
+                    };
+                    let index = indices.remove(&id).ok_or_else(invalid_snapshot)?;
+                    outcomes[index].1 = result;
+                    batch.work.advance(1);
+                }
+                if batch.stopped() && !batch.work.is_complete() {
+                    return Err(M3Error::new(M3ErrorCode::OperationCancelled));
+                }
+                Ok(outcomes)
+            })
+            .await
     }
 
     pub async fn unregister_repository(

@@ -1,12 +1,34 @@
 # State1 首次发布基线
 
-桌面动作使用现有任务及幂等回执表。任务类型为 `desktop.focusProjectUnity`、`desktop.openProjectDirectory` 和 `desktop.openUnityHubDownload`。Core 在同一事务中复核调用者、登记运行中的任务及 pending 回执，然后请求本机桌面。成功及失败均持久化。Unity 置前任务在发出系统请求后以 `outcome: "requested"` 完成。Core 重启时把仍在等待桌面结果的任务终结为 `desktop_result_unknown`，相同幂等键只读取结果。系统动作受理后无法取消。
+桌面动作 `desktop.focusProjectUnity`、`desktop.openProjectDirectory` 和 `desktop.openUnityHubDownload` 在 `operations` 保存内部执行记录。Core 在同一事务复核调用者并登记 pending 回执，然后请求本机桌面。成功和失败均持久化。Unity 置前请求保存 `outcome: "requested"`。重启时将结果未确认的记录标记为 `desktop_result_unknown`，按原键只读回执。
 
-`settings.update`、`unity.hub.open` 和 `repositories.exportListFile` 使用现有任务、幂等回执和事件。Core 在发布 Config1、启动 Hub 或写出新文件之前，按调用者、方法、业务参数和幂等键登记运行中的任务。收到结果后，任务终态与返回值在同一事务保存。较大的设置响应在任务日志内按 UTF-8 边界分块保存。重开后，未确认的外部结果标为 `external_write_outcome_unknown`，重复请求不再次执行外部动作。
+`settings.update`、`unity.hub.open` 和 `repositories.exportListFile` 在发布 Config1、启动 Hub 或写出文件前也按调用者、方法、业务参数和幂等键登记内部记录。终态与返回值在同一事务保存。较大的设置响应按 UTF-8 边界分块保存在事务日志。重开后，未确认的外部结果标记为 `external_write_outcome_unknown`，重复请求不再次执行外部动作。
+
+以上六种同步命令写操作日志，未结束时仍阻止空闲退出。它们不产生任务事件。所有任务读取、分页、活跃计数和取消入口在查询时排除这些记录。
 
 Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/alcomd-store/src/schema.sql) 并写入 `user_version=1`。结构包含当前项目、Unity 安装、仓库、包、模板、扩展与 MCP 状态，以及任务、幂等、事件和文件系统事务证据。普通 ZIP 任务使用任务与恢复日志，归档文件由 Core 按请求位置读写。
 
 连接存在性由 Core 运行时维护。首发 State1 无客户端登记、凭据、OAuth 或管理申请结构。软件安装定位仍使用产品的安装登记。
+
+## 任务进度
+
+`operations.progress_json` 只保留最新工作量摘要，最多 1024 个字符。逐包计量或扩展子任务存于同一行的
+`progress_items_json`，最多 1024 项、524288 个字符。明细查询在同一读事务中获取两者，
+列表和取消回执只读摘要，取消幂等回执保持 65536 字符上限。`progress_revision` 从 0 开始，
+与任务写修订分离。SQLite 工作线程在同一事务中替换快照、增加进度序号并发布 operation.progress。
+没有变化时不写入，终态忽略迟到计量。高频事件不携带完整明细，不生成逐字节日志。
+等待资源锁或清点文件期间，摘要可含 waiting。恢复时清除已结束的等待状态，保留计数和检查点。计数器可以只有已完成量，未知总量不能用零代替。
+
+进度不能证明项目已经发布。重启时只按所属业务的事务日志执行恢复，保留已经上报的进度供查询。
+包事务仅在受理时写入一条 accepted。每次准备尝试通过 preflight_complete 分配独立暂存目录，
+逐包校验和解压完成后记录 archive_ready 和 extracted，提交仍使用同一套项目锁和事务证据。
+
+批量工作复用该表。允许的新增类型为 `repositories.refreshAll`、`repositories.listImport.preview`、
+`repositories.listImport.apply`、`projects.refreshAll`、`projects.discover` 和 `unity.installations.refresh`。
+受理时登记 running，显式调用的创建事件携带 `batchTag`，自动维护不带此字段。清单、凭据、路径及逐条业务结果不存入任务进度。
+批量工作在重启时按 `failed` 和 `batch_interrupted` 收束。不根据进度自动重发外部操作。
+业务回执仍按各自的幂等、游标和恢复规则处理。已处理的项目、仓库等记录不会因为停止余下工作而撤销。
+这是首次发布前的 State1 原位变更，不支持加载其他结构的开发数据库。
 
 ## 扩展安装与运行
 
@@ -26,7 +48,7 @@ Core 在新建环境中以单个 SQLite 事务执行 [初始 DDL](../../crates/a
 
 纯扩展任务复用 `operations` 的 `extensions.invoke` 类型。唯一索引 `extension_tasks_instance_task` 绑定 `request_json` 中的实例和任务编号。请求还冻结扩展、包摘要、生命周期代次、Core 启动标识和原执行号。受管入口的子任务与原调用回执在同一事务登记。每次受管调用最多登记 256 个子步骤，包含后端任务和 Core 业务步骤。每个实例最多保留 64 项在途任务。原发起方重试未完成任务可重取编号，已终结的编号不能再次启动。任务归属、查询、取消和事件使用普通操作合同。
 
-扩展提供的百分比进度与终态在 `result_json` 标记 `extension_report`。取消请求进入 `cancelling`，直到后端确认取消或报告实际完成。进程退出或 Core 重启后，未完成任务先记录中断，再以 `failed` 和 `write_outcome_unknown` 收束。结果标注 `core_observation` 和 `unknown`，不得重启或重放任务。维护等待仍须包含扩展安装、更新和卸载。
+扩展在 `result_json` 标记 `extension_report` 和实际报告的结果。单计数器沿用摘要字段，分组任务在 `progress_items_json` 冻结子项编号、标题、权重和各自的最新计数。没有进度的重复报告不增加序号。取消请求进入 `cancelling`，直到后端确认取消或报告实际完成。进程退出或 Core 重启后，未完成任务先记录中断，清除进度及明细，再以 `failed` 和 `write_outcome_unknown` 收束。结果标注 `core_observation` 和 `unknown`，不得重启或重放任务。维护等待仍须包含扩展安装、更新和卸载。
 
 `operation_log_entries` 记录执行、父执行、根执行、业务主体、已验证调用和扩展快照。来源区分核心执行、核心观察和扩展报告。扩展报告保存事件标识及内容指纹，卸载后仍可核对原调用的版本和摘要。
 
