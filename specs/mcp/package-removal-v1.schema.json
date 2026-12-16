@@ -80,7 +80,7 @@
         {
             "name": "alcomd_get_operation",
             "title": "Read an operation",
-            "description": "Read the authoritative state of your operation and its result when supported. A failed task remains failed even when this read succeeds.",
+            "description": "Read your operation, overall progress and result. Set include_progress_items for package or extension subtask details. A failed task remains failed even when this read succeeds.",
             "inputSchema": {
                 "type": "object",
                 "$ref": "#/$defs/get_operationInput"
@@ -116,7 +116,7 @@
         {
             "name": "alcomd_list_operations",
             "title": "List owned operations",
-            "description": "Page through your own Core operations, optionally limited to active tasks.",
+            "description": "Page through your own Core operations and overall progress, optionally limited to active tasks. Use alcomd_get_operation for package or extension subtask details.",
             "inputSchema": {
                 "type": "object",
                 "$ref": "#/$defs/listOperationsInput"
@@ -362,11 +362,31 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-                "phase"
+                "phase",
+                "revision"
             ],
             "properties": {
                 "phase": {
                     "enum": [
+                        "processing",
+                        "preparing_packages",
+                        "extension_report",
+                        "preparation_intent",
+                        "preparation_complete",
+                        "launch_intent",
+                        "unity_started",
+                        "unity_exited",
+                        "project_reobserved",
+                        "source_verified",
+                        "package_published",
+                        "draining",
+                        "entries_withdrawn",
+                        "backend_stopped",
+                        "package_backup_intent",
+                        "package_moved_to_backup",
+                        "data_delete_intent",
+                        "data_deleted",
+                        "state_commit_intent",
                         "accepted",
                         "preflight_complete",
                         "quarantine_intent",
@@ -395,6 +415,133 @@
                         "rolled_back",
                         "recovery_required"
                     ]
+                },
+                "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "overall_percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                "completed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "unit": {
+                    "enum": [
+                        "bytes",
+                        "files",
+                        "packages",
+                        "tasks",
+                        "percent",
+                        "steps"
+                    ]
+                },
+                "waiting_for": { "enum": ["unity", "resource_lock", "file_inventory", "extension_backend"] },
+                "children": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["id", "title", "weight"],
+                        "properties": {
+                            "id": { "type": "integer", "minimum": 1, "maximum": 64 },
+                            "title": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "weight": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+                            "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+                            "completed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                            "total": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                            "unit": { "enum": ["percent", "files", "steps", "bytes"] }
+                        }
+                    }
+                },
+                "active_items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1024
+                },
+                "package_activity": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "downloading",
+                        "verifying",
+                        "extracting"
+                    ],
+                    "properties": {
+                        "downloading": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        },
+                        "verifying": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        },
+                        "extracting": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                        }
+                    }
+                },
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1024,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "package_id",
+                            "stage",
+                            "percent",
+                            "completed"
+                        ],
+                        "properties": {
+                            "package_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "stage": {
+                                "enum": [
+                                    "pending",
+                                    "downloading",
+                                    "verifying",
+                                    "extracting",
+                                    "ready"
+                                ]
+                            },
+                            "percent": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100
+                            },
+                            "completed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -1427,6 +1574,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "include_progress_items": {"type": "boolean", "default": false},
                 "operation_id": {
                     "$ref": "#/$defs/id"
                 }

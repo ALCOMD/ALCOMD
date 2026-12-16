@@ -151,6 +151,8 @@ struct Apply {
 #[serde(deny_unknown_fields)]
 struct Operation {
     operation_id: String,
+    #[serde(default)]
+    include_progress_items: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -863,7 +865,14 @@ async fn execute_builtin(
                 let value=client.package_apply_plan(rpc::PackageApplyPlanParams{plan_id:p.plan_id,idempotency_key:p.idempotency_key}).await.map_err(write)?;
                 Ok((json!({"operation_id":value.operation_id,"replayed":value.replayed}),"Operation accepted. Query its state to learn whether the package changes succeeded.".into(),false))
             }
-            Input::Operation(p) => Ok((operation(client.operation_get(p.operation_id).await.map_err(read)?)?,"Authoritative operation state and available result.".into(),false)),
+            Input::Operation(p) => {
+                let task = if p.include_progress_items {
+                    client.operation_get_with_items(p.operation_id).await
+                } else {
+                    client.operation_get(p.operation_id).await
+                };
+                Ok((operation(task.map_err(read)?)?,"Authoritative operation state, progress and available result.".into(),false))
+            },
             Input::OperationsList(p) => {
                 let cursor = p.cursor.map(|c| rpc::OperationsListCursor { created_at_ms: c.created_at_ms, operation_id: c.operation_id });
                 let page = client.operations_list(cursor, p.limit, p.active_only).await.map_err(read)?;
@@ -946,6 +955,69 @@ pub(crate) async fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_projects_extension_children_and_external_waits_in_snake_case() {
+        for progress in [
+            json!({"phase":"accepted","revision":1,"waitingFor":"file_inventory","unit":"files","completed":123}),
+            json!({"phase":"extension_report","revision":2,"unit":"bytes","completed":32768}),
+        ] {
+            let mapped = snake(progress);
+            assert!(mapped.get("completed").is_some());
+            assert!(mapped.get("overall_percent").is_none());
+            assert!(mapped.get("total").is_none());
+        }
+        for (kind, progress) in [
+            (
+                "extensions.invoke",
+                json!({"phase":"extension_report","revision":4,"unit":"tasks",
+                "completed":1,"total":2,"overallPercent":55,"children":[
+                    {"id":1,"title":"Read","weight":3,"completed":2,"total":5,"unit":"files","percent":40},
+                    {"id":2,"title":"Write","weight":1,"completed":100,"total":100,"unit":"percent","percent":100}
+                ]}),
+            ),
+            (
+                "projects.unity-migration",
+                json!({"phase":"unity_started","revision":5,"overallPercent":55,"waitingFor":"unity"}),
+            ),
+            (
+                "repositories.refreshAll",
+                json!({"phase":"processing","revision":6,"overallPercent":55,"unit":"steps","completed":11,"total":19}),
+            ),
+        ] {
+            let task = serde_json::from_value(json!({
+                "operationId":"11111111-1111-4111-8111-111111111111","kind":kind,"state":"running",
+                "revision":2,"createdAtMs":1,"updatedAtMs":2,"progress":progress
+            }))
+            .expect("task");
+            let Ok(value) = operation(task) else {
+                panic!("missing MCP projection for {kind}")
+            };
+            assert_eq!(value["progress"]["overall_percent"], 55);
+            assert_eq!(value["progress"], snake(progress));
+        }
+    }
+
+    #[test]
+    fn package_progress_uses_one_authoritative_percentage_and_snake_case_details() {
+        let task = serde_json::from_value(json!({
+            "operationId":"11111111-1111-4111-8111-111111111111",
+            "kind":"packages.apply","state":"running","revision":3,"createdAtMs":1,"updatedAtMs":2,
+            "progress":{"phase":"preparing_packages","revision":8,"overallPercent":38,
+                "unit":"packages","completed":0,"total":2,"activeItems":2,
+                "items":[{"packageId":"com.example.a","stage":"downloading","percent":15,"completed":85},
+                         {"packageId":"com.example.b","stage":"extracting","percent":75,"completed":10,"total":32}]}
+        })).expect("Core operation");
+        let Ok(value) = operation(task) else {
+            panic!("invalid MCP projection")
+        };
+        assert_eq!(value["progress"]["overall_percent"], 38);
+        assert_eq!(value["progress"]["active_items"], 2);
+        assert_eq!(value["progress"]["revision"], 8);
+        assert_eq!(value["progress"]["items"][1]["package_id"], "com.example.b");
+        assert_eq!(value["progress"]["items"][0]["stage"], "downloading");
+        assert!(value["progress"]["items"][0].get("total").is_none());
+    }
 
     #[test]
     fn extension_output_outside_the_wire_range_keeps_all_accepted_operations() {

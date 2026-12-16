@@ -61,6 +61,8 @@ alcomd_cancel_operation
 
 核心权威状态为 ALCOMD Operation。`alcomd_get_operation` 需要 `operations.read`，`alcomd_cancel_operation` 需要 `operations.cancel`。两项按真实调用者读取或取消自身任务，使用 Core 的生命周期和修订规则。任务视图包含 Core 实际提供的进度、结果和稳定错误字段。包变更、状态检查、项目复制、模板和备份等类型按各自合同返回结果。4.0.0 不采用或广告 MCP Tasks。协议请求取消及 STDIO EOF 只结束当前请求，只有显式 `alcomd_cancel_operation` 请求 Core 合作式业务取消。
 
+`alcomd_list_operations` 和 `alcomd_get_operation` 默认给出任务摘要。用 `progress.overall_percent` 呈现整体进度，缺省时不估算百分比。总量未知时仍可读取 completed 与 unit。progress.waiting_for 可为 file_inventory、resource_lock、unity 或 extension_backend。清点文件时展示条目数，其他等待隐藏上一阶段的计数。读取单条任务时设置 `include_progress_items: true` 可取得逐包 `items` 或扩展子项 `children`。区分生命周期 revision 和独立的 progress.revision，取消只能使用生命周期 revision。批量处理保持原有业务结果，执行中可从同一主体的任务列表查询。普通同步命令的内部回执不出现在任务列表中。
+
 `alcomd_list_operations` 使用同一读取权限和任务视图，接受 `limit`、`cursor` 和 `active_only`，返回当前调用者的任务分页及活动数。
 
 `alcomd_read_logs` 使用既有 `operations.read` 与日志归属校验。对应计划行的 `details` 可包含当时保存的业务细节，仅提供经过筛选的内容。[日志 RPC](../rpc/alcomd-rpc-v1.md#m7-单页业务日志2026-11-06所有者已批准实施)

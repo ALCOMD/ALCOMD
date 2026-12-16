@@ -209,6 +209,25 @@ async fn frozen_sdk_catalog_install_and_reinstall_real_core() {
     let operation = result["operation_id"].as_str().expect("operation");
     let installed_state = terminal(&sa, &mut trace, operation).await;
     assert_eq!(installed_state["state"], "succeeded", "{installed_state}");
+    let summary = &installed_state["progress"];
+    assert_eq!(summary["overall_percent"], 100);
+    assert_eq!(summary["unit"], "packages");
+    assert_eq!(summary["active_items"], 0);
+    assert!(summary.get("items").is_none());
+    let detailed = data(
+        call(
+            &sb,
+            &mut trace,
+            "get_operation",
+            json!({"operation_id":operation,"include_progress_items":true}),
+        )
+        .await
+        .expect("explicit package progress"),
+    );
+    assert_eq!(detailed["progress"]["revision"], summary["revision"]);
+    let items = detailed["progress"]["items"].as_array().expect("package details");
+    assert!(items.iter().any(|item| item["package_id"] == "com.example.catalog"
+        && item["stage"] == "ready" && item["percent"] == 100));
     assert_eq!(
         std::fs::read_to_string(installed.join("fixture.txt")).expect("published fixture"),
         "1.0.0"
