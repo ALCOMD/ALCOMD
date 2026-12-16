@@ -96,7 +96,7 @@ export function requestErrorMessage(code: string): string {
         case "capability_required":
             return "This app, Core, or data version is not compatible with this action. Use matching versions.";
         case "data_schema_unsupported":
-            return "Core could not start because it does not support the local state data version. Your existing data was kept.";
+            return "Core cannot start with this database structure. Your data has not been changed. Use a compatible version of ALCOMD, then check again.";
         case "operation_not_found":
             return "This task is unavailable or no longer visible. Refresh the task list.";
         case "operation_cancelled":

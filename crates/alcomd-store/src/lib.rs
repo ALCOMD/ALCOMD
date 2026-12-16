@@ -147,6 +147,8 @@ pub enum StoreOpenError {
         /// The version supported by this binary.
         supported: u32,
     },
+    /// The schema version matches, but the readable SQLite definitions do not.
+    SchemaMismatch,
     /// The worker thread could not be started or initialized.
     Unavailable,
 }
@@ -158,6 +160,9 @@ impl fmt::Display for StoreOpenError {
                 formatter,
                 "state data schema {found} differs from supported schema {supported}"
             ),
+            Self::SchemaMismatch => {
+                formatter.write_str("local state database structure is unsupported")
+            }
             Self::Unavailable => formatter.write_str("state store initialization failed"),
         }
     }

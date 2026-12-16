@@ -161,7 +161,8 @@ fn startup_failure(error: &anyhow::Error) -> Option<CoreStartupFailure> {
             .map_or(cause, |inner| inner);
         if let Some(store) = cause.downcast_ref::<alcomd_store::StoreOpenError>() {
             return Some(match store {
-                alcomd_store::StoreOpenError::UnsupportedDataSchema { .. } => {
+                alcomd_store::StoreOpenError::UnsupportedDataSchema { .. }
+                | alcomd_store::StoreOpenError::SchemaMismatch => {
                     CoreStartupFailure::DataSchemaUnsupported
                 }
                 alcomd_store::StoreOpenError::Unavailable => CoreStartupFailure::StoreUnavailable,
@@ -258,6 +259,25 @@ mod tests {
                 startup_failure(&anyhow::Error::from(wrapped).context("daemon stopped")),
                 Some(failure)
             );
+        }
+    }
+
+    #[test]
+    fn startup_classifies_structural_mismatch_separately_from_read_failures() {
+        for (error, expected) in [
+            (
+                alcomd_store::StoreOpenError::SchemaMismatch,
+                CoreStartupFailure::DataSchemaUnsupported,
+            ),
+            (
+                alcomd_store::StoreOpenError::Unavailable,
+                CoreStartupFailure::StoreUnavailable,
+            ),
+        ] {
+            let error =
+                anyhow::Error::from(alcomd_platform::BindError::from(io::Error::other(error)))
+                    .context("daemon stopped");
+            assert_eq!(startup_failure(&error), Some(expected));
         }
     }
 

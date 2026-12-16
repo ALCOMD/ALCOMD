@@ -208,11 +208,12 @@ function ErrorState({ error, retry }: { error: RpcError; retry(): void }) {
     const reconnect = useReconnect();
     const events = useCoreEvents();
     const disconnected = error.code === "daemon_unavailable" || events?.hasStartupFailure(error.code) === true;
+    const incompatible = error.code === "data_schema_unsupported";
     return (
         <section className={`route-state route-state--${disconnected ? "disconnected" : "error"}`}>
-            <h2>{disconnected ? t("Not connected to Core") : t("Request failed")}</h2>
+            <h2>{incompatible ? t("Incompatible local database structure") : disconnected ? t("Not connected to Core") : t("Request failed")}</h2>
             <div role="alert" data-notification-error={error.code}><p>{t(requestErrorMessage((error).code))}</p><code>{(error).code}</code>{error.diagnosticId === undefined ? null : <p><code>{error.diagnosticId}</code></p>}</div>
-            <Button onClick={() => { if (disconnected) reconnect?.(); retry(); }} type="button">{t("Reconnect and retry")}</Button>
+            <Button onClick={() => { if (disconnected) reconnect?.(); retry(); }} type="button">{incompatible ? t("Check again") : t("Reconnect and retry")}</Button>
         </section>
     );
 }

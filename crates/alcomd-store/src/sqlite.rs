@@ -208,7 +208,7 @@ fn verify_schema(connection: &Connection) -> Result<(), StoreOpenError> {
         let _ = CURRENT_SCHEMA.set(expected);
     }
     if CURRENT_SCHEMA.get() != Some(&actual) {
-        return Err(StoreOpenError::Unavailable);
+        return Err(StoreOpenError::SchemaMismatch);
     }
     Ok(())
 }

@@ -489,8 +489,8 @@ Core 返回的业务结果继续使用业务错误码，包括 `external_write_o
 | `operation_not_cancellable` | Operation 已终态或当前转换不能取消 |
 | `operation_cancelled` | 批量刷新或发现已按取消请求停止 |
 | `event_cursor_expired` | 未来 retention 后 cursor 过旧；M2 当前不产生 |
-| `data_schema_unsupported` | store Schema 高于当前支持版本；启动期 fail closed |
-| `store_unavailable` | daemon ready 后 store 操作失败 |
+| `data_schema_unsupported` | 本地状态库版本不受支持，或版本号相同但可读取的表、约束或索引定义不符合当前结构。启动时拒绝打开，保留原数据 |
+| `store_unavailable` | 启动时无法读取或初始化状态库，或运行期间存储操作失败 |
 
 公开错误不包含 SQL、数据库路径、完整 SQLite 文本、堆栈或凭据。启动期 Schema 不支持不会把
 daemon 暴露成 half-ready，也不改变 `system.status state="ready"` 的成功合同。

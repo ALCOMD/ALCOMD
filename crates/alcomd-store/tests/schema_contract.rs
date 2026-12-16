@@ -194,9 +194,16 @@ fn ddl_formatting_is_immaterial_but_constraints_and_indexes_are_required() {
             .expect("schema number");
         drop(db);
         let before = fixture.snapshot();
-        assert_eq!(preflight_state_database(&path).is_ok(), valid);
+        let check = |result| {
+            if valid {
+                assert!(matches!(result, Ok(())));
+            } else {
+                assert!(matches!(result, Err(StoreOpenError::SchemaMismatch)));
+            }
+        };
+        check(preflight_state_database(&path));
         assert_eq!(fixture.snapshot(), before, "preflight is read-only");
-        assert_eq!(StateStoreHandle::open(path).map(drop).is_ok(), valid);
+        check(StateStoreHandle::open(path).map(drop));
         if !valid {
             assert_eq!(
                 fixture.snapshot(),

@@ -135,7 +135,7 @@ test("same-route reconnect refreshes negotiated capabilities before restoring ac
 });
 
 test("startup failures identify the failed stage and keep private diagnostics out of the UI", async ({ page }) => {
-    for (const code of ["data_layout_invalid", "core_settings_invalid", "core_extensions_failed", "core_launch_failed", "core_exited"]) {
+    for (const code of ["store_unavailable", "data_layout_invalid", "core_settings_invalid", "core_extensions_failed", "core_launch_failed", "core_exited"]) {
         await page.goto("/browser-harness.html?route=%2Fprojects&startupFailure=" + code);
         const alert = page.getByRole("alert");
         await expectRequestError(alert, code);
@@ -145,20 +145,36 @@ test("startup failures identify the failed stage and keep private diagnostics ou
     }
 });
 
+for (const [locale, heading, detail, action] of [
+    ["zh-CN", "本地数据库结构不兼容", "原有数据未修改", "重新检查"],
+    ["ja-JP", "ローカルデータベースの構造に互換性がありません", "既存のデータは変更されていません", "再確認"],
+] as const) {
+    test.describe(locale, () => {
+        test.use({ locale });
+        test("schema failures use the browser language before settings load", async ({ page }) => {
+            await page.goto("/browser-harness.html?route=%2Fprojects&startupSchemaError=1&settings-read-error=1");
+            await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+            await expect(page.getByRole("alert")).toContainText(detail);
+            await expect(page.getByRole("alert")).toContainText("data_schema_unsupported");
+            await expect(page.getByRole("button", { name: action, exact: true })).toBeVisible();
+        });
+    });
+}
+
 test("a local state schema startup rejection survives through the first project read and offers a reconnect", async ({ page }) => {
     await page.goto("/browser-harness.html?route=%2Fprojects&startupSchemaError=1");
     const alert = page.getByRole("alert");
     await expectRequestError(alert, "data_schema_unsupported");
-    await expect(page.getByRole("heading", { level: 2, name: "Not connected to Core", exact: true })).toBeVisible();
-    await expect(alert).toContainText("Core could not start because it does not support the local state data version.");
+    await expect(page.getByRole("heading", { level: 2, name: "Incompatible local database structure", exact: true })).toBeVisible();
+    await expect(alert).toContainText("Core cannot start with this database structure. Your data has not been changed. Use a compatible version of ALCOMD, then check again.");
     await expect(alert).not.toContainText("private startup diagnostic fixture");
     await expect(page.getByRole("button", { name: "Create project", exact: true })).toBeDisabled();
 
-    await page.getByRole("button", { name: "Reconnect and retry", exact: true }).click();
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
     await expectRequestError(alert, "data_schema_unsupported");
 
     await page.evaluate(() => window.dispatchEvent(new Event("test-daemon-online")));
-    await page.getByRole("button", { name: "Reconnect and retry", exact: true }).click();
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
     await expect(page.getByRole("table", { name: "Projects", exact: true })).toBeVisible();
     await expect(alert).toHaveCount(0);
 });
