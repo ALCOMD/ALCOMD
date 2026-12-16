@@ -122,7 +122,9 @@ mod tests {
             assert_eq!(pool.drain(&mut leases).await, Err("busy"));
             drop(active);
             leases.clear();
-            pool.drain(&mut leases).await.unwrap();
+            pool.drain(&mut leases)
+                .await
+                .expect("drain all released RPC leases");
             assert_eq!(leases.len(), 2);
         });
     }
