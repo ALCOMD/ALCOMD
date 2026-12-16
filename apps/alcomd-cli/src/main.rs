@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 mod extension_commands;
 mod package_catalog;
+mod progress;
 mod unity_migration;
 
 #[derive(Debug)]
@@ -382,6 +383,9 @@ enum OperationCommand {
     #[command(visible_alias = "info")]
     Get {
         operation_id: String,
+        /// Include the individual package progress snapshots.
+        #[arg(long)]
+        include_progress_items: bool,
     },
     Follow {
         operation_id: String,
@@ -1132,7 +1136,24 @@ async fn execute(
             serde_json::json!({"ready":ready,"notification":subscription.next_notification().await?}),
         );
     }
-    let mut client = alcomd_client::AlcomdClient::connect(config.clone()).await?;
+    let client = alcomd_client::AlcomdClient::connect(config.clone()).await?;
+    let observer = progress::BatchObserver::subscribe(&config, &command, options).await;
+    let mut request = Box::pin(execute_connected(config, client, command, options));
+    if let Some(mut observer) = observer {
+        tokio::select! {
+            result = &mut request => return result,
+            _ = observer.follow() => {}
+        }
+    }
+    request.await
+}
+
+async fn execute_connected(
+    config: alcomd_client::ClientConfig,
+    mut client: alcomd_client::AlcomdClient,
+    command: Command,
+    options: ExecutionOptions,
+) -> Result<serde_json::Value, CliError> {
     let value = match command {
         Command::Desktop { command } => match command {
             DesktopCommand::FocusProjectUnity {
@@ -1260,11 +1281,13 @@ async fn execute(
                 cursor,
                 limit,
             } => serde_json::to_value(client.operations_list(cursor, limit, active_only).await?),
-            OperationCommand::Get { operation_id } => {
-                serde_json::to_value(client.operation_get(operation_id).await?)
+            OperationCommand::Get { operation_id, include_progress_items } => {
+                serde_json::to_value(if include_progress_items {
+                    client.operation_get_with_items(operation_id).await?
+                } else { client.operation_get(operation_id).await? })
             }
             OperationCommand::Follow { operation_id } => serde_json::to_value(
-                wait_for_operation(&mut client, operation_id, options.output_mode).await?,
+                wait_for_operation(&mut client, operation_id, options).await?,
             ),
             OperationCommand::Cancel {
                 operation_id,
@@ -1408,7 +1431,7 @@ async fn execute(
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                        wait_for_operation(&mut client, accepted.operation_id, options)
                             .await?,
                     )
                 }
@@ -1432,7 +1455,7 @@ async fn execute(
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                        wait_for_operation(&mut client, accepted.operation_id, options)
                             .await?,
                     )
                 }
@@ -1493,7 +1516,7 @@ async fn execute(
                             wait_for_operation(
                                 &mut client,
                                 accepted.operation_id,
-                                options.output_mode,
+                                options,
                             )
                             .await?,
                         )
@@ -1530,7 +1553,7 @@ async fn execute(
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                        wait_for_operation(&mut client, accepted.operation_id, options)
                             .await?,
                     )
                 }
@@ -1575,7 +1598,7 @@ async fn execute(
                             wait_for_operation(
                                 &mut client,
                                 accepted.operation_id,
-                                options.output_mode,
+                                options,
                             )
                             .await?,
                         )
@@ -2191,7 +2214,7 @@ async fn execute(
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                        wait_for_operation(&mut client, accepted.operation_id, options)
                             .await?,
                     )
                 }
@@ -2220,7 +2243,7 @@ async fn execute(
                     serde_json::to_value(accepted)
                 } else {
                     serde_json::to_value(
-                        wait_for_operation(&mut client, accepted.operation_id, options.output_mode)
+                        wait_for_operation(&mut client, accepted.operation_id, options)
                             .await?,
                     )
                 }
@@ -2405,9 +2428,7 @@ async fn apply_package_plan(
     if options.no_wait {
         serde_json::to_value(accepted)
     } else {
-        serde_json::to_value(
-            wait_for_operation(client, accepted.operation_id, options.output_mode).await?,
-        )
+        serde_json::to_value(wait_for_operation(client, accepted.operation_id, options).await?)
     }
     .map_err(|_| CliError::Client(alcomd_client::ClientError::InvalidResponse))
 }
@@ -2592,7 +2613,7 @@ fn show_directory_delete(plan: &alcomd_protocol::ProjectDeletePlan, options: Exe
 async fn wait_for_operation(
     client: &mut alcomd_client::AlcomdClient,
     operation_id: String,
-    output_mode: OutputMode,
+    options: ExecutionOptions,
 ) -> Result<alcomd_protocol::Operation, CliError> {
     let mut emitted_revision = None;
     loop {
@@ -2603,33 +2624,7 @@ async fn wait_for_operation(
                 return Err(CliError::OperationDetached(operation_id));
             }
         };
-        if output_mode == OutputMode::Ndjson && emitted_revision != Some(operation.revision) {
-            let stdout = io::stdout();
-            let mut output = stdout.lock();
-            writeln!(
-                output,
-                "{}",
-                serde_json::json!({
-                    "type": "operation",
-                    "operationId": operation.operation_id,
-                    "operation": operation,
-                })
-            )
-            .map_err(CliError::LocalIo)?;
-            if let Some(progress) = operation.progress {
-                writeln!(
-                    output,
-                    "{}",
-                    serde_json::json!({
-                        "type": "progress",
-                        "operationId": operation.operation_id,
-                        "progress": progress,
-                    })
-                )
-                .map_err(CliError::LocalIo)?;
-            }
-            emitted_revision = Some(operation.revision);
-        }
+        progress::render(&operation, options, &mut emitted_revision)?;
         match operation.state {
             alcomd_protocol::OperationState::Succeeded => return Ok(operation),
             alcomd_protocol::OperationState::Failed

@@ -94,13 +94,7 @@ pub(super) async fn run(
             plan_id: copy.plan_id,
         })
         .await?;
-    follow(
-        client,
-        config,
-        receipt.operation_id.clone(),
-        options.output_mode,
-    )
-    .await?;
+    follow(client, config, receipt.operation_id.clone(), options).await?;
     if options.output_mode == OutputMode::Human {
         eprintln!(
             "Copy {} completed for project {}.",
@@ -212,7 +206,7 @@ async fn apply(
     if options.no_wait {
         return Ok(json!(accepted));
     }
-    let completed = follow(client, config, accepted.operation_id, options.output_mode).await?;
+    let completed = follow(client, config, accepted.operation_id, options).await?;
     Ok(json!(completed))
 }
 
@@ -221,7 +215,7 @@ async fn follow(
     client: &mut AlcomdClient,
     config: &ClientConfig,
     operation_id: String,
-    mode: OutputMode,
+    options: ExecutionOptions,
 ) -> Result<rpc::Operation, CliError> {
     for attempt in 0..3 {
         if attempt > 0 {
@@ -232,7 +226,7 @@ async fn follow(
                 Err(error) => return Err(error.into()),
             }
         }
-        match wait_for_operation(client, operation_id.clone(), mode).await {
+        match wait_for_operation(client, operation_id.clone(), options).await {
             Err(CliError::Client(error)) if error.is_retryable() => continue,
             result => return result,
         }

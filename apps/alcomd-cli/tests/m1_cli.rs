@@ -145,9 +145,10 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
     assert_eq!(value["result"]["rpcVersion"], 1);
 
     let ndjson_runtime = runtime.clone();
-    let ndjson = tokio::task::spawn_blocking(move || run_ndjson_cli(ndjson_runtime))
-        .await
-        .expect("join NDJSON CLI");
+    let ndjson =
+        tokio::task::spawn_blocking(move || run_ndjson_cli(ndjson_runtime, &["system", "status"]))
+            .await
+            .expect("join NDJSON CLI");
     assert!(ndjson.status.success());
     assert!(ndjson.stderr.is_empty());
     let record: serde_json::Value = serde_json::from_slice(&ndjson.stdout).expect("NDJSON stdout");
@@ -290,19 +291,42 @@ async fn cli_reports_human_and_json_status_over_real_ipc() {
         }
         accepted = Some(operation);
     }
-    let copy_result = run_group_cli(
-        runtime.clone(),
-        &[
-            "operation",
-            "follow",
-            &accepted.expect("accepted copy operation"),
-        ],
-    );
+    let copy_id = accepted.expect("accepted copy operation");
+    let copy_result = run_group_cli(runtime.clone(), &["operation", "follow", &copy_id]);
     assert!(
         copy_result.status.success(),
         "{}",
         String::from_utf8_lossy(&copy_result.stderr)
     );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&copy_result.stdout).expect("copy receipt");
+    let progress = &receipt["result"]["progress"];
+    assert_eq!(progress["overallPercent"], 100);
+    assert_eq!(progress["unit"], "bytes");
+    assert!(progress["total"].as_u64().is_some_and(|bytes| bytes > 0));
+    assert_eq!(progress["completed"], progress["total"]);
+    let follow = run_ndjson_cli(runtime.clone(), &["operation", "follow", &copy_id]);
+    assert!(follow.status.success());
+    assert!(follow.stderr.is_empty());
+    let records: Vec<serde_json::Value> = std::str::from_utf8(&follow.stdout)
+        .expect("UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("NDJSON record"))
+        .collect();
+    let updates: Vec<_> = records
+        .iter()
+        .filter(|record| record["type"] == "progress")
+        .collect();
+    assert_eq!(updates.len(), 1, "one terminal snapshot on reattachment");
+    assert_eq!(updates[0]["operationId"], copy_id);
+    assert_eq!(&updates[0]["progress"], progress);
+    let detail = run_group_cli(
+        runtime.clone(),
+        &["operation", "get", &copy_id, "--include-progress-items"],
+    );
+    assert!(detail.status.success());
+    let detail: serde_json::Value = serde_json::from_slice(&detail.stdout).expect("get operation");
+    assert_eq!(&detail["result"]["progress"], progress);
     assert!(
         copy_target
             .join("ProjectSettings/ProjectVersion.txt")
@@ -507,6 +531,119 @@ async fn cli_refresh_all_projects_returns_and_replays_the_batch_receipt() {
     }
     shutdown.send(()).expect("stop isolated Core");
     assert!(daemon.await.expect("join isolated Core").is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cli_streams_batch_progress_before_receiving_the_typed_preview_result() {
+    use std::io::{BufRead, BufReader};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let _serial = RPC_TEST_LOCK.lock().await;
+    let (ipc, config, runtime) = isolated_configuration();
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    let daemon = alcomd_daemon::test_support::start_until(ipc, async {
+        let _ = stopped.await;
+    })
+    .await
+    .expect("start isolated Core");
+    wait_until_ready(config.clone()).await;
+    let mut reader = AlcomdClient::connect(config)
+        .await
+        .expect("independent reader");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("fixture");
+    let address = listener.local_addr().expect("address");
+    let path = std::env::temp_dir().join(format!(
+        "alcomd-cli-preview-{}-{}.txt",
+        std::process::id(),
+        address.port()
+    ));
+    std::fs::write(
+        &path,
+        format!("http://{address}/one\nhttp://{address}/two\n"),
+    )
+    .expect("list");
+    let inspected = reader
+        .repository_list_import_inspect(path.to_str().expect("path").into())
+        .await
+        .expect("inspection");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
+    command.args(["--no-start-daemon", "--ndjson"]);
+    if let Some(runtime) = runtime {
+        command.arg("--runtime-dir").arg(runtime);
+    }
+    let mut cli = command
+        .args(["repository", "preview-list-import"])
+        .arg(&path)
+        .args([
+            "--expected-fingerprint",
+            &inspected.fingerprint,
+            "--idempotency-key",
+            "preview-cli",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start CLI");
+    let stdout = cli.stdout.take().expect("piped output");
+    let (sent, mut live) = tokio::sync::mpsc::unbounded_channel();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut records = Vec::new();
+        for line in BufReader::new(stdout).lines() {
+            let record: serde_json::Value =
+                serde_json::from_str(&line.expect("read")).expect("NDJSON");
+            if record["type"] == "progress" && record["progress"]["completed"] == 1 {
+                sent.send(record.clone()).expect("deliver progress");
+            }
+            records.push(record);
+        }
+        (cli.wait().expect("CLI exit"), records)
+    });
+    // Release the second response only once the first result is visible on stdout.
+    let serve = async {
+        for i in 1..=2 {
+            let (mut stream, _) = listener.accept().await.expect("review request");
+            let mut request = [0_u8; 4096];
+            assert!(stream.read(&mut request).await.expect("HTTP") > 0);
+            if i == 2 {
+                let record = live.recv().await.expect("live counter");
+                assert_eq!(record["progress"]["total"], 2);
+                assert_eq!(record["progress"]["overallPercent"], 47);
+                let snapshot = reader
+                    .operation_get(record["operationId"].as_str().expect("identifier").into())
+                    .await
+                    .expect("other reader");
+                assert_eq!(snapshot.kind, "repositories.listImport.preview");
+                assert_eq!(
+                    snapshot.progress.expect("summary").overall_percent,
+                    Some(47)
+                );
+            }
+            let body = format!(r#"{{"name":"Test {i}","id":"example.{i}","packages":{{}}}}"#);
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .expect("respond");
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(12), serve)
+        .await
+        .expect("progress before completion");
+    let (status, records) = output.await.expect("join");
+    assert!(status.success());
+    let result = &records.last().expect("typed result")["result"];
+    assert_eq!(result["items"].as_array().expect("preview rows").len(), 2);
+    assert!(result["previewId"].is_string());
+    std::fs::remove_file(path).expect("release list");
+    drop(reader);
+    shutdown.send(()).expect("stop");
+    daemon.await.expect("join Core").expect("exit Core");
 }
 
 fn project_catalog_parity(runtime: &Option<PathBuf>, root: &std::path::Path, project_id: &str) {
@@ -1083,13 +1220,13 @@ fn run_cli(json: bool, runtime: Option<PathBuf>) -> std::process::Output {
     command.output().expect("run CLI")
 }
 
-fn run_ndjson_cli(runtime: Option<PathBuf>) -> std::process::Output {
+fn run_ndjson_cli(runtime: Option<PathBuf>, arguments: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_alcomd-cli"));
     command.arg("--no-start-daemon").arg("--ndjson");
     if let Some(runtime) = runtime {
         command.arg("--runtime-dir").arg(runtime);
     }
-    command.args(["system", "status"]);
+    command.args(arguments);
     command.output().expect("run NDJSON CLI")
 }
 
