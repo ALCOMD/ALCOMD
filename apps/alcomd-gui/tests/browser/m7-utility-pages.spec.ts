@@ -289,7 +289,7 @@ test("Settings uses shared sections and Logs uses the Core operation log with Ma
     await expectHeading(page, "Settings");
     const sections = page.getByRole("navigation", { name: "Settings sections", exact: true });
     await expect(sections.getByRole("button")).toHaveText(["General", "Associations", "Appearance", "Clients"]);
-    await expect(page.locator(".settings-section-heading h2:visible")).toHaveText(["Projects", "Backups", "Product updates", "Network"]);
+    await expect(page.locator(".settings-section-heading h2:visible")).toHaveText(["Projects", "Backups", "Product updates", "Network", "Application maintenance"]);
     await expect(page.getByRole("region", { name: "Packages", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "System information", exact: true })).toHaveCount(0);
     await selectSettingsSection(page, "appearance");
