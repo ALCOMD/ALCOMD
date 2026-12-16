@@ -38,3 +38,47 @@ npm install /absolute/path/to/alcomd-sdk-0.1.0-<platform>-<arch>.tgz
 ```
 
 Run the install command in your application. The first two commands create a local development archive under the workspace's `target/m10-sdk` directory. The bridge can initialize the current account from a verified ALCOMD installation on the first connection. If your installer manages an AppImage, invoke the verified image by its absolute path with `--start-core` as its only argument, then connect. Trusted development setups can supply an absolute `helperPath` to `connect`.
+
+## Following operation progress
+
+Read `operations.get` with the accepted operation ID. Render one bar using
+`progress.overallPercent`. If it is absent, show the current activity without estimating a percentage.
+The package counters describe preparation. Only a successful operation has finished the project commit.
+
+```ts
+const summary = await client.request("operations.get", { operationId });
+const progress = summary.progress;
+console.log(summary.state, progress?.overallPercent, progress?.packageActivity);
+if (showDetails && (progress?.unit === "packages" || progress?.unit === "tasks")) {
+    const detail = await client.request("operations.get", { operationId, includeProgressItems: true });
+    console.log(detail.progress?.items ?? detail.progress?.children);
+}
+```
+
+Refresh on `operation.progress` and state changes. Deduplicate events by sequence. Compare
+`operation.revision` first and then `operation.progress.revision`. Use only the operation revision
+for cancellation. Read a fresh snapshot after reconnecting. List responses omit item details.
+
+Show `completed` and `unit` alongside an indeterminate bar when the total is unknown, including during `file_inventory`.
+For `resource_lock`, `unity` and `extension_backend` waits, keep the last overall checkpoint and hide the previous phase's counters.
+The `completed`, `total` and `unit` fields describe the current phase. A unit of `tasks` counts
+finished children. Core applies their weights when computing the overall percentage.
+
+Bulk refresh, repository list review and import, and Unity editor discovery keep their own
+typed responses. Subscribe before calling the method. Use `batchTag` from `@alcomd/sdk`
+to associate an in-flight request with its `operation.created` event.
+
+```ts
+const method = "projects.refreshAll";
+const idempotencyKey = crypto.randomUUID();
+const tag = await batchTag(method, idempotencyKey);
+// In the event handler for this request
+if (event.kind === "operation.created" && event.aggregateKind === "operation"
+    && event.payload.kind === method && event.payload.batchTag === tag) {
+    const task = await client.request("operations.get", { operationId: event.aggregateId });
+    console.log(task.progress?.overallPercent);
+}
+```
+
+Process the typed result even if the call finishes before a notification arrives.
+See [batch semantics](../../specs/rpc/alcomd-rpc-v1.md#批量任务) for recovery and cancellation.

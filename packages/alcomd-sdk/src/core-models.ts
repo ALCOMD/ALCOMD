@@ -8,8 +8,42 @@ export interface SystemStatus {
     capabilities: string[];
 }
 
+export type OperationPhase =
+    | "processing" | "preparing_packages" | "extension_report" | "preparation_intent"
+    | "preparation_complete" | "launch_intent" | "unity_started" | "unity_exited"
+    | "project_reobserved" | "source_verified" | "package_published" | "draining"
+    | "entries_withdrawn" | "backend_stopped" | "package_backup_intent" | "package_moved_to_backup"
+    | "data_delete_intent" | "data_deleted" | "state_commit_intent" | "accepted"
+    | "preflight_complete" | "quarantine_intent" | "root_quarantined" | "registry_commit_intent"
+    | "inventory_ready" | "archiving" | "archive_ready" | "publish_intent"
+    | "archive_published" | "archive_verified" | "extracting" | "staging"
+    | "staging_complete" | "target_published" | "project_registry_commit_intent" | "extracted"
+    | "prepared" | "packages_replaced" | "vpm_manifest_committed" | "filesystem_committed"
+    | "state_committed" | "deleting" | "cleanup_complete" | "rolling_back"
+    | "rolled_back" | "recovery_required";
+
+export interface PackageProgress {
+    packageId: string;
+    stage: "pending" | "downloading" | "verifying" | "extracting" | "ready";
+    percent: number;
+    completed: number;
+    total?: number;
+}
+
+/** Compare operation.revision first, then progress.revision. Only the former is used to cancel. */
 export interface OperationProgress {
-    phase: string;
+    phase: OperationPhase;
+    revision: number;
+    overallPercent?: number;
+    unit?: "bytes" | "files" | "packages" | "percent" | "steps" | "tasks";
+    waitingFor?: "unity" | "resource_lock" | "file_inventory" | "extension_backend";
+    children?: { id: number; title: string; weight: number; percent?: number; completed?: number; total?: number; unit?: "files" | "bytes" | "steps" | "percent" }[];
+    completed?: number;
+    total?: number;
+    activeItems?: number;
+    packageActivity?: { downloading: number; verifying: number; extracting: number };
+    /** Included when operations.get requests includeProgressItems for a package group. */
+    items?: PackageProgress[];
 }
 
 /** A backend can report progress (integer 0 through 100) and its own terminal outcome.

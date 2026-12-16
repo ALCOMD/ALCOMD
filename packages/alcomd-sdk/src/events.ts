@@ -1,6 +1,15 @@
 import type { Operation } from "./core-models.js";
 import type { RpcError } from "./index.js";
 
+/** Match a running batch to its operation.created event without publishing its idempotency key. */
+export type BatchMethod = "projects.refreshAll" | "repositories.refreshAll" | "repositories.listImport.preview"
+    | "repositories.listImport.apply" | "unity.installations.refresh";
+
+export async function batchTag(method: BatchMethod, idempotencyKey: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\n${idempotencyKey}`));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export type CoreEventAggregateKind = "operation" | "project" | "repository" | "unity-installation"
     | "project-unity-launch-config" | "project-template" | "user-package";
 

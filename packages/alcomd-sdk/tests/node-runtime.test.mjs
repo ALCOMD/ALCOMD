@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
+import { batchTag } from "../src/events.ts";
 import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 import { AlcomdSdkError, FrameReader, FramedBridge } from "../src/node-runtime.mjs";
@@ -10,6 +12,13 @@ function frame(json) {
     header.writeUInt32LE(bytes.length);
     return Buffer.concat([header, bytes]);
 }
+
+test("batch correlation uses the exact Core digest and distinguishes concurrent refreshes", async () => {
+    const tag = await batchTag("projects.refreshAll", "refresh-42");
+    assert.equal(tag, createHash("sha256").update("projects.refreshAll\nrefresh-42").digest("hex"));
+    assert.notEqual(tag, await batchTag("repositories.refreshAll", "refresh-42"));
+    assert.notEqual(tag, await batchTag("projects.refreshAll", "refresh-43"));
+});
 
 function chunkedReader(...chunks) {
     return new FrameReader(Readable.from(chunks));
@@ -133,5 +142,26 @@ test("a mismatched response or competing result and error fields invalidate the 
         respond(response);
         await assert.rejects(pending, kind("protocol"));
         await assert.rejects(client.exchange("system.status", {}), kind("transport"));
+    }
+});
+
+test("operation progress remains distinct from the cancellation revision and details are optional", async () => {
+    const { client, request, respond } = connection();
+    const operationId = "11111111-1111-4111-8111-111111111111";
+    try {
+        for (const includeProgressItems of [false, true]) {
+            const params = { operationId, includeProgressItems };
+            const read = client.exchange("operations.get", params);
+            const sent = await request();
+            assert.deepEqual(sent.params, params);
+            const progress = { phase: "preparing_packages", revision: includeProgressItems ? 9 : 8,
+                overallPercent: 45, completed: 0, total: 1, unit: "packages",
+                ...(includeProgressItems ? { items: [{ packageId: "com.example.test", stage: "downloading", percent: 55, completed: 1024 }] } : {}) };
+            const result = { operationId, kind: "packages.apply", state: "running", revision: 2, createdAtMs: 1, updatedAtMs: 2, progress };
+            respond({ id: sent.id, result });
+            assert.deepEqual(await read, result);
+        }
+    } finally {
+        client.close();
     }
 });
