@@ -63,6 +63,7 @@ await build({
             input: {
                 application: join(guiRoot, "index.html"),
                 harness: join(guiRoot, "browser-harness.html"),
+                desktopList: join(guiRoot, "tests/browser/desktop-list.html"),
                 pagedItems: join(guiRoot, "tests/browser/paged-items.html"),
                 utilityWorkspace: join(guiRoot, "tests/browser/utility-workspace.html")
             }

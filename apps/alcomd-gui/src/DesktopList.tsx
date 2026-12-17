@@ -37,6 +37,7 @@ export function DesktopList({
     label,
     minWidth,
     rows,
+    scrollMode = "internal",
     sizing = "content"
 }: {
     className?: string;
@@ -45,6 +46,8 @@ export function DesktopList({
     label: string;
     minWidth?: number;
     rows: readonly DesktopListRow[];
+    /** Page mode lets the surrounding layout own scrolling and sticky positioning. */
+    scrollMode?: "internal" | "page";
     sizing?: "content" | "fixed";
 }) {
     if (columns.length === 0) throw new Error("DesktopList requires at least one column");
@@ -65,8 +68,9 @@ export function DesktopList({
             viewport.style.removeProperty("--desktop-list-header-height");
         };
     }, []);
+    const Viewport = scrollMode === "page" ? "div" : ScrollArea;
     return (
-        <ScrollArea className="desktop-list-viewport">
+        <Viewport className="desktop-list-viewport" data-scroll-mode={scrollMode}>
             <div className="desktop-list-content">
                 <table
                     aria-label={label}
@@ -75,7 +79,7 @@ export function DesktopList({
                     style={style}
                 >
                     <colgroup>{columns.map((column) => <col key={column.key} style={column.width === undefined ? undefined : { width: column.width }} />)}</colgroup>
-                    <thead ref={headerRef}><tr>{columns.map((column) => <DesktopListHeader column={column} key={column.key} />)}</tr></thead>
+                    <thead ref={scrollMode === "internal" ? headerRef : undefined}><tr>{columns.map((column) => <DesktopListHeader column={column} key={column.key} />)}</tr></thead>
                     <tbody>
                         {rows.map((row) => <tr className={row.className} key={row.key} data-row-key={row.key}>{row.cells.map((cell, index) => {
                             const column = columns[index];
@@ -85,7 +89,7 @@ export function DesktopList({
                     </tbody>
                 </table>
             </div>
-        </ScrollArea>
+        </Viewport>
     );
 }
 
