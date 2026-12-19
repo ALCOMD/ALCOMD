@@ -84,31 +84,83 @@ begin
   RegDeleteValue(HKA64, IntegrationKey, 'PathOwner');
 end;
 
+{ One registry value binds the digest to the exact path in this installation scope. }
+function ReadShortcut(Receipt, Destination: String; var Path, Digest: String): Boolean;
+var Value, Name: String; I: Integer;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Value) or
+    (Pos('|', Value) <> 65) then Exit;
+  Digest := Copy(Value, 1, 64);
+  for I := 1 to Length(Digest) do
+    if Pos(Digest[I], '0123456789abcdef') = 0 then Exit;
+  Path := Copy(Value, 66, Length(Value));
+  Name := ExtractFileName(Path);
+  { The installer only emits alphanumeric display names with optional spaces.
+    Never use an unchecked registry path as a deletion target. }
+  if (CompareText(Path, AddBackslash(ExtractFileDir(Destination)) + Name) <> 0) or
+    (Length(Name) <= 4) or (ExtractFileExt(Name) <> '.lnk') then Exit;
+  for I := 1 to Length(Name) - 4 do
+    if Pos(Name[I], 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ') = 0 then Exit;
+  Result := True;
+end;
+
+function RetireShortcut(Path, Digest: String): Boolean;
+begin
+  Result := EntryIsMissing(Path);
+  if Result or not PlainFile(Path) then Exit;
+  try
+    if CompareText(GetSHA256OfFile(Path), Digest) <> 0 then begin
+      Log('Keeping modified shortcut: ' + Path);
+      Result := True;
+      Exit;
+    end;
+  except
+    Log('Could not verify shortcut: ' + Path + ': ' + GetExceptionMessage);
+    Exit;
+  end;
+  Result := DeleteFile(Path);
+  if not Result then
+    Log('Could not remove shortcut ' + Path + ': ' + SysErrorMessage(DLLGetLastError));
+end;
+
 procedure PublishShortcut(Receipt, Candidate, Destination: String);
-var Digest: String;
+var Previous, Digest, NewDigest: String; Recorded, Renamed, Missing: Boolean;
 begin
   if not PlainFile(Candidate) then Exit;
-  if not EntryIsMissing(Destination) and
-    (not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Digest) or
-     not PlainFileMatches(Destination, Digest)) then begin
+  Recorded := ReadShortcut(Receipt, Destination, Previous, Digest);
+  Renamed := Recorded and (CompareText(Previous, Destination) <> 0);
+  Missing := EntryIsMissing(Destination);
+  if not Missing and (not Recorded or Renamed or not PlainFileMatches(Destination, Digest)) then begin
     Log('Keeping an existing shortcut without matching ownership: ' + Destination);
     Exit;
   end;
-  if not FileCopy(Candidate, Destination, EntryIsMissing(Destination)) then begin
+  NewDigest := Lowercase(GetSHA256OfFile(Candidate));
+  if not FileCopy(Candidate, Destination, Missing) then begin
     Log('Could not install shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
     Exit;
   end;
-  RegWriteStringValue(HKA64, IntegrationKey, Receipt, Lowercase(GetSHA256OfFile(Candidate)));
+  if not PlainFileMatches(Destination, NewDigest) then begin
+    Log('Shortcut changed during installation: ' + Destination);
+    Exit;
+  end;
+  if not RegWriteStringValue(HKA64, IntegrationKey, Receipt, NewDigest + '|' + Destination) then begin
+    Log('Could not record shortcut ownership: ' + Destination);
+    if Missing then RetireShortcut(Destination, NewDigest);
+    Exit;
+  end;
+  if Renamed and not RetireShortcut(Previous, Digest) then begin
+    { Keep the old receipt for a later repair if the old file is locked. }
+    if RegWriteStringValue(HKA64, IntegrationKey, Receipt, Digest + '|' + Previous) then
+      RetireShortcut(Destination, NewDigest);
+  end;
 end;
 
 procedure RemoveShortcut(Receipt, Destination: String);
-var Digest: String;
+var Path, Digest: String;
 begin
-  if not RegQueryStringValue(HKA64, IntegrationKey, Receipt, Digest) then Exit;
-  if PlainFileMatches(Destination, Digest) and not DeleteFile(Destination) then begin
-    Log('Could not remove shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
-    Exit;
-  end;
+  if not ReadShortcut(Receipt, Destination, Path, Digest) then Exit;
+  if not RetireShortcut(Path, Digest) then Exit;
   RegDeleteValue(HKA64, IntegrationKey, Receipt);
 end;
 
@@ -152,7 +204,10 @@ begin
   end;
   CliPathAvailable := InstallCliPath;
   if not CliPathAvailable then Log(CustomMessage('CliPathInstallFailed'));
-  if not WizardNoIcons then begin
+  if WizardNoIcons then begin
+    RemoveShortcut('StartMenu', StartMenuLink);
+    RemoveShortcut('Desktop', DesktopLink);
+  end else begin
     PublishShortcut('StartMenu', ExpandConstant('{tmp}\product-start-menu.lnk'), StartMenuLink);
     if WizardIsTaskSelected('desktopicon') then
       PublishShortcut('Desktop', ExpandConstant('{tmp}\product-desktop.lnk'), DesktopLink)
