@@ -1,4 +1,4 @@
-# ALCOMD3 v4.0.0 完整架构、扩展与无残留迁移方案
+# ALCOMD3E v4.0.0 完整架构、扩展与无残留迁移方案
 
 本文定义 v4 架构。当前实现阶段、源码基线和验收状态见 [项目状态](../status.md)。
 
@@ -9,7 +9,7 @@ ALCOMD is a Rust-based local application platform with a Tauri-powered official 
 ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri 构建。它不是以 GUI 为中心的
 单体程序，也不是一个由 Tauri 定义产品边界的应用。
 
-ALCOMD3 v4 在品牌和功能定位上继承 ALCOMD3 v3，但拥有独立 Git 历史与全新代码库。
+ALCOMD3E v4 在品牌和功能定位上继承 ALCOMD3 v3，但拥有独立 Git 历史与全新代码库。
 它不是 v3 的增量修改或派生代码库。v3 只作为迁移与功能审计的只读输入；vrc-get
 不是代码上游。v4 不复制、移植、Fork、包装或改写两者源码，VPM 能力依据公开格式、
 生态兼容需求和 ALCOMD 自有规范独立实现。
@@ -51,7 +51,7 @@ alcomd
 
 | 层级 | 值 | 是否允许随品牌变化 |
 |---|---|---:|
-| 当前用户品牌 | `ALCOMD3` | 是 |
+| 当前用户品牌 | `ALCOMD3E` | 是 |
 | 发布者 | `VRCLearn` | 由组织身份决策确定 |
 | 当前网站 | `https://alcomd.vrclearn.com/` | 是 |
 | 产品家族 | `ALCOMD` | 否 |
@@ -680,9 +680,9 @@ Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 
 ## 25. 最终规则
 
-1. `ALCOMD3` 是当前用户品牌，`ALCOMD` 是永久产品家族，`alcomd` 是永久技术根。
+1. `ALCOMD3E` 是当前用户品牌，`ALCOMD` 是永久产品家族，`alcomd` 是永久技术根。
 2. 系统身份永久使用 `com.vrclearn.alcomd`。
-3. 持久目录使用 `ALCOMD`，不使用 `ALCOMD3`。
+3. 持久目录使用 `ALCOMD`，不使用 `ALCOMD3E`。
 4. 只有 `alcomd` 可以写权威数据库和提交受管项目事务。
 5. 所有入口使用同一应用用例层。
 6. MCP 协议独立于 GUI。

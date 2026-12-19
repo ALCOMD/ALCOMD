@@ -127,7 +127,7 @@ def main() -> int:
     validate_current_settings_contract()
     product = load_toml("alcomd.product.toml")
     require(product["product"]["family_name"] == "ALCOMD", "Unexpected product family")
-    require(product["product"]["display_name"] == "ALCOMD3", "Unexpected display name")
+    require(product["product"]["display_name"] == "ALCOMD3E", "Unexpected display name")
     require(product["product"]["technical_name"] == "alcomd", "Unexpected technical name")
     require(product["product"]["publisher_name"] == "VRCLearn", "Unexpected publisher")
     require(product["product"]["homepage_url"] == "https://alcomd.vrclearn.com/", "Unexpected homepage")

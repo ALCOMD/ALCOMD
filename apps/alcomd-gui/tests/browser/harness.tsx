@@ -2036,7 +2036,7 @@ if (query.has("window-title-bar")) {
     mockIPC((command) => {
         switch (command) {
             case "plugin:window|is_decorated": return false;
-            case "plugin:window|title": return "ALCOMD3";
+            case "plugin:window|title": return "ALCOMD3E";
             case "plugin:window|is_maximized": return maximized;
             case "plugin:window|is_fullscreen": return fullscreen;
             case "plugin:window|toggle_maximize":

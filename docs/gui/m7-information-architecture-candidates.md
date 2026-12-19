@@ -24,7 +24,7 @@ Settings 与 Log 等既有用户概念不应因为 Core/Extension/Operation 重�
 - `19267230507071dc61ba306b98c8cfdd113e9ea2` 的 typed RPC、hooks/state、workflow、Settings、Activity、Diagnostics、
   Portable UI和Playwright基础设施应尽量复用。
 
-wireframe 顶部的 `ALCOMD3` 行表示 native window title/chrome，不是另加的长期 product app bar；产品内 navigation 与 page
+wireframe 顶部的 `ALCOMD3E` 行表示 native window title/chrome，不是另加的长期 product app bar；产品内 navigation 与 page
 toolbar 从其下方开始。
 
 ## Divergence budget
@@ -54,7 +54,7 @@ progress共同表达。
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ ALCOMD3                                                                    │
+│ ALCOMD3E                                                                   │
 ├──────────────────┬─────────────────────────────────────────────────────────┤
 │ WORK             │ Project name      Unity 2022.3   [Open Unity] [⋮]       │
 │ ● Projects       ├─────────────────────────────────────────────────────────┤
@@ -199,7 +199,7 @@ Activity与Settings保持utility entry，About/version在footer。该方案比A�
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ ALCOMD3                                                                    │
+│ ALCOMD3E                                                                   │
 ├──────────────────┬─────────────────────────────────────────────────────────┤
 │ WORKSPACES       │ Platform                                                │
 │ ● Projects       │ [Unity] [Extensions] [Operations]                       │
@@ -322,7 +322,7 @@ Extensions是三个工作入口。Activity和Settings为utility，About/version�
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ ALCOMD3                                                                    │
+│ ALCOMD3E                                                                   │
 ├──────────────────┬─────────────────────────────────────────────────────────┤
 │ ● Overview       │ Overview                       connection: ready         │
 │   Projects       ├─────────────────────────────────────────────────────────┤

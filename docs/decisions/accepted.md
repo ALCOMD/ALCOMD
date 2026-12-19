@@ -5,7 +5,7 @@
 | ID | 决策 |
 |---|---|
 | A-044 | 2026-12-12 经项目所有者委托决策，[原生扩展 v1](../exec-plans/native-extension-contract-review.md)替代 A-004 的外部文件边界、A-022 的宿主、A-041 和 A-042 的扩展授权及 ADR 0007、0023、0024 的旧实现。独立决议 D03 替代 A-019、A-023 的回环免凭据和跨账号访问。扩展包按 M6 使用摘要和来源验证，取代 A-025 的第一方扩展签名条款。主产品签名不变。 |
-| A-001 | 当前用户品牌为 ALCOMD3，产品家族为 ALCOMD，技术名称为 `alcomd`，发布者为 `VRCLearn`，系统标识为 `com.vrclearn.alcomd`，Windows AUMID 为 `vrclearn.ALCOMD`；组织身份修订见 A-040 |
+| A-001 | 当前用户品牌为 ALCOMD3E，产品家族为 ALCOMD，技术名称为 `alcomd`，发布者为 `VRCLearn`，系统标识为 `com.vrclearn.alcomd`，Windows AUMID 为 `vrclearn.ALCOMD`；组织身份修订见 A-040 |
 | A-002 | 技术名称根固定为 `alcomd` |
 | A-003 | Bundle / Tauri identifier 固定为 `com.vrclearn.alcomd` |
 | A-004 | `alcomd` 是每用户唯一核心，独占权威数据库写入和受管项目事务。同账号原生扩展可以自主操作外部文件，相关效果不受 Core 的恢复保证覆盖。 |
@@ -37,7 +37,7 @@
 | A-030 | M5 CLI contract v1 使用 human 默认与互斥的 JSON/NDJSON machine mode，冻结 stdout/stderr、`0/1/2/3/130` 退出码、`--quiet/--yes/--dry-run/--no-wait`、非 TTY/EOF、Ctrl-C detach 与静态 completion；CLI 永远只经 `alcomd-client`/RPC，命令只有在 backend capability 真实实现时才发布 |
 | A-031 | M5 采用顺序化 CLI、Unity、Template、Backup create、Backup restore slices。Unity writer state 固定为 confirmed/suspected/not-observed/unknown，mutation 仅 confirmed hard reject，launch 原M5对 suspected/unknown fail closed；2026-11-05所有者批准的M7整改将启动、删除及Unity版本迁移限制为目标项目confirmed/suspected拦截，unknown不作全局禁令，已启动迁移的未知结果仍需恢复核实。新增窄权限 `unity.manage` 与 `projects.create`；in-place/overwrite/merge backup restore 不属于 M5 |
 | A-032 | 普通 ZIP 恢复从 Core 主机上的归档读取，目标目录须满足当前恢复合同。Core 校验归档与目标、安全发布、恢复与任务归属。[项目 ZIP](../../specs/backups/project-zip.md) |
-| A-033 | ALCOMD3 v4 official GUI 默认继承 ALCOMD3 v3 的用户模型与可识别结构：sidebar/main shell、导航深度和用户语义分组、信息密度、主要 workflow 空间关系，以及 Projects、packages/resources、Extensions、Settings、Log 等既有用户概念。v4 的默认目标是该用户结构加 Material Design 3 现代化和更可靠、安全、可观察的实现，而不是为 daemon、RPC、Operation、原生进程、页面声明、State Schema 等内部边界建立新产品领域。只有 v3 无对应用户用例、用户确需独立工作区、无法自然容纳于既有概念且独立入口明确提升可用性时，才考虑新增 user-level surface。Extensions 是 v3 已有用户概念；进程、隔离和页面管理默认进入其既有用户归属。Material Design 3 现代化组件、交互和视觉语言，但不替代产品 IA；本决策进一步约束 A-020，不使 A-020 失效 |
+| A-033 | ALCOMD3E v4 official GUI 默认继承 ALCOMD3 v3 的用户模型与可识别结构：sidebar/main shell、导航深度和用户语义分组、信息密度、主要 workflow 空间关系，以及 Projects、packages/resources、Extensions、Settings、Log 等既有用户概念。v4 的默认目标是该用户结构加 Material Design 3 现代化和更可靠、安全、可观察的实现，而不是为 daemon、RPC、Operation、原生进程、页面声明、State Schema 等内部边界建立新产品领域。只有 v3 无对应用户用例、用户确需独立工作区、无法自然容纳于既有概念且独立入口明确提升可用性时，才考虑新增 user-level surface。Extensions 是 v3 已有用户概念；进程、隔离和页面管理默认进入其既有用户归属。Material Design 3 现代化组件、交互和视觉语言，但不替代产品 IA；本决策进一步约束 A-020，不使 A-020 失效 |
 | A-034 | 首发数据库由完整 DDL 在空目录直接创建。已存在数据库先校验文件、版本、全部表、索引与约束，配置按 Config1 完整结构校验。失败时保全源数据。system.hello 报告实际初始化的 State1 和 Config1。 |
 | A-035 | Unity 全局默认启动参数为可空参数数组。项目启动参数可独立覆盖，空数组表示明确覆盖为空。设置通过 revision CAS 保存。[Config1](../../specs/config/settings-v1.md) |
 | A-036 | 窗口设置 rememberState 默认关闭。窗口宽高和最大化属于可丢弃的 GUI 本地视图状态。Core 通过设置 CAS 保存用户偏好。 |

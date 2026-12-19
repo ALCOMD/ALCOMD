@@ -137,7 +137,7 @@ Playwright infrastructure 继续复用。
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ native window title: ALCOMD3                                               │
+│ native window title: ALCOMD3E                                              │
 ├──────────────────┬─────────────────────────────────────────────────────────┤
 │ PRIMARY          │ Page / Project toolbar                                  │
 │ ● Projects       │ title · search/filter · context · primary action        │

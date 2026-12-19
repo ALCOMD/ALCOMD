@@ -54,9 +54,9 @@ for (const path of await sourceFiles(root)) {
         if (ts.isJsxAttribute(node) && node.name.getText(ast) === "message" && node.initializer && ts.isStringLiteral(node.initializer)) requireMessage(node.initializer.text);
         if (ts.isJsxText(node)) {
             const text = node.text.trim();
-            if (/[A-Za-z]/.test(text) && !["Unity", "ALCOMD", "ALCOMD3", "UTC", "VPM", "SHA-256", "THIRD_PARTY_NOTICES.md"].includes(text)) failures.push(`${label}:${ast.getLineAndCharacterOfPosition(node.pos).line + 1}: untranslated JSX: ${text}`);
+            if (/[A-Za-z]/.test(text) && !["Unity", "ALCOMD", "ALCOMD3E", "UTC", "VPM", "SHA-256", "THIRD_PARTY_NOTICES.md"].includes(text)) failures.push(`${label}:${ast.getLineAndCharacterOfPosition(node.pos).line + 1}: untranslated JSX: ${text}`);
         }
-        if (ts.isJsxAttribute(node) && ["title", "label", "aria-label", "placeholder", "supportingText", "detail", "refreshingLabel"].includes(node.name.getText(ast)) && node.initializer && ts.isStringLiteral(node.initializer) && /[A-Za-z]/.test(node.initializer.text) && !["Unity", "ALCOMD", "ALCOMD3", "VPM", "SHA-256", "RPC"].includes(node.initializer.text)) failures.push(`${label}: untranslated ${node.name.getText(ast)}: ${node.initializer.text}`);
+        if (ts.isJsxAttribute(node) && ["title", "label", "aria-label", "placeholder", "supportingText", "detail", "refreshingLabel"].includes(node.name.getText(ast)) && node.initializer && ts.isStringLiteral(node.initializer) && /[A-Za-z]/.test(node.initializer.text) && !["Unity", "ALCOMD", "ALCOMD3E", "VPM", "SHA-256", "RPC"].includes(node.initializer.text)) failures.push(`${label}: untranslated ${node.name.getText(ast)}: ${node.initializer.text}`);
         ts.forEachChild(node, visit);
     }
     visit(ast);

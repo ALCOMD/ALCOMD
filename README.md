@@ -1,6 +1,6 @@
-# ALCOMD3 v4
+# ALCOMD3E v4
 
-ALCOMD3 v4 是 ALCOMD 产品家族中具有独立 Git 历史与代码库的全新项目。它在
+ALCOMD3E v4 是 ALCOMD 产品家族中具有独立 Git 历史与代码库的全新项目。它在
 品牌和功能定位上继承 ALCOMD3 v3，但不是对 v3 的增量补丁，也不复用 v3 或
 vrc-get 的源码。
 
@@ -10,7 +10,7 @@ vrc-get 的源码。
 
 | 用途 | 值 |
 |---|---|
-| 当前用户品牌 | `ALCOMD3` |
+| 当前用户品牌 | `ALCOMD3E` |
 | 发布者 | `VRCLearn` |
 | 网站 | [alcomd.vrclearn.com](https://alcomd.vrclearn.com/) |
 | 产品家族 | `ALCOMD` |

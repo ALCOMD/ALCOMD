@@ -13,7 +13,7 @@
 
 用户品牌、产品家族和技术身份分离：
 
-- 用户品牌：`ALCOMD3`
+- 用户品牌：`ALCOMD3E`
 - 产品家族：`ALCOMD`
 - 技术名称：`alcomd`
 - 发布者：`VRCLearn`

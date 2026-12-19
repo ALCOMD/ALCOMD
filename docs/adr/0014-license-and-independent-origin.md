@@ -5,7 +5,7 @@
 
 ## 背景
 
-ALCOMD3 v4 属于 ALCOMD 产品家族，在用户品牌和功能定位上继承 ALCOMD3 v3，
+ALCOMD3E v4 属于 ALCOMD 产品家族，在用户品牌和功能定位上继承 ALCOMD3 v3，
 但使用全新 Git 历史与代码库。
 需要明确许可证范围以及 v3、vrc-get 与 v4 的代码关系。
 

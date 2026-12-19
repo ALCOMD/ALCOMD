@@ -1,6 +1,6 @@
 {
     "$schema": "https://schema.tauri.app/config/2",
-    "productName": "ALCOMD3",
+    "productName": "ALCOMD3E",
     "version": "4.0.0-alpha.0",
     "identifier": "com.vrclearn.alcomd",
     "mainBinaryName": "alcomd-gui",
@@ -14,7 +14,7 @@
         "windows": [
             {
                 "label": "main",
-                "title": "ALCOMD3",
+                "title": "ALCOMD3E",
                 "visible": false,
                 "decorations": false,
                 "width": 1400,
@@ -37,8 +37,8 @@
         "targets": "all",
         "publisher": "VRCLearn",
         "homepage": "https://alcomd.vrclearn.com/",
-        "shortDescription": "ALCOMD3",
-        "longDescription": "ALCOMD3 project and VPM package management platform.",
+        "shortDescription": "ALCOMD3E",
+        "longDescription": "ALCOMD3E project and VPM package management platform.",
         "icon": [
             "icons/32x32.png",
             "icons/128x128.png",

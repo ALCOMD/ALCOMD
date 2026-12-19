@@ -458,7 +458,7 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
         (
             "display_name",
             product.product.display_name.as_str(),
-            "ALCOMD3",
+            "ALCOMD3E",
         ),
         (
             "publisher_name",
@@ -668,6 +668,14 @@ fn check_derived_identity(
         read_json(&root.join("apps/alcomd-gui/src-tauri/tauri.conf.json"))?;
     let tauri_values = [
         ("/productName", product.product.display_name.as_str()),
+        (
+            "/app/windows/0/title",
+            product.product.display_name.as_str(),
+        ),
+        (
+            "/bundle/shortDescription",
+            product.product.display_name.as_str(),
+        ),
         ("/version", product.product.version.as_str()),
         ("/identifier", product.identity.bundle_identifier.as_str()),
         ("/mainBinaryName", product.binaries.gui.as_str()),

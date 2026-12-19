@@ -3,7 +3,7 @@ schema = 1
 [product]
 family_name = "ALCOMD"
 technical_name = "alcomd"
-display_name = "ALCOMD3"
+display_name = "ALCOMD3E"
 publisher_name = "VRCLearn"
 homepage_url = "https://alcomd.vrclearn.com/"
 version = "4.0.0-alpha.0"

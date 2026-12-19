@@ -5,7 +5,7 @@ test("the custom title bar fits the minimum window and operates the current wind
     await page.goto("/browser-harness.html?window-title-bar=custom");
 
     const titleBar = page.locator(".window-title-bar");
-    await expect(titleBar.locator("[data-tauri-drag-region]")).toHaveText("ALCOMD3");
+    await expect(titleBar.locator("[data-tauri-drag-region]")).toHaveText("ALCOMD3E");
     const controls = titleBar.getByRole("group", { name: "Window controls" });
     await expect(controls.locator("[data-tauri-drag-region]")).toHaveCount(0);
     const icons = controls.locator('svg.window-caption-icon[aria-hidden="true"]');
