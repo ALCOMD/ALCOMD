@@ -322,6 +322,8 @@ test("Projects table aligns all edges with its viewport and grid tools while ret
     const viewport = page.locator(".projects-content .desktop-list-viewport");
     await expect(table.locator("tbody > tr")).toHaveCount(7);
     const head = table.locator("thead");
+    await expect(viewport).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(head).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const headBox = (await head.boundingBox())!;
     const viewportBox = (await viewport.boundingBox())!;
     const firstRow = (await table.locator("tbody > tr").first().boundingBox())!;
