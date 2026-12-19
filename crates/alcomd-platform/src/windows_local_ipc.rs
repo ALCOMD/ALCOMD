@@ -48,6 +48,26 @@ pub(super) fn verify_local_server_user(pipe: &NamedPipeClient, sid: &str) -> io:
     Ok(())
 }
 
+impl super::IpcStream {
+    /// Delegate foreground activation only to the connected Core, never to all processes.
+    pub fn allow_core_foreground(&self) -> io::Result<()> {
+        let Self::Client(pipe) = self else {
+            return Err(denied());
+        };
+        let pid = server_pid(pipe.as_raw_handle())?;
+        if pid == u32::MAX {
+            return Err(denied());
+        }
+        // SAFETY: This PID comes from the current account-verified pipe, not RPC input.
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
 fn server_pid(pipe: HANDLE) -> io::Result<u32> {
     let mut pid = 0;
     // SAFETY: `pipe` is borrowed from a live client handle; the output points to a writable u32.

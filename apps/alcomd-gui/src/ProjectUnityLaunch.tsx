@@ -39,9 +39,15 @@ export function useUnityWindowAction(client: GuiRpcClient, project: ProjectSnaps
         const request = {};
         pending.current = request;
         try {
-            await native.focus(projectId, revision);
+            await withActionNotification(client, "Bring to front", async () => {
+                try {
+                    await native.focus(projectId, revision);
+                } catch (error) {
+                    if (normalizeRpcError(error).code !== "unity_window_not_found") throw error;
+                }
+            }, false);
         } catch {
-            // The observed window can disappear or become unavailable before the request.
+            // The notification controller already presented the activation failure.
         } finally {
             if (pending.current === request) pending.current = undefined;
         }

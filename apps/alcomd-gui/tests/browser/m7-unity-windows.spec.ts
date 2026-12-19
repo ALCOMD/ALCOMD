@@ -67,6 +67,15 @@ for (const route of ["/projects", "/projects/" + projectId + "/packages"]) {
     });
 }
 
+test("failed foreground activation reports the error without launching Unity", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/projects&state=unity-automatic&unityWindows=1&unityFocusDenied=1");
+    await expect.poll(() => page.evaluate(() => window.unityWindowEvidence?.reads)).toBe(1);
+    await page.evaluate((id) => window.unityWindowEvidence!.set(id, "ready"), projectId);
+    await page.getByRole("button", { name: "Bring to front", exact: true }).first().click();
+    await expect(page.getByRole("region", { name: "Notifications" })).toContainText("Bring to front");
+    expect(await page.evaluate(() => window.unityRequests.filter((request) => request.method === "unity.launch"))).toEqual([]);
+});
+
 test("a vanished Unity window leaves no dialog or notification and allows a retry", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/projects&state=unity-automatic&unityWindows=1&unityWindowDisappears=1");
     const controls = page.locator(".project-row-actions").first();

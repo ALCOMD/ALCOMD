@@ -65,6 +65,7 @@ export function requestErrorMessage(code: string): string {
             return "Core did not become ready within five seconds. Reconnect to try again.";
         case "desktop_unavailable":
             return "The Core machine has no available desktop for this action.";
+        case "unity_window_focus_failed":
         case "desktop_result_unknown":
             return "Core could not confirm the desktop action. Check the desktop before requesting it again.";
         case "project_directory_open_failed":

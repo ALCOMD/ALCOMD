@@ -285,6 +285,9 @@ impl AlcomdClient {
         &mut self,
         params: alcomd_protocol::DesktopFocusProjectUnityParams,
     ) -> Result<alcomd_protocol::DesktopActionResult, ClientError> {
+        // A background caller may not delegate. Core still tries and reports the actual outcome.
+        #[cfg(windows)]
+        let _ = self.stream.allow_core_foreground();
         self.call(alcomd_protocol::METHOD_DESKTOP_FOCUS_PROJECT_UNITY, params)
             .await
     }

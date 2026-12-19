@@ -616,8 +616,12 @@ pub fn focus_unity_window(root: &Path) -> io::Result<UnityWindowFocus> {
         if IsIconic(*window) != 0 {
             ShowWindowAsync(*window, SW_RESTORE);
         }
-        // The return value describes the window outcome, independent of issuing the request.
-        let _ = SetForegroundWindow(*window);
+        if SetForegroundWindow(*window) == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Unity foreground activation denied",
+            ));
+        }
     }
     Ok(UnityWindowFocus::Requested)
 }
