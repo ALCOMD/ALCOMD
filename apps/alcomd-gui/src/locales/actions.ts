@@ -698,6 +698,14 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "依赖冲突",
         "ja-JP": "依存関係の競合"
     },
+    "Duplicate package ID. These folders will be kept.": {
+        "zh-CN": "软件包 ID 重复。以下目录将保留。",
+        "ja-JP": "パッケージ ID が重複しています。次のフォルダーは保持されます。"
+    },
+    "Multiple folders have the same package ID. Resolve the duplicate before changing this package or its dependents.": {
+        "zh-CN": "多个目录声明了相同的软件包 ID。请先处理重复的副本，再更改此软件包或依赖它的软件包。",
+        "ja-JP": "同じパッケージ ID のフォルダーが複数あります。変更する前に重複を解消してください。"
+    },
     "Continuing will leave these installed packages without required dependencies.": {
         "zh-CN": "继续卸载会使以下已安装的软件包缺少必需的依赖。",
         "ja-JP": "続行すると、以下のインストール済みパッケージに必要な依存パッケージが不足します。"

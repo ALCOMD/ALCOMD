@@ -163,6 +163,7 @@ fn catalogue_identity_lock_and_frozen_task_are_independent_of_display_names() {
     let pinned = ProjectCreatePackages {
         change_set: PackageChangeSet {
             unity_compatibility_overrides: Vec::new(),
+            duplicate_packages: Default::default(),
             removal_conflicts: Vec::new(),
             absent_removal_packages: Vec::new(),
             legacy_reinstall_packages: Vec::new(),

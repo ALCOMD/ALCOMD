@@ -3155,3 +3155,105 @@ async fn hidden_unindexed_repository_package_does_not_block_visible_queries_or_i
         .expect("owned VPM regression fixture succeeds");
     assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
 }
+
+fn explicit_install(f: &Fixture, id: &str, version: &str) -> PackagePlanRequest {
+    let mut r = install(f, id, version);
+    r.source_selector = Some(PackageSourceSelector::Repository {
+        repository_id: f.repository.to_string(),
+    });
+    r
+}
+
+#[tokio::test]
+async fn local_copies_do_not_block_unrelated_install_or_allow_ambiguous_changes() {
+    let access = AccessContext::local_owner();
+    for duplicate in [false, true] {
+        let graph = json!({"dependencies":{}, "locked":{A:{"version":"1.0.0","dependencies":{}}}});
+        let f = fixture(
+            "duplicate",
+            graph.clone(),
+            vec![
+                package(B, "1.0.0", json!({})),
+                package(D, "1.0.0", json!({A:"1.0.0"})),
+            ],
+            None,
+        )
+        .await;
+        let packages = f.root.join("Packages");
+        let copy = packages.join("manual-copy");
+        if duplicate {
+            fs::create_dir(&copy).expect("local package fixture");
+            fs::copy(
+                packages.join(A).join("package.json"),
+                copy.join("package.json"),
+            )
+            .expect("local package fixture");
+            for r in [
+                request(&f, PlanAction::Remove, Some(A)),
+                explicit_install(&f, D, "1.0.0"),
+                explicit_install(&f, A, "1.0.0"),
+            ] {
+                assert_eq!(
+                    f.packages
+                        .plan(&access, r)
+                        .await
+                        .expect_err("ambiguous ID must be rejected")
+                        .code(),
+                    M4ErrorCode::PackageDuplicateId
+                );
+            }
+        }
+        let plan = f
+            .packages
+            .plan(&access, explicit_install(&f, B, "1.0.0"))
+            .await
+            .expect("local package fixture");
+        if duplicate {
+            assert_eq!(
+                plan.change_set.duplicate_packages[A],
+                [format!("Packages/{A}"), "Packages/manual-copy".to_owned()]
+            );
+        }
+        assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
+        assert_eq!(f.manifest()["locked"][A], graph["locked"][A]);
+        assert!(packages.join(A).join("sentinel.txt").is_file());
+        assert_eq!(copy.join("package.json").is_file(), duplicate);
+    }
+}
+
+#[tokio::test]
+async fn local_copies_protect_a_duplicate_in_the_old_dependency_cleanup_closure() {
+    let graph = json!({
+        "dependencies":{B:{"version":"1.0.0"}},
+        "locked":{A:{"version":"1.0.0","dependencies":{}},B:{"version":"1.0.0","dependencies":{A:"1.0.0"}}}
+    });
+    let f = fixture(
+        "duplicate-cleanup",
+        graph.clone(),
+        vec![package(B, "2.0.0", json!({}))],
+        None,
+    )
+    .await;
+    let packages = f.root.join("Packages");
+    let copy = packages.join("unlocked");
+    fs::create_dir(&copy).expect("create second folder");
+    fs::copy(
+        packages.join(A).join("package.json"),
+        copy.join("package.json"),
+    )
+    .expect("copy A");
+    let plan = f
+        .packages
+        .plan(
+            &AccessContext::local_owner(),
+            explicit_install(&f, B, "2.0.0"),
+        )
+        .await
+        .expect("change B without deleting A");
+    assert_eq!(plan.change_set.mutations.len(), 1);
+    assert_eq!(plan.change_set.mutations[0].package_id, B);
+    assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
+    assert_eq!(f.manifest()["locked"][A], graph["locked"][A]);
+    assert!(packages.join(A).join("sentinel.txt").is_file());
+    assert!(copy.join("package.json").is_file());
+}

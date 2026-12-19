@@ -26,11 +26,29 @@ pub struct ProjectPackageSnapshot {
     vpm_manifest: Value,
     pub(crate) vpm_manifest_bytes: Vec<u8>,
     pub(super) unlocked: BTreeMap<String, crate::resolver::LockedPackage>,
+    local_paths: BTreeMap<String, Vec<String>>,
     absent_packages: BTreeSet<String>,
     package_manifest_hashes: BTreeMap<String, [u8; 32]>,
 }
 
+pub(super) fn duplicate_error() -> M4Error {
+    M4Error::new(M4ErrorCode::PackageDuplicateId)
+}
+
 impl ProjectPackageSnapshot {
+    fn ambiguous(&self, id: &str) -> bool {
+        self.local_paths
+            .get(id)
+            .is_some_and(|paths| paths.len() > 1)
+    }
+
+    pub(super) fn check_target(&self, id: &str) -> Result<(), M4Error> {
+        if self.ambiguous(id) {
+            return Err(duplicate_error());
+        }
+        Ok(())
+    }
+
     pub(super) fn installed_legacy(
         &self,
         sources: &[PackageSourcePin],
@@ -336,8 +354,11 @@ fn inspect_package_inputs(
             }
         }
     }
+    let mut local_paths = BTreeMap::new();
     let unlocked = match scope {
-        PackageSnapshotScope::Metadata => inspect_unlocked(&root, &actual_locked, &mut hasher)?,
+        PackageSnapshotScope::Metadata => {
+            inspect_unlocked(&root, &actual_locked, &mut hasher, &mut local_paths)?
+        }
         PackageSnapshotScope::Contents => BTreeMap::new(),
     };
     Ok(ProjectPackageSnapshot {
@@ -349,6 +370,7 @@ fn inspect_package_inputs(
         vpm_manifest,
         vpm_manifest_bytes: vpm_bytes,
         unlocked,
+        local_paths,
         absent_packages,
         package_manifest_hashes,
     })
@@ -404,6 +426,7 @@ fn inspect_unlocked(
     root: &Path,
     locked: &BTreeMap<String, String>,
     hasher: &mut Sha256,
+    local_paths: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<BTreeMap<String, crate::resolver::LockedPackage>, M4Error> {
     let invalid = || M4Error::new(M4ErrorCode::PackageManifestInvalid);
     let packages = root.join("Packages");
@@ -478,19 +501,26 @@ fn inspect_unlocked(
         else {
             continue;
         };
-        if locked.contains_key(id) || unlocked.contains_key(id) {
-            return Err(invalid());
-        }
+        let paths = local_paths.entry(id.to_owned()).or_insert_with(|| {
+            locked
+                .get(id)
+                .map(|_| vec![format!("Packages/{id}")])
+                .unwrap_or_default()
+        });
+        paths.push(format!("Packages/{name}"));
         let (dependencies, _) = crate::package::parse_dependencies(manifest.get("vpmDependencies"))
             .map_err(|cause| invalid().with_source(cause))?;
-        unlocked.insert(
-            id.to_owned(),
-            crate::resolver::LockedPackage {
-                version,
-                dependencies,
-                installed: true,
-            },
-        );
+        // Keep every outgoing requirement for cleanup. An ambiguous ID cannot provide a version.
+        let provider =
+            unlocked
+                .entry(id.to_owned())
+                .or_insert_with(|| crate::resolver::LockedPackage {
+                    version,
+                    dependencies: Vec::new(),
+                    installed: true,
+                });
+        provider.dependencies.extend(dependencies);
+        provider.installed = paths.len() == 1;
     }
     Ok(unlocked)
 }
@@ -1198,6 +1228,9 @@ pub(crate) fn attach_legacy_removals(
     obsolete: BTreeSet<String>,
     removals: Vec<alcomd_application::LegacyRemoval>,
 ) -> Result<(), M4Error> {
+    for id in &obsolete {
+        snapshot.check_target(id)?;
+    }
     let change = &mut draft.change_set;
     let conflict = || M4Error::new(M4ErrorCode::PackageDependencyConflict);
     let locked = snapshot.vpm_manifest.get("locked");
@@ -1255,6 +1288,19 @@ pub(crate) fn attach_legacy_removals(
     }
     for removal in &removals {
         let path = removal.path.to_ascii_lowercase();
+        // Never quarantine a duplicate through a legacy declaration.
+        let overlaps = |folder: &str| {
+            let folder = folder.to_ascii_lowercase();
+            Path::new(&path).starts_with(&folder) || Path::new(&folder).starts_with(&path)
+        };
+        if change
+            .duplicate_packages
+            .values()
+            .flatten()
+            .any(|folder| overlaps(folder))
+        {
+            return Err(duplicate_error());
+        }
         for mutation in &change.mutations {
             if mutation.kind == PackageMutationKind::Remove
                 && obsolete.contains(&mutation.package_id)
@@ -1325,6 +1371,9 @@ fn build_draft_from_bytes(
     dependency_edges: Vec<PackageDependencyEdge>,
     mut source_set: Vec<PackageSourcePin>,
 ) -> Result<PackagePlanDraft, M4Error> {
+    for mutation in &mutations {
+        snapshot.check_target(&mutation.package_id)?;
+    }
     mutations.sort_by(|left, right| left.package_id.as_bytes().cmp(right.package_id.as_bytes()));
     source_set.sort_by(|left, right| {
         left.package_id()
@@ -1361,6 +1410,12 @@ fn build_draft_from_bytes(
         absent_removal_packages,
         legacy_reinstall_packages: Vec::new(),
         unity_compatibility_overrides: Vec::new(),
+        duplicate_packages: snapshot
+            .local_paths
+            .iter()
+            .filter(|(_, paths)| paths.len() > 1)
+            .map(|(id, paths)| (id.clone(), paths.clone()))
+            .collect(),
         removal_conflicts: Vec::new(),
         format_version: 1,
         mutations,
@@ -1945,6 +2000,7 @@ mod tests {
             project_revision: alcomd_application::Revision::new(1).expect("revision"),
             root: PathBuf::new(),
             unlocked: BTreeMap::new(),
+            local_paths: BTreeMap::new(),
             absent_packages: BTreeSet::new(),
             package_manifest_hashes: BTreeMap::new(),
             path_identity_key: vec![1],

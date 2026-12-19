@@ -292,6 +292,12 @@ pub(super) fn plan_to_rpc(value: app::PackagePlanRecord) -> rpc::PackagePlan {
         content_revision: value.project_revision.get(),
         change_set_fingerprint: hex(&value.change_set_fingerprint),
         change_set: rpc::PackageChangeSet {
+            duplicate_packages: value
+                .change_set
+                .duplicate_packages
+                .into_iter()
+                .map(|(package_id, paths)| rpc::PackageDuplicate { package_id, paths })
+                .collect(),
             removal_conflicts: value
                 .change_set
                 .removal_conflicts

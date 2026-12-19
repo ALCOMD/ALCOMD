@@ -719,6 +719,10 @@ GUI依据Core候选的可选`manualUnityOverrideAllowed`资格展示确认，取
 该意图进入不可变Plan摘要和既有持久JSON；Apply和recovery只执行固定证据，不重新求解。
 未覆盖时字段省略，既有计划不会自动获得覆盖权，无SQL迁移、权限或新RPC方法。
 
+`changeSet.duplicatePackages` 可选，逐项返回 `packageId` 和 `paths`（项目相对目录数组）。
+无关安装保留各副本及锁记录，依赖清理同时保留各副本所需依赖。需要选取或修改歧义副本时
+返回 `package_duplicate_id`。
+
 普通包安装、更新和解析计划处理 VPM 的 `legacyFiles`、`legacyFolders` 和
 `legacyPackages`。Plan 使用固定来源元数据清单，依据项目相对路径和 GUID 匹配旧资产，
 随资产纳入存在的 `.meta`，并为仍登记的旧包生成 remove mutation。若所选依赖仍需要

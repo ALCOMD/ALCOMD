@@ -78,6 +78,12 @@ impl<S: M4Store + StateStore> M4PackageAdapter for PackageEngine<S> {
             None
         };
         let (project, snapshot) = inspect_current_package_project(&self.reader, project).await?;
+        if let Some(id) = &request.package_id {
+            snapshot.check_target(id)?;
+        }
+        for intent in &request.bulk_intents {
+            snapshot.check_target(intent.package_id())?;
+        }
         let draft = if request.action == PlanAction::Reinstall {
             prepare_reinstall(&self.cache, &snapshot, &project, &catalog, &request).await?
         } else if request.action == PlanAction::Bulk {
@@ -2540,6 +2546,7 @@ fn map_resolve_error(error: ResolveError) -> M4Error {
         ResolveError::DependencyMissing { .. } => {
             M4Error::new(M4ErrorCode::PackageDependencyMissing)
         }
+        ResolveError::DuplicatePackage { .. } => crate::plan::duplicate_error(),
         ResolveError::DependencyConflict { .. } => {
             M4Error::new(M4ErrorCode::PackageDependencyConflict)
         }
@@ -3554,6 +3561,7 @@ mod tests {
             change_set_fingerprint: [2; 32],
             change_set: PackageChangeSet {
                 unity_compatibility_overrides: Vec::new(),
+                duplicate_packages: Default::default(),
                 removal_conflicts: Vec::new(),
                 absent_removal_packages: Vec::new(),
                 legacy_reinstall_packages: Vec::new(),

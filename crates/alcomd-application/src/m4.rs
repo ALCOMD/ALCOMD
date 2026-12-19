@@ -226,6 +226,8 @@ pub struct PackageChangeSet {
     pub dependency_edges: Vec<PackageDependencyEdge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removal_conflicts: Vec<PackageRemovalConflict>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub duplicate_packages: std::collections::BTreeMap<String, Vec<String>>,
     // Internal frozen filesystem evidence; never projected to the public DTO.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absent_removal_packages: Vec<String>,
@@ -283,6 +285,7 @@ impl PackageChangeSet {
                         && mutation.to_version.is_some()
                 })
             })
+            || self.duplicate_packages.len() > crate::MAX_PRESENTATION_PACKAGES
             || self.legacy_removals.len() > 4096
             || self.legacy_packages.len() > MAX_PACKAGE_MUTATIONS
             || self.unity_compatibility_overrides.len() > 1
@@ -640,6 +643,7 @@ pub enum M4ErrorCode {
     PackageRangeInvalid,
     PackageDependencyMissing,
     PackageDependencyConflict,
+    PackageDuplicateId,
     PackageUnityIncompatible,
     PackageSourceAmbiguous,
     PackageNotInstalled,
@@ -682,6 +686,7 @@ impl M4ErrorCode {
             Self::PackageVersionInvalid => "package_version_invalid",
             Self::PackageRangeInvalid => "package_range_invalid",
             Self::PackageDependencyMissing => "package_dependency_missing",
+            Self::PackageDuplicateId => "package_duplicate_id",
             Self::PackageDependencyConflict => "package_dependency_conflict",
             Self::PackageUnityIncompatible => "package_unity_incompatible",
             Self::PackageSourceAmbiguous => "package_source_ambiguous",
@@ -1461,6 +1466,7 @@ mod tests {
     fn change_set_limits_are_not_truncating() {
         let mut change_set = PackageChangeSet {
             unity_compatibility_overrides: Vec::new(),
+            duplicate_packages: Default::default(),
             removal_conflicts: Vec::new(),
             absent_removal_packages: Vec::new(),
             legacy_reinstall_packages: Vec::new(),

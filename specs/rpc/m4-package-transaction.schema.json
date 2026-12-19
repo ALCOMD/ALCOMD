@@ -169,6 +169,37 @@
                 "dependencyEdges": {
                     "type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/dependencyEdge"}
                 },
+                "duplicatePackages": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "packageId",
+                            "paths"
+                        ],
+                        "properties": {
+                            "packageId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "paths": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 4097,
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "string",
+                                    "pattern": "^Packages/[^/]+$"
+                                }
+                            }
+                        }
+                    }
+                },
                 "legacyRemovals": {
                     "type": "array", "maxItems": 4096,
                     "items": {

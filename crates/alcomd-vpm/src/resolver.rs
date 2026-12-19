@@ -150,6 +150,7 @@ pub enum ResolveError {
     PackageNotFound { package_id: String },
     DependencyMissing { package_id: String },
     DependencyConflict { package_id: String },
+    DuplicatePackage { package_id: String },
     UnityIncompatible { package_id: String },
     VersionYanked { package_id: String },
     SourceAmbiguous { package_id: String, version: String },
@@ -267,6 +268,9 @@ impl fmt::Display for ResolveError {
             }
             Self::DependencyMissing { package_id } => {
                 write!(formatter, "package dependency is missing: {package_id}")
+            }
+            Self::DuplicatePackage { package_id } => {
+                write!(formatter, "duplicate package: {package_id}")
             }
             Self::DependencyConflict { package_id } => {
                 write!(
@@ -731,6 +735,11 @@ fn solve<'a>(
         .project
         .and_then(|project| project.unlocked.get(package_id))
     {
+        if !local.installed {
+            return Err(ResolveError::DuplicatePackage {
+                package_id: package_id.clone(),
+            });
+        }
         let choice = Selection::Installed(local);
         if !choice.satisfies(package_requirements, options) {
             return Err(ResolveError::DependencyConflict {

@@ -2515,6 +2515,12 @@ fn show_package_plan(plan: &alcomd_protocol::PackagePlan) {
         "Package plan {:?} for project {:?}",
         plan.plan_id, plan.project_id
     );
+    for duplicate in &plan.change_set.duplicate_packages {
+        eprintln!(
+            "  Duplicate package ID {:?}, unchanged paths {:?}",
+            duplicate.package_id, duplicate.paths
+        );
+    }
     for change in &plan.change_set.mutations {
         eprintln!(
             "  {:?} {:?}  {:?} -> {:?}",

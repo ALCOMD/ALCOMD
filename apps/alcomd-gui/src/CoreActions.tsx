@@ -428,6 +428,10 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
                             if (selection) void prepareChanges(selection.action, selection.packageId, selection.version, selection.source, selection.includePrerelease, true);
                         }} type="button">{t("Continue with this version")}</Button></div>
                 </> : null}
+                {plan?.changeSet.duplicatePackages?.map(({ packageId, paths }) => <section className="package-review-notice" key={packageId}>
+                    <strong>{t("Duplicate package ID. These folders will be kept.")} {packageId}</strong>
+                    <ul>{paths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
+                </section>)}
                 {plan === undefined ? null : hasChanges ? (
                     <div className="package-plan-review">
                         <p>{t("Review the changes ALCOMD will make to this project.")}</p>
@@ -1520,6 +1524,7 @@ function safeError(caught: unknown): RpcError {
 
 function humanize(value: string): string { return value.replaceAll("_", " "); }
 function packageErrorMessage(error: RpcError): string {
+    if (error.code === "package_duplicate_id") return requestErrorMessage(error.code);
     if (["plan_stale", "project_revision_conflict", "resource_revision_conflict", "revision_conflict"].includes(error.code)) {
         return "This project changed while the package changes were being prepared. Refresh the package list and try again.";
     }

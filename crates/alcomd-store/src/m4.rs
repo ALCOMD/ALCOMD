@@ -421,6 +421,7 @@ pub(super) fn create_package_plan_inner(
             "contentRevision": draft.project_revision.get(),
             "mutations": mutations,
             "dependencyEdges": changes.dependency_edges,
+            "duplicatePackages": changes.duplicate_packages,
             "removalConflicts": changes.removal_conflicts,
             "unityCompatibilityOverrides": changes.unity_compatibility_overrides,
             "legacyPackages": changes.legacy_packages,

@@ -156,6 +156,7 @@
             "package_dependency_conflict",
             "package_dependency_missing",
             "package_download_too_large",
+            "package_duplicate_id",
             "package_hash_required",
             "package_integrity_mismatch",
             "package_intent_conflict",

@@ -324,6 +324,37 @@
                         "$ref": "#/$defs/dependencyEdge"
                     }
                 },
+                "duplicate_packages": {
+                    "type": "array",
+                    "maxItems": 4096,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "package_id",
+                            "paths"
+                        ],
+                        "properties": {
+                            "package_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "paths": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 4097,
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "string",
+                                    "pattern": "^Packages/[^/]+$"
+                                }
+                            }
+                        }
+                    }
+                },
                 "legacy_removals": {
                     "type": "array",
                     "maxItems": 4096,
@@ -1216,15 +1247,16 @@
                         "package_archive_unsupported_compression",
                         "package_cache_corrupt",
                         "package_cache_quota_exceeded",
+                        "package_candidate_evidence_stale",
+                        "package_candidate_limit_exceeded",
                         "package_dependency_conflict",
                         "package_dependency_missing",
                         "package_download_too_large",
+                        "package_duplicate_id",
                         "package_hash_required",
                         "package_integrity_mismatch",
-                        "package_candidate_evidence_stale",
-                        "package_candidate_limit_exceeded",
                         "package_intent_conflict",
-                        "package_not_installed",
+                        "package_legacy_cleanup_required",
                         "project_delete_plan_not_found",
                         "project_delete_plan_stale",
                         "project_delete_recovery_required",
@@ -1238,7 +1270,7 @@
                         "user_package_source_changed",
                         "user_package_source_unavailable",
                         "user_package_source_unsafe",
-                        "package_legacy_cleanup_required",
+                        "package_not_installed",
                         "package_manifest_invalid",
                         "package_not_found",
                         "package_path_collision",

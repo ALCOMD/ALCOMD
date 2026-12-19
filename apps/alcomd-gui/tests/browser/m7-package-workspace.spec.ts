@@ -628,6 +628,14 @@ test("a favorite change leaves the package workspace on the content revision", a
     expect(requests.unity).toContainEqual(expect.objectContaining({ method: "unity.getLaunchOptions", params: expect.objectContaining({ expectedProjectRevision: 3 }) }));
 });
 
+test("duplicate ID errors explain the block and cannot be applied", async ({ page }) => {
+    await openHarness(page, "ready&planError=package_duplicate_id");
+    await page.getByRole("table", { name: "Packages", exact: true }).getByRole("button", { name: "Install", exact: true }).click();
+    const review = page.locator("md-dialog[open]");
+    await expect(review.getByRole("alert")).toContainText("Multiple folders have the same package ID");
+    await expect(review.getByRole("button", { name: "Apply changes" })).toHaveCount(0);
+});
+
 test("an Apply failure stays in its existing review and closing it leaves no page feedback", async ({ page }) => {
     await openHarness(page, "stale");
     const packages = page.getByRole("table", { name: "Packages", exact: true });
