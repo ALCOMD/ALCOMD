@@ -510,6 +510,13 @@ mod tests {
         fs::copy(runtime.join(&cli), bin.join(&cli))?;
         inno::export(layout.path(), &product, &candidate, &verified)?;
         let script = fs::read_to_string(layout.path().join("alcomd.iss"))?;
+        for setting in [
+            format!("AppName={}", product.product.display_name),
+            format!("UninstallDisplayName={}", product.product.display_name),
+            format!("AppVersion={}", candidate.version),
+        ] {
+            assert!(script.lines().any(|line| line == setting), "{setting}");
+        }
         assert!(script.contains("UsePreviousPrivileges=yes"));
         assert!(script.contains("FindPendingBackends(Handle, 0, $80000000, Result, Probes)"));
         assert!(script.contains(&format!(
@@ -527,7 +534,7 @@ mod tests {
         for folder in ["autoprograms", "autodesktop"] {
             assert!(script.contains(&format!(
                 "ExpandConstant('{{{folder}}}\\{}.lnk')",
-                product.product.family_name
+                product.product.display_name
             )));
         }
         assert!(script.contains("if RemoveLocalData then FinishLocalDataCleanup;"));

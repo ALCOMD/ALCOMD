@@ -133,12 +133,12 @@ end;
 
 function StartMenuLink: String;
 begin
-  Result := ExpandConstant('{autoprograms}\@FAMILY_NAME@.lnk');
+  Result := ExpandConstant('{autoprograms}\@APP_NAME@.lnk');
 end;
 
 function DesktopLink: String;
 begin
-  Result := ExpandConstant('{autodesktop}\@FAMILY_NAME@.lnk');
+  Result := ExpandConstant('{autodesktop}\@APP_NAME@.lnk');
 end;
 
 procedure InstallIntegration;

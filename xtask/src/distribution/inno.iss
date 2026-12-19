@@ -2,6 +2,7 @@
 AppId={@APP_ID@
 AppName=@APP_NAME@
 AppVersion=@APP_VERSION@
+UninstallDisplayName=@APP_NAME@
 AppPublisher=@APP_PUBLISHER@
 AppPublisherURL=@HOMEPAGE_URL@
 AppSupportURL=@HOMEPAGE_URL@

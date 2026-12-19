@@ -207,7 +207,7 @@ fn manifest(
 ) -> anyhow::Result<String> {
     let name = xml(&identity.name);
     let publisher = xml(&identity.publisher);
-    let display = xml(&product.product.family_name);
+    let display = xml(&product.product.display_name);
     let publisher_display = xml(&identity.publisher_display_name);
     let version = msix_version(&candidate.version, development_revision)?;
     let runtime = format!("runtime\\{}", xml(&candidate.version.to_string()));
@@ -403,7 +403,9 @@ mod tests {
             "<PublisherDisplayName>{}</PublisherDisplayName>",
             xml(&identity.publisher_display_name)
         )));
-        assert!(source.contains("<DisplayName>ALCOMD</DisplayName>"));
+        let display = xml(&product.product.display_name);
+        assert!(source.contains(&format!("<DisplayName>{display}</DisplayName>")));
+        assert!(source.contains(&format!(r#"<uap:VisualElements DisplayName="{display}""#)));
         assert_eq!(source.matches("<Application ").count(), 1);
         assert!(source.contains("<Application Id=\"Desktop\""));
         assert!(source.contains("Category=\"windows.appExecutionAlias\""));
