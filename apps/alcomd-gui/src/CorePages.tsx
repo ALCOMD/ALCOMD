@@ -1330,11 +1330,11 @@ function PackagePrimaryAction({ canPlan, catalogReady, evidence, onSelect, onRem
     return <IconButton className="package-primary-action" disabled={!canPlan || !catalogReady || installChoice?.kind !== "candidate" || installChoice.candidate.eligibility !== "eligible"} label={t("Install")} onClick={() => { if (installChoice?.kind === "candidate") onSelect(origin); }} ref={origin} title={capabilityUnavailableTitle(canPlan, capabilities.packagesPlan, t) ?? t("Install {value0}", { value0: row.displayName })} type="button"><Icon asset={addCircleIcon} /></IconButton>;
 }
 
-function PackageSourcePicker({ label, onChange, options, value, disabled }: { label: string; onChange(value: string): void; options: PackageWorkspaceRow["sourceOptions"]; value: string; disabled: boolean }) {
+function PackageSourcePicker({ label, onChange, options, value, disabled, allowExplicitInstall }: { allowExplicitInstall: boolean; label: string; onChange(value: string): void; options: PackageWorkspaceRow["sourceOptions"]; value: string; disabled: boolean }) {
     const { t } = useTranslation();
     const sourceNames = [...new Set(options.map((option) => option.label))];
     const summary = sourceNames.length === 1 ? sourceNames[0]! : t("Multiple sources");
-    if (options.length === 1) return <span className="package-source-summary" title={summary}>{summary}</span>;
+    if (options.length === 1 && (!allowExplicitInstall || options[0]?.selector.kind !== "repository")) return <span className="package-source-summary" title={summary}>{summary}</span>;
     return <div className="package-source-summary" title={sourceNames.join(t(", "))}><Select className="package-source-picker alcomd-select--constrained" disabled={disabled} label={label} onChange={onChange} options={[
         { value: "", label: t("Automatic source selection"), displayText: summary },
         ...options.map((option) => ({ value: option.key, label: option.label })),
@@ -1954,7 +1954,7 @@ function ProjectPackageWorkspace({ client, navigate, projectId }: PageProps & { 
                                         <><strong lang="" title={description}>{row.displayName}</strong><small>{row.packageId}</small></>,
                                         <PackageVersionPicker client={client} project={project} source={selectedSource(row)} snapshot={candidates?.snapshot.fingerprint} disabled={!canQueryCandidates || !currentEvidence || packageMutationBusy} canPlan={catalogReady && canPlanPackages} onStale={() => setEvidenceInvalid(true)} onSelect={(option, origin) => chooseCandidate(row, option, origin)} row={row} />,
                                         <PackageLatestInfo canPlan={catalogReady && canPlanPackages} evidence={evidence} onSelect={(origin) => selectAction("upgrade", origin, row, candidates?.snapshot.fingerprint)} row={row} />,
-                                        row.sourceOptions.length === 0 ? <span>{evidence === undefined ? "—" : t("Unknown source")}</span> : <PackageSourcePicker disabled={!currentEvidence} label={t("Source for {value0}", { value0: row.displayName })} onChange={(key) => setSourceSelections((current) => ({ ...current, [row.packageId]: key }))} options={row.sourceOptions} value={sourceSelections[row.packageId] ?? ""} />,
+                                        row.sourceOptions.length === 0 ? <span>{evidence === undefined ? "—" : t("Unknown source")}</span> : <PackageSourcePicker allowExplicitInstall={row.installedVersion === undefined} disabled={!currentEvidence} label={t("Source for {value0}", { value0: row.displayName })} onChange={(key) => setSourceSelections((current) => ({ ...current, [row.packageId]: key }))} options={row.sourceOptions} value={sourceSelections[row.packageId] ?? ""} />,
                                         <div className="package-row-actions"><PackagePrimaryAction canPlan={canPlanPackages && !packageMutationBusy && !evidenceInvalid} catalogReady={catalogReady} evidence={evidence} onRemove={(origin) => selectAction("remove", origin, row)} onSelect={(origin) => selectAction("install", origin, row, candidates?.snapshot.fingerprint)} row={row} /><PackageRowMoreMenu canPlan={canPlanPackages && catalogReady} client={client} onAction={(action, origin) => selectAction(action, origin, row)} row={row} /></div>
                                     ] };
                                 })}

@@ -2522,6 +2522,18 @@ fn show_package_plan(plan: &alcomd_protocol::PackagePlan) {
         );
     }
     for change in &plan.change_set.mutations {
+        if let Some(old) = plan
+            .change_set
+            .local_replacements
+            .iter()
+            .find(|item| item.package_id == change.package_id)
+            && let Some(alcomd_protocol::PackageSourcePin::Repository(pin)) = &change.source
+        {
+            eprintln!(
+                "  Replace local package with the same ID, remove {:?}, repository {:?}",
+                old.path, pin.repository_id
+            );
+        }
         eprintln!(
             "  {:?} {:?}  {:?} -> {:?}",
             change.kind, change.package_id, change.from_version, change.to_version

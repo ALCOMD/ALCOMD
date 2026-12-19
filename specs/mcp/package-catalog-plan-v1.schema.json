@@ -1022,6 +1022,31 @@
                         }
                     }
                 },
+                "local_replacements": {
+                    "type": "array",
+                    "maxItems": 1024,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "package_id",
+                            "path"
+                        ],
+                        "properties": {
+                            "package_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "path": {
+                                "type": "string",
+                                "pattern": "^Packages/[^/]+$"
+                            }
+                        }
+                    }
+                },
                 "legacy_removals": {
                     "type": "array",
                     "items": {

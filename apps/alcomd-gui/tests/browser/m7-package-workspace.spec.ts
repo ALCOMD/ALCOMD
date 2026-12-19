@@ -636,6 +636,22 @@ test("duplicate ID errors explain the block and cannot be applied", async ({ pag
     await expect(review.getByRole("button", { name: "Apply changes" })).toHaveCount(0);
 });
 
+test("same-ID replacement is reviewed separately from duplicates and legacy paths", async ({ page }) => {
+    await openHarness(page, "stale&local-replacement=1&legacy-removals=1");
+    const source = page.getByRole("combobox", { name: "Source for Remote tools" });
+    await source.click();
+    await page.getByRole("option", { name: "Example packages", exact: true }).click();
+    await page.getByRole("table", { name: "Packages", exact: true }).getByRole("button", { name: "Install", exact: true }).click();
+    const review = page.locator("md-dialog[open]").filter({ hasText: "Apply package changes?" });
+    expect(await page.evaluate(() => window.packageRequests[0]?.params)).toMatchObject({ source: { kind: "repository" } });
+    for (const text of ["Replace local package with the same ID", "1.2.3 → 1.2.3", "selected-repository", "Packages/Manual copy", "Packages/com.example.duplicate", "Packages/Copy A", "Assets/OldTools"]) {
+        await expect(review).toContainText(text);
+    }
+    await review.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(review).toHaveCount(0);
+    expect(await page.evaluate(() => window.packageRequests.map(({ method }) => method))).toEqual(["install"]);
+});
+
 test("an Apply failure stays in its existing review and closing it leaves no page feedback", async ({ page }) => {
     await openHarness(page, "stale");
     const packages = page.getByRole("table", { name: "Packages", exact: true });

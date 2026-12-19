@@ -27,12 +27,17 @@ pub struct ProjectPackageSnapshot {
     pub(crate) vpm_manifest_bytes: Vec<u8>,
     pub(super) unlocked: BTreeMap<String, crate::resolver::LockedPackage>,
     local_paths: BTreeMap<String, Vec<String>>,
+    pub(super) replacements: BTreeMap<String, (String, alcomd_application::LocalReplacement)>,
     absent_packages: BTreeSet<String>,
     package_manifest_hashes: BTreeMap<String, [u8; 32]>,
 }
 
 pub(super) fn duplicate_error() -> M4Error {
     M4Error::new(M4ErrorCode::PackageDuplicateId)
+}
+
+fn local_conflict() -> M4Error {
+    M4Error::new(M4ErrorCode::PackageLocalConflict)
 }
 
 impl ProjectPackageSnapshot {
@@ -42,9 +47,116 @@ impl ProjectPackageSnapshot {
             .is_some_and(|paths| paths.len() > 1)
     }
 
-    pub(super) fn check_target(&self, id: &str) -> Result<(), M4Error> {
+    fn check_target(&self, id: &str) -> Result<(), M4Error> {
         if self.ambiguous(id) {
             return Err(duplicate_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_local_inputs(
+        &mut self,
+        request: &alcomd_application::PackagePlanRequest,
+    ) -> Result<(), M4Error> {
+        use alcomd_application::PackageBulkIntent;
+        use alcomd_application::PackageSourceSelector::Repository;
+        if let Some(id) = &request.package_id {
+            self.check_target(id)?;
+            if request.action == PlanAction::Install
+                && (matches!(request.source_selector, Some(Repository { .. }))
+                    || (request.source_selector.is_none() && request.repository_id.is_some()))
+            {
+                self.authorize_local_source(id)?;
+            }
+        }
+        if request.action == PlanAction::Bulk {
+            for intent in &request.bulk_intents {
+                self.check_target(intent.package_id())?;
+                if let PackageBulkIntent::Install {
+                    package_id,
+                    source: Some(Repository { .. }),
+                    ..
+                } = intent
+                {
+                    self.authorize_local_source(package_id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn authorize_local_source(&mut self, id: &str) -> Result<(), M4Error> {
+        self.check_target(id)?;
+        let Some(local) = self.unlocked.get(id) else {
+            return Ok(());
+        };
+        let path = self.local_paths[id][0].clone();
+        let folder = path.strip_prefix("Packages/").ok_or_else(local_conflict)?;
+        let upm = read_regular_component(
+            &self.root,
+            &["Packages", "manifest.json"],
+            PROJECT_MANIFEST_LIMIT,
+        )?;
+        let manifest: Value =
+            serde_json::from_slice(upm.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&upm))
+                .map_err(|_| local_conflict())?;
+        if !manifest.is_object()
+            || manifest.get("dependencies").is_some_and(|deps| {
+                !deps.is_object()
+                    || deps.get(id).is_some()
+                    || deps.as_object().is_some_and(|entries| {
+                        entries.values().any(|entry| {
+                            entry.as_str().is_none_or(|v| {
+                                v.starts_with("file:")
+                                    && v.replace('\\', "/")
+                                        .trim_end_matches('/')
+                                        .rsplit('/')
+                                        .next()
+                                        .is_some_and(|name| name.eq_ignore_ascii_case(folder))
+                            })
+                        })
+                    })
+            })
+        {
+            return Err(local_conflict());
+        }
+        let original = self.root.join(&path);
+        let destination = self.root.join("Packages").join(id);
+        if original != destination
+            && !matches!(std::fs::symlink_metadata(destination), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(local_conflict());
+        }
+        let evidence = alcomd_application::LocalReplacement {
+            identity: alcomd_platform::file_identity_key(&original)
+                .map_err(|_| local_conflict())?,
+            fingerprint: tree_fingerprint(&original).map_err(|_| local_conflict())?,
+            path,
+        };
+        evidence.folder().map_err(|_| local_conflict())?;
+        self.replacements
+            .insert(id.to_owned(), (local.version.to_string(), evidence));
+        self.unlocked.remove(id);
+        Ok(())
+    }
+
+    pub(super) fn verify_replacements(
+        &self,
+        replacements: &BTreeMap<String, alcomd_application::LocalReplacement>,
+    ) -> Result<(), M4Error> {
+        for (id, evidence) in replacements {
+            let path = self.root.join(&evidence.path);
+            if self.local_paths.get(id).map(Vec::as_slice)
+                != Some(std::slice::from_ref(&evidence.path))
+                || alcomd_platform::file_identity_key(&path).ok().as_ref()
+                    != Some(&evidence.identity)
+                || tree_fingerprint(&path).ok() != Some(evidence.fingerprint)
+            {
+                return Err(M4Error::with_subreason(
+                    M4ErrorCode::PlanStale,
+                    "project_snapshot_changed",
+                ));
+            }
         }
         Ok(())
     }
@@ -371,6 +483,7 @@ fn inspect_package_inputs(
         vpm_manifest_bytes: vpm_bytes,
         unlocked,
         local_paths,
+        replacements: BTreeMap::new(),
         absent_packages,
         package_manifest_hashes,
     })
@@ -1288,7 +1401,8 @@ pub(crate) fn attach_legacy_removals(
     }
     for removal in &removals {
         let path = removal.path.to_ascii_lowercase();
-        // Never quarantine a duplicate through a legacy declaration.
+        // Legacy declarations must never quarantine a protected copy or the old
+        // folder of a local replacement, even when declared by another package.
         let overlaps = |folder: &str| {
             let folder = folder.to_ascii_lowercase();
             Path::new(&path).starts_with(&folder) || Path::new(&folder).starts_with(&path)
@@ -1300,6 +1414,13 @@ pub(crate) fn attach_legacy_removals(
             .any(|folder| overlaps(folder))
         {
             return Err(duplicate_error());
+        }
+        if change
+            .local_replacements
+            .values()
+            .any(|item| overlaps(&item.path))
+        {
+            return Err(local_conflict());
         }
         for mutation in &change.mutations {
             if mutation.kind == PackageMutationKind::Remove
@@ -1371,8 +1492,18 @@ fn build_draft_from_bytes(
     dependency_edges: Vec<PackageDependencyEdge>,
     mut source_set: Vec<PackageSourcePin>,
 ) -> Result<PackagePlanDraft, M4Error> {
-    for mutation in &mutations {
-        snapshot.check_target(&mutation.package_id)?;
+    for mutation in &mut mutations {
+        let id = &mutation.package_id;
+        snapshot.check_target(id)?;
+        if let Some((version, _)) = snapshot.replacements.get(id) {
+            if mutation.kind != PackageMutationKind::Install
+                || !matches!(mutation.source, Some(PackageSourcePin::Repository(_)))
+            {
+                return Err(local_conflict());
+            }
+            mutation.kind = PackageMutationKind::Replace;
+            mutation.from_version = Some(version.clone());
+        }
     }
     mutations.sort_by(|left, right| left.package_id.as_bytes().cmp(right.package_id.as_bytes()));
     source_set.sort_by(|left, right| {
@@ -1415,6 +1546,11 @@ fn build_draft_from_bytes(
             .iter()
             .filter(|(_, paths)| paths.len() > 1)
             .map(|(id, paths)| (id.clone(), paths.clone()))
+            .collect(),
+        local_replacements: snapshot
+            .replacements
+            .iter()
+            .map(|(id, (_, evidence))| (id.clone(), evidence.clone()))
             .collect(),
         removal_conflicts: Vec::new(),
         format_version: 1,
@@ -2001,6 +2137,7 @@ mod tests {
             root: PathBuf::new(),
             unlocked: BTreeMap::new(),
             local_paths: BTreeMap::new(),
+            replacements: BTreeMap::new(),
             absent_packages: BTreeSet::new(),
             package_manifest_hashes: BTreeMap::new(),
             path_identity_key: vec![1],

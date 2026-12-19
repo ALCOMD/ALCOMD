@@ -367,6 +367,7 @@ export interface PackageMutation {
 
 export interface PackageChangeSet {
     duplicatePackages?: { packageId: string; paths: string[] }[];
+    localReplacements?: { packageId: string; path: string }[];
     removalConflicts?: PackageRemovalConflict[];
     unityCompatibilityOverrides?: { packageId: string; version: string }[];
     formatVersion: 1;

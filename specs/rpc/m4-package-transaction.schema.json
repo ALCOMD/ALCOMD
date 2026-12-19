@@ -200,6 +200,31 @@
                         }
                     }
                 },
+                "localReplacements": {
+                    "type": "array",
+                    "maxItems": 1024,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "packageId",
+                            "path"
+                        ],
+                        "properties": {
+                            "packageId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "path": {
+                                "type": "string",
+                                "pattern": "^Packages/[^/]+$"
+                            }
+                        }
+                    }
+                },
                 "legacyRemovals": {
                     "type": "array", "maxItems": 4096,
                     "items": {

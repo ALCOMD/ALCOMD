@@ -1437,6 +1437,15 @@ class DeterministicGuiClient implements GuiRpcClient {
         if (query.has("planError")) return Promise.reject({ code: query.get("planError") === "1" ? "package_source_ambiguous" : query.get("planError") });
         const plan = packagePlan("install");
         plan.changeSet.mutations = [{ kind: "replace", packageId: params.packageId, source: null, fromVersion: "1.2.3", toVersion: params.versionRange ?? "1.3.0" }];
+        if (query.has("local-replacement")) {
+            const packageId = params.packageId;
+            plan.changeSet.duplicatePackages = [{ packageId: "com.example.duplicate", paths: ["Packages/com.example.duplicate", "Packages/Copy A"] }];
+            plan.changeSet.localReplacements = [{ packageId, path: "Packages/Manual copy" }];
+            plan.changeSet.mutations = [{ kind: "replace", packageId, fromVersion: "1.2.3", toVersion: "1.2.3", source: {
+                kind: "repository", repositoryId: "selected-repository", repositoryRevision: 1, sourceIdentity: HASH,
+                manifestFingerprint: HASH, packageId, version: "1.2.3", artifactUrl: "https://repository.test/archive.zip"
+            } }];
+        }
         if (query.has("legacy-removals")) {
 
             plan.changeSet.legacyRemovals = [

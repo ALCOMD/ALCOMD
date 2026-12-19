@@ -206,6 +206,29 @@ pub struct LegacyRemoval {
     pub fingerprint: [u8; 32],
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReplacement {
+    pub path: String,
+    pub identity: Vec<u8>,
+    #[serde(with = "sha256_hex")]
+    pub fingerprint: [u8; 32],
+}
+
+impl LocalReplacement {
+    pub fn folder(&self) -> Result<&str, M4Error> {
+        self.path
+            .strip_prefix("Packages/")
+            .filter(|name| {
+                !name.is_empty()
+                    && !matches!(*name, "." | "..")
+                    && !name.contains(['/', '\\', ':', '\0'])
+                    && !name.ends_with([' ', '.'])
+            })
+            .ok_or_else(|| M4Error::new(M4ErrorCode::PackageManifestInvalid))
+    }
+}
+
 fn package_change_set_version<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<u32, D::Error> {
@@ -228,6 +251,8 @@ pub struct PackageChangeSet {
     pub removal_conflicts: Vec<PackageRemovalConflict>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub duplicate_packages: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub local_replacements: std::collections::BTreeMap<String, LocalReplacement>,
     // Internal frozen filesystem evidence; never projected to the public DTO.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absent_removal_packages: Vec<String>,
@@ -284,6 +309,17 @@ impl PackageChangeSet {
                         && mutation.source.is_some()
                         && mutation.to_version.is_some()
                 })
+            })
+            || self.local_replacements.iter().any(|(id, evidence)| {
+                evidence.folder().is_err()
+                    || evidence.identity.is_empty()
+                    || self.duplicate_packages.contains_key(id)
+                    || !self.mutations.iter().any(|m| {
+                        m.package_id == *id
+                            && m.kind == PackageMutationKind::Replace
+                            && m.from_version.is_some()
+                            && matches!(m.source, Some(PackageSourcePin::Repository(_)))
+                    })
             })
             || self.duplicate_packages.len() > crate::MAX_PRESENTATION_PACKAGES
             || self.legacy_removals.len() > 4096
@@ -644,6 +680,7 @@ pub enum M4ErrorCode {
     PackageDependencyMissing,
     PackageDependencyConflict,
     PackageDuplicateId,
+    PackageLocalConflict,
     PackageUnityIncompatible,
     PackageSourceAmbiguous,
     PackageNotInstalled,
@@ -687,6 +724,7 @@ impl M4ErrorCode {
             Self::PackageRangeInvalid => "package_range_invalid",
             Self::PackageDependencyMissing => "package_dependency_missing",
             Self::PackageDuplicateId => "package_duplicate_id",
+            Self::PackageLocalConflict => "package_local_conflict",
             Self::PackageDependencyConflict => "package_dependency_conflict",
             Self::PackageUnityIncompatible => "package_unity_incompatible",
             Self::PackageSourceAmbiguous => "package_source_ambiguous",
@@ -1467,6 +1505,7 @@ mod tests {
         let mut change_set = PackageChangeSet {
             unity_compatibility_overrides: Vec::new(),
             duplicate_packages: Default::default(),
+            local_replacements: Default::default(),
             removal_conflicts: Vec::new(),
             absent_removal_packages: Vec::new(),
             legacy_reinstall_packages: Vec::new(),

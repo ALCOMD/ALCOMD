@@ -886,6 +886,7 @@ mod tests {
         let mut change_set = PackageChangeSet {
             unity_compatibility_overrides: Vec::new(),
             duplicate_packages: Default::default(),
+            local_replacements: Default::default(),
             removal_conflicts: Vec::new(),
             absent_removal_packages: Vec::new(),
             legacy_reinstall_packages: Vec::new(),

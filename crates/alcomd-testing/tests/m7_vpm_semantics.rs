@@ -3222,6 +3222,121 @@ async fn local_copies_do_not_block_unrelated_install_or_allow_ambiguous_changes(
 }
 
 #[tokio::test]
+async fn local_copies_require_explicit_repository_and_revalidate_edits() {
+    let access = AccessContext::local_owner();
+    for folder in [A, "manual-copy"] {
+        for version in ["1.0.0", "2.0.0"] {
+            let f = fixture(
+                "replace",
+                empty(),
+                vec![
+                    package(A, version, json!({})),
+                    package(B, "1.0.0", json!({A:"1.0.0"})),
+                ],
+                None,
+            )
+            .await;
+            seed(&f.root, &package(A, "1.0.0", json!({})));
+            let destination = f.root.join("Packages").join(A);
+            let original = f.root.join("Packages").join(folder);
+            if folder != A {
+                fs::rename(&destination, &original).expect("local package fixture");
+            }
+            fs::write(original.join("manual-only.txt"), b"local edits")
+                .expect("local package fixture");
+            let unrelated = f
+                .packages
+                .plan(&access, explicit_install(&f, B, "1.0.0"))
+                .await
+                .expect("local package fixture");
+            assert!(unrelated.change_set.local_replacements.is_empty());
+            let plan = f
+                .packages
+                .plan(&access, explicit_install(&f, A, version))
+                .await
+                .expect("local package fixture");
+            assert_eq!(
+                plan.change_set.local_replacements[A].path,
+                format!("Packages/{folder}")
+            );
+            assert_eq!(
+                plan.change_set.mutations[0].from_version.as_deref(),
+                Some("1.0.0")
+            );
+            assert_eq!(f.manifest(), empty());
+            assert!(original.join("sentinel.txt").is_file());
+            fs::write(original.join("manual-only.txt"), b"changed after review")
+                .expect("local package fixture");
+            let error = f
+                .packages
+                .apply_plan(&access, plan.plan_id, key("stale-review"))
+                .await
+                .expect_err("local edits invalidate review");
+            assert_eq!(error.code(), M4ErrorCode::PlanStale);
+            assert_eq!(f.manifest(), empty());
+            assert_eq!(
+                fs::read(original.join("manual-only.txt")).expect("local package fixture"),
+                b"changed after review"
+            );
+            let plan = f
+                .packages
+                .plan(&access, explicit_install(&f, A, version))
+                .await
+                .expect("local package fixture");
+            assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
+            assert_eq!(f.manifest()["locked"][A]["version"], version);
+            assert!(destination.join("package.json").is_file());
+            assert!(!original.join("manual-only.txt").exists());
+            assert_eq!(original.exists(), folder == A);
+        }
+    }
+}
+
+#[tokio::test]
+async fn local_copies_never_replace_ambiguous_occupied_or_upm_targets() {
+    let access = AccessContext::local_owner();
+    for conflict in ["duplicate", "occupied", "upm"] {
+        let f = fixture(
+            "blocked",
+            empty(),
+            vec![package(A, "1.0.0", json!({}))],
+            None,
+        )
+        .await;
+        seed(&f.root, &package(A, "1.0.0", json!({})));
+        let root = f.root.join("Packages");
+        fs::rename(root.join(A), root.join("manual")).expect("local package fixture");
+        match conflict {
+            "duplicate" => seed(&f.root, &package(A, "2.0.0", json!({}))),
+            "occupied" => {
+                seed(&f.root, &package(B, "2.0.0", json!({})));
+                fs::rename(root.join(B), root.join(A)).expect("local package fixture");
+            }
+            _ => fs::write(
+                root.join("manifest.json"),
+                json!({"dependencies":{A:"file:manual"}}).to_string(),
+            )
+            .expect("local package fixture"),
+        }
+        let err = f
+            .packages
+            .plan(&access, explicit_install(&f, A, "1.0.0"))
+            .await
+            .expect_err("unsafe replacement");
+        assert_eq!(
+            err.code(),
+            if conflict == "duplicate" {
+                M4ErrorCode::PackageDuplicateId
+            } else {
+                M4ErrorCode::PackageLocalConflict
+            }
+        );
+        assert!(root.join("manual/sentinel.txt").is_file());
+        assert_eq!(f.manifest(), empty());
+    }
+}
+
+#[tokio::test]
 async fn local_copies_protect_a_duplicate_in_the_old_dependency_cleanup_closure() {
     let graph = json!({
         "dependencies":{B:{"version":"1.0.0"}},
@@ -3256,4 +3371,47 @@ async fn local_copies_protect_a_duplicate_in_the_old_dependency_cleanup_closure(
     assert_eq!(f.manifest()["locked"][A], graph["locked"][A]);
     assert!(packages.join(A).join("sentinel.txt").is_file());
     assert!(copy.join("package.json").is_file());
+}
+
+#[tokio::test]
+async fn local_copies_in_bulk_replace_only_the_explicit_repository_target() {
+    let f = fixture(
+        "bulk-local",
+        empty(),
+        vec![
+            package(A, "1.0.0", json!({})),
+            package(B, "1.0.0", json!({D:"1.0.0"})),
+        ],
+        None,
+    )
+    .await;
+    for id in [A, D] {
+        seed(&f.root, &package(id, "1.0.0", json!({})));
+    }
+    let mut intent = install_intent(A, "1.0.0");
+    if let PackageBulkIntent::Install { source, .. } = &mut intent {
+        *source = Some(PackageSourceSelector::Repository {
+            repository_id: f.repository.to_string(),
+        });
+    }
+    let plan = f
+        .packages
+        .plan(
+            &AccessContext::local_owner(),
+            bulk(&f, vec![intent, install_intent(B, "1.0.0")]),
+        )
+        .await
+        .expect("bulk review");
+    assert_eq!(plan.change_set.local_replacements.len(), 1);
+    assert!(plan.change_set.local_replacements.contains_key(A));
+    assert_eq!(apply(&f, plan).await.state, OperationState::Succeeded);
+    assert!(f.manifest()["locked"].get(A).is_some());
+    assert!(f.manifest()["locked"].get(D).is_none());
+    assert!(
+        f.root
+            .join("Packages")
+            .join(D)
+            .join("sentinel.txt")
+            .is_file()
+    );
 }

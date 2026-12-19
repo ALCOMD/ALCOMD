@@ -721,7 +721,13 @@ GUI依据Core候选的可选`manualUnityOverrideAllowed`资格展示确认，取
 
 `changeSet.duplicatePackages` 可选，逐项返回 `packageId` 和 `paths`（项目相对目录数组）。
 无关安装保留各副本及锁记录，依赖清理同时保留各副本所需依赖。需要选取或修改歧义副本时
-返回 `package_duplicate_id`。
+返回 `package_duplicate_id`。仅在明确指定仓库的安装意图（含批量中的安装）下，单个
+未锁定且清单 ID 匹配的包可被替换。即使版本相同，也生成 `replace` 变更。
+`changeSet.localReplacements` 可选，逐项返回 `packageId` 和将移除的项目相对目录 `path`。
+版本与所选仓库见对应变更，MCP 的来源见 `sources`。确认前必须独立展示，不能混入旧资产清理。
+目录冲突、Unity 依赖占用或无法安全固定本地内容时返回 `package_local_conflict`。
+Core 在计划内固定目录身份和内容摘要，不对外发送。Apply 重新校验并在暂存验证完成后备份旧目录，
+按 ID 发布并更新锁，失败时按原路径回滚。未指定仓库、间接依赖和解析操作不授予替换权。
 
 普通包安装、更新和解析计划处理 VPM 的 `legacyFiles`、`legacyFolders` 和
 `legacyPackages`。Plan 使用固定来源元数据清单，依据项目相对路径和 GUID 匹配旧资产，

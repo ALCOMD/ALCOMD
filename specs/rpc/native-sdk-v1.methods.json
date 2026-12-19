@@ -161,6 +161,7 @@
             "package_integrity_mismatch",
             "package_intent_conflict",
             "package_legacy_cleanup_required",
+            "package_local_conflict",
             "package_manifest_invalid",
             "package_not_found",
             "package_not_installed",

@@ -437,7 +437,7 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
                         <p>{t("Review the changes ALCOMD will make to this project.")}</p>
                         {plan.changeSet.unityCompatibilityOverrides?.map((item) => <p className="package-compatibility-warning package-review-notice" key={item.packageId}>{t("{package} {version} does not support this project's Unity version. Continuing may prevent the project from working correctly.", { package: packageName(item.packageId), version: item.version })}</p>)}
                         {plan.changeSet.removalConflicts?.length ? <p className="package-review-notice">{t("Continuing will leave these installed packages without required dependencies.")}</p> : null}
-                        <div className="package-change-groups">{changeGroups.map((group) => <ul className="change-list" key={group.kind}>{group.items.map((mutation) => <li key={mutation.packageId}><PackageChangeDescription mutation={mutation} name={packageName(mutation.packageId)} /></li>)}</ul>)}</div>
+                        <div className="package-change-groups">{changeGroups.map((group) => <ul className="change-list" key={group.kind}>{group.items.map((mutation) => <li key={mutation.packageId}><PackageChangeDescription mutation={mutation} name={packageName(mutation.packageId)} localPath={plan.changeSet.localReplacements?.find((entry) => entry.packageId === mutation.packageId)?.path} /></li>)}</ul>)}</div>
                         {plan.changeSet.removalConflicts?.length ? <section aria-label={t("Dependency conflicts")} className="package-plan-conflicts">
                             <h3>{t("Dependency conflicts")}</h3>
                             <ul className="package-conflict-list">{plan.changeSet.removalConflicts.map((conflict) => <li key={conflict.packageId}><p><Translated message="These packages still need {package}: {dependents}." values={{ package: <strong title={conflict.packageId}>{packageName(conflict.packageId)}</strong>, dependents: <strong>{new Intl.ListFormat(locale, { type: "conjunction" }).format(conflict.requiredBy.map((required) => packageName(required.packageId)))}</strong> }} /></p></li>)}</ul>
@@ -459,7 +459,14 @@ export function PackageActions({ client, project, packageNames, onChanged, selec
     );
 }
 
-function PackageChangeDescription({ mutation, name }: { mutation: PackageMutation; name: string }) {
+function PackageChangeDescription({ mutation, name, localPath }: { mutation: PackageMutation; name: string; localPath: string | undefined }) {
+    const { t } = useTranslation();
+    if (localPath !== undefined && mutation.source?.kind === "repository") return <div className="package-review-notice">
+        <strong>{t("Replace local package with the same ID")}</strong>
+        <p>{mutation.packageId} {mutation.fromVersion} → {mutation.toVersion}</p>
+        <p>{t("Repository")} <code>{mutation.source.repositoryId}</code></p>
+        <p>{t("Folder to remove")} <code>{localPath}</code></p>
+    </div>;
     const values = { package: <strong className="package-change-name" title={mutation.packageId}>{name}</strong> };
     if (mutation.kind === "remove") return <p><Translated message="Remove {package}." values={values} /></p>;
     if (mutation.toVersion == null) return <p><Translated message="Change {package}." values={values} /></p>;
@@ -1524,7 +1531,7 @@ function safeError(caught: unknown): RpcError {
 
 function humanize(value: string): string { return value.replaceAll("_", " "); }
 function packageErrorMessage(error: RpcError): string {
-    if (error.code === "package_duplicate_id") return requestErrorMessage(error.code);
+    if (["package_duplicate_id", "package_local_conflict", "package_dependency_conflict"].includes(error.code)) return requestErrorMessage(error.code);
     if (["plan_stale", "project_revision_conflict", "resource_revision_conflict", "revision_conflict"].includes(error.code)) {
         return "This project changed while the package changes were being prepared. Refresh the package list and try again.";
     }

@@ -217,7 +217,8 @@ pub(super) async fn execute(
             if response.plan.change_set.mutations.iter().any(|mutation| mutation.source.is_some()) {
                 return Err(Failure::InvalidCore);
             }
-            let message = format!("Review package plan {} and confirm before applying. The project has not been changed.", response.plan.plan_id);
+            let changes = &response.plan.change_set;
+            let message = format!("Review package plan {} and confirm before applying. {} duplicate package IDs are preserved. {} same-ID local folders will be replaced. Check their paths and selected sources. The project has not been changed.", response.plan.plan_id, changes.duplicate_packages.len(), changes.local_replacements.len());
             let data = serde_json::to_value(response).map_err(|_| Failure::InvalidCore)?;
             Ok(success(snake(data), message, true))
         }),

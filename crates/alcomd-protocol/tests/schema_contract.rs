@@ -1841,6 +1841,27 @@ fn m4_package_change_set_exposes_only_reviewable_legacy_removal_fields() {
 }
 
 #[test]
+fn local_package_review_does_not_expose_private_evidence() {
+    let contract = schema("m4-package-transaction");
+    let mut value = json!({
+        "formatVersion":1,"mutations":[],"dependencyEdges":[],"vpmManifestSha256":"0".repeat(64),
+        "duplicatePackages":[{"packageId":"com.example.A","paths":["Packages/com.example.A","Packages/Copy"]}],
+        "localReplacements":[{"packageId":"com.example.B","path":"Packages/Local"}]
+    });
+    for key in ["duplicatePackages", "localReplacements"] {
+        assert_eq!(
+            contract["$defs"]["changeSet"]["properties"][key]["items"]["additionalProperties"],
+            false
+        );
+    }
+    let decoded: alcomd_protocol::PackageChangeSet =
+        serde_json::from_value(value.clone()).expect("review");
+    assert_eq!(serde_json::to_value(decoded).expect("round trip"), value);
+    value["localReplacements"][0]["identity"] = json!([1, 2]);
+    assert!(serde_json::from_value::<alcomd_protocol::PackageChangeSet>(value).is_err());
+}
+
+#[test]
 fn removal_conflicts_are_reviewable_bounded_and_omitted_when_empty() {
     let contract = schema("m4-package-transaction");
     let conflict = &contract["$defs"]["changeSet"]["properties"]["removalConflicts"];

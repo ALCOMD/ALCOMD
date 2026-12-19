@@ -664,3 +664,11 @@ unsafe/平台 API、公共 RPC/DB/permission 变化或进入 M5 都必须再次�
   补充真实 filesystem kill/restart matrix 覆盖 `archive_ready`、`prepared`、旧包 backup rename、
   新包 publish、VPM manifest atomic replace 与 `filesystem_committed`，均复用原 OperationId、Plan
   和幂等键恢复。metadata test-reference gate 已永久加入。M4 正式完成，尚未进入 M5。
+
+## 同 ID 本地包的计划与事务
+
+2026-12-19，#24、#25。所有者批准在 v1 原位增加可选的重复包与替换预览和两种错误码。无数据库结构、权限或迁移清单变更。请求格式不变，响应增加字段，严格限制字段或错误枚举的客户端须同步更新。
+
+Core 以清单 ID 收集 Packages 的目录，保留各副本依赖用于清理。无关包可继续安装。重复 ID 不能充当依赖提供者或替换目标。仅明确指定仓库的安装可替换一个未锁定的同 ID 包。普通安装的自动来源选择不产生替换授权。GUI 在只有一个仓库时仍允许显式选择。确认前列出待移除目录、版本和来源，旧资源另列。CLI、MCP 和 SDK 共用同一计划。
+
+替换沿用 Apply 的归档验证、备份、发布、清单提交和恢复。旧目录的身份、内容摘要只留在 Core。失败时按原目录名恢复。39 项 VPM 语义、24 项旧资源集成和 61 项 RPC 合同测试通过，含同版、不同版、异名、取消、过期、目标冲突、批量替换和依赖清理。另以暂存目录缺失注入发布失败，连续两次恢复验证本地修改仍在。Windows 平台和 VPM 单元测试共 7 项因无法创建符号链接（1314）未通过。

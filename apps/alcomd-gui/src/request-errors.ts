@@ -117,8 +117,12 @@ export function requestErrorMessage(code: string): string {
             return "This extension source is invalid or unsupported. Check the source URL and format.";
         case "extension_source_unavailable":
             return "The extension source could not be downloaded. Check the connection and try again.";
+        case "package_dependency_conflict":
+            return "The requested package conflicts with an installed dependency or local package. Check versions and select a repository for replacement.";
         case "package_duplicate_id":
             return "Multiple folders have the same package ID. Resolve the duplicate before changing this package or its dependents.";
+        case "package_local_conflict":
+            return "Cannot safely replace the local package. Check the destination folder, links and Unity dependencies.";
         case "package_download_too_large":
             return "The download exceeds the allowed size.";
         case "extension_manifest_invalid":

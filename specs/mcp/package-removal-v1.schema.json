@@ -355,6 +355,31 @@
                         }
                     }
                 },
+                "local_replacements": {
+                    "type": "array",
+                    "maxItems": 1024,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "package_id",
+                            "path"
+                        ],
+                        "properties": {
+                            "package_id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                            },
+                            "path": {
+                                "type": "string",
+                                "pattern": "^Packages/[^/]+$"
+                            }
+                        }
+                    }
+                },
                 "legacy_removals": {
                     "type": "array",
                     "maxItems": 4096,
@@ -1257,6 +1282,7 @@
                         "package_integrity_mismatch",
                         "package_intent_conflict",
                         "package_legacy_cleanup_required",
+                        "package_local_conflict",
                         "project_delete_plan_not_found",
                         "project_delete_plan_stale",
                         "project_delete_recovery_required",

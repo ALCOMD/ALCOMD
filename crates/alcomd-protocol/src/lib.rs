@@ -283,6 +283,7 @@ pub mod error_code {
     pub const PACKAGE_RANGE_INVALID: &str = "package_range_invalid";
     pub const PACKAGE_DEPENDENCY_MISSING: &str = "package_dependency_missing";
     pub const PACKAGE_DUPLICATE_ID: &str = "package_duplicate_id";
+    pub const PACKAGE_LOCAL_CONFLICT: &str = "package_local_conflict";
     pub const PACKAGE_DEPENDENCY_CONFLICT: &str = "package_dependency_conflict";
     pub const PACKAGE_UNITY_INCOMPATIBLE: &str = "package_unity_incompatible";
     pub const PACKAGE_SOURCE_AMBIGUOUS: &str = "package_source_ambiguous";
@@ -1938,6 +1939,13 @@ pub struct PackageDuplicate {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageLocalReplacement {
+    pub package_id: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackageChangeSet {
     #[serde(deserialize_with = "package_change_set_version")]
     pub format_version: u32,
@@ -1947,6 +1955,8 @@ pub struct PackageChangeSet {
     pub removal_conflicts: Vec<PackageRemovalConflict>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub duplicate_packages: Vec<PackageDuplicate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_replacements: Vec<PackageLocalReplacement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legacy_removals: Vec<PackageLegacyRemoval>,
     pub vpm_manifest_sha256: String,

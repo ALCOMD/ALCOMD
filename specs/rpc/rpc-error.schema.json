@@ -59,6 +59,7 @@
                 "package_dependency_missing",
                 "package_dependency_conflict",
                 "package_duplicate_id",
+                "package_local_conflict",
                 "package_unity_incompatible",
                 "package_source_ambiguous",
                 "package_source_changed",

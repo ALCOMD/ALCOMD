@@ -77,13 +77,12 @@ impl<S: M4Store + StateStore> M4PackageAdapter for PackageEngine<S> {
         } else {
             None
         };
-        let (project, snapshot) = inspect_current_package_project(&self.reader, project).await?;
-        if let Some(id) = &request.package_id {
-            snapshot.check_target(id)?;
-        }
-        for intent in &request.bulk_intents {
-            snapshot.check_target(intent.package_id())?;
-        }
+        let inputs = request.clone();
+        let (project, snapshot) =
+            inspect_current_package_project(&self.reader, project, move |snapshot| {
+                snapshot.prepare_local_inputs(&inputs)
+            })
+            .await?;
         let draft = if request.action == PlanAction::Reinstall {
             prepare_reinstall(&self.cache, &snapshot, &project, &catalog, &request).await?
         } else if request.action == PlanAction::Bulk {
@@ -937,6 +936,8 @@ impl<S: M4Store + StateStore> PackageEngine<S> {
         )
         .and_then(|()| {
             if read_regular_file(&manifest_path, crate::PROJECT_MANIFEST_LIMIT)? != current_manifest
+                || (!plan.change_set.local_replacements.is_empty()
+                    && hash_file(&upm_path)? != upm_before)
             {
                 return stale("project_snapshot_changed");
             }
@@ -1170,6 +1171,7 @@ fn verify_recovery_root(root: &Path, expected_identity: &[u8]) -> Result<(), M4E
 async fn inspect_current_package_project(
     reader: &VpmReader,
     mut project: ProjectRecord,
+    check_local: impl FnOnce(&mut crate::ProjectPackageSnapshot) -> Result<(), M4Error> + Send + 'static,
 ) -> Result<(ProjectRecord, crate::ProjectPackageSnapshot), M4Error> {
     let observation = reader
         .inspect_project(project.observation.root_path.clone())
@@ -1188,7 +1190,11 @@ async fn inspect_current_package_project(
     project.observation = observation;
     let snapshot = tokio::task::spawn_blocking({
         let project = project.clone();
-        move || inspect_package_project(&project)
+        move || {
+            let mut snapshot = inspect_package_project(&project)?;
+            check_local(&mut snapshot)?;
+            Ok::<_, M4Error>(snapshot)
+        }
     })
     .await
     .map_err(|cause| M4Error::new(M4ErrorCode::Internal).with_source(cause))??;
@@ -1207,7 +1213,11 @@ async fn revalidate(
             "project_revision_changed",
         ));
     }
-    let (_, snapshot) = inspect_current_package_project(reader, project.clone()).await?;
+    let replacements = plan.change_set.local_replacements.clone();
+    let (_, snapshot) = inspect_current_package_project(reader, project.clone(), move |snapshot| {
+        snapshot.verify_replacements(&replacements)
+    })
+    .await?;
     if snapshot.fingerprint != plan.project_snapshot_fingerprint {
         return Err(M4Error::with_subreason(
             M4ErrorCode::PlanStale,
@@ -2029,12 +2039,28 @@ fn replace_packages(
             continue;
         }
         let backup_target = backup.join(&mutation.package_id);
-        match std::fs::symlink_metadata(&target) {
+        let replacement = plan.change_set.local_replacements.get(&mutation.package_id);
+        let original = if let Some(evidence) = replacement {
+            let original = packages_root.join(evidence.folder()?);
+            if original != target {
+                require_absent(&target)?;
+            }
+            if alcomd_platform::file_identity_key(&original).ok().as_ref()
+                != Some(&evidence.identity)
+                || crate::plan::tree_fingerprint(&original)? != evidence.fingerprint
+            {
+                return stale("project_snapshot_changed");
+            }
+            original
+        } else {
+            target.clone()
+        };
+        match std::fs::symlink_metadata(&original) {
             Ok(_) if mutation.kind == PackageMutationKind::Install => {
                 return Err(M4Error::new(M4ErrorCode::ProjectChangedDuringApply));
             }
             Ok(metadata) if metadata.is_dir() && !is_link_or_reparse(&metadata) => {
-                std::fs::rename(&target, &backup_target).map_err(|cause| {
+                std::fs::rename(&original, &backup_target).map_err(|cause| {
                     M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause)
                 })?;
                 sync_directories(&[packages_root, backup])?;
@@ -2051,6 +2077,17 @@ fn replace_packages(
             }
         }
         if mutation.kind != PackageMutationKind::Remove {
+            if let Some(evidence) = replacement {
+                require_absent(&target)?;
+                if alcomd_platform::file_identity_key(&backup_target)
+                    .ok()
+                    .as_ref()
+                    != Some(&evidence.identity)
+                    || crate::plan::tree_fingerprint(&backup_target)? != evidence.fingerprint
+                {
+                    return stale("project_snapshot_changed");
+                }
+            }
             std::fs::rename(staging.join(&mutation.package_id), &target)
                 .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
             sync_directories(&[packages_root, staging])?;
@@ -2318,15 +2355,23 @@ fn rollback_attempt(
                 })?;
             }
         } else if old.exists() {
-            if target.exists() && !rolled_target.exists() {
+            let replacement = plan.change_set.local_replacements.get(&mutation.package_id);
+            let original = if let Some(evidence) = replacement {
+                packages_root.join(evidence.folder()?)
+            } else {
+                target.clone()
+            };
+            let staged = attempt.join("staging").join(&mutation.package_id);
+            if target.exists()
+                && !rolled_target.exists()
+                && (replacement.is_none() || !staged.exists())
+            {
                 std::fs::rename(&target, &rolled_target).map_err(|cause| {
                     M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause)
                 })?;
             }
-            if target.exists() {
-                return Err(M4Error::new(M4ErrorCode::RecoveryRequired));
-            }
-            std::fs::rename(&old, &target)
+            require_absent(&original).map_err(|_| M4Error::new(M4ErrorCode::RecoveryRequired))?;
+            std::fs::rename(&old, &original)
                 .map_err(|cause| M4Error::new(M4ErrorCode::RecoveryRequired).with_source(cause))?;
         }
     }
@@ -2742,6 +2787,48 @@ mod tests {
             b"old manifest"
         );
         std::fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn missing_staged_payload_restores_local_edits_to_the_original_folder() {
+        for folder in ["com.example.fixture", "manual"] {
+            let root = temporary_root("local-rollback");
+            let packages = root.join("Packages");
+            let original = packages.join(folder);
+            let attempt = root.join("Library/ALCOMD/transactions/operation/attempt-1");
+            let backup = attempt.join("backup");
+            let staging = attempt.join("staging");
+            for dir in [&original, &backup, &staging] {
+                std::fs::create_dir_all(dir).expect("fixture directory");
+            }
+            let manifest = packages.join("vpm-manifest.json");
+            std::fs::write(&manifest, b"old manifest").expect("manifest");
+            std::fs::write(original.join("local.txt"), b"local edits").expect("edits");
+            let mut plan = plan(PackageMutationKind::Replace);
+            plan.change_set.local_replacements.insert(
+                "com.example.fixture".into(),
+                alcomd_application::LocalReplacement {
+                    path: format!("Packages/{folder}"),
+                    fingerprint: crate::plan::tree_fingerprint(&original).expect("tree"),
+                    identity: alcomd_platform::file_identity_key(&original).expect("identity"),
+                },
+            );
+            replace_packages(&packages, &staging, &backup, &attempt, &plan, None)
+                .expect_err("missing staged directory after backup");
+            assert!(backup.join("com.example.fixture/local.txt").is_file());
+            for _ in 0..2 {
+                rollback_attempt(&packages, &manifest, &attempt, &plan).expect("recover");
+                assert_eq!(
+                    std::fs::read(original.join("local.txt")).expect("restored"),
+                    b"local edits"
+                );
+                assert_eq!(
+                    std::fs::read(&manifest).expect("unchanged"),
+                    b"old manifest"
+                );
+            }
+            std::fs::remove_dir_all(root).expect("remove fixture");
+        }
     }
 
     #[test]
@@ -3562,6 +3649,7 @@ mod tests {
             change_set: PackageChangeSet {
                 unity_compatibility_overrides: Vec::new(),
                 duplicate_packages: Default::default(),
+                local_replacements: Default::default(),
                 removal_conflicts: Vec::new(),
                 absent_removal_packages: Vec::new(),
                 legacy_reinstall_packages: Vec::new(),

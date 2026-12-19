@@ -422,6 +422,7 @@ pub(super) fn create_package_plan_inner(
             "mutations": mutations,
             "dependencyEdges": changes.dependency_edges,
             "duplicatePackages": changes.duplicate_packages,
+            "localReplacements": changes.local_replacements.iter().map(|(id,item)| (id, &item.path)).collect::<std::collections::BTreeMap<_,_>>(),
             "removalConflicts": changes.removal_conflicts,
             "unityCompatibilityOverrides": changes.unity_compatibility_overrides,
             "legacyPackages": changes.legacy_packages,

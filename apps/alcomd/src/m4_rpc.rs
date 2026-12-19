@@ -298,6 +298,15 @@ pub(super) fn plan_to_rpc(value: app::PackagePlanRecord) -> rpc::PackagePlan {
                 .into_iter()
                 .map(|(package_id, paths)| rpc::PackageDuplicate { package_id, paths })
                 .collect(),
+            local_replacements: value
+                .change_set
+                .local_replacements
+                .iter()
+                .map(|(id, item)| rpc::PackageLocalReplacement {
+                    package_id: id.clone(),
+                    path: item.path.clone(),
+                })
+                .collect(),
             removal_conflicts: value
                 .change_set
                 .removal_conflicts

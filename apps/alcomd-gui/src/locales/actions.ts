@@ -702,9 +702,25 @@ export const actionMessages: TranslationTable = {
         "zh-CN": "软件包 ID 重复。以下目录将保留。",
         "ja-JP": "パッケージ ID が重複しています。次のフォルダーは保持されます。"
     },
+    "Replace local package with the same ID": {
+        "zh-CN": "替换同 ID 的本地软件包",
+        "ja-JP": "同じ ID のローカルパッケージを置き換える"
+    },
+    "The requested package conflicts with an installed dependency or local package. Check versions and select a repository for replacement.": {
+        "zh-CN": "所选软件包与已安装的依赖或本地软件包冲突。请检查版本，如需替换本地软件包，请选择仓库。",
+        "ja-JP": "インストール済みの依存関係またはローカルパッケージと競合します。バージョンを確認し、置き換える場合はリポジトリを選択してください。"
+    },
+    "Folder to remove": {
+        "zh-CN": "将移除的目录",
+        "ja-JP": "削除するフォルダー"
+    },
     "Multiple folders have the same package ID. Resolve the duplicate before changing this package or its dependents.": {
         "zh-CN": "多个目录声明了相同的软件包 ID。请先处理重复的副本，再更改此软件包或依赖它的软件包。",
         "ja-JP": "同じパッケージ ID のフォルダーが複数あります。変更する前に重複を解消してください。"
+    },
+    "Cannot safely replace the local package. Check the destination folder, links and Unity dependencies.": {
+        "zh-CN": "无法安全替换本地软件包。请检查目标目录、链接和 Unity 依赖。",
+        "ja-JP": "ローカルパッケージを安全に置き換えられません。保存先、リンク、Unity の依存関係を確認してください。"
     },
     "Continuing will leave these installed packages without required dependencies.": {
         "zh-CN": "继续卸载会使以下已安装的软件包缺少必需的依赖。",
