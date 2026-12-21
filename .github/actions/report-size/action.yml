@@ -1,0 +1,32 @@
+name: Report product size
+description: Compare hosted builds of the same architecture without gating CI.
+inputs:
+  fixture-bytes:
+    description: Verified native package size from the platform fixture
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the latest size report from main
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: target/ci/product-size.json
+        key: product-size-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: product-size-${{ runner.os }}-${{ runner.arch }}-
+    - name: Compare the four programs and verified package
+      shell: bash
+      id: report
+      env:
+        FIXTURE_BYTES: ${{ inputs.fixture-bytes }}
+      run: |
+        python -B scripts/test_build_size.py
+        python scripts/report_build_size.py --baseline target/ci/product-size.json --output target/ci/product-size.json
+    - name: Save the main branch comparison point
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.report.outputs.complete == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: target/ci/product-size.json
+        key: product-size-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
