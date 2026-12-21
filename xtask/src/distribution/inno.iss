@@ -34,6 +34,8 @@ RestartApplications=no
 ChangesEnvironment=yes
 ChangesAssociations=yes
 SetupLogging=yes
+Compression=lzma2/ultra
+SolidCompression=yes
 UninstallDisplayIcon={app}\@GUI_NAME@.exe
 OutputBaseFilename=@FAMILY_NAME@_@APP_VERSION@_windows_x86_64_setup
 

@@ -88,6 +88,14 @@ alcomd-updater = { path = "apps/alcomd-updater" }
 alcomd-import = { path = "crates/alcomd-import" }
 alcomd-testing = { path = "crates/alcomd-testing" }
 
+# Optimize the shipped programs together with their dependencies. Keep unwinding
+# enabled so task failures and cleanup retain their normal release behavior.
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "none"
+codegen-units = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"

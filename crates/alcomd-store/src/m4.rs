@@ -1269,11 +1269,13 @@ fn decode_plan(row: &Row<'_>) -> rusqlite::Result<PackagePlanRecord> {
     let project_revision = positive_revision(row.get(5)?)?;
     let project_snapshot_fingerprint = digest(row.get(6)?)?;
     let change_set_fingerprint = digest(row.get(7)?)?;
+    // Keep SQLite's TEXT and UTF-8 checks without allocating two temporary JSON strings.
+    let json = |index: usize| row.get_ref(index)?.as_str().map_err(|_| invalid_query());
     let change_set: PackageChangeSet =
-        serde_json::from_str(&row.get::<_, String>(8)?).map_err(|_| invalid_query())?;
+        serde_json::from_str(json(8)?).map_err(|_| invalid_query())?;
     change_set.validate_bounds().map_err(|_| invalid_query())?;
     let source_set: Vec<PackageSourcePin> =
-        serde_json::from_str(&row.get::<_, String>(9)?).map_err(|_| invalid_query())?;
+        serde_json::from_str(json(9)?).map_err(|_| invalid_query())?;
     let apply_operation_id = row
         .get::<_, Option<String>>(10)?
         .map(|value| OperationId::parse(&value).map_err(|_| invalid_query()))
@@ -1465,4 +1467,37 @@ fn store_error(source: rusqlite::Error) -> M4Error {
 
 fn internal() -> M4Error {
     M4Error::new(M4ErrorCode::Internal)
+}
+
+#[test]
+fn stored_plan_json_requires_valid_text_and_closed_fields() -> rusqlite::Result<()> {
+    let database = Connection::open_in_memory()?;
+    let changes = serde_json::json!({
+        "formatVersion":1, "mutations":[], "dependencyEdges":[],
+        "vpmManifestSha256":"0".repeat(64)
+    })
+    .to_string();
+    let id = PlanId::new().to_string();
+    let mut query = database.prepare(
+        "SELECT ?1, ?2, ?3, 'resolve', 'unapplied', 1, zeroblob(32), zeroblob(32),
+                ?4, ?5, NULL, 0",
+    )?;
+    let mut decode = |changes: &dyn rusqlite::ToSql, sources: &dyn rusqlite::ToSql| {
+        query.query_row(
+            params![
+                id,
+                PrincipalId::LOCAL_OWNER,
+                alcomd_application::ProjectId::new().to_string(),
+                changes,
+                sources
+            ],
+            decode_plan,
+        )
+    };
+    assert!(decode(&changes, &"[]").is_ok());
+    assert!(decode(&changes.as_bytes(), &"[]").is_err());
+    assert!(decode(&changes, &b"[]".as_slice()).is_err());
+    assert!(decode(&changes, &"[").is_err());
+    assert!(decode(&"{}", &"[]").is_err());
+    Ok(())
 }

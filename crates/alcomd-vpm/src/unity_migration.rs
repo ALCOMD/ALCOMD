@@ -1485,7 +1485,10 @@ fn read_preparation_artifact(
     if evidence.preparation_artifact_sha256 != Some(Sha256::digest(&bytes).into()) {
         return Err(error(M7UnityMigrationErrorCode::RecoveryRequired));
     }
-    let artifact: MigrationPreparationArtifact = serde_json::from_slice(&bytes)
+    // Use the same text deserializer as stored package and project creation plans.
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|cause| error(M7UnityMigrationErrorCode::RecoveryRequired).with_source(cause))?;
+    let artifact: MigrationPreparationArtifact = serde_json::from_str(text)
         .map_err(|cause| error(M7UnityMigrationErrorCode::RecoveryRequired).with_source(cause))?;
     if artifact.version != 1
         || artifact.operation_id != operation_id.to_string()
