@@ -124,22 +124,42 @@ begin
     Log('Could not remove shortcut ' + Path + ': ' + SysErrorMessage(DLLGetLastError));
 end;
 
-procedure PublishShortcut(Receipt, Candidate, Destination: String);
-var Previous, Digest, NewDigest: String; Recorded, Renamed, Missing: Boolean;
+const MoveFileReplaceExisting = 1;
+
+function MoveShortcutFile(Source, Destination: String; Flags: Cardinal): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function PublishShortcut(Receipt, Candidate, Destination: String): Boolean;
+var Previous, Digest, NewDigest, Staged: String;
+  Recorded, Renamed, Missing: Boolean;
 begin
+  Result := False;
   if not PlainFile(Candidate) then Exit;
-  Recorded := ReadShortcut(Receipt, Destination, Previous, Digest);
-  Renamed := Recorded and (CompareText(Previous, Destination) <> 0);
   Missing := EntryIsMissing(Destination);
-  if not Missing and (not Recorded or Renamed or not PlainFileMatches(Destination, Digest)) then begin
-    Log('Keeping an existing shortcut without matching ownership: ' + Destination);
+  if not Missing and not PlainFile(Destination) then begin
+    Log('Not a regular shortcut: ' + Destination);
     Exit;
   end;
-  NewDigest := Lowercase(GetSHA256OfFile(Candidate));
-  if not FileCopy(Candidate, Destination, Missing) then begin
+  Recorded := ReadShortcut(Receipt, Destination, Previous, Digest);
+  try
+    NewDigest := Lowercase(GetSHA256OfFile(Candidate));
+  except
+    Log('Could not verify shortcut candidate: ' + GetExceptionMessage);
+    Exit;
+  end;
+  { Replace the selected directory entry without writing through an existing link. }
+  Staged := Destination + '.' + ExtractFileName(ExpandConstant('{tmp}')) + '.tmp';
+  if not FileCopy(Candidate, Staged, True) then begin
+    Log('Could not stage shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
+    Exit;
+  end;
+  if not MoveShortcutFile(Staged, Destination, MoveFileReplaceExisting) then begin
     Log('Could not install shortcut ' + Destination + ': ' + SysErrorMessage(DLLGetLastError));
+    RetireShortcut(Staged, NewDigest);
     Exit;
   end;
+  Renamed := Recorded and (CompareText(Previous, Destination) <> 0);
+  Log('Installed shortcut: ' + Destination);
   if not PlainFileMatches(Destination, NewDigest) then begin
     Log('Shortcut changed during installation: ' + Destination);
     Exit;
@@ -153,7 +173,9 @@ begin
     { Keep the old receipt for a later repair if the old file is locked. }
     if RegWriteStringValue(HKA64, IntegrationKey, Receipt, Digest + '|' + Previous) then
       RetireShortcut(Destination, NewDigest);
+    Exit;
   end;
+  Result := True;
 end;
 
 procedure RemoveShortcut(Receipt, Destination: String);
@@ -197,9 +219,13 @@ procedure InstallIntegration;
 var Owner: String;
 begin
   if RegQueryStringValue(HKA64, IntegrationKey, 'Root', Owner) and
-    (CompareText(Owner, ExpandConstant('{app}')) <> 0) then Exit;
+    (CompareText(Owner, ExpandConstant('{app}')) <> 0) then begin
+    if not WizardNoIcons then ShortcutFailure := CustomMessage('ShortcutOwnerConflict');
+    Exit;
+  end;
   if not RegWriteStringValue(HKA64, IntegrationKey, 'Root', ExpandConstant('{app}')) then begin
     Log('Could not record integration ownership. Existing integration was left unchanged.');
+    if not WizardNoIcons then ShortcutFailure := CustomMessage('ShortcutWriteFailed');
     Exit;
   end;
   CliPathAvailable := InstallCliPath;
@@ -208,10 +234,14 @@ begin
     RemoveShortcut('StartMenu', StartMenuLink);
     RemoveShortcut('Desktop', DesktopLink);
   end else begin
-    PublishShortcut('StartMenu', ExpandConstant('{tmp}\product-start-menu.lnk'), StartMenuLink);
-    if WizardIsTaskSelected('desktopicon') then
-      PublishShortcut('Desktop', ExpandConstant('{tmp}\product-desktop.lnk'), DesktopLink)
-    else
+    if not PublishShortcut('StartMenu', ExpandConstant('{tmp}\product-start-menu.lnk'), StartMenuLink) then
+      ShortcutFailure := CustomMessage('ShortcutWriteFailed') + #13#10 + StartMenuLink;
+    if WizardIsTaskSelected('desktopicon') then begin
+      if not PublishShortcut('Desktop', ExpandConstant('{tmp}\product-desktop.lnk'), DesktopLink) then begin
+        if ShortcutFailure = '' then ShortcutFailure := CustomMessage('ShortcutWriteFailed');
+        ShortcutFailure := ShortcutFailure + #13#10 + DesktopLink;
+      end;
+    end else
       RemoveShortcut('Desktop', DesktopLink);
   end;
   ReconcileAssociations(False);

@@ -50,7 +50,7 @@ Name: "{tmp}\product-start-menu"; Filename: "{app}\runtime\@GUI_NAME@.exe"; AppU
 Name: "{tmp}\product-desktop"; Filename: "{app}\runtime\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Tasks: desktopicon; Flags: uninsneveruninstall
 
 [Run]
-Filename: "{app}\runtime\@GUI_NAME@.exe"; WorkingDir: "{app}\runtime"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\runtime\@GUI_NAME@.exe"; WorkingDir: "{app}\runtime"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShortcutsReady
 
 [Code]
 const
@@ -70,6 +70,7 @@ var
   ShutdownHandle: Integer;
   ApprovedRoot, WorkerDirectory, WorkerDetails: String;
   CliPathAvailable: Boolean;
+  ShortcutFailure: String;
 
 function FileAttributes(Name: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -350,6 +351,8 @@ end;
 
 @WEBVIEW2_CODE@
 
+@INTEGRATION_CODE@
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Registered: String;
 begin
@@ -365,21 +368,38 @@ begin
     (CompareText(ApprovedRoot, RootOfWizard) <> 0) then Result := ClosePrograms(RootOfWizard);
 end;
 
-@INTEGRATION_CODE@
+function ShortcutsReady: Boolean;
+begin
+  Result := ShortcutFailure = '';
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if ShortcutsReady then Result := 0 else Result := 10;
+end;
 
 @UNINSTALL_DATA_CODE@
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
   if Step = ssPostInstall then begin
-    InstallIntegration;
-    ReleaseShutdown;
+    try
+      InstallIntegration;
+    finally
+      ReleaseShutdown;
+    end;
+    if not ShortcutsReady then Log(ShortcutFailure);
   end;
 end;
 
 procedure CurPageChanged(PageID: Integer);
 begin
-  if (PageID = wpFinished) and CliPathAvailable then
+  if PageID <> wpFinished then Exit;
+  if not ShortcutsReady then begin
+    WizardForm.FinishedHeadingLabel.Caption := CustomMessage('ShortcutFailureTitle');
+    WizardForm.FinishedLabel.Caption := ShortcutFailure;
+    WizardForm.RunList.Visible := False;
+  end else if CliPathAvailable then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
       CustomMessage('CliPathRefresh');
 end;

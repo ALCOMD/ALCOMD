@@ -33,6 +33,9 @@ Uninstallable=no
 DisableStartupPrompt=yes
 OutputBaseFilename=cleanup-test
 OutputDir=.
+[Icons]
+Name: "{tmp}\Desktop"; Filename: "{sys}\notepad.exe"; Flags: uninsneveruninstall
+Name: "{tmp}\New"; Filename: "{srcexe}"; Flags: uninsneveruninstall
 [CustomMessages]
 UninstallDataTitle=Test
 UninstallDataDescription=Test
@@ -41,7 +44,7 @@ $caption
 const InvalidFileAttributes = `$FFFFFFFF;
   IntegrationKey = 'Test';
 var RemoveLocalData, Prompted, FailWrite: Boolean;
-  TestValue: String;
+  TestValue, ShortcutFailure: String;
 function FileAttributes(Name: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 $(Get-InnoFragment $setup 'function EntryIsMissing' 'function RegisteredRoot')
@@ -72,19 +75,24 @@ begin
   Second := Root + '\Second App.lnk';
   if not SaveStringToFile(Candidate, 'owned', False) then RaiseException('Fixture write failed');
   Digest := Lowercase(GetSHA256OfFile(Candidate));
-  PublishShortcut('Test', Candidate, First);
+  if not PublishShortcut('Test', Candidate, First) then RaiseException('First publish failed');
   if not PlainFileMatches(First, Digest) then RaiseException('First install failed');
-  if not FileCopy(Candidate, Second, True) then RaiseException('Conflict fixture failed');
-  PublishShortcut('Test', Candidate, Second);
-  if not FileExists(First) or (TestValue <> Digest + '|' + First) then RaiseException('Claimed foreign path');
-  if not DeleteFile(Second) then RaiseException('Conflict removal failed');
+  if not SaveStringToFile(Second, 'foreign', False) then RaiseException('Conflict fixture failed');
+  if not PublishShortcut('Test', Candidate, Second) then RaiseException('Conflict blocked install');
+  if not PlainFileMatches(Second, Digest) or (TestValue <> Digest + '|' + Second) or
+    FileExists(First) then RaiseException('Did not replace the selected shortcut');
+  if not PublishShortcut('Test', Candidate, Second) or FileExists(Root + '\Second App (2).lnk') then
+    RaiseException('Repair duplicated shortcut');
+  RemoveShortcut('Test', Second);
+  if FileExists(Second) then RaiseException('Replaced shortcut was not removed');
+  if not PublishShortcut('Test', Candidate, First) then RaiseException('Recreate failed');
   FailWrite := True;
-  PublishShortcut('Test', Candidate, Second);
+  if PublishShortcut('Test', Candidate, Second) then RaiseException('Missing receipt reported as success');
   FailWrite := False;
   if not FileExists(First) or FileExists(Second) then RaiseException('Failed receipt lost old shortcut');
   Locked := TFileStream.Create(First, fmOpenRead or fmShareExclusive);
   try
-    PublishShortcut('Test', Candidate, Second);
+    if PublishShortcut('Test', Candidate, Second) then RaiseException('Locked rename reported as success');
     if FileExists(Second) or (TestValue <> Digest + '|' + First) then RaiseException('Locked shortcut lost ownership');
   finally
     Locked.Free;
@@ -96,7 +104,9 @@ begin
   PublishShortcut('Test', Candidate, First);
   if not SaveStringToFile(First, 'user', False) then RaiseException('User edit failed');
   UserDigest := GetSHA256OfFile(First);
-  PublishShortcut('Test', Candidate, First);
+  if not PublishShortcut('Test', Candidate, First) or not PlainFileMatches(First, Digest) then
+    RaiseException('Selected shortcut was not repaired');
+  if not SaveStringToFile(First, 'user', False) then RaiseException('User edit failed');
   PublishShortcut('Test', Candidate, Second);
   if not PlainFileMatches(First, UserDigest) or not FileExists(Second) then RaiseException('User edit lost');
   if not SaveStringToFile(Second, 'user', False) then RaiseException('Second edit failed');
@@ -109,6 +119,32 @@ begin
   RemoveShortcut('Test', First);
   if not FileExists(Outside) then RaiseException('Receipt escaped shortcut folder');
   Log('Shortcut ownership tests passed');
+end;
+$(Get-InnoFragment $setup 'function ShortcutsReady' '@UNINSTALL_DATA_CODE@')
+procedure CurStepChanged(Step: TSetupStep);
+var Choice, Link, Candidate, ForeignDigest: String; Locked: TFileStream;
+begin
+  if Step <> ssPostInstall then Exit;
+  Choice := ExpandConstant('{param:choice|keep}');
+  if (Choice <> 'conflict') and (Choice <> 'write-error') then Exit;
+  Link := ExpandConstant('{tmp}\Desktop.lnk');
+  Candidate := ExpandConstant('{tmp}\New.lnk');
+  ForeignDigest := GetSHA256OfFile(Link);
+  if ForeignDigest = GetSHA256OfFile(Candidate) then RaiseException('Expected different shortcut targets');
+  if Choice = 'write-error' then begin
+    Locked := TFileStream.Create(Link, fmOpenRead or fmShareExclusive);
+    try
+      if not PublishShortcut('Desktop', Candidate, Link) then ShortcutFailure := Link;
+    finally
+      Locked.Free;
+    end;
+    if not PlainFileMatches(Link, ForeignDigest) then RaiseException('Locked original changed');
+  end else begin
+    if not PublishShortcut('Desktop', Candidate, Link) then ShortcutFailure := Link;
+    if not PlainFileMatches(Link, GetSHA256OfFile(Candidate)) or FileExists(ExpandConstant('{tmp}\Desktop (2).lnk')) then
+      RaiseException('Same-name replacement failed');
+  end;
+  Log('Verified shortcut outcome');
 end;
 function ShowUninstallStep(Title, Description, CheckCaption: String; var Checked: Boolean): Boolean;
 begin
@@ -135,6 +171,19 @@ foreach ($choice in 'keep', 'silent', 'clear', 'clear') {
 }
 if (-not (Select-String -LiteralPath "$area/silent.log" -SimpleMatch 'Shortcut ownership tests passed' -Quiet)) {
     throw 'Shortcut tests did not complete'
+}
+foreach ($case in @(@('conflict', 0), @('write-error', 10))) {
+    $choice = $case[0]
+    $log = "$area\$choice.log"
+    $exitCode = & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        & "$area\cleanup-test.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/choice=$choice" "/LOG=$log" | Out-Null
+        $LASTEXITCODE
+    }
+    if ($exitCode -ne $case[1]) { throw "$choice returned $exitCode" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'Verified shortcut outcome' -Quiet)) {
+        throw "Shortcut checks did not complete for $choice"
+    }
 }
 # Build the actual installer script and exercise the shared worker against
 # disposable roots only. Never launch an uninstall against the desktop account.
