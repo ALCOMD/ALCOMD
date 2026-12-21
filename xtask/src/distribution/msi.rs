@@ -190,6 +190,7 @@ fn authoring(
         product.product.display_name.clone()
     };
     let display = xml(&display);
+    let app_id = xml(&product.identity.bundle_identifier);
     let aumid = xml(&product.identity.windows_aumid);
     let publisher = xml(&product.product.publisher_name);
     let version = msi_version(&candidate.version)?;
@@ -319,7 +320,12 @@ fn authoring(
 
         <Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />
         <CustomAction Id="ClearLocalData" BinaryRef="ALCOMDPreflight" ExeCommand="clear-local-data &quot;[UserSID]&quot;" Return="check" />
+        <StandardDirectory Id="WindowsFolder" />
+        <CustomAction Id="DefaultAppsUser" Directory="WindowsFolder" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; ms-settings:defaultapps?registeredAppUser={app_id}" Return="asyncNoWait" />
+        <CustomAction Id="DefaultAppsMachine" Directory="WindowsFolder" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; ms-settings:defaultapps?registeredAppMachine={app_id}" Return="asyncNoWait" />
         <InstallUISequence>
+            <Custom Action="DefaultAppsUser" After="ExecuteAction" Condition="ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
+            <Custom Action="DefaultAppsMachine" After="DefaultAppsUser" Condition="ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
             <Show Dialog="RemoveInstalled" Before="RepairInstalled" Condition="Installed AND UILevel = 5 AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT PATCH AND NOT REINSTALL" />
             <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND NOT ALCOMD_UPDATE AND UILevel = 5" />
             <Show Dialog="RepairInstalled" Before="SelectScope"
@@ -362,21 +368,22 @@ fn authoring(
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>
-            <Dialog Id="SelectInstallDirectory" Width="360" Height="141" Title="{display} Setup">
+            <Dialog Id="SelectInstallDirectory" Width="360" Height="161" Title="{display} Setup">
                 <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="29"
                     Text="Choose where to install {display}. Existing unrelated files will be kept." />
                 <Control Id="Path" Type="PathEdit" X="16" Y="54" Width="259" Height="18" Property="ALCOMDROOT" />
+                <Control Id="ChooseDefaults" Type="CheckBox" X="16" Y="98" Width="326" Height="18" Property="ChooseDefaults" CheckBoxValue="1" Text="Choose default links and file types after installation" />
                 <Control Id="DesktopIcon" Type="CheckBox" X="16" Y="79" Width="326" Height="18" Property="ALCOMD_DESKTOP_ICON" CheckBoxValue="1" Text="Create a desktop shortcut" />
                 <Control Id="Browse" Type="PushButton" X="285" Y="52" Width="61" Height="23" Text="Browse…">
                     <Publish Event="SpawnDialog" Value="BrowseInstallDirectory" />
                 </Control>
-                <Control Id="Install" Type="PushButton" X="214" Y="105" Width="61" Height="23" Default="yes" Text="Install">
+                <Control Id="Install" Type="PushButton" X="214" Y="125" Width="61" Height="23" Default="yes" Text="Install">
                     <Publish Event="SetTargetPath" Value="ALCOMDROOT" Order="1" />
                     <Publish Event="AddLocal" Value="DesktopIcon" Order="2" Condition="ALCOMD_DESKTOP_ICON" />
                     <Publish Event="Remove" Value="DesktopIcon" Order="3" Condition="NOT ALCOMD_DESKTOP_ICON" />
                     <Publish Event="EndDialog" Value="Return" Order="4" />
                 </Control>
-                <Control Id="Cancel" Type="PushButton" X="285" Y="105" Width="61" Height="23" Cancel="yes" Text="Cancel">
+                <Control Id="Cancel" Type="PushButton" X="285" Y="125" Width="61" Height="23" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>

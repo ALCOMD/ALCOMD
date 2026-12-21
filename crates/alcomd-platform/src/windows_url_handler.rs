@@ -139,14 +139,11 @@ pub fn set_user_desktop_association(
     enabled: bool,
 ) -> io::Result<()> {
     let (key, prog_id) = owned_association(name, identifier)?;
-    let owned = class_matches(&key, protocol, identifier, exe)?;
     let capabilities = format!(r"Software\{identifier}\Capabilities");
     let (association, value_name) = association_value(name, protocol, identifier);
     let open_with = format!(r"Software\Classes\.{name}\OpenWithProgids");
     if enabled {
-        if !owned && open_read_only(HKEY_CURRENT_USER, &key, 0)?.is_some() {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
+        // Only the product-scoped ProgID is published. Windows owns the default choice.
         let exe = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         if exe.contains('"') {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -176,7 +173,7 @@ pub fn set_user_desktop_association(
             identifier,
             Some(&capabilities),
         )?;
-    } else if owned {
+    } else if class_matches(&key, protocol, identifier, exe)? {
         if matches_named_value(&association, &value_name, &prog_id)? {
             // SAFETY: The association and value name are NUL-terminated strings.
             let status = unsafe {

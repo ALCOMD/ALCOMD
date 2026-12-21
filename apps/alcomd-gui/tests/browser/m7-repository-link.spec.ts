@@ -86,11 +86,31 @@ test("association rows have checkboxes and a VCC toggle applies the accepted pre
     await enabled.check();
     await expect.poll(() => page.evaluate(() => window.settingsWrites.length)).toBe(3);
     await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+        method === "gui_refresh_desktop_associations").map(({ params }) => params))).toEqual([
+        { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] }, { defaultIds: ["vcc"] },
+    ]);
     expect(await page.evaluate(() => window.settingsRequests.map(({ update }) => update))).toEqual([
         { integrations: { handleTemplates: false } },
         { integrations: { handleVccLinks: false } },
         { integrations: { handleVccLinks: true } },
     ]);
+});
+
+test("default requests target only the selected association regardless of the current handler", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=1");
+    await selectSettingsSection(page, "associations");
+    const rows = page.locator(".settings-association-list .settings-row");
+    const ids = ["alcomd", "vcc", "alcom", "repositoryList", "template", "extension", "alcomRepositoryList", "alcomTemplate"];
+    for (const [index, id] of ids.entries()) {
+        const button = rows.nth(index).getByRole("button", { name: "Set as default" });
+        await button.click();
+        await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+            method === "gui_refresh_desktop_associations").at(-1)?.params)).toEqual({ defaultIds: [id] });
+        await expect(button).toBeEnabled();
+    }
+    await expect(rows.nth(1)).toContainText("Another app is the default");
+    expect(await page.evaluate(() => window.settingsWrites.length)).toBe(0);
 });
 
 test("platforms with read-only associations still show the local status", async ({ page }) => {

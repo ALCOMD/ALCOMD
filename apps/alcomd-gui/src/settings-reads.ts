@@ -34,8 +34,8 @@ export function readDesktopAssociations(): Promise<DesktopAssociations> {
     return invoke("gui_desktop_associations");
 }
 
-export function refreshDesktopAssociations(force: boolean): Promise<{ snapshot: DesktopAssociations; registrationFailed: boolean }> {
-    return invoke("gui_refresh_desktop_associations", { force });
+export function refreshDesktopAssociations(force: boolean, defaultIds: string[]): Promise<{ snapshot: DesktopAssociations; registrationFailed: boolean }> {
+    return invoke("gui_refresh_desktop_associations", { force, defaultIds });
 }
 
 export async function readSettingsAssociations(client: GuiRpcClient, canReadUnity: boolean) {

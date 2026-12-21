@@ -36,9 +36,11 @@ pub(super) fn set_registration(
     image: &std::path::Path,
     association: &str,
     mime: &str,
-    enabled: bool,
+    action: super::Registration,
 ) -> io::Result<()> {
     use std::{fs, io::Write};
+    let enabled = action != super::Registration::Remove;
+    let replace = action == super::Registration::MakeDefault;
     if identifier.is_empty()
         || !identifier
             .bytes()
@@ -54,6 +56,7 @@ pub(super) fn set_registration(
     let contents = desktop_entry(name, image, mime)?;
     let existing = match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && fs::read_to_string(&path)? == contents => true,
+        Ok(metadata) if enabled && replace && metadata.is_file() => false,
         Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
@@ -105,8 +108,13 @@ pub(super) fn set_registration(
             .open(&temporary)?;
         let written = file.write_all(contents.as_bytes());
         drop(file);
-        let published =
-            written.and_then(|()| alcomd_platform::publish_path_no_replace(&temporary, &path));
+        let published = written.and_then(|()| {
+            if replace {
+                fs::rename(&temporary, &path)
+            } else {
+                alcomd_platform::publish_path_no_replace(&temporary, &path)
+            }
+        });
         let _ = fs::remove_file(&temporary);
         published?;
     }

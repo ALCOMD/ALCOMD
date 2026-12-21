@@ -312,12 +312,12 @@ function DesktopAssociationSections({ client, initialRead, preferences, accepted
     const [readFailed, setReadFailed] = useState(initial.kind === "error" || initialDesktop?.status === "rejected");
     const [feedback, setFeedback] = useState("");
     const [busy, setBusy] = useState(false);
-    const accepted = JSON.stringify(acceptedPreferences);
-    const observedPreference = useRef(accepted);
+    const observedPreference = useRef(acceptedPreferences);
+    const pendingDefaults = useRef(new Set<string>());
     const current = useActionScope(client, desktop);
     const latestRead = useRef(0);
     const reconcilePending = useRef(false);
-    const refresh = useCallback(async (reconcile: boolean, force = false) => {
+    const refresh = useCallback(async (reconcile: boolean, force = false, defaultIds: string[] = []) => {
         if (reconcilePending.current) return;
         const read = ++latestRead.current;
         if (reconcile) {
@@ -326,11 +326,12 @@ function DesktopAssociationSections({ client, initialRead, preferences, accepted
             setFeedback("");
         }
         try {
-            const result = reconcile ? await refreshDesktopAssociations(force) : { snapshot: await readDesktopAssociations(), registrationFailed: false };
+            const result = reconcile ? await refreshDesktopAssociations(force, defaultIds) : { snapshot: await readDesktopAssociations(), registrationFailed: false };
             if (!current() || latestRead.current !== read) return;
             setSnapshot(result.snapshot);
             setReadFailed(false);
-            if (result.registrationFailed) setFeedback("Could not update desktop associations.");
+            if (result.registrationFailed) setFeedback(defaultIds.length
+                ? "Could not request the default app change." : "Could not update desktop associations.");
         } catch {
             if (!current() || latestRead.current !== read) return;
             setReadFailed(true);
@@ -342,10 +343,32 @@ function DesktopAssociationSections({ client, initialRead, preferences, accepted
         }
     }, [current]);
     useEffect(() => {
-        if (!desktop || busy || accepted === observedPreference.current) return;
-        observedPreference.current = accepted;
-        void refresh(true);
-    }, [accepted, busy, desktop, refresh]);
+        if (!desktop || busy) return;
+        const previous = observedPreference.current;
+        observedPreference.current = acceptedPreferences;
+        const changed = Object.entries(associationPreferences).filter(([, key]) =>
+            (previous[key] !== false) !== (acceptedPreferences[key] !== false));
+        if (!changed.length) return;
+        const requested = changed.flatMap(([id, key]) =>
+            pendingDefaults.current.delete(id) && acceptedPreferences[key] !== false ? [id] : []);
+        void refresh(true, false, requested);
+    }, [acceptedPreferences, busy, desktop, refresh]);
+    const changeRegistration = (id: string, enabled: boolean) => {
+        const key = associationPreferences[id];
+        if (key === undefined) return;
+        if (enabled) pendingDefaults.current.add(id);
+        else pendingDefaults.current.delete(id);
+        onChange(key, enabled);
+    };
+    const makeDefault = (id: string, manageable: boolean) => {
+        const key = associationPreferences[id];
+        if (key === undefined) return;
+        if (manageable && acceptedPreferences[key] === false) {
+            changeRegistration(id, true);
+        } else {
+            void refresh(true, false, [id]);
+        }
+    };
     useEffect(() => {
         if (!desktop) return;
         const focused = () => { void refresh(false); };
@@ -374,12 +397,12 @@ function DesktopAssociationSections({ client, initialRead, preferences, accepted
             {snapshot === undefined ? (readFailed
                 ? <p role="alert">{t("Desktop association status could not be read.")}</p>
                 : <p role="status">{t("Checking desktop associations…")}</p>)
-                : <AssociationList entries={snapshot.protocols} preferences={preferences} disabled={disabled || busy} onChange={onChange} />}
+                : <AssociationList entries={snapshot.protocols} preferences={preferences} disabled={disabled || busy} onChange={changeRegistration} onDefault={makeDefault} />}
             {readFailed && snapshot !== undefined ? <p role="alert">{t("Desktop association status could not be read.")}</p> : null}
             {feedback === "" ? null : <p role="alert">{t(feedback)}</p>}
         </SettingsSection>
         <SettingsSection title={t("File associations")}>
-            {snapshot === undefined ? null : <AssociationList entries={snapshot.files} preferences={preferences} disabled={disabled || busy} onChange={onChange} />}
+            {snapshot === undefined ? null : <AssociationList entries={snapshot.files} preferences={preferences} disabled={disabled || busy} onChange={changeRegistration} onDefault={makeDefault} />}
         </SettingsSection>
     </>;
 }
@@ -395,11 +418,12 @@ const associationPreferences: Record<string, keyof IntegrationSettings> = {
     alcomTemplate: "handleAlcomTemplates",
 };
 
-function AssociationList({ entries, preferences, disabled, onChange }: {
+function AssociationList({ entries, preferences, disabled, onChange, onDefault }: {
     entries: DesktopAssociation[];
     preferences: IntegrationSettings;
     disabled: boolean;
-    onChange(key: keyof IntegrationSettings, enabled: boolean): void;
+    onChange(id: string, enabled: boolean): void;
+    onDefault(id: string, manageable: boolean): void;
 }) {
     const { t } = useTranslation();
     const labels: Record<string, string> = {
@@ -422,11 +446,13 @@ function AssociationList({ entries, preferences, disabled, onChange }: {
             return <div className="settings-row" key={id}>
                 <dt><Checkbox checked={manageable && key !== undefined ? preferences[key] !== false : registered === true}
                     disabled={disabled || !manageable || key === undefined} label={labels[id] === undefined ? value : `${labels[id]} ${value}`}
-                    onChange={key === undefined ? undefined : (enabled) => onChange(key, enabled)} /></dt>
+                    onChange={key === undefined ? undefined : (enabled) => onChange(id, enabled)} /></dt>
                 <dd>
-                    <span>{handlers[handler]}</span>
+                    <div><span>{handlers[handler]}</span>
                     {registered == null ? null : <small>{registered ? t("ALCOMD is registered") : t("ALCOMD is not registered")}</small>}
-                    {manageable ? null : <small>{t("Managed outside ALCOMD")}</small>}
+                    {manageable ? null : <small>{t("Managed outside ALCOMD")}</small>}</div>
+                    <Button type="button" variant="text" disabled={disabled || key === undefined}
+                        onClick={() => onDefault(id, manageable)}>{t("Set as default")}</Button>
                 </dd>
             </div>;
         })}

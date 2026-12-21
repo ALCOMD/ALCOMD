@@ -235,7 +235,7 @@ GUI 在添加仓库和仓库行的认证操作中接收新请求头。CLI 的 `r
 
 桌面 `vcc://vpm/addRepo` 激活复用现有添加对话框与 Core 检查、登记，收到链接只预填，用户确认前不联网。Windows 和 Linux 由系统以进程参数交付 URI，Tauri `single-instance` 直接转发至原生队列。macOS 通过应用包声明和系统 Open URL 事件交付。应用只向主窗口发无内容唤醒信号，原始 URI 不写入日志或路由。替代方案是分别维护三平台的 URI 注册和激活转发，涉及额外 OS IPC 与权限边界。采用官方插件增加两项桌面依赖及相应的供应链维护，绑定 Tauri 2。开发验证保留原 `vcc` 默认处理器。
 
-**桌面关联。** 「关联」页展示三项链接协议和五种文件类型，分别显示 Core 偏好、当前登记和系统默认应用。当前用户 EXE／MSI 与支持桌面关联的 Linux 环境按选项即时协调登记，手动刷新重试偏好。MSIX、macOS 和 Windows 的全用户安装由系统维护安装包声明。Windows 若所有关联都由系统管理，统一操作直接打开系统默认应用设置。详见 [Config1](../../specs/config/settings-v1.md#桌面关联)。
+**桌面关联。** 「关联」页展示三项链接协议和五种文件类型，分别显示 Core 偏好、当前登记和系统默认应用。当前用户 EXE／MSI 与支持桌面关联的 Linux 环境按选项即时协调登记，手动刷新重试偏好。MSIX、macOS 和 Windows 的全用户安装由系统维护安装包声明。各项均可主动请求设为默认，开启偏好时也为该项发起请求。系统管理登记的条目保留独立的默认应用操作。Windows 打开本应用的系统确认页。详见 [Config1](../../specs/config/settings-v1.md#桌面关联)。
 
 **v3 请求头发送规则（已获所有者批准）。** 索引与 ZIP 首跳直接附加请求头，ZIP 可以与索引不同源。重定向换协议、主机或端口时，按 v3 使用的 Reqwest 0.13.4 移除 `Authorization`、`Cookie`、`Cookie2`、`Proxy-Authorization` 和 `WWW-Authenticate`，后续跳不重新附加。自定义头继续发送，HTTP 可收到明文。无发布方摘要的 ZIP 可经 HTTP(S) 首次下载并固定摘要。移除公开 `allowedOrigins` 字段及相应 GUI 输入，认证仓库导出使用含请求头的 VCC 链接。旧凭据格式失效，认证仓库需重新输入凭据。
 

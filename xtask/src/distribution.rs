@@ -511,6 +511,24 @@ mod tests {
             assert!(script.lines().any(|line| line == setting), "{setting}");
         }
         assert!(script.contains("UsePreviousPrivileges=yes"));
+        assert!(!script.contains("not RegValueExists(HKA64, Key, Name)"));
+        assert!(
+            script
+                .contains("shellexec postinstall unchecked nowait skipifsilent runasoriginaluser")
+        );
+        for scope in ["User", "Machine"] {
+            assert!(script.contains(&format!(
+                "ms-settings:defaultapps?registeredApp{scope}={}",
+                product.identity.bundle_identifier
+            )));
+        }
+        assert!(!script.contains("UserChoice"));
+        let (candidates, shared) = script
+            .split_once("if Remove or not RegKeyExists(HKA64, 'Software\\Classes\\")
+            .expect("only the bare scheme is shared");
+        assert!(candidates.contains("URLAssociations"));
+        assert!(candidates.contains("FileAssociations"));
+        assert!(shared.starts_with(&product.identity.uri_scheme));
         assert!(script.contains("Compression=lzma2/ultra\n"));
         assert!(script.contains("SolidCompression=yes"));
         let mut sources = script
@@ -670,7 +688,9 @@ mod tests {
                 "check-msi-installation --version &quot;[ProductVersion]&quot; --product-code &quot;[ProductCode]&quot; --root &quot;[ALCOMDROOT].&quot;{flags}\""
             )));
         }
-        assert!(source.contains("Dialog=\"SelectInstallDirectory\" After=\"MigrateFeatureStates\""));
+        assert!(
+            source.contains("Dialog=\"SelectInstallDirectory\" After=\"MigrateFeatureStates\"")
+        );
         assert!(source.contains("Event=\"SetTargetPath\" Value=\"ALCOMDROOT\""));
         assert!(source.contains("Event=\"SpawnDialog\" Value=\"BrowseInstallDirectory\""));
         assert!(source.contains("Name=\"InstallRoot\" Type=\"string\" Value=\"[ALCOMDROOT]\""));
@@ -696,6 +716,15 @@ mod tests {
         assert!(source.contains(r#"Id="DesktopFolder""#));
         assert!(source.contains(r#"Id="ProgramMenuFolder""#));
         assert!(source.contains(r#"Property Id="ALCOMD_DESKTOP_ICON" Value="1""#));
+        assert!(source.contains(r#"Action="DefaultAppsUser" After="ExecuteAction""#));
+        assert_eq!(source.matches("ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED").count(), 2);
+        for scope in ["User", "Machine"] {
+            assert!(source.contains(&format!(
+                "ms-settings:defaultapps?registeredApp{scope}={}",
+                product.identity.bundle_identifier
+            )));
+        }
+        assert!(!source.contains("UserChoice"));
         assert!(source.contains(r#"Event="Remove" Value="DesktopIcon""#));
         assert!(source.contains(r#"MigrateFeatures="yes""#));
         assert_eq!(

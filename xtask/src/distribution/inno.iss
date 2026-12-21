@@ -52,6 +52,7 @@ Name: "{tmp}\product-start-menu"; Filename: "{app}\@GUI_NAME@.exe"; AppUserModel
 Name: "{tmp}\product-desktop"; Filename: "{app}\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Tasks: desktopicon; Flags: uninsneveruninstall
 
 [Run]
+Filename: "{code:DefaultAppsUri}"; Description: "{cm:ChooseDefaults,@APP_NAME@}"; Flags: shellexec postinstall unchecked nowait skipifsilent runasoriginaluser; Check: ShortcutsReady
 Filename: "{app}\@GUI_NAME@.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShortcutsReady
 
 [Code]
@@ -392,6 +393,14 @@ begin
     end;
     if not ShortcutsReady then Log(ShortcutFailure);
   end;
+end;
+
+function DefaultAppsUri(Param: String): String;
+begin
+  if IsAdminInstallMode then
+    Result := 'ms-settings:defaultapps?registeredAppMachine=@BUNDLE_ID@'
+  else
+    Result := 'ms-settings:defaultapps?registeredAppUser=@BUNDLE_ID@';
 end;
 
 procedure CurPageChanged(PageID: Integer);

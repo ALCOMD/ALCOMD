@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+**2026-12-21，M12 协议和文件默认应用。** [三项协议与五种文件](exec-plans/M12-full-product-distribution.md#协议和文件默认应用2026-12-21)可从设置页直接请求设为默认，Inno 与 MSI 提供交互入口。Windows Rust 定向测试、安装器生成检查、GUI 检查和五项浏览器回归通过。WSL 隔离 GIO 切换和 macOS 请求代码独立交叉编译通过，尚未验证原生安装、系统确认和跨平台完整桌面流程。
+
 **2026-12-21，M12 其他发行格式的启动入口。** [MSI 快捷方式与 AppImage 菜单入口](exec-plans/M12-full-product-distribution.md#msi-快捷方式与-appimage-菜单入口) 已通过 Windows 隔离打包、快捷方式读回、菜单文件逻辑和浏览器定向验证。尚未验证 MSI 实际安装、升级、修复与回滚，以及 Linux 原生构建和桌面启动。
 
 **2026-12-21，M12 Windows 快捷方式。** [Inno 快捷方式](exec-plans/M12-full-product-distribution.md#inno-快捷方式原位替换2026-12-21) 直接替换选中位置的同名普通快捷方式，实际创建失败返回非零退出码。隔离验证通过，未执行真实覆盖安装。

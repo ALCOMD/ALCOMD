@@ -4,6 +4,9 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [CustomMessages]
+ChooseDefaults=Choose default links and file types for %1
+japanese.ChooseDefaults=%1 で開くリンクとファイルの種類を選択する
+chinesesimplified.ChooseDefaults=选择默认由 %1 打开的链接和文件类型
 InstallConflict=Uninstall the conflicting ALCOMD 4.x installation in Windows Settings > Apps > Installed apps, keep your application data, then run this installer again.
 japanese.InstallConflict=Windows の「設定」→「アプリ」→「インストールされているアプリ」で、競合している ALCOMD 4.x をアンインストールしてください。アプリデータを残してから、このセットアップを再実行してください。
 chinesesimplified.InstallConflict=请在 Windows「设置 → 应用 → 已安装的应用」中卸载发生冲突的 ALCOMD 4.x，保留应用资料，然后重新运行安装程序。

@@ -287,10 +287,10 @@ fn check_unsafe_boundary(
         "crates/alcomd-platform/src/windows_installation_ui.rs",
         // Installer diagnostics: enumerate and query process images with read-only access.
         "crates/alcomd-platform/src/windows_installation_processes.rs",
-        // Registry: read-only registration lookup and ownership-checked VCC opt-out.
+        // Registry: publish product candidates, inspect handlers and remove owned entries.
         "crates/alcomd-platform/src/windows_url_handler.rs",
         "crates/alcomd-platform/src/windows_security.rs",
-        // Desktop association fallback on macOS 11: one read-only Launch Services lookup.
+        // Launch Services lookup, bundle registration and user-initiated default requests.
         "crates/alcomd-platform/src/macos_launch_services.rs",
         // Load the installed bundle's Sparkle controller on the Cocoa main thread.
         "crates/alcomd-platform/src/macos_updates.rs",

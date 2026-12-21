@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
-pub use crate::macos_launch_services::macos_application_for_content_type;
+pub use crate::macos_launch_services::{macos_application_for_content_type, macos_request_default};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopError {

@@ -93,7 +93,12 @@ pub(crate) fn apply_registration(app: &AppHandle, force: bool) -> Result<(), &'s
         if !force && applied.is_some_and(|previous| (association.enabled)(&previous) == enabled) {
             continue;
         }
-        if set_registration(app, association.name, association.protocol, enabled).is_err() {
+        let action = if enabled {
+            Registration::Register
+        } else {
+            Registration::Remove
+        };
+        if set_registration(app, association.name, association.protocol, action).is_err() {
             failed = true;
         }
     }
@@ -104,12 +109,41 @@ pub(crate) fn apply_registration(app: &AppHandle, force: bool) -> Result<(), &'s
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Registration {
+    Remove,
+    Register,
+    #[cfg(not(target_os = "macos"))]
+    MakeDefault,
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn register_default_candidate(
+    app: &AppHandle,
+    spec: &crate::desktop_associations::AssociationSpec,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let registration = app.state::<AssociationRegistration>();
+    let _guard = registration.applied.lock().map_err(|_| ErrorKind::Other)?;
+    if !registration_available(app)
+        || !registration
+            .desired
+            .lock()
+            .map_err(|_| ErrorKind::Other)?
+            .is_some_and(|settings| (spec.enabled)(&settings))
+    {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    set_registration(app, spec.name, spec.protocol, Registration::MakeDefault)
+}
+
 fn set_registration(
     app: &AppHandle,
     name: &str,
     protocol: bool,
-    enabled: bool,
+    action: Registration,
 ) -> std::io::Result<()> {
+    let enabled = action != Registration::Remove;
     #[cfg(windows)]
     {
         let exe = tauri::utils::platform::current_exe()?;
@@ -125,6 +159,7 @@ fn set_registration(
     #[cfg(target_os = "linux")]
     {
         use gio::prelude::AppInfoExt;
+        let request_default = action == Registration::MakeDefault;
         let mime = if protocol {
             format!("x-scheme-handler/{name}")
         } else {
@@ -148,23 +183,40 @@ fn set_registration(
                 std::path::Path::new(&image),
                 name,
                 &mime,
-                enabled,
-            )
+                action,
+            )?;
+            if request_default {
+                let id = format!("{}.{name}.desktop", config.identifier);
+                gio::DesktopAppInfo::from_filename(applications.join(id))
+                    .ok_or(std::io::ErrorKind::NotFound)?
+                    .set_as_default_for_type(&mime)
+                    .map_err(std::io::Error::other)?;
+            }
+            Ok(())
         } else {
             let desktop =
                 gio::DesktopAppInfo::new(concat!(env!("ALCOMD_LINUX_DESKTOP_ID"), ".desktop"))
                     .ok_or(std::io::ErrorKind::NotFound)?;
             if enabled {
-                desktop.add_supports_type(&mime)
+                desktop
+                    .add_supports_type(&mime)
+                    .map_err(std::io::Error::other)?;
+                if request_default {
+                    desktop
+                        .set_as_default_for_type(&mime)
+                        .map_err(std::io::Error::other)?;
+                }
+                Ok(())
             } else {
-                desktop.remove_supports_type(&mime)
+                desktop
+                    .remove_supports_type(&mime)
+                    .map_err(std::io::Error::other)
             }
-            .map_err(std::io::Error::other)
         }
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (app, name, protocol, enabled);
+        let _ = (app, name, protocol, enabled, action);
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }

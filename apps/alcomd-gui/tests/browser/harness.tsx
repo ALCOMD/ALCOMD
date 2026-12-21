@@ -2063,14 +2063,15 @@ if (query.has("vcc-settings-fixture")) {
         id, value, handler, registered: registered.get(id) ?? false, manageable: !readOnly,
     });
     const snapshot = () => ({ protocols: protocols.map(row), files: files.map(row), canOpenDefaultApps: true });
-    mockIPC(async (command) => {
+    mockIPC(async (command, args) => {
         if (command === "gui_desktop_associations") return snapshot();
         if (command === "gui_open_default_apps_settings") {
             window.resourceRequests.push({ method: command, params: {} });
             return undefined;
         }
         if (command === "gui_refresh_desktop_associations") {
-            window.resourceRequests.push({ method: command, params: {} });
+            const { defaultIds } = args as { defaultIds: string[] };
+            window.resourceRequests.push({ method: command, params: { defaultIds } });
             const registrationFailed = !readOnly && query.has("vcc-registration-error");
             if (!readOnly && !registrationFailed) {
                 const preferences = (await window.fixtureCore.settingsGet()).settings.integrations;

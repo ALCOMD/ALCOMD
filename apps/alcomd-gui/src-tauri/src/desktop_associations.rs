@@ -145,11 +145,16 @@ pub(crate) async fn gui_desktop_associations(
 pub(crate) async fn gui_refresh_desktop_associations(
     app: AppHandle,
     force: bool,
+    default_ids: Vec<String>,
 ) -> Result<AssociationRefresh, &'static str> {
     tauri::async_runtime::spawn_blocking(move || {
-        let registration_failed = registration_available(&app)
-            && !registration_suppressed()
-            && apply_registration(&app, force).is_err();
+        let registration_failed = if default_ids.is_empty() {
+            registration_available(&app)
+                && !registration_suppressed()
+                && apply_registration(&app, force).is_err()
+        } else {
+            request_defaults(&app, &default_ids).is_err()
+        };
         AssociationRefresh {
             snapshot: snapshot(&app),
             registration_failed,
@@ -159,16 +164,72 @@ pub(crate) async fn gui_refresh_desktop_associations(
     .map_err(|_| "desktop_associations_unavailable")
 }
 
+fn requested_associations(ids: &[String]) -> std::io::Result<Vec<AssociationSpec>> {
+    if ids.is_empty() || ids.len() > ASSOCIATIONS.len() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let selected: Vec<_> = ASSOCIATIONS
+        .into_iter()
+        .filter(|spec| ids.iter().any(|id| id == spec.id))
+        .collect();
+    if selected.len() != ids.len() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(selected)
+}
+
+fn request_defaults(app: &AppHandle, ids: &[String]) -> std::io::Result<()> {
+    if registration_suppressed() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let selected = requested_associations(ids)?;
+    #[cfg(windows)]
+    if alcomd_platform::windows_in_store_package()? {
+        return open_default_apps(app);
+    }
+    for spec in selected {
+        #[cfg(target_os = "macos")]
+        platform::request_default(spec.name, spec.protocol)?;
+        #[cfg(not(target_os = "macos"))]
+        crate::repository_links::register_default_candidate(app, &spec)?;
+    }
+    // Windows presents the application's entire list in a single confirmation page.
+    #[cfg(windows)]
+    open_default_apps(app)?;
+    #[cfg(target_os = "macos")]
+    let _ = app;
+    Ok(())
+}
+
 #[tauri::command]
-pub(crate) async fn gui_open_default_apps_settings() -> Result<(), &'static str> {
+pub(crate) async fn gui_open_default_apps_settings(app: AppHandle) -> Result<(), &'static str> {
     if !cfg!(windows) {
         return Err("default_apps_settings_unavailable");
     }
-    tauri::async_runtime::spawn_blocking(|| {
-        open::that("ms-settings:defaultapps").map_err(|_| "default_apps_settings_unavailable")
+    tauri::async_runtime::spawn_blocking(move || {
+        open_default_apps(&app).map_err(|_| "default_apps_settings_unavailable")
     })
     .await
     .map_err(|_| "default_apps_settings_unavailable")?
+}
+
+fn open_default_apps(app: &AppHandle) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let selector = if alcomd_platform::windows_in_store_package()? {
+            let family = alcomd_platform::windows_store_package_family()
+                .ok_or(std::io::ErrorKind::NotFound)?;
+            format!("registeredAUMID={family}%21Desktop")
+        } else {
+            format!("registeredAppUser={}", app.config().identifier)
+        };
+        open::that(format!("ms-settings:defaultapps?{selector}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[cfg(windows)]
@@ -321,6 +382,30 @@ mod platform {
         })
     }
 
+    pub(super) fn request_default(name: &str, protocol: bool) -> std::io::Result<()> {
+        objc2::rc::autoreleasepool(|_| {
+            let bundle = NSBundle::mainBundle();
+            let id = bundle
+                .bundleIdentifier()
+                .ok_or(std::io::ErrorKind::NotFound)?;
+            let name = NSString::from_str(name);
+            let target = if protocol {
+                name
+            } else {
+                UTType::typeWithFilenameExtension(&name)
+                    .filter(|ty| !ty.isDynamic())
+                    .ok_or(std::io::ErrorKind::NotFound)?
+                    .identifier()
+            };
+            alcomd_platform::desktop::macos_request_default(
+                &bundle.bundleURL(),
+                &id,
+                &target,
+                protocol,
+            )
+        })
+    }
+
     fn file_type_handler(
         workspace: &NSWorkspace,
         content_type: &UTType,
@@ -366,5 +451,25 @@ mod platform {
 
     pub(super) fn registered(_: &AppHandle, _: &str, _: bool) -> Option<bool> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_requests_select_only_known_protocols_and_files_once() {
+        for spec in ASSOCIATIONS {
+            let selected =
+                requested_associations(&[spec.id.to_owned()]).expect("known desktop association");
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].name, spec.name);
+            assert_eq!(selected[0].protocol, spec.protocol);
+        }
+        assert!(requested_associations(&["vcc".into(), "template".into()]).is_ok());
+        assert!(requested_associations(&["vcc".into(), "vcc".into()]).is_err());
+        assert!(requested_associations(&["template".into(), "unknown".into()]).is_err());
+        assert!(requested_associations(&[]).is_err());
     }
 }

@@ -194,7 +194,7 @@ begin
       if not RegDeleteValue(HKA64, Key, Name) then Log('Could not remove association value: ' + Key + '\' + Name);
       RegDeleteKeyIfEmpty(HKA64, Key);
     end;
-  end else if not RegValueExists(HKA64, Key, Name) then begin
+  end else begin
     if not RegWriteStringValue(HKA64, Key, Name, Value) then Log('Could not register association value: ' + Key + '\' + Name);
   end;
 end;
