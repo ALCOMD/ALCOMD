@@ -2918,6 +2918,15 @@ fn repository_export_defaults_to_user_sources_and_rejects_obsolete_formats() {
     let default: RepositoryListPreviewParams =
         serde_json::from_value(json!({})).expect("default scope");
     assert!(!default.include_intrinsic);
+    assert!(default.repository_ids.is_none());
+    let selection = json!({"repositoryIds":["one","two"],"includeIntrinsic":false});
+    let scope: RepositoryListPreviewParams =
+        serde_json::from_value(selection.clone()).expect("selection");
+    assert_eq!(serde_json::to_value(scope).expect("wire"), selection);
+    assert!(
+        serde_json::from_value::<RepositoryListPreviewParams>(json!({"repositoryIds":null}))
+            .is_err()
+    );
     let included: RepositoryListPreviewParams =
         serde_json::from_value(json!({"includeIntrinsic":true})).expect("explicit scope");
     assert!(included.include_intrinsic);

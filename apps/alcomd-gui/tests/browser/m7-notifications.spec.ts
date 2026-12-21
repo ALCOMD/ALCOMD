@@ -136,8 +136,8 @@ for (const failure of [false, true]) {
         await page.goto(`/browser-harness.html?route=/resources/repositories${failure ? "&list-export-error=permission_denied" : ""}`);
         await selectActionMenuItem(page.getByRole("button", { name: "Repository list actions", exact: true }), page.getByRole("menuitem", { name: "Export list", exact: true }));
         const host = page.locator("md-dialog[open]");
-        await host.getByRole("checkbox", { name: "I have reviewed the export scope and understand the file can contain credentials.", exact: true }).check();
-        await host.getByRole("button", { name: "Save new list file", exact: true }).click();
+        await host.getByRole("checkbox", { name: "I understand this file may contain plaintext credentials and will keep it private.", exact: true }).check();
+        await host.getByRole("button", { name: "Export…", exact: true }).click();
         if (failure) await expect(host.getByRole("alert")).toContainText("permission_denied");
         else await expect(host.getByText("Saved 231 repositories (30000 bytes).", { exact: true })).toBeVisible();
         await expect(notice(page)).toHaveCount(0);

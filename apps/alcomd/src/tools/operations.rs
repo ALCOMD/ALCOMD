@@ -201,9 +201,7 @@ pub(super) async fn execute(
         "alcomd_preview_repository_export" => {
             let p: rpc::RepositoryListPreviewParams = parse(fields)?;
             data(
-                client
-                    .repository_configuration_preview_export(p.include_intrinsic)
-                    .await,
+                client.repository_configuration_preview_export(p).await,
                 writing,
             )
         }

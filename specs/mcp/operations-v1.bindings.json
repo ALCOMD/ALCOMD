@@ -166,7 +166,7 @@
             "method": "repositories.previewListExport",
             "name": "alcomd_preview_repository_export",
             "title": "Preview repository export",
-            "description": "Preview the ALCOMD repository configuration. Include intrinsic sources by setting include_intrinsic to true.",
+            "description": "Preview the ALCOMD repository configuration. Set include_intrinsic for intrinsic sources. Optionally restrict this scope with repository_ids and repeat the selection when exporting.",
             "effect": "read",
             "permissions": [
                 "repositories.read"

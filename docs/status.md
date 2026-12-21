@@ -10,6 +10,8 @@
 
 **2026-12-21，M12 [官方原生客户端按程序登记](exec-plans/M12-full-product-distribution.md#官方原生客户端按程序登记)。** `alcomd` 合计 CLI 与 MCP 观测连接，AI 客户端单独统计。Windows 单元测试、Core 联调、浏览器回归及定向静态检查通过。未修改本机安装。
 
+**2026-12-21，M12 [按选择导出存储库](exec-plans/M12-full-product-distribution.md#按选择导出存储库2026-12-21)。** GUI 默认勾选用户存储库，支持逐项勾选、系统另存为与打开所在文件夹。Core、CLI、MCP 和 SDK 同步选择范围。Windows 隔离 IPC 2 项、VPM 39 项、合同 6 项、保存文件名 1 项、Chromium 17 项、定向格式与严格 Clippy、SDK 和 MCP 检查及 GUI 生产构建通过。IPC 曾在重启后读到空列表，单例和整组复测通过。未实机操作系统保存窗口和文件管理器，未执行跨平台验收。
+
 **2026-12-21，M12 其他发行格式的启动入口。** [MSI 快捷方式与 AppImage 菜单入口](exec-plans/M12-full-product-distribution.md#msi-快捷方式与-appimage-菜单入口) 已通过 Windows 隔离打包、快捷方式读回、菜单文件逻辑和浏览器定向验证。尚未验证 MSI 实际安装、升级、修复与回滚，以及 Linux 原生构建和桌面启动。
 
 **2026-12-21，M12 Windows 快捷方式。** [Inno 快捷方式](exec-plans/M12-full-product-distribution.md#inno-快捷方式原位替换2026-12-21) 直接替换选中位置的同名普通快捷方式，实际创建失败返回非零退出码。隔离验证通过，未执行真实覆盖安装。

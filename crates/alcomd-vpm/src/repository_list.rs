@@ -832,7 +832,7 @@ mod tests {
                 &external,
                 "unknown.alcomdrepositories".into(),
                 "0".repeat(64),
-                false,
+                Default::default(),
                 true,
             )
             .await
@@ -841,7 +841,7 @@ mod tests {
         );
         let denied = AccessContext::new(PrincipalId::local_owner(), []);
         assert_eq!(
-            app.preview_export(&denied, false).await.err(),
+            app.preview_export(&denied, Default::default()).await.err(),
             Some(Error("permission_denied"))
         );
         fs::remove_dir_all(root).expect("repository list fixture");

@@ -138,7 +138,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             .replayed
     );
     let old_preview = client
-        .repository_configuration_preview_export(false)
+        .repository_configuration_preview_export(Default::default())
         .await
         .expect("preview");
     assert_eq!(old_preview.exportable_count, 1);
@@ -211,6 +211,64 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             .expect_err("local owner has an independent receipt"),
         "repository_already_registered",
     );
+    let id = registered
+        .repository
+        .repository_id
+        .clone()
+        .expect("registered ID");
+    let selection = Some(vec![id.clone()]);
+    let selected = client
+        .repository_configuration_preview_export(alcomd_protocol::RepositoryListPreviewParams {
+            include_intrinsic: false,
+            repository_ids: selection.clone(),
+        })
+        .await
+        .expect("preview one repository");
+    assert_eq!(selected.exportable_count, 1);
+    let subset = fixture.0.join("selected.alcomdrepositories");
+    assert_code(
+        client
+            .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+                destination_file: subset.to_str().expect("path").into(),
+                expected_fingerprint: selected.fingerprint.clone(),
+                include_intrinsic: false,
+                repository_ids: None,
+                idempotency_key: "export-wrong-scope".into(),
+                confirm: true,
+            })
+            .await
+            .expect_err("selection changed"),
+        "repository_list_changed",
+    );
+    assert!(!subset.exists());
+    client
+        .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
+            destination_file: subset.to_str().expect("path").into(),
+            expected_fingerprint: selected.fingerprint,
+            include_intrinsic: false,
+            repository_ids: selection,
+            idempotency_key: "export-selected".into(),
+            confirm: true,
+        })
+        .await
+        .expect("export one repository");
+    let content = fs::read_to_string(subset).expect("read selected file");
+    assert!(content.contains("repository.json"));
+    assert!(!content.contains(&url));
+    for ids in [vec![], vec![id.clone(), id]] {
+        assert_code(
+            client
+                .repository_configuration_preview_export(
+                    alcomd_protocol::RepositoryListPreviewParams {
+                        include_intrinsic: false,
+                        repository_ids: Some(ids),
+                    },
+                )
+                .await
+                .expect_err("invalid scope"),
+            "repository_list_invalid",
+        );
+    }
     let output = fixture.0.join("export.alcomdrepositories");
     assert_code(
         client
@@ -218,6 +276,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
                 destination_file: output.to_str().expect("path").into(),
                 expected_fingerprint: old_preview.fingerprint,
                 include_intrinsic: false,
+                repository_ids: None,
                 idempotency_key: "export-fixture-1".into(),
                 confirm: true,
             })
@@ -227,7 +286,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     );
     assert!(!output.exists());
     let preview = client
-        .repository_configuration_preview_export(false)
+        .repository_configuration_preview_export(Default::default())
         .await
         .expect("fresh preview");
     assert_eq!(preview.exportable_count, 2);
@@ -237,6 +296,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
                 destination_file: output.to_str().expect("path").into(),
                 expected_fingerprint: preview.fingerprint.clone(),
                 include_intrinsic: false,
+                repository_ids: None,
                 idempotency_key: "export-fixture-2".into(),
                 confirm: false,
             })
@@ -250,6 +310,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             destination_file: output.to_str().expect("path").into(),
             expected_fingerprint: preview.fingerprint.clone(),
             include_intrinsic: false,
+            repository_ids: None,
             idempotency_key: "export-fixture-2".into(),
             confirm: true,
         })
@@ -260,6 +321,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             destination_file: output.to_str().expect("path").into(),
             expected_fingerprint: preview.fingerprint.clone(),
             include_intrinsic: false,
+            repository_ids: None,
             idempotency_key: "export-fixture-2".into(),
             confirm: true,
         })
@@ -276,6 +338,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
                 destination_file: output.to_str().expect("path").into(),
                 expected_fingerprint: preview.fingerprint.clone(),
                 include_intrinsic: false,
+                repository_ids: None,
                 idempotency_key: "export-fixture-3".into(),
                 confirm: true,
             })
@@ -294,6 +357,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
                     .into(),
                 expected_fingerprint: preview.fingerprint,
                 include_intrinsic: false,
+                repository_ids: None,
                 idempotency_key: "export-fixture-4".into(),
                 confirm: true,
             })
@@ -400,7 +464,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     assert!(!no_op.changed && !no_op.replayed);
     let native = alcomd_protocol::RepositoryListFormat::Native;
     let preview = actor
-        .repository_configuration_preview_export(false)
+        .repository_configuration_preview_export(Default::default())
         .await
         .expect("native RPC preview");
     assert_eq!(preview.exportable_count, 2, "native includes local sources");
@@ -411,6 +475,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
             destination_file: path.clone(),
             expected_fingerprint: preview.fingerprint,
             include_intrinsic: false,
+            repository_ids: None,
             idempotency_key: "native-export".into(),
             confirm: true,
         })

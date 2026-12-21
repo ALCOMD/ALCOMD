@@ -252,7 +252,13 @@ pub(super) async fn dispatch(
                 return invalid(request.id);
             };
             match application
-                .preview_export(access, params.include_intrinsic)
+                .preview_export(
+                    access,
+                    alcomd_application::RepositoryExportScope {
+                        include_intrinsic: params.include_intrinsic,
+                        repository_ids: params.repository_ids,
+                    },
+                )
                 .await
             {
                 Ok(result) => success_action(
@@ -281,7 +287,10 @@ pub(super) async fn dispatch(
                     access,
                     params.destination_file,
                     params.expected_fingerprint,
-                    params.include_intrinsic,
+                    alcomd_application::RepositoryExportScope {
+                        include_intrinsic: params.include_intrinsic,
+                        repository_ids: params.repository_ids,
+                    },
                     params.confirm,
                 )
                 .await

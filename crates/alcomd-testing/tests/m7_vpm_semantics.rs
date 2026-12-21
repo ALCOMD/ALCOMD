@@ -327,7 +327,7 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
     )
     .with_settings(source.config.clone());
     let preview = lists
-        .preview_export(&access, false)
+        .preview_export(&access, Default::default())
         .await
         .expect("native preview");
     assert_eq!(preview.exportable_count, 1, "local sources are included");
@@ -338,7 +338,7 @@ async fn repository_configuration_round_trip_restores_names_switches_and_remaps_
             &access,
             output.to_string_lossy().into_owned(),
             preview.fingerprint,
-            false,
+            Default::default(),
             true,
         )
         .await
@@ -699,13 +699,16 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     .with_settings(fixture.config.clone());
     let output = fixture.directory.join("repositories.alcomdrepositories");
     let path = output.to_string_lossy().into_owned();
-    let preview = lists.preview_export(&access, false).await.expect("preview");
+    let preview = lists
+        .preview_export(&access, Default::default())
+        .await
+        .expect("preview");
     lists
         .export_file(
             &access,
             path.clone(),
             preview.fingerprint.clone(),
-            false,
+            Default::default(),
             true,
         )
         .await
@@ -713,7 +716,13 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     let bytes = fs::read(&output).expect("exported bytes");
     assert_eq!(
         lists
-            .export_file(&access, path.clone(), preview.fingerprint, false, true)
+            .export_file(
+                &access,
+                path.clone(),
+                preview.fingerprint,
+                Default::default(),
+                true
+            )
             .await
             .err(),
         Some(RepositoryListError("repository_list_target_exists"))
@@ -792,7 +801,7 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
     );
     let stale_output = fixture.directory.join("stale.alcomdrepositories");
     let preview = lists
-        .preview_export(&access, false)
+        .preview_export(&access, Default::default())
         .await
         .expect("before settings change");
     fixture
@@ -804,7 +813,7 @@ async fn repository_configuration_permissions_early_stop_and_preview_changes_do_
                 &access,
                 stale_output.to_string_lossy().into_owned(),
                 preview.fingerprint,
-                false,
+                Default::default(),
                 true,
             )
             .await

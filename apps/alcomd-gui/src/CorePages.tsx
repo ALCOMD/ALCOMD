@@ -2015,7 +2015,7 @@ export function RepositoriesPage({ client, navigate }: PageProps) {
         ]);
         return { ...list, ...displaySettings };
     }, [client]);
-    return <UtilityWorkspace table loading={<TableLoading label={t("Repositories")} columns={repositoryColumns(t)} />} changes={["repositories"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="repositories" navigate={navigate} />} tools={(_, refresh) => <RepositoryToolbar client={client} onChanged={refresh} />}>
+    return <UtilityWorkspace table loading={<TableLoading label={t("Repositories")} columns={repositoryColumns(t)} />} changes={["repositories"]} title={t(navigationLabels.resources)} load={load} navigation={<ResourceNavigation current="repositories" navigate={navigate} />} tools={({ repositories }, refresh) => <RepositoryToolbar repositories={repositories} client={client} onChanged={refresh} />}>
         {(value, refresh) => <RepositoryTable client={client} onChanged={refresh} {...value} />}
     </UtilityWorkspace>;
 }

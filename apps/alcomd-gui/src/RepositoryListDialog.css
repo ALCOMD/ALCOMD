@@ -9,3 +9,9 @@
 .repository-list-error { color: var(--md-sys-color-error); }
 .repository-list-progress { display: grid; gap: 8px; margin-block: 12px; }
 .material-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+
+.repository-export-actions, .repository-export-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.repository-export-actions strong { margin-inline-end: auto; }
+.repository-export-row { padding-block: 6px; overflow-wrap: anywhere; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.repository-export-row small { flex-basis: 100%; padding-inline-start: 40px; color: var(--md-sys-color-on-surface-variant); }
+.repository-export-row strong { color: var(--md-sys-color-primary); font-size: 0.8rem; }

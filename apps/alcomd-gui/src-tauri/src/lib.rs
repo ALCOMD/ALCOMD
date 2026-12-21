@@ -91,6 +91,7 @@ async fn gui_clear_local_data_and_restart(
 }
 
 struct GuiClientState {
+    exported_list: std::sync::Mutex<Option<String>>,
     reads: rpc_clients::ClientPool,
     work: rpc_clients::ClientPool,
     control: rpc_clients::ClientPool,
@@ -102,6 +103,7 @@ struct GuiClientState {
 impl Default for GuiClientState {
     fn default() -> Self {
         Self {
+            exported_list: Default::default(),
             reads: rpc_clients::ClientPool::new(4),
             work: rpc_clients::ClientPool::new(4),
             control: rpc_clients::ClientPool::new(2),
@@ -500,17 +502,53 @@ async fn gui_select_directory(
         .transpose()
 }
 
+fn repository_export_destination(mut path: std::path::PathBuf) -> Result<String, RpcError> {
+    let extension = alcomd_protocol::REPOSITORY_CONFIGURATION_EXTENSION;
+    if path.extension().is_none() {
+        path.set_extension(extension);
+    }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+    {
+        return Err(RpcError::extension("repository_list_extension_invalid"));
+    }
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| RpcError::extension("file_selection_failed"))
+}
+
 #[tauri::command]
 async fn gui_select_repository_list_file(
     app: tauri::AppHandle,
     mode: String,
-    file_name: Option<String>,
     current_path: Option<String>,
 ) -> Result<Option<String>, RpcError> {
+    if mode == "save" {
+        let extension = alcomd_protocol::REPOSITORY_CONFIGURATION_EXTENSION;
+        let mut picker = picker_at_current_path(
+            &app,
+            current_path.as_deref(),
+            picker_location::SelectionKind::File,
+        )
+        .add_filter("ALCOMD", &[extension]);
+        if current_path.as_deref().is_none_or(str::is_empty) {
+            picker = picker.set_file_name(format!("repositories.{extension}"));
+        }
+        return picker
+            .blocking_save_file()
+            .map(|selected| {
+                let path = selected
+                    .into_path()
+                    .map_err(|_| RpcError::extension("file_selection_failed"))?;
+                repository_export_destination(path)
+            })
+            .transpose();
+    }
     select_local_file(
         app,
         &mode,
-        file_name.as_deref(),
+        None,
         current_path.as_deref(),
         "Repository lists (*.alcomdrepositories, *.alcomrepositories, *.txt)",
         &[
@@ -655,13 +693,19 @@ async fn gui_repository_list_import_cancel(
 async fn gui_repository_list_preview_export(
     state: State<'_, GuiClientState>,
     include_intrinsic: Option<bool>,
+    repository_ids: Option<Vec<String>>,
 ) -> Result<alcomd_protocol::RepositoryListPreview, RpcError> {
     let mut client = state.work.lock().await;
     connect_if_needed(&mut client).await?;
     let result = match client.as_mut() {
         Some(client) => {
             client
-                .repository_configuration_preview_export(include_intrinsic.unwrap_or_default())
+                .repository_configuration_preview_export(
+                    alcomd_protocol::RepositoryListPreviewParams {
+                        include_intrinsic: include_intrinsic.unwrap_or_default(),
+                        repository_ids,
+                    },
+                )
                 .await
         }
         None => return Err(daemon_unavailable()),
@@ -675,6 +719,7 @@ async fn gui_repository_list_export_file(
     destination_file: String,
     expected_fingerprint: String,
     include_intrinsic: Option<bool>,
+    repository_ids: Option<Vec<String>>,
     idempotency_key: String,
     confirm: bool,
 ) -> Result<alcomd_protocol::RepositoryListExportResult, RpcError> {
@@ -684,9 +729,10 @@ async fn gui_repository_list_export_file(
         Some(client) => {
             client
                 .repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
-                    destination_file,
+                    destination_file: destination_file.clone(),
                     expected_fingerprint,
                     include_intrinsic: include_intrinsic.unwrap_or_default(),
+                    repository_ids,
                     idempotency_key,
                     confirm,
                 })
@@ -694,7 +740,35 @@ async fn gui_repository_list_export_file(
         }
         None => return Err(daemon_unavailable()),
     };
-    finish_call(&mut client, result)
+    let saved = finish_call(&mut client, result)?;
+    *state
+        .exported_list
+        .lock()
+        .map_err(|_| daemon_unavailable())? = Some(destination_file);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn gui_open_export_directory(
+    state: State<'_, GuiClientState>,
+    path: String,
+) -> Result<(), RpcError> {
+    use alcomd_platform::desktop::{DesktopDriver, SystemDesktop};
+    if state
+        .exported_list
+        .lock()
+        .map_err(|_| daemon_unavailable())?
+        .as_ref()
+        != Some(&path)
+    {
+        return Err(RpcError::invalid_request());
+    }
+    let parent = std::path::Path::new(&path)
+        .parent()
+        .ok_or_else(RpcError::invalid_request)?;
+    SystemDesktop
+        .open_directory(parent)
+        .map_err(|_| RpcError::extension("directory_open_failed"))
 }
 
 #[tauri::command]
@@ -2275,6 +2349,7 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
             gui_repository_list_import_cancel,
             gui_repository_list_preview_export,
             gui_repository_list_export_file,
+            gui_open_export_directory,
             gui_select_unity_hub,
             gui_unity_hub_open,
             gui_open_unity_hub_download,
@@ -2384,6 +2459,20 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repository_save_picker_requires_a_native_file_name() {
+        for (name, expected) in [
+            ("my list", "my list.alcomdrepositories"),
+            ("my list.ALCOMDREPOSITORIES", "my list.ALCOMDREPOSITORIES"),
+        ] {
+            assert_eq!(
+                super::repository_export_destination(name.into()).expect("valid name"),
+                expected
+            );
+        }
+        assert!(super::repository_export_destination("existing.txt".into()).is_err());
+    }
+
     use super::{
         client_error, validate_package_link_expectation, validated_registered_project_root,
     };

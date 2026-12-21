@@ -720,6 +720,8 @@ enum RepositoryCommand {
     PreviewListExport {
         #[arg(long)]
         include_intrinsic: bool,
+        #[arg(long = "repository-id")]
+        repository_ids: Option<Vec<String>>,
     },
     /// Export the reviewed repository list. Confirm interactively or pass --yes. The file may contain credentials.
     ExportListFile {
@@ -728,6 +730,8 @@ enum RepositoryCommand {
         expected_fingerprint: String,
         #[arg(long)]
         include_intrinsic: bool,
+        #[arg(long = "repository-id")]
+        repository_ids: Option<Vec<String>>,
         #[arg(long)]
         idempotency_key: String,
     },
@@ -2168,9 +2172,9 @@ impl RepositoryCommand {
                     )
                     .await?,
             ),
-            RepositoryCommand::PreviewListExport { include_intrinsic } => serde_json::to_value(
+            RepositoryCommand::PreviewListExport { include_intrinsic, repository_ids } => serde_json::to_value(
                 client
-                    .repository_configuration_preview_export(include_intrinsic)
+                    .repository_configuration_preview_export(alcomd_protocol::RepositoryListPreviewParams {include_intrinsic, repository_ids})
                     .await?,
             ),
             RepositoryCommand::Inspect {
@@ -2187,7 +2191,7 @@ impl RepositoryCommand {
             RepositoryCommand::ExportListFile {
                 destination_file,
                 expected_fingerprint,
-                include_intrinsic,
+                include_intrinsic, repository_ids,
                 idempotency_key,
             } => {
                 let destination_file = absolute_path(destination_file).map_err(CliError::LocalIo)?;
@@ -2199,7 +2203,7 @@ impl RepositoryCommand {
                     client.repository_configuration_export_file(alcomd_protocol::RepositoryListExportParams {
                         destination_file,
                         expected_fingerprint,
-                        include_intrinsic,
+                        include_intrinsic, repository_ids,
                         idempotency_key,
                         confirm: true,
                     }).await?,

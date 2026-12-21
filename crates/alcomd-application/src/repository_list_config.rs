@@ -8,13 +8,12 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
     pub async fn preview_export(
         &self,
         access: &AccessContext,
-        include_intrinsic: bool,
+        scope: RepositoryExportScope,
     ) -> Result<RepositoryListPreview, RepositoryListError> {
         require(access, true)?;
-        let records = self.configured_records(access).await?;
+        let snapshot = self.snapshot(access).await?;
         Ok(self
-            .files
-            .prepare_configuration(records, include_intrinsic)
+            .prepare_export(access, snapshot.repositories, scope)
             .await?
             .preview)
     }
@@ -24,7 +23,7 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         access: &AccessContext,
         destination_file: String,
         expected_fingerprint: String,
-        include_intrinsic: bool,
+        scope: RepositoryExportScope,
         confirm: bool,
     ) -> Result<RepositoryListExport, RepositoryListError> {
         require(access, true)?;
@@ -38,12 +37,8 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
             return Err(RepositoryListError("repository_list_invalid"));
         }
         let snapshot = self.snapshot(access).await?;
-        let records = self
-            .attach_configuration(access, snapshot.repositories)
-            .await?;
         let prepared = self
-            .files
-            .prepare_configuration(records, include_intrinsic)
+            .prepare_export(access, snapshot.repositories, scope)
             .await?;
         if prepared.preview.fingerprint != expected_fingerprint {
             return Err(RepositoryListError("repository_list_changed"));
@@ -71,12 +66,37 @@ impl<S: RepositoryListStore, F: RepositoryListFiles> RepositoryListApplication<S
         Ok(result)
     }
 
-    async fn configured_records(
+    async fn prepare_export(
         &self,
         access: &AccessContext,
-    ) -> Result<Vec<RepositoryListRecord>, RepositoryListError> {
-        self.attach_configuration(access, self.snapshot(access).await?.repositories)
-            .await
+        mut records: Vec<RepositoryListRecord>,
+        scope: RepositoryExportScope,
+    ) -> Result<PreparedRepositoryList, RepositoryListError> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        records.retain(|row| scope.include_intrinsic || !row.origin.is_intrinsic());
+        if let Some(ids) = scope.repository_ids {
+            let mut selected: HashSet<_> = ids.iter().collect();
+            if ids.is_empty() || ids.len() != selected.len() || ids.iter().any(|id| id.is_empty()) {
+                return Err(RepositoryListError("repository_list_invalid"));
+            }
+            records.retain(|row| selected.remove(&row.repository_id));
+            if !selected.is_empty() {
+                return Err(RepositoryListError("repository_list_changed"));
+            }
+            for row in &records {
+                hash.update((row.repository_id.len() as u64).to_le_bytes());
+                hash.update(row.repository_id.as_bytes());
+            }
+        }
+        let records = self.attach_configuration(access, records).await?;
+        let mut prepared = self
+            .files
+            .prepare_configuration(records, scope.include_intrinsic)
+            .await?;
+        hash.update(&prepared.preview.fingerprint);
+        prepared.preview.fingerprint = crate::encode_hex(&hash.finalize());
+        Ok(prepared)
     }
 
     pub(super) async fn attach_configuration(

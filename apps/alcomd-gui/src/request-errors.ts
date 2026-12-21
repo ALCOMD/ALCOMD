@@ -197,6 +197,10 @@ export function requestErrorMessage(code: string): string {
         case "repository_list_changed":
         case "repository_list_preview_expired":
             return "The repository list preview is no longer current. Preview the list again before continuing.";
+        case "repository_list_extension_invalid":
+            return "Use the .alcomdrepositories file extension.";
+        case "directory_open_failed":
+            return "Could not open the export folder.";
         case "repository_list_target_exists":
             return "The destination already exists and was kept. Choose a new file name.";
         case "repository_list_target_invalid":

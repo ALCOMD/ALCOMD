@@ -111,6 +111,12 @@ pub struct RepositoryListPreview {
     pub fingerprint: String,
 }
 
+#[derive(Default)]
+pub struct RepositoryExportScope {
+    pub include_intrinsic: bool,
+    pub repository_ids: Option<Vec<String>>,
+}
+
 pub struct PreparedRepositoryList {
     pub preview: RepositoryListPreview,
     pub bytes: Vec<u8>,

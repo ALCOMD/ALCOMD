@@ -1142,7 +1142,7 @@ P6 snake_case wire 的直接替换，不接受旧字段或混合格式，不增�
 repository_list_io_error；普通错误与日志均不包含原始秘密。
 
 仓库导出使用 `.alcomdrepositories`。`previewListExport` 和 `exportListFile` 接受可选
-`includeIntrinsic: boolean`，默认 false。先按范围取记录，再按当前顺序保留同源首项。
+`includeIntrinsic: boolean`，默认 false。可选 `repositoryIds` 为非空、不重复的非空字符串数组，省略时选择范围内全部记录。显式选择必须全部属于当前范围，缺失或越界返回 `repository_list_changed`，空集合、空 ID 或重复返回 `repository_list_invalid`。预览与写入使用相同选择，指纹绑定范围、按当前顺序排列的显式 ID 及导出内容。先筛选，再按当前顺序保留同源首项。CLI 可重复传入 `--repository-id`，MCP 使用 `repository_ids`。
 导出文件不存类别或提供者。预览指纹绑定范围与实际输出配置，无关索引刷新不使预览过期。
 导出可能写出明文凭据。写入时提供 `destinationFile` 绝对路径、预览指纹、幂等键与 `confirm: true`。未确认返回 `confirmation_required`。同用户原生客户端与 MCP 复用仓库和设置读取权限及这项确认。格式参见 [存储库配置文件 v1](../formats/repository-configuration-v1.md)。
 `repositories.listImport.inspect` 按内容识别，native 结果带 `format: native`，每项可带 `configuration`，

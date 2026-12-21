@@ -1269,16 +1269,17 @@ impl AlcomdClient {
     pub async fn repository_list_preview_export(
         &mut self,
     ) -> Result<alcomd_protocol::RepositoryListPreview, ClientError> {
-        self.repository_configuration_preview_export(false).await
+        self.repository_configuration_preview_export(Default::default())
+            .await
     }
 
     pub async fn repository_configuration_preview_export(
         &mut self,
-        include_intrinsic: bool,
+        params: alcomd_protocol::RepositoryListPreviewParams,
     ) -> Result<alcomd_protocol::RepositoryListPreview, ClientError> {
         self.call(
             alcomd_protocol::METHOD_REPOSITORIES_PREVIEW_LIST_EXPORT,
-            alcomd_protocol::RepositoryListPreviewParams { include_intrinsic },
+            params,
         )
         .await
     }

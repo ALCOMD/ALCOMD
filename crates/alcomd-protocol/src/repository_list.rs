@@ -135,6 +135,12 @@ pub struct RepositoryListInspectParams {
 pub struct RepositoryListPreviewParams {
     #[serde(default)]
     pub include_intrinsic: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "selected_ids"
+    )]
+    pub repository_ids: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -143,6 +149,12 @@ pub struct RepositoryListExportParams {
     pub idempotency_key: String,
     #[serde(default)]
     pub include_intrinsic: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "selected_ids"
+    )]
+    pub repository_ids: Option<Vec<String>>,
     pub destination_file: String,
     pub confirm: bool,
     pub expected_fingerprint: String,
@@ -202,4 +214,8 @@ pub struct RepositoryListExportResult {
     pub exported_count: u32,
     pub byte_count: u32,
     pub sha256: String,
+}
+
+fn selected_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(d).map(Some)
 }

@@ -4586,7 +4586,7 @@
         {
             "name": "alcomd_preview_repository_export",
             "title": "Preview repository export",
-            "description": "Preview the ALCOMD repository configuration. Include intrinsic sources by setting include_intrinsic to true.",
+            "description": "Preview the ALCOMD repository configuration. Set include_intrinsic for intrinsic sources. Optionally restrict this scope with repository_ids and repeat the selection when exporting.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -4594,6 +4594,15 @@
                     "include_intrinsic": {
                         "type": "boolean",
                         "default": false
+                    },
+                    "repository_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
                     }
                 },
                 "$defs": {}
@@ -4728,6 +4737,15 @@
                     "include_intrinsic": {
                         "type": "boolean",
                         "default": false
+                    },
+                    "repository_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
                     }
                 },
                 "$defs": {

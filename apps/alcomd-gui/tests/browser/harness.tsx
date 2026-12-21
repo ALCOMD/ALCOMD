@@ -352,11 +352,11 @@ class DeterministicGuiClient implements GuiRpcClient {
         window.addEventListener("fixture-file-drag", listener);
         return () => window.removeEventListener("fixture-file-drag", listener);
     }
-    async selectRepositoryListFile(mode: "open" | "save", fileName?: string, currentPath?: string): ReturnType<GuiRpcClient["selectRepositoryListFile"]> {
-        window.nativePickerRequests.push({ kind: "repositoryList", mode, fileName, currentPath });
-        window.resourceRequests.push({ method: "selectRepositoryListFile", params: { mode, fileName } });
+    async selectRepositoryListFile(mode: "open" | "save", currentPath?: string): ReturnType<GuiRpcClient["selectRepositoryListFile"]> {
+        window.nativePickerRequests.push({ kind: "repositoryList", mode, currentPath });
+        window.resourceRequests.push({ method: "selectRepositoryListFile", params: { mode } });
         if (query.has("hold-file-selection")) await new Promise<void>((resolve) => window.addEventListener("test-file-selection-ready", () => resolve(), { once: true }));
-        return this.value(query.get("list-picker") === "cancel" ? undefined : mode === "open" ? `C:/fixture/repositories.${query.has("native-list") ? "alcomdrepositories" : "txt"}` : `C:/fixture/${fileName}`);
+        return this.value(query.get("list-picker") === "cancel" ? undefined : mode === "open" ? `C:/fixture/repositories.${query.has("native-list") ? "alcomdrepositories" : "txt"}` : query.get("list-picker") === "custom" ? "C:/fixture/owner-review.alcomdrepositories" : "C:/fixture/repositories.alcomdrepositories");
     }
     private listImportStopped = false;
     private readonly importedThroughLine = new Map<string, number>();
@@ -449,13 +449,16 @@ class DeterministicGuiClient implements GuiRpcClient {
         this.listImportStopped = true;
         return this.value({ stopped: true });
     }
-    repositoryListPreviewExport(includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListPreviewExport"]> {
-        window.resourceRequests.push({ method: "repositories.previewListExport", params: { includeIntrinsic } });
+    async openExportDirectory(path: string): Promise<void> {
+        window.resourceRequests.push({ method: "openExportDirectory", params: { path } });
+    }
+    repositoryListPreviewExport(includeIntrinsic = false, repositoryIds?: string[]): ReturnType<GuiRpcClient["repositoryListPreviewExport"]> {
+        window.resourceRequests.push({ method: "repositories.previewListExport", params: { includeIntrinsic, repositoryIds } });
         this.listPreviewReads += 1;
         return this.value({ exportableCount: includeIntrinsic ? 232 : 231, byteCount: includeIntrinsic ? 31000 : 30000, fingerprint: String(this.listPreviewReads).repeat(64) });
     }
-    repositoryListExportFile(destinationFile: string, expectedFingerprint: string, confirm: boolean, includeIntrinsic = false): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
-        window.resourceRequests.push({ method: "repositories.exportListFile", params: { destinationFile, expectedFingerprint, confirm, includeIntrinsic } });
+    repositoryListExportFile(destinationFile: string, expectedFingerprint: string, confirm: boolean, includeIntrinsic = false, repositoryIds?: string[]): ReturnType<GuiRpcClient["repositoryListExportFile"]> {
+        window.resourceRequests.push({ method: "repositories.exportListFile", params: { destinationFile, expectedFingerprint, confirm, includeIntrinsic, repositoryIds } });
         this.listExportAttempts += 1;
         if (this.listExportAttempts === 1 && query.get("list-export-error")) return Promise.reject({ code: query.get("list-export-error") });
         if (this.listExportAttempts === 2 && query.get("list-export-error") === "write_outcome_unknown") return Promise.reject({ code: "daemon_unavailable" });
