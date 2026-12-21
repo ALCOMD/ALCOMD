@@ -6,7 +6,7 @@
 
 最后核验：2026-08-16
 
-`alcomd-mcp` 是无业务状态的协议适配器，核心长任务的权威状态始终是 ALCOMD
+`alcomd mcp` 是无业务状态的协议适配器，核心长任务的权威状态始终是 ALCOMD
 Operation。当前应用仍是 scaffold，本页描述验收基线，不代表协议已经实现。
 
 ## 官方核心 MUST/SHOULD

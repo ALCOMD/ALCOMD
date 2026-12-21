@@ -5,7 +5,7 @@
 ## 决策
 
 M5 的 CLI 采用 `human` 默认输出与互斥的 `--json`/`--ndjson` machine mode。最终结果、日志、
-进度、诊断与错误严格按 `specs/cli/alcomd-cli-v1.md` 路由；退出码只使用
+进度、诊断与错误严格按 `specs/cli/alcomd-v1.md` 路由；退出码只使用
 `0/1/2/3/130`，机器错误分类来自稳定 `error.code`。
 
 批准的通用控制项为 `--quiet`、`--yes`、`--dry-run` 与 `--no-wait`：

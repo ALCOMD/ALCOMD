@@ -21,12 +21,12 @@
 
 | 格式 | 正式布局 | 入口和权限 |
 | --- | --- | --- |
-| Windows Inno EXE | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD`，所有用户默认 `%ProgramFiles%\ALCOMD`。获准自定义时保留解析后的真实安装根。内部载荷位于 `runtime\<version>`，每个根发布一个活动版本。 | `bin\alcomd-cli.exe` 为唯一加入 PATH 的公开入口，GUI 快捷方式和 `alcomd://` 指向同一受控布局。当前用户写对应用户区域；所有用户只在显式选中时提升，写机器区域。迁移和凭据操作在目标登录账号下执行。 |
-| Windows MSI | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD MSI`，所有用户默认 `%ProgramFiles%\ALCOMD MSI`。Windows Installer 拥有程序和维护事务。 | 单一双范围文件，默认当前用户。全用户部署只落盘程序和安装登记，各账号首启时初始化。用户或部署工具通过 Windows Installer 更新。 |
+| Windows Inno EXE | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD`，所有用户默认 `%ProgramFiles%\ALCOMD`。获准自定义时保留解析后的真实安装根。程序直接放在安装根目录。 | 安装根目录加入所选范围的 PATH，GUI 快捷方式和 `alcomd://` 指向同一受控布局。当前用户写对应用户区域；所有用户只在显式选中时提升，写机器区域。迁移和凭据操作在目标登录账号下执行。 |
+| Windows MSI | 当前用户默认 `%LOCALAPPDATA%\Programs\ALCOMD MSI`，所有用户默认 `%ProgramFiles%\ALCOMD MSI`。Windows Installer 拥有程序和维护事务，将平铺程序的安装根目录加入所选范围的 PATH。 | 单一双范围文件，默认当前用户。全用户部署只落盘程序和安装登记，各账号首启时初始化。用户或部署工具通过 Windows Installer 更新。 |
 | Windows 商店 MSIX | Windows 部署完整只读包，版本化载荷位于包的 `runtime\<version>`。 | Win32 全信任桌面包通过清单登记系统入口，客户端通过包家族与唯一桌面条目在后台启动 Core。商店负责部署、升级与卸载。 |
-| Linux AppImage | 用户自行保管 AppImage。本机为冷启动将经过签名清单核验的运行载荷放入 `$XDG_DATA_HOME/alcomd/runtime/<version>`，未设置 XDG 时用 `~/.local/share`。 | `~/.local/bin/alcomd-cli` 由用户显式启用。登记指向持久目录，便携本体用同目录中的受控归属记录绑定。 |
-| Linux DEB | 公开命令为 `/usr/bin/alcomd-cli`，程序由包管理器管理在 `/usr/lib/alcomd/runtime/<version>`，标准桌面入口也由包管理器拥有。包名提案为 `alcomd`。 | 系统安装、更新、移除经 `apt/dpkg` 执行。维护脚本只管理包拥有的系统资源。每用户的 Core 初始化、凭据、数据迁移由用户身份下的 Bootstrap 和 Core 完成。 |
-| macOS arm64 DMG | 通过 DMG 将 `ALCOMD.app` 拖入 Applications。`Contents/Resources/runtime/<version>` 放置内部载荷，应用自己的入口从当前 bundle 解析。 | 用户显式启用后建立 `~/.local/bin/alcomd-cli`，拖入时保持 shell 配置现状。重定位、移除与原生验收在恢复 Mac 阶段核对。 |
+| Linux AppImage | 用户自行保管 AppImage。本机为冷启动将经过签名清单核验的运行载荷放入 `$XDG_DATA_HOME/alcomd/runtime/<version>`，未设置 XDG 时用 `~/.local/share`。 | `~/.local/bin/alcomd` 由用户显式启用。登记指向持久目录，便携本体用同目录中的受控归属记录绑定。 |
+| Linux DEB | 公开命令为 `/usr/bin/alcomd`，程序由包管理器管理在 `/usr/lib/alcomd/runtime`，标准桌面入口也由包管理器拥有。包名提案为 `alcomd`。 | 系统安装、更新、移除经 `apt/dpkg` 执行。维护脚本只管理包拥有的系统资源。每用户的 Core 初始化、凭据、数据迁移由用户身份下的 Bootstrap 和 Core 完成。 |
+| macOS arm64 DMG | 通过 DMG 将 `ALCOMD.app` 拖入 Applications。`Contents/Resources/runtime/<version>` 放置内部载荷，应用自己的入口从当前 bundle 解析。 | 用户显式启用后建立 `~/.local/bin/alcomd`，拖入时保持 shell 配置现状。重定位、移除与原生验收在恢复 Mac 阶段核对。 |
 
 Windows 两范围使用共同的产品安装互斥。准备顺序先锁机器安装操作，再锁发起账号和受影响实例的程序接入。范围转换先核对已登记程序路径、作用域与所有权，显示实际会切换的入口。其他账号仍运行 Core、另一个安装根或关联归属无法确认时，返回可重试的阻塞结果。管理员账号和发起迁移的账号不同时，分别校验 SID，机器部署阶段不写管理员或其他账号的资料目录。DEB 与 AppImage 之间按实际程序和入口所有权处理冲突，包管理器的路径由包管理器处置。
 

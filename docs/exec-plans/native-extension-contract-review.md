@@ -19,7 +19,7 @@
 | 直接安装与更新 | GUI、CLI、MCP 与 SDK 共用 `extensions.install` 和 `extensions.update`。直接提交包路径或在线来源和版本。预览可选。 |
 | 提交与启停 | `extensions.applyInstall` 和更新先校验原主体、操作、幂等键和请求指纹，已受理原样取回。新请求复验来源和内容并在受理事务记录操作与回执。`extensions.enable`、`extensions.disable`、隔离重试检查修订，`extensions.planUninstall`、`extensions.applyUninstall` 默认保留资料。换源或不可核实时，选择接续、创建新资料并保留副本或取消。 |
 | 页面 | 将单页 `extensions.ui.*` 替换为 `extensions.pages.open/refresh/dispatch/close`，绑定 extensionId、pageId、sessionId 和状态修订，业务动作携带幂等键。路由 `/extensions/:extensionId/ui/:pageId`，覆盖分区、文本、表单、按钮、文件、分页表格、详情、进度和错误。无脚本、网页或新窗口。 |
-| 命令及工具 | `extensions.cliCommands.list/invoke`、`mcp.tools.catalog`、`extensions.mcpTools.call` 共享已提交目录，含名称、说明、输入输出结构。主键为完整 ID、种类和局部名称。命令 `alcomd-cli extension commands` 与 `extension run <id> <command>`，MCP 使用 `alcomd_ext_<ID 的 SHA-256 前 20 位>_<局部名>` ，支持列表变化通知。冲突在安装和更新前拒绝。 |
+| 命令及工具 | `extensions.cliCommands.list/invoke`、`mcp.tools.catalog`、`extensions.mcpTools.call` 共享已提交目录，含名称、说明、输入输出结构。主键为完整 ID、种类和局部名称。命令 `alcomd extension commands` 与 `extension run <id> <command>`，MCP 使用 `alcomd_ext_<ID 的 SHA-256 前 20 位>_<局部名>` ，支持列表变化通知。冲突在安装和更新前拒绝。 |
 | Unity | 新增通用 `unity.sessions.current`，复用 `unity.read` 和已有会话观察，返回 editorCount 与可空 currentSession，其内为 projectId、startedAtMs。扩展自行连接 Discord。 |
 | 日志 | `logs.read` 加关联执行、扩展和来源筛选，新增父执行、实际业务主体、来源、扩展名称及版本和摘要快照，结果含 `unknown`。先决定可见字段再检索、分页、统计和定位。 |
 

@@ -34,7 +34,7 @@ Rust证据：`target/m7-package-removal-20261109/`。
 
 只读探针对Test-Avatar仅调用inspect和draft计算，不保存Plan、不Apply、不联网。Avatars从原0项变为1项移除，列出5个保留依赖方；Base从PackageNotFound变为1项移除，列出2个依赖方。各3轮约12–29ms，0来源；不作为冷启动或GUI/RPC耗时承诺。证据：`actual-avatars.log`、`actual-base.log`、`measure.rs`。
 
-独立Core构建及启用`tauri/custom-protocol`的嵌入式GUI构建通过；产物`alcomd-removal.exe`、`alcomd-gui-removal.exe`，源码/产物摘要在`inputs.json`。运行中的`target/debug/alcomd.exe`及GUI摘要仍为部署时的80AD1871…与8590618D…，未替换或重启，原数据/profile保持。
+独立Core构建及启用`tauri/custom-protocol`的嵌入式GUI构建通过；产物`alcomd-removal.exe`、`alcomd-gui-removal.exe`，源码/产物摘要在`inputs.json`。运行中的`target/debug/alcomd-core.exe`及GUI摘要仍为部署时的80AD1871…与8590618D…，未替换或重启，原数据/profile保持。
 
 ## 失败轮次与限制
 

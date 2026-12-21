@@ -7,13 +7,13 @@
 在 M0 可复现骨架上完成第一个可端到端运行的只读垂直切片：
 
 ```text
-alcomd-cli system status
+alcomd system status
         │
         ▼
 ALCOMD RPC v1（Named Pipe / Unix Domain Socket）
         │
         ▼
-alcomd
+alcomd-core
         │
         ▼
 alcomd-application 的 system status 查询
@@ -23,7 +23,7 @@ M1 只证明以下基础能力：
 
 - 每个操作系统用户只有一个权威 `alcomd` 实例。
 - 官方客户端能发现本用户 IPC 端点、建立连接并首先完成 `system.hello`。
-- 握手成功后，`alcomd-cli system status` 通过真实 RPC 返回只读核心状态。
+- 握手成功后，`alcomd system status` 通过真实 RPC 返回只读核心状态。
 - RPC 帧、请求/响应、稳定错误、版本协商和断线行为具有冻结合同与跨平台测试。
 - CLI 或客户端断开不影响核心进程；核心能优雅停止，并能在重启后重新接受连接。
 - 本阶段不创建业务权威状态，不写数据库或 Unity 项目。
@@ -36,7 +36,7 @@ M1 实施获批后应交付：
 2. `alcomd-protocol` 中不依赖内部领域对象的 RPC v1 帧、信封、握手、状态和错误 DTO。
 3. `alcomd-client` 中供官方 Rust 客户端复用的端点发现、连接、握手和 `system.status` 调用。
 4. 仅调用 `alcomd-application` 查询用例的 daemon RPC 适配器。
-5. 使用真实 daemon 的 `alcomd-cli system status`，保留人类可读输出和 `--json` 输出。
+5. 使用真实 daemon 的 `alcomd system status`，保留人类可读输出和 `--json` 输出。
 6. `system.hello`、`system.status`、错误信封和帧格式的 JSON Schema、合同快照与兼容性测试。
 7. Windows、Ubuntu 和 macOS hosted CI 上的 IPC、单实例和 CLI 端到端证据。
 8. 更新后的 `feature-parity.toml`、测试元数据、ExecPlan 进度和 `docs/status.md`；这些更新只反映
@@ -51,7 +51,7 @@ M1 实施获批后应交付：
 - Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket；端点只允许当前用户访问。
 - 每条连接的第一条有效请求必须是 `system.hello`；未握手、版本不支持、重复握手、畸形或超限
   帧均返回冻结的结构化行为，不触发 panic、无限等待或未界定内存分配。
-- `alcomd-cli system status` 不再返回 scaffold 数据，也不绕过 RPC 或直接读取核心内部状态。
+- `alcomd system status` 不再返回 scaffold 数据，也不绕过 RPC 或直接读取核心内部状态。
 - 公共 DTO 不引用 `alcomd-domain`；`alcomd-domain` 不新增 Tauri、SQLite、HTTP、MCP 或 OS API
   依赖；传输适配器不承载业务规则。
 - 测试证明 M1 正常路径不创建 SQLite、恢复 journal、项目文件或其他业务持久状态。
@@ -73,8 +73,8 @@ M1 实施获批后应交付：
 M1 实施获批后，只允许修改以下范围：
 
 ```text
+apps/alcomd-core/
 apps/alcomd/
-apps/alcomd-cli/
 crates/alcomd-application/
 crates/alcomd-protocol/
 crates/alcomd-client/
@@ -122,7 +122,7 @@ scripts/                               # 仅增加或接入 M1 验收命令
 ### 内部接口
 
 - `alcomd-application` 暴露最小的 `SystemStatus` 查询用例；它不接受 socket、JSON 或 CLI 类型。
-- `apps/alcomd` 将 RPC DTO 转换为 application 请求并将结果转换回 DTO；所有方法分派集中在
+- `apps/alcomd-core` 将 RPC DTO 转换为 application 请求并将结果转换回 DTO；所有方法分派集中在
   daemon 适配器，不在 codec 中实现业务判断。
 - `alcomd-client` 负责端点发现、连接生命周期、帧收发、握手状态机和类型化调用；CLI 不自行
   拼接 JSON 或平台路径。
@@ -133,7 +133,7 @@ scripts/                               # 仅增加或接入 M1 验收命令
 依赖方向固定为：
 
 ```text
-alcomd-cli -> alcomd-client -> alcomd-protocol
+alcomd -> alcomd-client -> alcomd-protocol
 alcomd -> alcomd-application -> alcomd-domain
 alcomd -> alcomd-protocol
 ```
@@ -141,7 +141,7 @@ alcomd -> alcomd-protocol
 不得出现：
 
 ```text
-alcomd-cli -> alcomd-application / alcomd-domain / project files
+alcomd -> alcomd-application / alcomd-domain / project files
 alcomd-protocol -> alcomd-application / alcomd-domain / OS APIs
 alcomd-application -> alcomd-protocol / IPC / Tokio transport
 ```
@@ -161,7 +161,7 @@ alcomd-application -> alcomd-protocol / IPC / Tokio transport
    环境变量或凭据。
 6. M1 可观测错误的稳定 code：至少覆盖 `invalid_request`、`rpc_version_unsupported`、
    `component_upgrade_required` 和 `internal_error + diagnostic_id`；技术细节不得进入普通响应。
-7. `alcomd-cli system status` 的成功 stdout、人类/JSON 输出、错误 stderr 和退出码；这不是完整
+7. `alcomd system status` 的成功 stdout、人类/JSON 输出、错误 stderr 和退出码；这不是完整
    M5 CLI 合同的提前冻结。
 
 首发前 RPC major 固定为 1。公共差异经所有者逐项批准后，同步修订唯一的合同、客户端和验证用例。

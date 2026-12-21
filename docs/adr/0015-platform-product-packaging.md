@@ -5,7 +5,7 @@
 
 ## 背景
 
-ALCOMD 的六个发行程序为 Core、GUI、CLI、MCP、Updater 和 Importer。只有
+ALCOMD 的四个发行程序为 Core、GUI、CLI 与 MCP 共用的客户端和 Updater。只有
 `alcomd-gui` 使用 Tauri。把 Tauri GUI bundle 当作完整产品发行物，会遗漏非 GUI 组件，并让
 Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期。
 
@@ -37,13 +37,11 @@ Tauri Bundler 错误地主导产品组成、安装、更新和迁移生命周期
 
 ## 平台 CLI 集成
 
-- Windows：产品布局分为公开 `bin/alcomd-cli.exe` 与内部 `runtime/`。仅把 `ALCOMD/bin`
-  加入用户或系统 PATH；内部程序不作为普通终端命令公开。
-- macOS：DMG 中的 `ALCOMD.app` 包含 CLI。拖入 Applications 不修改 shell 配置；用户通过
-  GUI 的“安装命令行集成”操作主动创建稳定入口。
-- Linux DEB：公开 CLI 安装到 `/usr/bin/alcomd-cli`，内部程序进入受包管理器管理的应用目录；
+- Windows Inno 和 MSI 将程序直接放在安装根目录，向对应用户或系统 PATH 添加该目录。商店包使用执行别名。
+- macOS：DMG 中的 `ALCOMD.app` 包含 CLI。拖入 Applications 不修改 shell 配置，用户通过 GUI 的“安装命令行集成”操作主动创建稳定入口。
+- Linux DEB：公开 CLI 安装到 `/usr/bin/alcomd`，内部程序进入受包管理器管理的应用目录；
   应用不得覆盖包管理器拥有的文件。
-- Linux AppImage：GUI 提供用户主动启用的集成，可在 `~/.local/bin/alcomd-cli` 创建稳定入口；
+- Linux AppImage：GUI 提供用户主动启用的集成，可在 `~/.local/bin/alcomd` 创建稳定入口；
   不假设 AppImage 本体位于固定路径。
 
 ## 安装维护与 Core 启动

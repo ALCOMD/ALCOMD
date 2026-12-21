@@ -20,7 +20,7 @@ implementation。最终合同通过远端 checkpoint 后方可进入已批准的
 | v3 | `vrc-get-gui/lib/open-unity.tsx`、`lib/version.ts`、`components/unity-selector-dialog.tsx` |
 | v3 | `vrc-get-gui/src/commands/project.rs`、`vrc-get-vpm/src/unity_project/migrate_unity_2022.rs` |
 | v4 | `crates/alcomd-application/src/m5.rs`、`crates/alcomd-store/src/m5.rs`、migration `0011` |
-| v4 | `crates/alcomd-protocol/src/lib.rs`、`apps/alcomd/src/m5_rpc.rs`、`apps/alcomd/src/m5_platform.rs` |
+| v4 | `crates/alcomd-protocol/src/lib.rs`、`apps/alcomd-core/src/m5_rpc.rs`、`apps/alcomd-core/src/m5_platform.rs` |
 | v4 | `specs/rpc/m5-unity.schema.json` 与相关 client/CLI/GUI/tests |
 
 ## v3 项目 Unity 版本选择器

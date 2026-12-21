@@ -78,7 +78,7 @@ ALCOMD 当前将这些上下文交给同一个解析器，差异必须按入口�
 
 ### A05 / P1：非 Windows Editor 版本来源仍缺真实依据（静态确认、待平台实证）
 
-`apps/alcomd/src/m5_platform.rs::observation` 在非Windows上从
+`apps/alcomd-core/src/m5_platform.rs::observation` 在非Windows上从
 `Resources/PackageManager/Editor/manifest.json` 顶层读取 `version`；测试相应构造 `{"version":"2022.3.22f1"}`。
 本机真实同类文件是 schemaVersion/packages 包管理器目录，不提供这个顶层 Editor 版本。
 Windows 已改用 PE 元数据，但不能把 Windows 修复推广为 macOS/Linux 已正确。

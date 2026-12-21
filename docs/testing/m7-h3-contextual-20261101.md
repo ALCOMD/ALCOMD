@@ -37,8 +37,8 @@ H2-A 签收及 H2-B“阶段性人工验收通过，保留体验改进项”保�
 | --- | --- |
 | 已保留至 `target/m7-h3-unity-discovery-20261102/previous-runtime/alcomd-gui.exe`，代码 `ab5d183` | `2b39ab2a94508456bb3f66a4c2f2055ca7bab3dab76d199e9898ffb7e4c16cc4` |
 | 原生备份/恢复所用 `target/m7-h3-contextual-20261101/native/gui-runtime/alcomd-gui.exe`，代码 `ef47c25` | `c170b0d39d5d025d2125ef40c4b058b5543f5f34d196875676b6dcd5f9467ceb` |
-| 上轮 Core 已保留至 `target/m7-h3-unity-discovery-20261102/previous-runtime/alcomd.exe` | `ea22d776c6416d487149e438b2eb1b2857ea8df8185367a3466bec587cb1b136` |
-| 复用 `target/release/alcomd-cli.exe` | `2d718f27bca110cf578aaf94ca49be68c4fda15f794427e06abf89b494641cc1` |
+| 上轮 Core 已保留至 `target/m7-h3-unity-discovery-20261102/previous-runtime/alcomd-core.exe` | `ea22d776c6416d487149e438b2eb1b2857ea8df8185367a3466bec587cb1b136` |
+| 复用 `target/release/alcomd.exe` | `2d718f27bca110cf578aaf94ca49be68c4fda15f794427e06abf89b494641cc1` |
 
 未运行完整 Rust Workspace、完整浏览器套件或三平台 CI。远端仍只有 `0ef5b08` 的 CI `41287607183`
 与 CodeQL `41287607108` 同 SHA 通过；H2-B 后续代码及本 H3 候选没有对应远端结果。
@@ -139,7 +139,7 @@ macOS/Linux 未在本轮运行；非 Windows 原有元数据读取未在本轮�
 
 | 该轮产物（`efdb133`） | SHA-256 |
 | --- | --- |
-| `target/release/alcomd.exe` | `ef371a609eaa428e44a97881c108ed4b3656dd5740d34f8d2602269ca921b5ca` |
+| `target/release/alcomd-core.exe` | `ef371a609eaa428e44a97881c108ed4b3656dd5740d34f8d2602269ca921b5ca` |
 | 已保留至 `target/m7-h3-path-display-20261102/previous-runtime/alcomd-gui.exe` | `1bf3716ded0b97408d848b2c48bcde5f1b251c99cca4277662193bea903a7fc8` |
 
 ### 该轮真实环境与当时待确认项
@@ -188,7 +188,7 @@ RPC、可编辑状态、文件操作参数和安装 ID 保留原值，远程 URL
 | 当前产物与来源 | SHA-256 |
 | --- | --- |
 | GUI `target/release/alcomd-gui.exe`，代码 `fec8117` | `cc4f89f3641501508f7038d5cf5bc882f5529519306973868ff237513429808a` |
-| Core `target/release/alcomd.exe`，仍为 `efdb133` | `ef371a609eaa428e44a97881c108ed4b3656dd5740d34f8d2602269ca921b5ca` |
+| Core `target/release/alcomd-core.exe`，仍为 `efdb133` | `ef371a609eaa428e44a97881c108ed4b3656dd5740d34f8d2602269ca921b5ca` |
 
 真实原生窗口先复现 `1bf3…7fc8` 的内部前缀，再打开新 GUI 验证同一 Settings 页面及点击“刷新已安装的 Unity”。
 `2022.3.22f1` 始终为一条，完整显示 `C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe`，

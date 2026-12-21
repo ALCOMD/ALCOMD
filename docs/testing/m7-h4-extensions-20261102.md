@@ -57,7 +57,7 @@ Vite 保留原有 chunk size warning，构建 exit 0；没有为消除 warning �
 
 | 产物 | SHA-256 |
 | --- | --- |
-| 最终 Core `target/release/alcomd.exe` | `7d62a6c8aed0eb6bba3ebc6b33f037d7fd18aebaf1186c109487c310d5da7a18` |
+| 最终 Core `target/release/alcomd-core.exe` | `7d62a6c8aed0eb6bba3ebc6b33f037d7fd18aebaf1186c109487c310d5da7a18` |
 | 当前 GUI `target/release/alcomd-gui.exe` | `1233815a7bd79b06a2a5ec7bcd7f5111cfa76e9786a672b62ec081fa4942c76e` |
 | 复用既有 Host `target/release/alcomd-extension-host.exe` | `ceecfc1882511e3634d98c32de94bdc316c8cb31aeb271d36002b767bb297a82` |
 | 初次 Core，已被功能修复替换 | `f6b0e52fd4557db1477adb212fad569d1af9cfa9b0781e5f0a1c61f39951215d` |

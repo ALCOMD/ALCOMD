@@ -23,7 +23,7 @@ vrc-get 功能与行为基线仓库位于 ../vrc-get-readonly，只能用于只�
 3. 安装器、更新器、数据路径和 v3 残留
 4. RPC、权限、扩展和第一方扩展边界
 5. Windows、Linux、macOS 构建与测试要求
-6. 当前 MCP 规范与 alcomd-mcp 的兼容要求
+6. 当前 MCP 规范与 alcomd mcp 的兼容要求
 
 最终只提交 M-1 ExecPlan 允许的规划与审计产物。
 

@@ -38,7 +38,7 @@
 没有直接写 daemon 数据库、cache 或已注册项目；项目和包变化只经正式 CLI/GUI/RPC。
 
 真实 GUI 使用 release 二进制的逐字节副本和进程级独立 WebView2 profile。隔离 runtime
-目录不放置 sibling `alcomd.exe`，只为离线测试阻止 GUI 自动启动默认数据 Core；这不证明
+目录不放置 sibling `alcomd-core.exe`，只为离线测试阻止 GUI 自动启动默认数据 Core；这不证明
 完整安装布局的按需启动。包下载服务器只监听 loopback，两个归档仅含 `package.json` 和
 `README.txt`；按块延时仅用于观察真实 Running 进度，不改变产品实现或测试超时。
 

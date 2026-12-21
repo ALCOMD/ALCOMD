@@ -339,7 +339,7 @@ kind = "contract"
 platforms = ["all"]
 status = "implemented"
 description = "验证已发布命令树/alias、human/JSON/NDJSON envelope、Operation follow/detach/failure、静态 completion 与真实 daemon 只读命令组往返。"
-evidence = ["apps/alcomd-cli/src/main.rs", "apps/alcomd-cli/tests/m1_cli.rs"]
+evidence = ["apps/alcomd/src/main.rs", "apps/alcomd/tests/m1_cli.rs"]
 
 [[test]]
 id = "cli.non-tty"
@@ -348,7 +348,7 @@ kind = "safety"
 platforms = ["all"]
 status = "implemented"
 description = "EOF 与非 TTY 永不等待；机器模式不提示，需要确认的命令稳定返回 confirmation_required，--yes 只跳过本地确认。"
-evidence = ["apps/alcomd-cli/tests/m1_cli.rs", "apps/alcomd-cli/src/main.rs"]
+evidence = ["apps/alcomd/tests/m1_cli.rs", "apps/alcomd/src/main.rs"]
 
 [[test]]
 id = "gui.v3-entry-parity"
@@ -748,7 +748,7 @@ kind = "integration"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "implemented"
 description = "STDIO、HTTP、HTTPS 免凭据调用以及运行时观察和任务恢复。使用实际 Core 和协议测试客户端。"
-evidence = ["docs/exec-plans/direct-connections.md", "apps/alcomd-mcp/tests/http_transport.rs"]
+evidence = ["docs/exec-plans/direct-connections.md", "apps/alcomd/tests/http_transport.rs"]
 
 [[test]]
 id = "connections.gui-live"
@@ -784,7 +784,7 @@ kind = "integration"
 platforms = ["all"]
 status = "implemented"
 description = "选择性导入 VCC 工程目录及旧 ALCOM 和 ALCOMD3 Beta 模板。验证现行归档、Core 任务、同键重试、源变化和已有同标识模板的保全。"
-evidence = ["migrations/v3/app/alcomd-importer/src/selection_templates.rs", "migrations/v3/app/alcomd-importer/tests/export_bundle.rs"]
+evidence = ["migrations/v3/sources/src/selection_templates.rs", "migrations/v3/sources/tests/export_bundle.rs"]
 
 [[test]]
 id = "migration.windows-published-fixture"
@@ -1268,7 +1268,7 @@ stage = "M12"
 kind = "distribution"
 platforms = ["macos-aarch64"]
 status = "implemented"
-description = "在 macOS Hosted 用真实 arm64 构建产物和开发夹具签名组装 DMG。只读挂载后复验六个程序、运行清单和独立扩展的分发边界、GUI 入口副本、执行权限、Info.plist、图标和 Applications 快捷方式。独立核对最低运行版本 11.0。"
+description = "在 macOS Hosted 用真实 arm64 构建产物和开发夹具签名组装 DMG。只读挂载后复验四个程序、运行清单和独立扩展的分发边界、GUI 入口副本、执行权限、Info.plist、图标和 Applications 快捷方式。独立核对最低运行版本 11.0。"
 evidence = [".github/workflows/ci.yml", "scripts/check-macos-target.sh", "xtask/src/distribution/dmg.rs", "xtask/src/distribution/native_package.rs"]
 
 [[test]]
@@ -1286,7 +1286,7 @@ stage = "M12"
 kind = "contract"
 platforms = ["all"]
 status = "blocked"
-description = "验证 staging、六个程序、安装器元数据、应用层签名/摘要、可选平台签名状态与更新 Manifest 的产品版本、目标和组件清单一致。"
+description = "验证 staging、四个程序、安装器元数据、应用层签名/摘要、可选平台签名状态与更新 Manifest 的产品版本、目标和组件清单一致。"
 
 [[test]]
 id = "distribution.engineering-candidate-windows-linux"
@@ -1367,7 +1367,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "针对现行发行清单验证下载中断、跨主机重定向拒绝、受保护目录原子暂存及同名包验签。正式发布前核对 Gitee 匿名下载及信任边界。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/product_update/download.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-core/src/product_download.rs", "apps/alcomd-core/src/product_update_rpc.rs", "apps/alcomd-updater/src/update_worker.rs"]
 
 [[test]]
 id = "distribution.windows-current-user-update-activation"
@@ -1376,7 +1376,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "Windows 11 Sandbox 用 b95e132f 和 6a79c90e 两套完整 Release 实包通过 8 项正常升级检查，覆盖无事务安装和未知目标拒绝、稳定 CLI、开始菜单、Core 登记、旧版启动阻断、新版原工程读取及卸载保全。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/windows_installation/update.rs", "crates/alcomd-platform/src/windows_installation_registration.rs", "xtask/src/distribution/inno.iss"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-updater/src/product_update.rs", "crates/alcomd-platform/src/windows_installation_registration.rs", "xtask/src/distribution/inno.iss"]
 
 [[test]]
 id = "distribution.windows-standalone-exe-offline-upgrade"
@@ -1529,7 +1529,7 @@ kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
 description = "断网 Windows Sandbox 用 f9bf2431 源包和 6a79c90e Release 目标实测 8 项 WebView2 更新。实际 UI Automation 操作关于页，本机 HTTPS 证明检查仅取声明，取消确认保留安装，确认后自动重启并从新版 Core 打开原工程。"
-evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-gui/src-tauri/src/product_updates.rs", "apps/alcomd-updater/src/windows_installation/update.rs"]
+evidence = ["docs/exec-plans/M12-full-product-distribution.md", "apps/alcomd-core/src/product_update_rpc.rs", "apps/alcomd-updater/src/update_worker.rs", "apps/alcomd-updater/src/windows_installation/update.rs"]
 
 [[test]]
 id = "distribution.desktop-update-candidate-gates"
@@ -1618,7 +1618,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "blocked"
-description = "验证三平台只公开 alcomd-cli，安装、重复启用、升级、范围转换、便携文件移动和卸载不泄露内部命令或残留错误入口。"
+description = "验证三平台只公开 alcomd，安装、重复启用、升级、范围转换、便携文件移动和卸载不泄露内部命令或残留错误入口。"
 
 [[test]]
 id = "installer.windows.owned-cli-path-first-use"
@@ -1635,7 +1635,7 @@ stage = "M12"
 kind = "system"
 platforms = ["windows-x86_64"]
 status = "implemented"
-description = "Win11 原生 Inno 验证两种范围的开始菜单位置、实际 Shell AUMID 与版本化 GUI 目标，涵盖自有快捷方式清理、同名及被替换的快捷方式保全和 /NOICONS。"
+description = "Win11 原生 Inno 验证两种范围的开始菜单位置、实际 Shell AUMID 与安装根目录 GUI 目标，涵盖选中入口原位替换、真实写入失败、按归属卸载、保留安装后被修改的入口和 /NOICONS。"
 evidence = ["docs/exec-plans/M12-full-product-distribution.md", "xtask/src/distribution/inno.iss", "xtask/src/distribution/inno.rs"]
 
 [[test]]
@@ -1994,7 +1994,7 @@ kind = "contract"
 platforms = ["all"]
 status = "implemented"
 description = "冻结已发布 help/alias、参数错误 2、业务错误 1、stdout/stderr 路由、JSON/NDJSON envelope、broken-pipe 有界退出和静态 completion。"
-evidence = ["apps/alcomd-cli/src/main.rs", "apps/alcomd-cli/tests/m1_cli.rs", "specs/cli/command-catalog-v1.json"]
+evidence = ["apps/alcomd/src/main.rs", "apps/alcomd/tests/m1_cli.rs", "specs/cli/command-catalog-v1.json"]
 
 [[test]]
 id = "repositories.fixture-matrix"
@@ -2218,9 +2218,9 @@ kind = "integration"
 platforms = ["windows-x86_64", "linux-x86_64", "macos-aarch64"]
 status = "implemented"
 
-description = "现行资料初始化器验证无覆盖发布、发布后丢回执恢复、目录替换拒绝、已有独立资料保全及请求/附件漂移拒绝；普通 Core 入口不接受初始化命令。Windows 定向测试通过，其余平台的原生锁竞争和磁盘故障另行验收。"
+description = "现行资料初始化器验证无覆盖发布、发布后丢回执恢复、目录替换拒绝、已有独立资料保全及请求/附件漂移拒绝；普通 Core 入口不接受初始化命令。2026-12-21 Windows 入口测试通过，初始化器有 8 项复测受目录权限限制。其余平台的原生锁竞争和磁盘故障另行验收。"
 
-evidence = ["apps/alcomd/src/state_initializer.rs", "apps/alcomd/src/main.rs"]
+evidence = ["apps/alcomd-core/src/state_initializer.rs", "apps/alcomd-core/src/entry.rs", "apps/alcomd-core/tests/daemon_entry.rs"]
 
 [[test]]
 id = "handoff.macos-publication-contract"

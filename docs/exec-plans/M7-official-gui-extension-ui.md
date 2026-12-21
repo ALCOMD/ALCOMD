@@ -177,7 +177,7 @@ A01–A10已按批准范围实现并分目的本地提交。最终代码候选�
 - **前端与产物**：根workspace `npm run check` 通过；Tauri `build --debug --no-bundle` 完成GUI check/Vite build及嵌入前端的原生GUI构建，既有chunk大小警告保留。Core、CLI和extension-host使用同一源码配套构建。最终构建与部署前后输入指纹一致；本轮未重跑整套浏览器或release/三平台CI。
 - **收尾检查**：更新后额外运行Python元数据检查，发现其严格workspace清单遗漏已批准的`alcomd-logging`，仅补齐该成员后通过，未知成员仍拒绝。最终输入SHA-256 `5e2ce8c404876fe7d380a6caf2bc137f111584d56d7f8e4436ff614db3ade276`；与上述门禁/构建输入逐项比较，唯一差异为`scripts/validate-metadata.py`，所有Rust/前端编译输入及产物不变，因此只重跑受影响元数据/文档检查，不重复IPC、完整Rust或构建。未将验证器修改描述为重新构建。
 - **真实IPC与恢复**：先复制离线原数据，关闭副本自动发现，使用新Core、认证的真实用户named pipe与每连接服务端PID核验。9组公开查询保持（副本仅autoDiscover=false；Template可选unity声明是已批准增量）。再用全新隔离数据/目标验证必需完整unityVersion、无效版本拒绝、不可变Plan字节/hash、Apply→事件终态→项目登记→launchOptions无已安装Editor，未启动Unity；同实例安全游标续传、幂等Apply及单次终态消费通过。日志实时/历史/物理JSONL的来源/会话/段/offset及正文一致；重启Core后旧事件游标明确resyncRequired，新日志session、稳定sourceId及旧会话记录可读。原生脚本首轮将.NET异步void完成值混入返回对象而误报握手，保留失败帧并仅修正验证器，产品协议未改。
-- **实际更新**：原数据、profile及旧二进制离线备份并逐字节核验；替换前再次保存原数据。现 `target/debug/alcomd.exe` Core **162992**（SHA-256 `296AEA74…26A26`）、`alcomd-gui.exe` GUI **135892**（`E3677D27…BDE8C`）及匹配CLI/host已更新。原 `target/m7-icon-acceptance-20260906/data`、`target/m7-h4-extensions-20261102/original-gui-profile` 沿用，profile启动前逐文件一致，实际WebView进程仍使用该profile，窗口有句柄且可响应。GUI打开后再次完整分页对照9组状态（3项目、1安装、15个已成功任务、2备份、3模板，其他资源为空）、设置 revision189及配置字节保持。Core日志ready且所有故障/丢失计数为0；GUI继承原RUST_LOG=warn，正常启动INFO被过滤，未制造错误填日志。Unity/Hub六进程身份和9份项目清单/版本文件摘要保持，无隔离Core遗留。
+- **实际更新**：原数据、profile及旧二进制离线备份并逐字节核验；替换前再次保存原数据。现 `target/debug/alcomd-core.exe` Core **162992**（SHA-256 `296AEA74…26A26`）、`alcomd-gui.exe` GUI **135892**（`E3677D27…BDE8C`）及匹配CLI/host已更新。原 `target/m7-icon-acceptance-20260906/data`、`target/m7-h4-extensions-20261102/original-gui-profile` 沿用，profile启动前逐文件一致，实际WebView进程仍使用该profile，窗口有句柄且可响应。GUI打开后再次完整分页对照9组状态（3项目、1安装、15个已成功任务、2备份、3模板，其他资源为空）、设置 revision189及配置字节保持。Core日志ready且所有故障/丢失计数为0；GUI继承原RUST_LOG=warn，正常启动INFO被过滤，未制造错误填日志。Unity/Hub六进程身份和9份项目清单/版本文件摘要保持，无隔离Core遗留。
 
 原生GUI仅核对启动、profile和响应，不冒称操作/视觉验收；本候选整套浏览器、真实macOS/Linux Editor、物理掉电及三平台CI/CodeQL仍未执行。H2–H6签收保留，M7 IN_PROGRESS / H7 MANUAL_PENDING，最终确认由所有者完成。
 
@@ -788,7 +788,7 @@ Material hover/pressed/focus/ripple/disabled behavior，不以自动测试或截
 ## 已批准 production 修改范围
 
 ```text
-apps/alcomd/
+apps/alcomd-core/
 apps/alcomd-extension-host/
 apps/alcomd-gui/
 crates/alcomd-application/

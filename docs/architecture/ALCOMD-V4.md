@@ -17,13 +17,13 @@ ALCOMD3E v4 在品牌和功能定位上继承 ALCOMD3 v3，但拥有独立 Git �
 ALCOMD v4 自有代码、SDK、规范、文档、脚本与第一方扩展统一采用
 `AGPL-3.0-only`；第三方依赖和资产继续使用各自许可证。
 
-`alcomd` 是唯一核心进程。`alcomd-gui`、`alcomd-cli`、`alcomd-mcp`、Local API、第三方 GUI、第三方应用和扩展都通过统一协议调用同一套应用用例。
+`alcomd-core` 是唯一核心进程。`alcomd-gui`、`alcomd`、`alcomd mcp`、Local API、第三方 GUI、第三方应用和扩展都通过统一协议调用同一套应用用例。
 
 ```text
 用户与外部入口
 ├─ alcomd-gui
-├─ alcomd-cli
-├─ alcomd-mcp
+├─ alcomd
+├─ alcomd mcp
 ├─ alcomd-api
 ├─ 第三方 GUI
 └─ 其他应用
@@ -32,7 +32,7 @@ ALCOMD v4 自有代码、SDK、规范、文档、脚本与第一方扩展统一�
 ALCOMD RPC v1
         │
         ▼
-alcomd
+alcomd-core
 ├─ Commands / Queries / Events
 ├─ Operations / Approvals / Resource Locks
 ├─ Projects / Packages / Repositories / Templates
@@ -70,15 +70,13 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 
 | 程序 | 职责 |
 |---|---|
-| `alcomd` | 每用户唯一核心、唯一状态持有者和唯一写入者 |
+| `alcomd-core` | 每用户唯一核心、唯一状态持有者和唯一写入者，负责产品更新检查、下载和暂存 |
 | `alcomd-gui` | 官方 GUI、窗口内扩展页面渲染、确认与操作中心 |
-| `alcomd-cli` | 完整可自动化命令行客户端，离线资料维护直接使用 `alcomd-platform` 的独占目录清理逻辑 |
-| `alcomd-mcp` | 独立 MCP 协议适配器 |
+| `alcomd` | 命令行客户端和 MCP 协议适配器，离线资料维护直接使用 `alcomd-platform` 的独占目录清理逻辑 |
 | `alcomd-api` | 可选 Loopback HTTP 网关 |
-| `alcomd-updater` | 验证、暂存和切换整产品，协调安装预检、卸载和事务恢复 |
-| `alcomd-importer` | 内置的通用手动来源导入器，当前支持 v3、ALCOM 与 VCC 等来源 |
+| `alcomd-updater` | 离线复验整产品并交给平台安装，协调安装预检、卸载和事务恢复 |
 
-`alcomd-importer` 随完整 v4 产品签名和安装。用户手动选择来源目录后只读解析，由 Core 执行业务写入，继续支持 v3、ALCOM 与 VCC 的选择性导入、重复与冲突处理。普通 v4 安装、启动和手动导入均不探测或清理 v3 安装。用户从 3.5.0 应用内发起更新时，3.5.0 的一次性交接程序下载、验签并部署对应格式的普通 4.0.0 安装包，再调用随 3.5.0 交付的现行格式初始化器。仅 Windows 当前用户安装执行可恢复的完整迁移及获批的旧实例清理。自动交接入口留在 3.5.0 的发行包。
+导入是 Core 普通业务。用户手动选择来源目录后只读解析，由 Core 执行业务写入，继续支持 v3、ALCOM 与 VCC 的选择性导入、重复与冲突处理。普通 v4 安装、启动和手动导入均不探测或清理 v3 安装。用户从 3.5.0 应用内发起更新时，3.5.0 的一次性交接程序下载、验签并部署对应格式的普通 4.0.0 安装包，再调用随 3.5.0 交付的现行格式初始化器。仅 Windows 当前用户安装执行可恢复的完整迁移及获批的旧实例清理。自动交接入口留在 3.5.0 的发行包。
 
 安装器部署完整 ALCOMD 产品，而不是孤立的 `alcomd-gui`。正式发行由未来的
 `cargo xtask dist --target <target>` 收集、验证并打包全部 release-blocker 组件，并按发布策略
@@ -86,7 +84,7 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 
 ## 4. 进程模型
 
-- `alcomd` 每个操作系统用户只运行一个实例。
+- `alcomd-core` 每个操作系统用户只运行一个实例。
 - 用户安装和全局安装都使用用户级核心。
 - 第一个客户端可以按需启动核心。
 - 所有客户端连接关闭、全局持久任务（包括扩展任务）均已完成、内部工作结束且未开启后台运行时，核心在1秒连接交接缓冲后自动退出；启动后为首次连接保留5秒。普通 RPC 和事件订阅连接均计入，未来 MCP/API 适配器须在服务客户端期间保持实际 IPC 连接，上游客户端全部关闭后释放相应连接。
@@ -99,7 +97,7 @@ ALCOMD 是一个 Rust Workspace 和多组件本地应用平台。`alcomd-gui` �
 
 ## 5. 唯一写入者
 
-ALCOMD 受管业务由 `alcomd` 独占提交。其职责包括
+ALCOMD 受管业务由 `alcomd-core` 独占提交。其职责包括
 
 - 写入 SQLite。
 - 修改 Unity 项目和 `vpm-manifest.json`。
@@ -350,7 +348,7 @@ Tauri Bundler 可在某个平台作为 `cargo xtask dist` 的受控底层工具�
 
 ## 14. CLI
 
-`alcomd-cli` 必须覆盖全部核心用例，并支持：
+`alcomd` 必须覆盖全部核心用例，并支持：
 
 ```text
 --json
@@ -379,7 +377,7 @@ stdout 只输出结果，stderr 输出日志和进度。非 TTY 环境不得突�
 
 ## 16. MCP
 
-`alcomd-mcp` 独立于 GUI。STDIO 由客户端启动，回环 HTTP 和 HTTPS 由用户显式启动。两版公开协议 `2025-06-18` 与 `2026-07-28` 共用公开工具目录和 `mcp:local` 业务身份。请求和连接报告的名称仅用于展示，长任务通过 Core 的 `OperationId` 查询和取消。不公布 MCP Tasks。
+`alcomd mcp` 独立于 GUI。STDIO 由客户端启动，回环 HTTP 和 HTTPS 由用户显式启动。两版公开协议 `2025-06-18` 与 `2026-07-28` 共用公开工具目录和 `mcp:local` 业务身份。请求和连接报告的名称仅用于展示，长任务通过 Core 的 `OperationId` 查询和取消。不公布 MCP Tasks。
 
 [回环传输](../../specs/mcp/http-loopback-v1.md)在每次请求上验证当前监听期的 Bearer 凭据。客户端通过受保护的同账号本机通道领取。停止监听即失效，不将凭据写入命令行、日志或配置。保留 Host、Origin、代理来源、TLS 与帧大小检查。原生 IPC 和 STDIO 沿用直接连接。
 
@@ -414,19 +412,14 @@ Windows 用户数据：
 所有用户  %ProgramFiles%\ALCOMD\
 
 ALCOMD\
-├─ bin\
-│  └─ alcomd-cli.exe
-└─ runtime\
-   ├─ alcomd.exe
-   ├─ alcomd-gui.exe
-   ├─ alcomd-mcp.exe
-   ├─ alcomd-importer.exe
-   ├─ alcomd-updater.exe
-   └─ 其他内部组件
+├─ alcomd.exe
+├─ alcomd-core.exe
+├─ alcomd-gui.exe
+├─ alcomd-updater.exe
+└─ 运行库、许可证与签名清单
 ```
 
-Windows 仅将 `ALCOMD\bin` 写入对应 scope 的 PATH。不得把完整安装目录加入 PATH，也不得把
-核心、GUI、MCP、导入器或 updater 暴露为普通终端命令。更新不得重复添加 PATH；
+Windows Inno 与 MSI 将安装根目录加入对应范围的 PATH。四个程序共用同一份签名清单，每个程序仅安装一次。CLI 与 MCP 共用 `alcomd.exe`。程序间调用按安装登记定位，不通过 PATH 查找。更新不得重复添加 PATH。
 scope 转换和卸载只移除安装器创建的精确条目。
 
 默认项目与备份目录（Windows 使用用户 Profile，macOS/Linux 使用用户主目录）：
@@ -439,8 +432,8 @@ scope 转换和卸载只移除安装器创建的精确条目。
 内部状态与配置目录在 macOS 与 Linux 分别遵循 Application Support 和 XDG 规范，但稳定目录名仍为 `ALCOMD` /
 `alcomd`。macOS DMG 中的 `ALCOMD.app` 包含完整产品，CLI 集成只能由用户在 GUI 中主动安装，
 不得在拖入 Applications 时修改 shell 配置。Linux DEB 把公开 CLI 安装到
-`/usr/bin/alcomd-cli`，其他程序进入包管理器目录；AppImage 的可选 CLI 集成可创建
-`~/.local/bin/alcomd-cli`，但不能假设 AppImage 本体路径固定。
+`/usr/bin/alcomd`，其他程序进入包管理器目录；AppImage 的可选 CLI 集成可创建
+`~/.local/bin/alcomd`，但不能假设 AppImage 本体路径固定。
 
 `settings.toml` 保存可理解的公开设置。`state.db` 是内部权威状态，不是第三方 API。凭据进入 OS Credential Store / Keychain / Secret Service。
 
@@ -590,15 +583,15 @@ Residue Audit
 完整 ALCOMD 产品是原子发行单元：
 
 ```text
-alcomd
+alcomd-core
 alcomd-gui
-alcomd-cli
-alcomd-mcp
+alcomd
 alcomd-updater
-alcomd-importer
 ```
 
-组件以完整产品包更新。Inno 与 AppImage 的 GUI 通过 `alcomd-updater` 检查签名声明和完整包摘要，同一 Updater 协调确认后的停止、替换、健康检查和恢复。Windows Installer 管理 MSI，微软商店管理 MSIX，包管理器管理 DEB。客户端通过产品安装记录或平台包入口直接启动 Core。Core 验证安装载荷、取得所属安装的运行租约并初始化当前账号后提供 IPC。
+组件以完整产品包更新。GUI、CLI、MCP 与 SDK 统一通过 [`productUpdate.*`](../../specs/rpc/alcomd-rpc-v1.md#产品更新) 请求 Core。Core 维护账号内唯一的更新会话，识别安装渠道，校验权限、版本与确认，读取下载源偏好，检查发行清单并下载、验签和暂存匹配格式的安装包。确认安装 Inno EXE、MSI、DEB 或 AppImage 后才启动独立的 `alcomd-updater`。私有管道只传递安装格式、已确认版本、清单 SHA-256 和安装器状态控制消息。更新器独立识别当前安装，从受保护目录定位清单，离线核对格式、摘要、适用版本及安装包签名，再交给平台执行替换与恢复。
+
+Windows Installer 管理 MSI 事务。更新器通过系统目录的 `msiexec.exe` 打开已验证的 MSI，沿用原安装范围，原目录由安装登记恢复。安装向导确认后，预检程序通过已安装清单上独立的字节锁请求同一安装的进程协作退出。Inno 使用其安装器持有的临时请求文件，两者共用客户端退出逻辑。MSIX 和 macOS 应用包分别由 Microsoft Store 和 Sparkle 更新。DEB 交接进程等待 Core 退出并取得实例锁，通过 Polkit 请求授权。系统安装的更新器从管道接收清单和包内容，在 root 管理的目录中复验签名、包名、架构及版本，再调用 APT 原位升级并核对 dpkg 状态。由原账号重启 GUI。GUI 负责呈现、确认、窗口退出与原生界面交接。客户端通过产品安装记录或平台包入口直接启动 Core。Core 验证安装载荷、取得所属安装的运行租约并初始化当前账号后提供 IPC。
 
 4.0.0 的三个发布平台和六种主要发行格式均为放行门禁。
 
@@ -617,7 +610,7 @@ alcomd-importer
 cargo xtask dist --target <target>
 ```
 
-它必须构建 Rust 组件与 GUI 前端，用 Tauri 编译 `alcomd-gui`，将六个程序收集到统一 staging，验证版本、权限和许可证，再调用
+它必须构建 Rust 组件与 GUI 前端，用 Tauri 编译 `alcomd-gui`，将四个程序收集到统一 staging，验证版本、权限和许可证，再调用
 Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 工具链，生成应用层签名/摘要与 update manifest，并在启用
 平台代码签名时执行对应步骤。单一 Tauri bundle 不得被当作完整产品发行物。
 
@@ -661,7 +654,7 @@ Windows Inno Setup 从产品清单读取 v4 永久 AppId `{D8D9EB1C-93FA-48FD-8D
 ```text
 M-1 只读审计与基线冻结
 M0  Workspace、身份、CI 与空骨架
-M1  alcomd + RPC 握手 + CLI system status
+M1  alcomd-core + RPC 握手 + CLI system status
 M2  SQLite、Operations、Events、Locks、Recovery
 M3  项目与仓库只读垂直切片
 M4  VPM Plan / Apply 与包事务
@@ -683,7 +676,7 @@ Post-v4 可选 Loopback API、Python SDK 与 .NET SDK
 1. `ALCOMD3E` 是当前用户品牌，`ALCOMD` 是永久产品家族，`alcomd` 是永久技术根。
 2. 系统身份永久使用 `com.vrclearn.alcomd`。
 3. 持久目录使用 `ALCOMD`，不使用 `ALCOMD3E`。
-4. 只有 `alcomd` 可以写权威数据库和提交受管项目事务。
+4. 只有 `alcomd-core` 可以写权威数据库和提交受管项目事务。
 5. 所有入口使用同一应用用例层。
 6. MCP 协议独立于 GUI。
 7. GUI 设置页「客户端」通过 Core 只读展示原生客户端和 AI 客户端的当前连接。

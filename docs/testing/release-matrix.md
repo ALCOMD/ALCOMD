@@ -10,8 +10,7 @@
 
 ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri 构建。
 
-正式发行物必须包含目标平台所需的 `alcomd`、`alcomd-gui`、`alcomd-cli`、
-`alcomd-mcp`、`alcomd-importer` 和 `alcomd-updater`。第一方扩展使用通用包合同独立发行。
+正式发行物包含 `alcomd-core`、`alcomd-gui`、`alcomd` 和 `alcomd-updater`。第一方扩展使用通用包合同独立发行。
 `tauri build` 生成的单一 GUI bundle 不是完整产品发行物。
 
 ## 三个平台、六种主要发行格式
@@ -25,7 +24,11 @@ ALCOMD 是一个基于 Rust 的本地应用平台，其官方 GUI 使用 Tauri �
 | Linux x86_64 | AppImage | `ALCOMD_4.0.0_linux_x86_64.AppImage` | 是 |
 | Linux amd64 | DEB | `ALCOMD_4.0.0_linux_amd64.deb` | 是 |
 
+DEB 应用内升级须使用相邻签名版本验证。检查 Core 只选择 DEB，用户确认后桌面请求 Polkit 授权，APT 完成升级，原账号重新打开 GUI，dpkg 版本与目标一致。另测取消授权、缺少认证代理、包管理器占锁及包被篡改，确保不误报成功并可重试。
+
 官网 EXE 和 MSI 各用一个文件提供当前用户和全用户安装。对应的签名和更新清单作为辅助资产交付。
+
+MSI 另核对[应用内更新](../exec-plans/M12-full-product-distribution.md#六格式更新入口与-msi-升级2026-12-21)。两种范围均保留原目录和资料，检查取消后重试、协作退出、占用中止、同范围升级及安装失败回滚。全用户安装另核对 UAC。已有 WiX 合成包与隔离条件记录，实际升级结果单独登记。
 
 WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。WinGet 的 `msstore` 源按正式 Store ID 获取商店版。分别验收安装、更新、卸载和渠道选择。[WinGet 验收合同](../exec-plans/M12-full-product-distribution.md#winget)
 
@@ -34,6 +37,8 @@ WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。W
 各渠道都验证关闭旧版后从发行件原位更新、外部 CLI／SDK 首次连接、默认卸载保全和重装读回。可由产品控制的入口还需验证降级拒绝、同包重装和不同来源接管拒绝。通过系统工具执行的操作按各自承担的安装事务验收。[六格式安装合同](../exec-plans/M12-full-product-distribution.md#六格式安装更新与卸载一致性)
 
 ## Windows 安装范围矩阵
+
+MSI 在两个范围分别检查开始菜单和默认勾选的桌面入口。预置同名失效入口后确认替换并启动 GUI。取消勾选时确认桌面未被改动，重大升级继承选择，修复补回缺失的已选入口，卸载清除所安装的入口。模拟选中位置不可写，确认安装失败并回滚。
 
 官网 EXE 和 MSI 都支持原范围升级与修复。跨范围通过系统卸载与重装显式切换。商店版在首次激活前检查其他 v4 入口，三个渠道均核对卸载后资料保全和包外 IPC。
 
@@ -46,7 +51,7 @@ WinGet 社区源使用已冻结的官网 MSI，并核对包地址与 SHA-256。W
 | 多用户 | 用户数据与全局程序文件隔离，非安装用户不得继承错误的用户级状态 |
 | 自定义路径 | 所有写入、升级、卸载和恢复均使用解析后的真实安装根，不能退回默认路径 |
 
-安装布局必须只公开 `bin/alcomd-cli.exe`；`runtime/` 中的 daemon、GUI、MCP、Importer 和 Updater 不进入 PATH。更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
+Inno 和 MSI 应在安装根目录各放一份 Core、GUI、客户端和更新器。核对根目录的签名清单、快捷方式、文件关联、客户端命令与 MCP STDIO。只向所选范围的 PATH 添加安装根目录，更新不得重复添加 PATH，卸载只移除安装器创建的精确条目。
 
 Windows 官网 EXE 的安装、修复、覆盖、升级和卸载由 Inno Setup 执行。应用内更新校验完整新版 EXE 的应用层签名和摘要，并按原安装范围和目录启动它。手动打开同一份 EXE 使用相同的部署入口。Windows 实包复验需核对双范围、由另一管理员提供 UAC 凭据时的登录用户资料、同版本异构建替换、损坏组件后的修复和卸载。Windows Authenticode 按 A-025 为可选项。
 
@@ -67,17 +72,19 @@ Windows 11 的完整 Inno 实包 `72a85893` 已通过双范围的 12 项卸载�
   并保留三平台自动化门禁。
 - 拖入 Applications 不得隐式修改 shell 配置。
 - 退出旧版后用 Finder 在同一路径替换整个应用。验证包外 CLI／SDK 在 GUI 启动前找到新版，及旧版拒绝接管已登记资料。移到废纸篓保留用户资料。
-- GUI 提供用户主动触发的“安装命令行集成”，创建稳定的 `alcomd-cli` 入口；重复执行、升级
+- GUI 提供用户主动触发的“安装命令行集成”，创建稳定的 `alcomd` 入口；重复执行、升级
   与移除必须幂等且可审计。
 - 4.0.0 不以 PKG 作为普通用户主发行格式。
 
 ## Linux 安装与 CLI
 
+AppImage 首次运行不自动写入应用菜单。从「关于」添加后核对图标和启动目标，移动镜像后重新打开并修复，再移除。检查外部修改的入口得到保留，CLI、协议关联和 DEB 菜单均不受影响。
+
 - AppImage 与 DEB 在 Ubuntu 22.04 x86_64 基线构建；逐个扫描 ELF，最高所需 glibc 符号版本
   不得超过 `GLIBC_2.35`。
-- DEB 将公开命令安装为 `/usr/bin/alcomd-cli`，内部组件位于软件包管理器控制的应用目录；
+- DEB 将公开命令安装为 `/usr/bin/alcomd`，内部组件位于软件包管理器控制的应用目录；
   应用不得自行覆盖 `/usr/bin` 或其他由软件包管理器拥有的文件。
-- AppImage 是便携格式；GUI 可在用户明确请求后创建 `~/.local/bin/alcomd-cli` 命令入口，
+- AppImage 是便携格式；GUI 可在用户明确请求后创建 `~/.local/bin/alcomd` 命令入口，
   入口不得假定 AppImage 永久位于某个固定路径。
 - RPM、Flatpak 与 Snap 不属于 4.0.0 blocker。
 
@@ -91,7 +98,7 @@ Ubuntu 22.04 的签名工程 DEB 已验证缺失依赖时拒绝首装及依赖�
 
 1. 构建目标平台 Rust 组件与 GUI 前端。
 2. 使用 Tauri 编译 `alcomd-gui`，但不把其 bundle 当作最终产品。
-3. 核对主产品的六个程序和独立扩展的发行边界。独立包另行验证来源、目标和摘要。
+3. 核对主产品的四个程序和独立扩展的发行边界。独立包另行验证来源、目标和摘要。
 4. 收集所有 release-blocker 组件到统一 staging 目录。
 5. 验证组件清单、版本一致性、权限、许可证与禁止旧身份。
 6. 调用 Inno Setup、MSI、MSIX、DMG、AppImage 或 DEB 打包工具链。

@@ -27,7 +27,7 @@
 
 1. 在仓库根目录运行 `cargo test -p alcomd-testing --test native_extension pages_commands_and_tools_share_one_native_instance`。[测试](../../crates/alcomd-testing/tests/native_extension.rs)在临时目录中生成原生扩展包和输入文件。查询命令与工具目录不启动扩展进程。
 2. 通过扩展页面、CLI 和 MCP 读取 `拡張機能 Test.txt`，比较行号、文本和字节数。28 行分两页显示，分别为 25 行和 3 行。三个入口读取含无效 UTF-8 的 `broken.txt` 时均应报告输入错误。测试还从说明页发起受管任务，关闭页面并停用扩展后，通过另一连接取回原快照和任务编号。相同键更换输入必须冲突，新键不能使用已关闭的会话。[桌面测试](native-extension-gui.md)另验证原路径、草稿和页面切换。
-3. [写入样板](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)在临时项目内通过 Core 预演并提交包变更。调用期间切断回包、返回错误格式、取消等待或使进程退出。客户端重连后按原业务主体和键取回同一个执行编号及各子任务，已受理的 Core 任务继续。停用或隔离后原回执可取，新调用失败。
+3. [写入样板](../../apps/alcomd/tests/support/extension_tools_flow.rs)在临时项目内通过 Core 预演并提交包变更。调用期间切断回包、返回错误格式、取消等待或使进程退出。客户端重连后按原业务主体和键取回同一个执行编号及各子任务，已受理的 Core 任务继续。停用或隔离后原回执可取，新调用失败。
 4. [存储层故障注入](../../crates/alcomd-store/src/operation_logs/tests/extension_tests.rs)分别在两步中的第一步受理后、两步全部受理后模拟未回包重启。核对原顺序、任务数和两次读取结果。普通业务步骤和独立扩展任务共用 256 个回执位置，重试不重复计数。核心观察、核心执行和扩展上报分别验证。
 5. 在日志页以扩展或来源筛选，定位跨页关联记录。独立扩展任务上报 75% 并完成的实际调用可通过 operations.get 检查。收到取消请求后仍以实际报告为准。无终态报告就中断时，任务结束并标记外部结果未知，不自动重做。
 
@@ -38,9 +38,9 @@
 | 项目 | 结果及证据 |
 | --- | --- |
 | T01 | 本地通过。真实 VRChat 纯资源包启停按预期增删两个仓库和六份模板，后端保持停止。未声明载荷和路径异常被拒。见[第一方证据](native-extension-reissue.md)。 |
-| T02 | 本地通过。[归档检查](../../crates/alcomd-extensions/src/package.rs)、[真实 HTTPS](../../apps/alcomd-mcp/tests/support/extension_sources_flow.rs)和[生命周期](../../crates/alcomd-store/tests/m6_runtime.rs)覆盖默认停用、平台、摘要、重复声明、链接、来源和确认。 |
+| T02 | 本地通过。[归档检查](../../crates/alcomd-extensions/src/package.rs)、[真实 HTTPS](../../apps/alcomd/tests/support/extension_sources_flow.rs)和[生命周期](../../crates/alcomd-store/tests/m6_runtime.rs)覆盖默认停用、平台、摘要、重复声明、链接、来源和确认。 |
 | T03 | 本地通过。引导、重看、跳过、继续、请求恢复及候选限制见 GUI 套件和 Store 的 onboarding 测试。正式索引未切换，不保证当前线上旧包能安装。 |
-| T04 | 部分。实际 STDIO、HTTP、HTTPS 客户端覆盖两版协议、匿名、重复头、监听间凭据隔离、轮换及取消。[传输测试](../../apps/alcomd-mcp/tests/http_transport.rs)和[初始化测试](../../apps/alcomd-mcp/tests/support/initialize_lifecycle.rs)可复查。未切换到第二个真实系统账号，未使用外部 AI 客户端的真实资料。 |
+| T04 | 部分。实际 STDIO、HTTP、HTTPS 客户端覆盖两版协议、匿名、重复头、监听间凭据隔离、轮换及取消。[传输测试](../../apps/alcomd/tests/http_transport.rs)和[初始化测试](../../apps/alcomd/tests/support/initialize_lifecycle.rs)可复查。未切换到第二个真实系统账号，未使用外部 AI 客户端的真实资料。 |
 | T05 | 本地通过。CLI 子命令、MCP 发起和恢复、本机决定、计划失效、拒绝、撤销、重复同意、到期及原键冲突。受理后可重取任务。 |
 | T06 | 本地通过。下载暂停期间修改受管依赖会使计划失效，收藏和不相关素材的变化不会阻止原计划。见[临时项目实验](native-extension-reissue.md)。 |
 | T07 | 本地通过。上述两阶段中断、双任务回执、相同步骤去重、异参冲突、失效实例和撤下入口后查询均通过。 |
@@ -48,7 +48,7 @@
 | T09 | 本地通过。跨 500 条缓存边界，Core 在读取范围内检索并分页。GUI 以 620 行验证定位与返回。扩展快照和受限摘要分别验证。 |
 | T10 | 本地通过。更新按资源身份比较，核对顺序、隐藏、来源、模板和保留资料。提交时拒绝过期修订及卸载重装同一份包前的计划。预览显示新旧作者、来源、版本、模式及变更名称。未对所有文件系统操作逐条执行系统断电实验。 |
 | T11 | 本地通过。保留、同源复用、换源重新选择、保留副本和主动清除使用临时资料。链接和路径异常按包及文件系统测试拒绝，未删除真实资料。 |
-| T12 | 本地通过。[并发冷启动](../../crates/alcomd-testing/tests/native_extension.rs)和[进程控制](../../apps/alcomd/src/m6_runtime.rs)覆盖确认前等待、中断清理、8 个在途加 64 个排队、超额拒绝、取消及空闲条件。 |
+| T12 | 本地通过。[并发冷启动](../../crates/alcomd-testing/tests/native_extension.rs)和[进程控制](../../apps/alcomd-core/src/m6_runtime.rs)覆盖确认前等待、中断清理、8 个在途加 64 个排队、超额拒绝、取消及空闲条件。 |
 | T13 | 部分。Store 验证五分钟三次故障、延迟、跨重启隔离和人工重试，真实工具进程验证崩溃与隔离。本机独立包通过实际 Core 打开设置页。关闭页面、断开最后客户端 33 秒后，重新连接确认常驻实例仍在运行。通过 CLI 身份的本机客户端停用后实例停止。未连接真实 Discord 或实际编辑器。 |
 | T14 | 部分。阻塞子进程验证排空、报告 PID、控制帧去重及取消维护后恢复。未对真实 Windows 安装进行卸载、替换或强制终止实验。 |
 | T15 | 本地通过。仅用官方 GUI 和中立页面夹具。Chromium 及真实 Windows WebView2 分开记录，详见[桌面记录](native-extension-gui.md)。 |
@@ -70,7 +70,7 @@
 
 - 全仓命令见[实施计划](../exec-plans/native-extension-system.md)。Rust 使用现有依赖锁、离线模式、调试符号级别 0、关闭增量编译及工作树短临时目录。Windows 的同账号端点和硬链接测试在真实账号下执行，测试使用自己的资料目录。所有未执行的 ignored 场景保持原标注。
 - Chromium 全量首轮 824/829。修正宽屏页眉样式和设置页遗漏的产品更新断言，首轮失败项复测 5/5，后续独立任务和更新审阅分别 5/5 与 10/10。没有将合并结果表述为同一轮全量通过。桌面进程退出时 WebView2 报告类注销警告，退出码为 0。Vite 对主脚本块大小有提示。
-- 额外执行的默认忽略联网用例 [VRCFury 冷安装及重装](../../apps/alcomd/src/vrcfury_install_test.rs#L193)失败。冷安装成功后故意损坏缓存，重装被拒，原安装目录仍在。该断言期望目录不存在。没有修改这条独立断言，不将它计为通过。
+- 额外执行的默认忽略联网用例 [VRCFury 冷安装及重装](../../apps/alcomd-core/src/vrcfury_install_test.rs#L193)失败。冷安装成功后故意损坏缓存，重装被拒，原安装目录仍在。该断言期望目录不存在。没有修改这条独立断言，不将它计为通过。
 - [尚未核定的发行条件](../decisions/open.md)单列。既有数据库不能由候选自动迁移或重建，测试通过不表示可在原资料目录试运行。
 
 ## 重装后的 Core 启动

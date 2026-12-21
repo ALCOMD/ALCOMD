@@ -6,7 +6,7 @@
 
 `target/m7-template-bases-20261109/final-inputs.json`的27份源码/测试/合同摘要及预取记录的6份摘要均与当前输入一致，复用此前153项Rust/32项模板浏览器回归、130项预取回归和软件包开关的已记录验证，不重复累加相同用例。本轮重新执行全工作区`npm run build`，随后独立输出Core及启用`tauri/custom-protocol`的嵌入式GUI。命令、日志与产物在`target/m7-runtime-update-20261110/`。构建通过，保留既有bundle大小提示和显式rustc输出路径的两条提示。本轮未重跑所有测试或Hosted CI。
 
-仅替换既有`target/debug/alcomd.exe`与`target/debug/alcomd-gui.exe`。本轮使用旧exe路径，未创建/切换worktree或修改功能源码。
+仅替换既有`target/debug/alcomd-core.exe`与`target/debug/alcomd-gui.exe`。本轮使用旧exe路径，未创建/切换worktree或修改功能源码。
 
 ## 备份与状态保持
 

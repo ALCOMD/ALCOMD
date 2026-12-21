@@ -138,9 +138,8 @@ python/python3 scripts/validate-metadata.py
   arm64 固定 deployment target 11.0 并检查实际 Mach-O。
 - Windows 10 22H2 与 Windows 11 仍是目标支持平台；两者真实客户端安装、启动、WebView2
   渲染、托盘、注册表、用户数据路径、更新与卸载验证在 M12 完成，当前明确未验证。
-- 平台产物门禁要求 `alcomd`、`alcomd-api`、`alcomd-bootstrap`、`alcomd-cli`、
-  `alcomd-extension-host`、`alcomd-gui`、`alcomd-mcp`、`alcomd-migrate-v3` 与
-  `alcomd-updater` 全部存在；Linux 扫描这些 ELF，macOS 用 file/lipo/otool 检查这些 Mach-O。
+- 平台产物门禁覆盖 `alcomd-core`、`alcomd-api`、`alcomd`、`alcomd-gui`、
+  `alcomd-sdk-bridge` 和 `alcomd-updater`。Linux 扫描这些 ELF，macOS 用 file/lipo/otool 检查这些 Mach-O。
 - 根 `Cargo.lock`、根 `package-lock.json` 与独立 Discord backend `Cargo.lock` 由固定工具链生成
   并提交；CI 前端安装仅使用 `npm ci`。
 - 所有 Cargo 任务锁定依赖，构建后三份锁文件均无 diff。

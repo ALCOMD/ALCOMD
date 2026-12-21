@@ -50,7 +50,7 @@ the isolated daemon online.
   An earlier attempt failed during Vite dependency loading with `504 Outdated Optimize Dep`;
   the full rerun passed without weakening assertions.
 - `npm run gui:build -- --no-bundle`: PASS on the final frontend candidate.
-- `cargo build --locked --release -p alcomd -p alcomd-cli`: PASS, using unchanged Rust
+- `cargo build --locked --release -p alcomd-core -p alcomd`: PASS, using unchanged Rust
   sources to supply the isolated real-daemon acceptance environment.
 - `git diff --check`: PASS.
 - `cargo xtask check`: PASS after the evidence/status update.

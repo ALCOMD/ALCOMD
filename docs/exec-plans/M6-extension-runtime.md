@@ -321,7 +321,7 @@ Portable UI 的 Manifest/WIT/package/State/RPC/permission/Host protocol 调整�
 ## 允许修改范围（获批生产实施后）
 
 ```text
-apps/alcomd/                         # lifecycle/RPC/recovery adapter
+apps/alcomd-core/                         # lifecycle/RPC/recovery adapter
 apps/alcomd-extension-host/          # sandboxed background host
 crates/alcomd-application/           # extension use cases/ports
 crates/alcomd-domain/                # pure lifecycle/permission values

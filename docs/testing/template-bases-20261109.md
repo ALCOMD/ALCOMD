@@ -20,11 +20,11 @@
 | `cargo test -p alcomd-store project_ --lib` | 15通过 | store-tests-complete.log |
 | `cargo test -p alcomd-protocol --test schema_contract` | 48通过 | protocol-tests.log |
 | `cargo test -p alcomd-application --lib` | 80通过 | application-tests.log |
-| `cargo test -p alcomd --lib project_create_rpc::ipc_tests -- --nocapture` | 1通过 | ipc-tests-complete.log |
+| `cargo test -p alcomd-core --lib project_create_rpc::ipc_tests -- --nocapture` | 1通过 | ipc-tests-complete.log |
 
 以上合计**153项Rust测试通过**，无忽略。覆盖真实归档展开、三个空白Editor版本、四个既有SDK模板、用户模板派生链、逐文件保留、完整VPM锁图、过期/版本拒绝、基础删除后的冻结/恢复/幂等及引用释放。私有Windows命名管道使用生产dispatcher和隔离Store、目录及任务，不连接现有Core。
 
-- `cargo clippy -p alcomd -p alcomd-application -p alcomd-protocol -p alcomd-store -p alcomd-vpm --all-targets -- -D warnings`通过（clippy-final.log）。
+- `cargo clippy -p alcomd-core -p alcomd-application -p alcomd-protocol -p alcomd-store -p alcomd-vpm --all-targets -- -D warnings`通过（clippy-final.log）。
 - 全工作区`npm run check`与`npm run build`通过（frontend-check-complete.log、build-complete.log），含TypeScript、Material控件/文案/图标边界。保留既有大于500kB的bundle提示。
 - `npm run test:browser --workspace @alcomd/gui -- m7-template-dialogs.spec.ts m7-template-lifecycle.spec.ts m7-template-pagination.spec.ts m7-template-operations.spec.ts m7-project-create-restore.spec.ts --workers=1 --reporter=line`最终**32项全部通过**（browser-complete.log）。覆盖空白默认/未安装Editor、固定基础、分页失败重试、修订变化保留草稿、原三种来源、导出/导入、只读内置及未知结果重放。标签补齐后的最终轮与此前32项复验为同一批不同用例，只计32项。
 - 已实际查看中文1280px浅色、640px深色的创建模板截图，核对可见基础标签、选择内容、固定Unity版本、ID/名称、依赖与保存按钮。截图在GUI的test-results对应template-base路径；不作为原生窗口签收。
@@ -36,7 +36,7 @@
 - 首次Store轮13通过/2失败（store-tests.log）：新增夹具使用了非JSON请求指纹，被已有SQL约束正确拒绝；改为合法JSON，保持原校验，最终15项通过。
 - 首次浏览器29项中28通过/1失败（browser.log）：批量调整去掉No template后的选择器计数时，误改资源表第二页行数为100；恢复原101行断言。后续新增修订/中文外观用例，32项通过；最后标签补齐后再次32项通过。
 - 首次Clippy指出新增测试的一处多余借用（clippy.log），已按类型签名修正，严格检查通过。
-- 初次`--bin alcomd project_create_ipc_tests`选错目标，运行0项（ipc-tests.log），不计验证。改用库内实际模块后私有管道1项通过，最终存储引用校验后再次1项通过。
+- 初次`--bin alcomd-core project_create_ipc_tests`选错目标，运行0项（ipc-tests.log），不计验证。改用库内实际模块后私有管道1项通过，最终存储引用校验后再次1项通过。
 
 ## 范围与限制
 

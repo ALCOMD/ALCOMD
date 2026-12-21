@@ -392,7 +392,7 @@ IPC 写入和锁等待不在 SQL transaction 内执行。
 M2 实施获批后可最小修改：
 
 ```text
-apps/alcomd/                         # store lifecycle、M2 dispatcher、worker/recovery
+apps/alcomd-core/                         # store lifecycle、M2 dispatcher、worker/recovery
 crates/alcomd-domain/                # Operation/Event/Revision/Principal/ResourceKey 纯类型
 crates/alcomd-application/           # M2 用例、ports、权限与锁协调
 crates/alcomd-store/                 # SQLite、migration、journal、短事务
@@ -417,7 +417,7 @@ scripts/                             # 仅 M2 验收入口
 .github/workflows/ci.yml             # 仅接入 M2 测试，不改变平台基线
 ```
 
-若决定增加最小 CLI 观察入口，必须先把 `apps/alcomd-cli/` 明确加入批准范围；当前草案不依赖 CLI
+若决定增加最小 CLI 观察入口，必须先把 `apps/alcomd/` 明确加入批准范围；当前草案不依赖 CLI
 扩面完成 M2。
 
 依赖方向：

@@ -130,7 +130,7 @@ not a native visual or Hub-open acceptance result. Final `cargo xtask check` als
 | --- | --- |
 | GUI | `target/debug/alcomd-gui.exe`, PID 52016 |
 | GUI SHA-256 | `F98E4F0D89949CB064B98DC47E27A9D626A51724E2AFA3CB36899776B6955B31` |
-| Daemon | `target/debug/alcomd.exe`, PID 58024, original absolute data-dir arguments |
+| Daemon | `target/debug/alcomd-core.exe`, PID 58024, original absolute data-dir arguments |
 | Daemon SHA-256 | `09B3CB43DC3DC128DBDA4B7063D47E427F1FCA9B6203C523D1DDB9967D709F4B` |
 
 Read-only CLI with `--no-start-daemon` confirmed Core ready, `unity.hub.open.v1` advertised,
@@ -415,7 +415,7 @@ and the original dev command was started again after the successful targeted RPC
 | --- | --- |
 | GUI | PID 46880, `target/debug/alcomd-gui.exe`; visible window handle, title ALCOMD3, responding |
 | GUI SHA-256 | `E600B2414DAEB6435F1694863BF0D054FDDD2890B7C8286A1E1AF94B4EE48FE5` |
-| Daemon | PID 45024, `target/debug/alcomd.exe --data-dir target/m7-icon-acceptance-20260906/data` (actual launch uses absolute paths) |
+| Daemon | PID 45024, `target/debug/alcomd-core.exe --data-dir target/m7-icon-acceptance-20260906/data` (actual launch uses absolute paths) |
 | Daemon SHA-256 | `92431AA06C80630EB363C6B188E6E60B8B7F62120B203DA82E5EF5A1DC15366D` |
 
 Read-only CLI with `--no-start-daemon` confirmed Core state `ready` and the same two isolated

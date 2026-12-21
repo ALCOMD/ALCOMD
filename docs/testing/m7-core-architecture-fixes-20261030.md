@@ -50,9 +50,9 @@
 - 初轮沙箱连接失败，真实用户环境因固定每用户 IPC 被 dev 占用报 AlreadyRunning；这是当时的
   验证环境阻碍，不作为功能失败或通过证据。项目所有者已明确批准暂时停止并恢复原隔离 daemon；
   重新确认 PID／可执行路径／参数后仅停止 PID 59348，保持 GUI PID 56208 打开，再执行完整回归。
-- 最终必要构建仅 `cargo build -p alcomd --bin alcomd`，退出码 0，profile 为 dev/debug
+- 最终必要构建仅 `cargo build -p alcomd-core --bin alcomd-core`，退出码 0，profile 为 dev/debug
   （unoptimized + debuginfo），不是 release。编译日志保留本机 incremental hard-link 回退复制提示。
-- daemon 已按原 `target/debug/alcomd.exe --data-dir target/m7-icon-acceptance-20260906/data` 恢复，
+- daemon 已按原 `target/debug/alcomd-core.exe --data-dir target/m7-icon-acceptance-20260906/data` 恢复，
   新 PID **60832**。SHA-256：`3553CC79E2419AB657072D01D1EAC01CF117C02A00B9814C3BF5D78C8B6DA5AD`。
   记录在 restored-daemon.json；只读 CLI 禁止自动启动，system status 返回 ready、projects list 成功，
   进程实际路径／参数／二进制摘要一致。GUI PID 56208 的原窗口 ALCOMD3 仍响应；配置文件前后

@@ -8,7 +8,7 @@
 与 package transaction 上，交付一组可由真实本地用户从 CLI 端到端完成的核心工作流：
 
 ```text
-alcomd-cli
+alcomd
     -> ALCOMD RPC v1
         -> alcomd-application
             -> Project / Repository / Package
@@ -88,8 +88,8 @@ M5 首先冻结所有 CLI 命令共用的 human/JSON/NDJSON、stdout/stderr、�
 contract-first 获批后，M5 只允许按垂直切片修改：
 
 ```text
-apps/alcomd/                         # RPC adapter、Operation worker、M5 recovery 接线
-apps/alcomd-cli/                     # CLI contract 与命令实现；只能依赖 client/protocol
+apps/alcomd-core/                         # RPC adapter、Operation worker、M5 recovery 接线
+apps/alcomd/                     # CLI contract 与命令实现；只能依赖 client/protocol
 crates/alcomd-domain/                # 纯 Unity/template/backup/plan identity 与不变量
 crates/alcomd-application/           # 用例、ports、权限、锁、Plan/Apply 编排
 crates/alcomd-protocol/              # 获批的 RPC v1 DTO
@@ -118,7 +118,7 @@ Cargo.toml / Cargo.lock              # 仅单独批准的精确依赖
 
 ## 依赖方向与架构约束
 
-- `apps/alcomd-cli -> alcomd-client -> alcomd-protocol`；CLI 不依赖 store/platform/vpm。
+- `apps/alcomd -> alcomd-client -> alcomd-protocol`；CLI 不依赖 store/platform/vpm。
 - `alcomd-application` 拥有确认后的 use case、Plan/Apply、权限、revision、idempotency 和锁策略；
   平台、archive、filesystem 实现只能作为 port adapter。
 - `alcomd-domain` 不依赖 SQLite、ZIP、HTTP、Tauri、CLI、进程枚举或操作系统 API。

@@ -37,7 +37,7 @@ npm.cmd run test:browser --workspace @alcomd/gui -- --project=chromium m7-h3-con
 
 ```powershell
 npm.cmd run build --workspace @alcomd/gui
-cargo build -p alcomd --bin alcomd
+cargo build -p alcomd-core --bin alcomd-core
 $artifacts = cargo test -p alcomd-gui --test extension_desktop --features tauri/custom-protocol --no-run --message-format=json
 if ($LASTEXITCODE -ne 0) { throw "Tauri integration build failed" }
 $test = $artifacts | ConvertFrom-Json | Where-Object { $_.target.name -eq "extension_desktop" -and $_.executable }

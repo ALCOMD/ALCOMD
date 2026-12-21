@@ -119,7 +119,7 @@ and remains intact. These checks do not prove screen-reader announcement correct
 
 ## Owner desktop acceptance
 
-Use the resulting `target/debug/alcomd-gui.exe` and matching `target/debug/alcomd.exe`.
+Use the resulting `target/debug/alcomd-gui.exe` and matching `target/debug/alcomd-core.exe`.
 The preserved isolated data directory is `target/m7-icon-acceptance-20260906/data`; its
 synthetic projects and `target/m7-h2-a-inline-20260917/repository.json` can support visual
 browsing/Plan review. That repository deliberately uses invalid archive URLs and must not
@@ -169,8 +169,8 @@ Final local build SHA-256 (these binaries are untracked build outputs):
 | Binary under `target/debug` | SHA-256 |
 | --- | --- |
 | `alcomd-gui.exe` | `BEEFBC75DA04260318805A66CBF393ABC2F4DB467823E7EF7C888CBDCEC110F6` |
-| `alcomd.exe` | `2624B2108C56A7E4848C07CA8E0A79D53EB453018611B06A6CE2B07EA14306F2` |
-| `alcomd-cli.exe` | `152EDA7C17840CAB467FBE19C96DA0FE2A529718080C26DE7E189E3CD454DCAB` |
+| `alcomd-core.exe` | `2624B2108C56A7E4848C07CA8E0A79D53EB453018611B06A6CE2B07EA14306F2` |
+| `alcomd.exe` | `152EDA7C17840CAB467FBE19C96DA0FE2A529718080C26DE7E189E3CD454DCAB` |
 
 All implementation/test/documentation changes, including the preserved prior GUI WIP, are
 prepared as one local implementation commit on main after `c9b1d162`. No push or remote

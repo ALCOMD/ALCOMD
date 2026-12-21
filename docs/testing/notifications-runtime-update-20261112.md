@@ -12,7 +12,7 @@
 
 运行代码候选为`1f48e668ee3af174ee60d576ab6c8c26276784aa`。Core release构建和Tauri no-bundle嵌入式GUI构建通过；修正后的Core复建复用未改变的Core缓存，GUI按修正候选重新构建。现有前端类型/控件/1260条语言/36份图标边界通过，收藏与通知的分轮192项浏览器回归见[功能验证](in-app-notifications-20261112.md)。后续交付文档提交不改变运行代码。
 
-切换前重新查询ready及0活动任务，并核对旧Core PID84408和GUI PID123988的路径、精确启动时间。通过正常关闭窗口结束GUI，Core自动退出，GUI退出后等待Core耗时7156ms；未手工杀进程或RPC轮询保活。原WebView进程释放后，备份两个旧程序、34份数据和336份profile，逐文件SHA-256验证备份与原件一致。随后仅以已构建发布程序替换原target/debug/alcomd.exe及alcomd-gui.exe，核对安装/启动哈希一致。
+切换前重新查询ready及0活动任务，并核对旧Core PID84408和GUI PID123988的路径、精确启动时间。通过正常关闭窗口结束GUI，Core自动退出，GUI退出后等待Core耗时7156ms；未手工杀进程或RPC轮询保活。原WebView进程释放后，备份两个旧程序、34份数据和336份profile，逐文件SHA-256验证备份与原件一致。随后仅以已构建发布程序替换原target/debug/alcomd-core.exe及alcomd-gui.exe，核对安装/启动哈希一致。
 
 沿原开发入口重开，同一原数据目录`target/m7-package-navigation-100ms-20261108/native-reopen/data`及同级原webview-profile继续使用；原快捷方式仍有效，没有启动默认用户数据目录或改变永久环境/系统关联。
 

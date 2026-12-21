@@ -30,7 +30,7 @@
 
 实际 `Test-Avatar` 项目只读测量使用 `measure.rs`，仅调用读取和 draft 计算，不调用持久计划用例、Apply 或网络。第一轮五次元数据读取加卸载 draft 计算耗时约 120、56、41、67、44ms；最终范围构建后再链接同一测量入口，五次约 40、34、30、28、32ms，均为 1 项移除、0 项来源（`measure.jsonl`、`measure-final.jsonl`）。后轮已受文件缓存影响，不能作为冷启动承诺。测量不包含 GUI 候选预检、完整 RPC 或弹窗渲染，不承诺所有操作在 100ms 内完成。
 
-独立 Core 构建产物为 `alcomd-plan-inputs.exe`，源码与产物摘要见证据目录 `inputs.json`；两条显式输出文件名的 rustc 提示保留在构建日志。未覆盖正式运行的 `target/debug/alcomd.exe`。只读进程核对仍为 Core PID269324（2026-11-08启动）及 GUI PID276768（另一批 GUI 更新所打开），见 `runtime-preserved.json`。
+独立 Core 构建产物为 `alcomd-plan-inputs.exe`，源码与产物摘要见证据目录 `inputs.json`；两条显式输出文件名的 rustc 提示保留在构建日志。未覆盖正式运行的 `target/debug/alcomd-core.exe`。只读进程核对仍为 Core PID269324（2026-11-08启动）及 GUI PID276768（另一批 GUI 更新所打开），见 `runtime-preserved.json`。
 
 ## 失败轮次与限制
 

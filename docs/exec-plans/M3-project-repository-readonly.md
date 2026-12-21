@@ -10,7 +10,7 @@
 基础上，完成第一个真实的项目与 VPM Repository 读取切片：
 
 ```text
-alcomd-cli project/repository read commands
+alcomd project/repository read commands
         │
         ▼
 ALCOMD RPC v1 compatible additions
@@ -83,8 +83,8 @@ M3 中“只读”的精确定义是：不得修改 Unity 项目、`Packages/vpm
 M3 生产实现只有在本计划所列合同测试通过后，才允许最小修改：
 
 ```text
-apps/alcomd/                         # 仅 M3 RPC adapter 与启动接线
-apps/alcomd-cli/                     # 仅最小 project/repository 读取入口
+apps/alcomd-core/                         # 仅 M3 RPC adapter 与启动接线
+apps/alcomd/                     # 仅最小 project/repository 读取入口
 crates/alcomd-domain/                # Project/Repository ID、revision/resource value
 crates/alcomd-application/           # M3 ports、queries、低影响 registry use cases
 crates/alcomd-protocol/              # 已批准的 M3 RPC DTO
@@ -398,7 +398,7 @@ M11 前没有经项目所有者确认的真实 v3.4.0 脱敏项目 Fixture，因
 固定方向：
 
 ```text
-alcomd-cli -> alcomd-client -> alcomd-protocol
+alcomd -> alcomd-client -> alcomd-protocol
 alcomd -> alcomd-application -> alcomd-domain
 alcomd -> alcomd-store
 alcomd -> alcomd-vpm

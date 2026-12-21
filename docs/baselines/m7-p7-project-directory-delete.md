@@ -261,7 +261,7 @@ GUI保留两个独立动作：`Remove from list` 与 `Delete Project Directory�
 display name、canonical local root、永久删除本地文件、不会进入Trash、不会自动Backup、与Remove from list的区别、writer safe
 summary。用户必须输入exact displayed project leaf/name后才能按destructive Apply；该输入只解锁GUI，不进入RPC authority。
 
-CLI发布独立`alcomd-cli project delete-directory --project-id <uuid>`，不复用`project unregister`
+CLI发布独立`alcomd project delete-directory --project-id <uuid>`，不复用`project unregister`
 的`remove` alias。默认human/TTY显示Plan并确认；non-TTY/EOF需`--yes`，`--dry-run`只Plan，`--no-wait`返回OperationId；所有模式
 仍经typed client/RPC且不接受path。public RPC即当前API publication；Local API未实现，不在P7增加。MCP不自动新增destructive tool。
 

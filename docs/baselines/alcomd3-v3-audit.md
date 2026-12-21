@@ -148,7 +148,7 @@ uninstall_project_package
 reinstall_project_package
 ```
 
-v4 保留能力而改变架构：独立 `alcomd-mcp`、无 GUI 依赖、每客户端 Principal、新协议版本、
+v4 保留能力而改变架构：独立 `alcomd mcp`、无 GUI 依赖、每客户端 Principal、新协议版本、
 OS credential、公开 Operation。v3 Tasks 不能绕过 A-021 直接进入 4.0.0 公共协议。
 
 ## Discord

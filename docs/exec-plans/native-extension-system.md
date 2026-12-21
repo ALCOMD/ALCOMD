@@ -100,7 +100,7 @@
 ```powershell
 git diff --check
 cargo test -p alcomd-extensions -p alcomd-store -p alcomd-application -p alcomd-protocol
-cargo test -p alcomd -p alcomd-cli -p alcomd-mcp -p alcomd-updater
+cargo test -p alcomd-core -p alcomd -p alcomd mcp -p alcomd-updater
 npm.cmd run test:browser --workspace @alcomd/gui -- --project=chromium --grep "extension|onboarding|operation log"
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -122,7 +122,7 @@ npm.cmd run test:browser --workspace @alcomd/gui
 
 - 2026-12-13 移除解析示例和测试包对 flate2 的直接依赖。跨入口与桌面测试共用临时生成的文本测试扩展，使用 Rust 标准库读取文件。公共合同不变。
 
-- 2026-12-12 里程碑 2 已形成可复查业务链。Windows 临时资料运行跨入口测试和原生工具进程。包变更在 Core 受理后丢回包或后端崩溃，原任务继续，原请求取回相同操作编号。独立扩展任务有来源、进度与取消，外部结果未知时不重放。见[真实业务用例](../../apps/alcomd-mcp/tests/support/extension_tools_flow.rs)。
+- 2026-12-12 里程碑 2 已形成可复查业务链。Windows 临时资料运行跨入口测试和原生工具进程。包变更在 Core 受理后丢回包或后端崩溃，原任务继续，原请求取回相同操作编号。独立扩展任务有来源、进度与取消，外部结果未知时不重放。见[真实业务用例](../../apps/alcomd/tests/support/extension_tools_flow.rs)。
 - 2026-12-12 里程碑 3 已切换三个独立本地项目，已对照两款 0.1.0 新旧附件、源和历史冲突。证据以已检出基线及本地包摘要固定，未创建新提交或替换任何线上附件。见[隔离重发](../testing/native-extension-reissue.md)。
 - 2026-12-12 里程碑 4 已移除宿主、接口和授权体系，单一版本的规范、工具、安装物清单、示例与三端已同步。更新预演按冻结的前一版本计算变化，重装同一份包也不复用旧计划。首发合同校验为 117 RPC、42 项协商能力、98 个静态 MCP 工具。T01 至 T18 的本地结果和独立发行条件分列于[验收记录](../testing/native-extension-system.md)。仅本地实施可供审查，正式发布资格单独判定。
 

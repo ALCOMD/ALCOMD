@@ -12,10 +12,10 @@
 | Core 连接 | listener 用 `JoinSet` 驱动连接，`serve_connection` 每条连接生成 `connection_id`，退出时清理观察、仓库预览和扩展 UI 会话。 | 建立通用的活动连接索引，支持空闲与订阅中的连接按目标关闭。 |
 | 安装发现 | 产品清单含 GUI、CLI、MCP 及内部组件的不同二进制名称。现有 `core-installation-v1` 仅提供经过校验的 Core 运行目录，供 SDK 寻找可启动的 Core。 | 新增独立的客户端安装记录。daemon、SDK bridge、updater、bootstrap、扩展宿主不因此成为用户设置里的独立客户端。 |
 | 第三方 SDK | Rust 客户端通过系统端点连接；Node SDK 通过随 SDK 分发的 `alcomd-sdk-bridge` 子进程接入。 | bridge 是 IPC 对端，可能服务于不同 GUI。区分实际 GUI、bridge 进程和 IPC 连接。 |
-| MCP 身份与观察 | 已有客户端登记与发证、OAuth 注册与申请、Core 调用观察及 MCP 传输观察。第一方扩展 `com.vrclearn.alcomd.extension.mcp` 用三个公开 WIT 接口实现管理面。 | 原生页面取代随附管理扩展，独立 `alcomd-mcp` 继续提供传输与工具。AI 客户端登记独立于程序安装记录。 |
+| MCP 身份与观察 | 已有客户端登记与发证、OAuth 注册与申请、Core 调用观察及 MCP 传输观察。第一方扩展 `com.vrclearn.alcomd.extension.mcp` 用三个公开 WIT 接口实现管理面。 | 原生页面取代随附管理扩展，独立 `alcomd mcp` 继续提供传输与工具。AI 客户端登记独立于程序安装记录。 |
 | 桌面 | GUI 的 `gui_focus_project_unity` 校验项目修订及 Unity 写入状态，仅 Windows 有聚焦后端；`gui_open_project_directory` 检查 Core 返回的登记根目录；`gui_open_unity_hub_download` 使用固定下载地址。 | GUI、CLI、MCP 请求 Core 所在机器执行相同动作。Core 返回动作回执，置前的最终结果由操作系统决定。 |
 
-核对入口：[产品清单](../../alcomd.product.toml)、[安装位置](../../crates/alcomd-platform/src/core_installation.rs)、[Unix IPC](../../crates/alcomd-platform/src/unix.rs)、[Windows IPC](../../crates/alcomd-platform/src/windows.rs)、[握手请求](../../specs/rpc/system-hello.request.schema.json)、[Core 连接](../../apps/alcomd/src/lib.rs)、[SDK stdio](../../crates/alcomd-client/src/sdk_stdio.rs)、[Node SDK](../../packages/alcomd-sdk/src/node-runtime.mjs)、[GUI 桌面命令](../../apps/alcomd-gui/src-tauri/src/lib.rs)、[Unity 窗口](../../apps/alcomd-gui/src-tauri/src/unity_windows.rs)。
+核对入口：[产品清单](../../alcomd.product.toml)、[安装位置](../../crates/alcomd-platform/src/core_installation.rs)、[Unix IPC](../../crates/alcomd-platform/src/unix.rs)、[Windows IPC](../../crates/alcomd-platform/src/windows.rs)、[握手请求](../../specs/rpc/system-hello.request.schema.json)、[Core 连接](../../apps/alcomd-core/src/lib.rs)、[SDK stdio](../../crates/alcomd-client/src/sdk_stdio.rs)、[Node SDK](../../packages/alcomd-sdk/src/node-runtime.mjs)、[GUI 桌面命令](../../apps/alcomd-gui/src-tauri/src/lib.rs)、[Unity 窗口](../../apps/alcomd-gui/src-tauri/src/unity_windows.rs)。
 
 ## A．安装发现格式和连接归属
 

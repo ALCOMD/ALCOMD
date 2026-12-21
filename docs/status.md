@@ -1,8 +1,20 @@
 # 项目状态
 
-最后更新：2026-12-19
+最后更新：2026-12-21
 
 ## 当前阶段
+
+**2026-12-21，M12 其他发行格式的启动入口。** [MSI 快捷方式与 AppImage 菜单入口](exec-plans/M12-full-product-distribution.md#msi-快捷方式与-appimage-菜单入口) 已通过 Windows 隔离打包、快捷方式读回、菜单文件逻辑和浏览器定向验证。尚未验证 MSI 实际安装、升级、修复与回滚，以及 Linux 原生构建和桌面启动。
+
+**2026-12-21，M12 Windows 快捷方式。** [Inno 快捷方式](exec-plans/M12-full-product-distribution.md#inno-快捷方式原位替换2026-12-21) 直接替换选中位置的同名普通快捷方式，实际创建失败返回非零退出码。隔离验证通过，未执行真实覆盖安装。
+
+**2026-12-21，M12 六格式更新入口。** MSI 已接入 Core 的检查、下载、验签和安装器交接。macOS 可发起 Sparkle 检查，[DEB 应用内更新](exec-plans/M12-full-product-distribution.md#deb-应用内更新) 已接入 Core，确认后通过 Polkit 授权 APT 升级。测试包验签和 APT 模拟升级通过，真实桌面授权、原位升级及重启待验。补齐商店重试及 AppImage 离页交接。WiX 测试包已通过组装、读回、隔离条件检查与测试签名演练。实际安装升级、提权和回滚仍待所有者验证。[六格式更新入口与 MSI 升级](exec-plans/M12-full-product-distribution.md#六格式更新入口与-msi-升级2026-12-21)
+
+**2026-12-21，M12 首发体验与重试。** 继续按 A-017 三平台六格式同时首发。已修复普通路径本地包登记回执和列表分页错误，首次引导和「关于」的导入流程补齐预览、确认、跳过、错误恢复及设置刷新。新增定向证据和未覆盖范围见[首发体验与重试](exec-plans/M12-full-product-distribution.md#首发体验与重试2026-12-21)。正式发行仍未放行。
+
+**2026-12-21，Core 启动与发行体积。** 保留 Clap 和四程序布局，Core 启动入口与服务逻辑在同一 Rust 库内编译。Windows x64 的 Core 从 22.57 降至 21.12 MiB，四程序合计 45.27 MiB，Inno 压缩样本 11.54 MiB。两版各测 52 次启动，未观察到稳定的性能变化。CLI 分开执行三个较大的命令组，修复 Windows 调试版查询扩展时的栈溢出。见[实施与验证范围](exec-plans/M12-full-product-distribution.md#core-启动入口与发行体积2026-12-21)和[构建对照](testing/windows-size-20261220.md#core-启动入口2026-12-21)。
+
+**2026-12-20，四程序布局与统一导入。** `alcomd-core` 执行业务，`alcomd` 提供 CLI 与 MCP，GUI 和更新器各自独立。手动导入统一走 Core 的预览和确认用例。Release 采用 Full LTO，关闭符号剥离。客户端复用传输逻辑，协议表在构建时生成，Core 直接映射候选结果和软件包计划参数。三平台 CI 已接入[体积跟踪](testing/windows-size-20261220.md#ci-体积跟踪)，不设体积门禁。Core 统一检查、下载、验签和暂存产品更新，通过 v1 五个 productUpdate 方法提供给 GUI、CLI、MCP 和 SDK。确认安装后才启动[离线更新器](testing/windows-size-20261220.md#离线更新器2026-12-20)独立复验。Inno 和 MSI 平铺至安装根，只保留一份客户端。DEB 入口复用系统目录内的客户端。见[与 v3 的体积对比](testing/windows-size-20261220.md)和[更新验证与限制](exec-plans/M12-full-product-distribution.md#更新器离线安装2026-12-20)。
 
 **2026-12-19，Windows 编辑器置前和本地包处理。** #23 处理置前权限与失败反馈，#24 保留重复包并允许无关安装，#25 允许用户确认后将单个本地包替换为指定仓库的同 ID 包。见[置前反馈](exec-plans/M7-official-gui-extension-ui.md#windows-编辑器置前反馈)和[包计划与事务](exec-plans/M4-package-transactions.md#同-id-本地包的计划与事务)。
 
@@ -132,9 +144,9 @@
 
 **M12 正在补齐 Windows MSI 与微软商店 MSIX。** 4.0.0 首发要求三平台六格式。新增格式面向 Windows 11 x86_64，MSI 支持当前用户与全用户，商店 MSIX 使用同一账号资料目录。WinGet 社区源计划复用官网 MSI，商店版由 `msstore` 源获取。公开发行待同源实包、商店认证和审批。[实施计划与审批矩阵](exec-plans/M12-full-product-distribution.md#windows-msi-与微软商店-msix)
 
-本轮继续在 M12 内处理 v3 与 v4 独立共存、v4 内置手动选择性导入和冻结 v3 应用内更新交接。内置导入器、GUI 入口、三种来源及默认目录规则已接线；定向验证见 [阶段检查](exec-plans/M12-full-product-distribution.md#2026-11-30-独立共存与主动导入阶段检查)。旧实例[清理范围](exec-plans/M12-full-product-distribution.md#2026-11-30-已批准的冻结版应用内更新清理范围)已获批，当前用户范围接入旧卸载器、逐项资料清理及指定 WebView 缓存目录清理；全用户旧程序等待其他账号迁移后卸载。新签名实包、跨账号完成证明与原生端到端矩阵尚未执行，因此当前里程碑未完成。
+本轮继续在 M12 内处理 v3 与 v4 独立共存、v4 内置手动选择性导入和冻结 v3 应用内更新交接。Core 导入功能、GUI 入口、三种来源及默认目录规则已接线；定向验证见 [阶段检查](exec-plans/M12-full-product-distribution.md#2026-11-30-独立共存与主动导入阶段检查)。旧实例[清理范围](exec-plans/M12-full-product-distribution.md#2026-11-30-已批准的冻结版应用内更新清理范围)已获批，当前用户范围接入旧卸载器、逐项资料清理及指定 WebView 缓存目录清理；全用户旧程序等待其他账号迁移后卸载。新签名实包、跨账号完成证明与原生端到端矩阵尚未执行，因此当前里程碑未完成。
 
-所有者进一步明确：独立安装的 v3 和 v4 相互无关；v4 通用手动导入当前支持 v3、ALCOM 和 VCC，自动迁入及 v3 清理仅属于从 v3 应用内发起的独立桥接安装器。当前工作树已将普通导入器、Core、Bootstrap 与桥接专用程序分开，并调整签名桥接清单；Windows 定向测试与检查通过。Linux 原生构建、同源签名实包及三平台交接仍未验收。[职责边界与阶段验证](exec-plans/M12-full-product-distribution.md#2026-11-30-桥接安装器与普通-v4-职责分离)
+所有者进一步明确：独立安装的 v3 和 v4 相互无关；v4 通用手动导入当前支持 v3、ALCOM 和 VCC，自动迁入及 v3 清理仅属于从 v3 应用内发起的独立桥接安装器。当前工作树已将普通导入功能、Core、Bootstrap 与桥接专用程序分开，并调整签名桥接清单；Windows 定向测试与检查通过。Linux 原生构建、同源签名实包及三平台交接仍未验收。[职责边界与阶段验证](exec-plans/M12-full-product-distribution.md#2026-11-30-桥接安装器与普通-v4-职责分离)
 
 单应用 MSIX 候选 `f3c9f243` 已验签并快进。三种 Windows 工程包同源组装，三平台 Hosted CI、各 768 项 Chromium、四项 CodeQL 和 WinGet 清单结构均通过。Win11 验收了两种范围的静默 MSI 首装、CLI 冷启动、修复和卸载保全。同源 WACK XML 整体通过，留有一项可选进程启动 API 检查。开发 MSIX 已侧载，包内和包外 CLI 冷启动仍超时。Partner Center 已保留 `ALCOMD` MSIX 草稿及 Store ID `9N7ZJ7RDNP44`。MSI 版本升级、Win11 跨渠道切换和私有商店认证仍待完成。[Windows 工程包证据](exec-plans/M12-full-product-distribution.md#2026-11-29-单应用-msix-工程候选) · [Hosted CI](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503564) · [CodeQL](https://github.com/ALCOMD/ALCOMD/actions/runs/46228503187)
 

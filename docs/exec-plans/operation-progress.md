@@ -73,8 +73,8 @@
 ```text
 cargo test -p alcomd-store --test store_handle
 cargo test -p alcomd-testing --test m4_package_rpc --test native_extension
-cargo test -p alcomd-cli --test m1_cli
-cargo test -p alcomd-mcp --test business_tools
+cargo test -p alcomd --test m1_cli
+cargo test -p alcomd mcp --test business_tools
 cargo test -p alcomd-testing --test m2_state_rpc --test m11_project_paths_rpc --test m7_candidates_rpc --test m7_repository_list_rpc --test m7_repository_refresh_all
 cargo test -p alcomd-store --test m5_unity --test desktop_actions
 npm test --workspace @alcomd/sdk --workspace @alcomd/extension-sdk

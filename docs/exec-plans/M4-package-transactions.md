@@ -121,8 +121,8 @@ contract-first 阶段只允许修改获批的合同、Schema、migration、Fixtu
 合同测试通过后，才允许最小修改：
 
 ```text
-apps/alcomd/                         # M4 RPC adapter、Operation worker 与启动恢复接线
-apps/alcomd-cli/                     # 仅测试垂直切片所需的最小 Plan/Apply 驱动入口
+apps/alcomd-core/                         # M4 RPC adapter、Operation worker 与启动恢复接线
+apps/alcomd/                     # 仅测试垂直切片所需的最小 Plan/Apply 驱动入口
 crates/alcomd-domain/                # package/plan/change/resource key 的纯类型与不变量
 crates/alcomd-application/           # resolver/Plan/Apply 用例、ports、权限与锁协调
 crates/alcomd-protocol/              # 仅获批的 RPC v1 DTO
@@ -159,7 +159,7 @@ xtask/                               # 仅依赖方向、unsafe 与 M4 契约硬
   直接绕过 application 执行业务命令或拥有权威 Operation 状态。
 - `alcomd-store` 只负责短 SQLite transaction、Plan/Operation/journal 持久化；网络、解压、fsync、
   等锁和项目 I/O 不得发生在 SQLite transaction 内。
-- `apps/alcomd` 只组合 adapter、调度 worker 和启动恢复；RPC dispatcher 不复制 resolver 或事务
+- `apps/alcomd-core` 只组合 adapter、调度 worker 和启动恢复；RPC dispatcher 不复制 resolver 或事务
   规则。
 - CLI 只调用公开 RPC，不能直接解析/写 manifest、读取 cache 或访问 state.db。
 - M4 不新建 `alcomd-package-engine`、`alcomd-workflow` 等 crate；真正出现不可分离职责且经审批后

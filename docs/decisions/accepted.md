@@ -8,9 +8,9 @@
 | A-001 | 当前用户品牌为 ALCOMD3E，产品家族为 ALCOMD，技术名称为 `alcomd`，发布者为 `VRCLearn`，系统标识为 `com.vrclearn.alcomd`，Windows AUMID 为 `vrclearn.ALCOMD`；组织身份修订见 A-040 |
 | A-002 | 技术名称根固定为 `alcomd` |
 | A-003 | Bundle / Tauri identifier 固定为 `com.vrclearn.alcomd` |
-| A-004 | `alcomd` 是每用户唯一核心，独占权威数据库写入和受管项目事务。同账号原生扩展可以自主操作外部文件，相关效果不受 Core 的恢复保证覆盖。 |
+| A-004 | `alcomd-core` 是每用户唯一核心，独占权威数据库写入和受管项目事务。同账号原生扩展可以自主操作外部文件，相关效果不受 Core 的恢复保证覆盖。 |
 | A-005 | GUI、CLI、MCP、API 和扩展共用同一应用用例层 |
-| A-006 | MCP 协议适配器 `alcomd-mcp` 独立于 GUI |
+| A-006 | CLI 和 MCP 共用 `alcomd`，各次调用为独立客户端进程。`alcomd-core` 统一受理手动导入，GUI 不参与业务编排。 |
 | A-007 | 软件通过同账号原生 IPC 直接使用 Core。Core 记住客户端声明，设置页「客户端」和 CLI 按原生或 AI 客户端归并，显示在线状态和连接数。原生应用的安装器可声明安装或卸载。名称和声明仅用于展示，权限沿用同账号 IPC 合同。 |
 | A-008 | Discord Rich Presence、协议和连接生命周期由独立仓库中的第一方扩展实现。扩展作为第三方示例，使用与第三方相同的应用无关的公开接口。见 [ADR 0013](../adr/0013-discord-first-party-extension.md) |
 | A-009 | 第一方扩展只能使用公开 Extension API |

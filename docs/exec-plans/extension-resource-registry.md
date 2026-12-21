@@ -52,7 +52,7 @@ ALCOMD 实施限定在 `.local/worktrees/extension-resource-registry` 的 `exten
 
 ## 验证与停止条件
 
-- 定向运行 `cargo test -p alcomd-store`、`cargo test -p alcomd-extensions`、`cargo test -p alcomd-vpm`、`cargo test -p alcomd-protocol --test schema_contract`、`cargo test -p alcomd-testing --test m7_repository_list_rpc --test m7_vpm_semantics`、`cargo test -p alcomd --features state-initializer --lib native_state_import`。GUI 跑 `npm run test:browser --workspace @alcomd/gui -- m7-repository-list.spec.ts m7-template-lifecycle.spec.ts m7-template-operations.spec.ts m7-template-pagination.spec.ts` 和扩展启停相关回归。
+- 定向运行 `cargo test -p alcomd-store`、`cargo test -p alcomd-extensions`、`cargo test -p alcomd-vpm`、`cargo test -p alcomd-protocol --test schema_contract`、`cargo test -p alcomd-testing --test m7_repository_list_rpc --test m7_vpm_semantics`、`cargo test -p alcomd-core --features state-initializer --lib native_state_import`。GUI 跑 `npm run test:browser --workspace @alcomd/gui -- m7-repository-list.spec.ts m7-template-lifecycle.spec.ts m7-template-operations.spec.ts m7-template-pagination.spec.ts` 和扩展启停相关回归。
 - 验收仓库同源跨区及区内共存、独立开关和排序、两区边界、同版本首选、离线启用、启动恢复、授权拒绝、两个扩展独立撤下、重复模板选中项的内容一致性、选中版本的冻结任务、导入导出首条生效以及源资料保全。宿主写入覆盖扩展或真实调用者缺授权、授权撤销、未协商接口、来源越界和归档冒用。用同一候选复验原生交接，包括无隐式仓库、显式同源仓库和旧派生模板。
 - 最终执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo xtask check`、`npm run check`、`npm run build` 和适用的三平台 Hosted CI／CodeQL。验证使用隔离资料，数据或回执异常时保留原始资料与重现证据，以原候选和原始资料核对差异。旧预发布 State1 资料的适用性按重大差异披露。
 

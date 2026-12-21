@@ -62,7 +62,7 @@ python -B scripts/test-extension-reissue.py --candidates target/lifetime-discord
 
 ```powershell
 $env:ALCOMD_VRCHAT_TEST_PACKAGE = (Resolve-Path -LiteralPath 'target/extension-release-verify/com.vrclearn.alcomd-vrchat-resources/alcomd-vrchat-resources-0.1.0.alcomdextension').Path
-cargo test --offline --locked -p alcomd --bin alcomd independent_vrchat_package_enables_in_isolated_core_without_client_transport -- --ignored
+cargo test --offline --locked -p alcomd-core --bin alcomd-core independent_vrchat_package_enables_in_isolated_core_without_client_transport -- --ignored
 ```
 
 重建候选时，VRChat Resources 使用 `python -B tools/build.py --release-dir <新目录>`。Discord Presence 先以 `cargo build --release --locked --manifest-path backend/Cargo.toml` 构建，再以 `python -B tools/package.py --binary windows-x86_64=<程序路径> --release-dir <新目录>` 组装。本轮独立 Rust 构建使用与主仓共享的目标目录。重建后如任一摘要改变，脚本会停止，新的候选需要重新核对。
