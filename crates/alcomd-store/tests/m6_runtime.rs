@@ -1154,7 +1154,18 @@ async fn follower_crash_window_and_quarantine_survive_reopen_without_replaying_w
             .await
             .expect("running");
         store
-            .set_run_mode(instance.clone(), ExtensionRunMode::FollowGui)
+            .set_run_mode(instance.clone(), ExtensionRunMode::OnDemand)
+            .await
+            .expect("clear autostart");
+        assert!(
+            store
+                .follower_targets()
+                .await
+                .expect("on demand")
+                .is_empty()
+        );
+        store
+            .set_run_mode(instance.clone(), ExtensionRunMode::FollowCore)
             .await
             .expect("persist condition");
         assert_eq!(
@@ -1163,7 +1174,7 @@ async fn follower_crash_window_and_quarantine_survive_reopen_without_replaying_w
                 .await
                 .expect("record")
                 .effective_mode(),
-            Some(ExtensionRunMode::FollowGui)
+            Some(ExtensionRunMode::FollowCore)
         );
         let decision = store
             .record_instance_crash(instance.clone(), "backend_exited".into(), now + 2)

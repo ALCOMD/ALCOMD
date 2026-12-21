@@ -2,9 +2,9 @@
 
 2026-12-12，R2 已按所有者委托核定。主仓与三个独立项目已完成本地切换，进入候选验证。[测试记录与未覆盖条件](../testing/native-extension-system.md) · [决策记录 O-004](../decisions/open.md) · [逐项接口、数据与移除清单](native-extension-contract-review.md)
 
-## 2026-12-13 单向生命周期
+## 2026-12-21 后端运行模式
 
-按所有者确认的方案修改当前 v1。程序可以按需启动或跟随 Core、GUI、CLI、MCP。Core 只因客户端、未结束的统一任务、内部工作或用户设置而保持运行。安装维护沿用独立的退出协调。Discord 默认不展示，按用户选择跟随 GUI 或 Core。T13 增加多 GUI、最后客户端离线、任务独立完成、后台设置开关和 Windows 进程回收验证。
+按所有者确认的方案修改当前 v1。后端只接受 `on_demand` 和 `follow_core`。纯资源包没有后端。Core 只因客户端、未结束的统一任务、内部工作或用户设置而保持运行。安装维护沿用独立的退出协调。Discord 默认按需运行，开启状态显示后跟随 Core，关闭后恢复按需。T13 增加多 GUI、最后客户端离线、任务独立完成、后台设置开关和 Windows 进程回收验证。
 
 此次为首次发布前破坏性变更。State1 的 extensions 保存 mode_override，Config1 的 window.run_in_background 默认为 false。协议引入 runMode 和 lifecycle.setMode，原位修订清单、RPC、MCP、SDK 与本地候选。不新增生产依赖，Windows 使用已有 windows-sys 的 JobObjects 功能。Windows 测试仅在 isolated-test-ipc 特性下以随机测试标识隔离管道和互斥体，保留当前用户检查。没有旧合同兼容、自动迁移或权限管理。
 
@@ -86,7 +86,7 @@
 | T10 | 资源新增、移除、换源、换模板和仅内容变更。各阶段中断后只使用已提交版本，保留未变的顺序、隐藏和选源偏好。新程序故障可重试。 |
 | T11 | 卸载默认留存、同源重装、换源或来源不明、新资料与显式清除。不得越过链接或删除用户独立文件和保留副本。 |
 | T12 | GUI、CLI、MCP 并发冷启动、回调、队满、取消、超时和迟到响应。唯一实例，无互锁或串包，空闲释放。 |
-| T13 | Discord 按设置跟随 GUI 或 Core、断线重连和停用。混合包五分钟三次崩溃，先等一秒和五秒，第三次隔离，撤下资源及入口，重开仍隔离，手动恢复。 |
+| T13 | Discord 开关切换两种模式、最后一个 GUI 断开后保持显示条件、断线重连和停用。混合包五分钟三次崩溃，先等一秒和五秒，第三次隔离，撤下资源及入口，重开仍隔离，手动恢复。 |
 | T14 | 维护时存在未退出后端和在途写入。安装或卸载可等待、重试或取消，取消恢复需求，不静默强杀或联动清除扩展资料。 |
 | T15 | 现有 GUI 以 Chromium 和桌面真实 Core 验证双页、前进后退、刷新重连、草稿、冲突、键盘、主题、缩放、三语和原路径。缺组件只影响该页。中立夹具无需第二个 GUI。 |
 | T16 | 三个入口分别读取同一份正常文本和同一份无效 UTF-8 文件。比较行号、文本、字节数、分页、错误、任务、帮助、工具通知与旧目录拒绝。查询不启动程序。 |
@@ -100,7 +100,7 @@
 ```powershell
 git diff --check
 cargo test -p alcomd-extensions -p alcomd-store -p alcomd-application -p alcomd-protocol
-cargo test -p alcomd-core -p alcomd -p alcomd mcp -p alcomd-updater
+cargo test -p alcomd-core -p alcomd -p alcomd-updater
 npm.cmd run test:browser --workspace @alcomd/gui -- --project=chromium --grep "extension|onboarding|operation log"
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings

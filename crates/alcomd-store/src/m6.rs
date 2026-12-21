@@ -179,7 +179,7 @@ fn follower_targets(db: &Connection) -> Result<Vec<ExtensionRuntimeTarget>, M6Er
              AND e.quarantine_state='clear'
              AND EXISTS(SELECT 1 FROM extension_versions v WHERE v.version_id=e.version_id
                   AND json_type(v.evidence_json,'$.backend.mode')='text'
-                  AND COALESCE(e.mode_override,json_extract(v.evidence_json,'$.backend.mode'))<>'on_demand')
+                  AND COALESCE(e.mode_override,json_extract(v.evidence_json,'$.backend.mode'))='follow_core')
              ORDER BY e.extension_id",
         )
         .map_err(store_error)?;
@@ -1356,9 +1356,8 @@ fn record_instance_crash(
             .map_err(store_error)?;
         m6_resources::withdraw(&transaction, &instance.extension_id, now_ms)?;
     }
-    let follows = get_extension(&transaction, &owner, &instance.extension_id)?
-        .effective_mode()
-        .is_some_and(|mode| mode != ExtensionRunMode::OnDemand);
+    let follows = get_extension(&transaction, &owner, &instance.extension_id)?.effective_mode()
+        == Some(ExtensionRunMode::FollowCore);
     transaction.commit().map_err(store_error)?;
     let restart_delay_ms = if !follows
         || desired_state != "enabled"

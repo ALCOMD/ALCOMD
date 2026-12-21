@@ -3,7 +3,7 @@ import { useTranslation } from "./i18n";
 import { ScrollArea } from "./ScrollArea";
 
 export function runModeLabel({ runMode }: Pick<Contributions, "runMode">) {
-    return { resource: "Resources only", on_demand: "On demand", follow_core: "While Core runs", follow_gui: "While a GUI is connected", follow_cli: "While CLI is connected", follow_mcp: "While MCP is connected" }[runMode];
+    return { resource: "Resources only", on_demand: "On demand", follow_core: "While Core runs" }[runMode];
 }
 
 function UpdateChanges({ plan }: { plan: ExtensionPlan }) {

@@ -10,6 +10,10 @@
 - Linux 的 DEB 桌面文件和 AppImage 专属桌面文件注册后，以 GIO 设置所选 MIME 类型。macOS 使用应用包声明和 Launch Services 注册当前包，按 URL scheme 或内容类型请求默认处理程序。MSIX、DMG、DEB 和 AppImage 没有产品自有的交互安装向导，默认请求由设置页发起。
 - 不改变 Config1 数据、公共 RPC 或 Core 默认值。验证覆盖逐项请求、勾选和刷新、安装器生成内容与平台适配器。实际系统确认和安装升级须在各原生系统复验。
 
+## 扩展后端运行模式
+
+所有者批准在首次发布前破坏性修订 v1。包清单、原生握手、模式设置、State1 约束、RPC、CLI、MCP、GUI 和两套 SDK 统一为按需运行或跟随 Core。纯资源包不创建后端。客户端连接目录不再驱动扩展启停。没有新增版本、迁移、别名或回退。Discord 在独立项目中随显示开关切换模式。详见[实施合同](native-extension-system.md)与[实包验收](../testing/native-extension-system.md#2026-12-21-两种后端运行模式)。
+
 ## MSI 快捷方式与 AppImage 菜单入口
 
 所有者同意补齐 MSI 快捷方式，确认 WiX 7 条款并授权本次隔离打包测试。使用 Windows Installer 原生快捷方式表和可选功能，默认安装桌面入口，重大升级继承功能状态。事务内由静态更新器只读检查目标，失败时中止。Windows 平台直接使用锁文件已有的微软 windows-rs 的 windows 0.61.3（MIT 或 Apache-2.0），通过 Shell Link 和 IPersistFile 读取目标和参数。仅检查文件存在无法区分残留入口，手写 COM 虚表增加维护风险。绑定增加 Windows 编译成本，后续随 Win32 SDK 核对版本，不引入脚本宿主。

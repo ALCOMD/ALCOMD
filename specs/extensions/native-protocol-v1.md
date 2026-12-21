@@ -18,7 +18,7 @@ Core 直接执行当前平台的包内入口，工作目录为扩展自己的资
 | Core → 程序 | `cancel`、`shutdown` | 取消帧携带 requestId 或 taskId，退出帧携带 reason。取消仅请求停止对应工作。退出时关闭活动并结束进程。 |
 | 程序 → Core | `core.request` | method 和 params 指向公开业务方法。回调传回该方法的结果或错误。 |
 | 程序 → Core | `activity.report` | eventId、action、step、outcome 和可选 details、executionId。返回 accepted 与 executionId。 |
-| 程序 → Core | `lifecycle.setMode` | 传入 mode 和可选 callId。Core 核对当前实例后保存并返回 { "mode": "follow_gui" } 等实际值。支持的值见[生命周期](lifecycle-v1.md)。不创建任务。 |
+| 程序 → Core | `lifecycle.setMode` | 传入 mode 和可选 callId。Core 核对当前实例后保存并返回 { "mode": "follow_core" } 等实际值。支持的值见[生命周期](lifecycle-v1.md)。不创建任务。 |
 | 程序 → Core | `task.start`、`task.progress`、`task.complete` | taskId 在实例内唯一，含 1 至 64 个 ASCII 字母、数字、横线或下划线。启动返回 operationId。进度 value 见下文，响应含 cancelRequested。完成时 outcome 为 succeeded、failed 或 cancelled，释放保活。 |
 
 普通调用限时 30 秒，包含等待队列的时间。每实例最多 8 个在途和 64 个排队请求，反向调用独立限流。读写分离，拒绝超限请求。控制请求无需业务并发槽。按需实例在会话、调用和独立活动均结束后空闲 30 秒退出。协作退出等待 5 秒。主动更新先排空在途调用。安装维护持续报告占用者。完整规则见[生命周期](lifecycle-v1.md)。

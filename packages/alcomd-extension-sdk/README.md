@@ -24,7 +24,7 @@ await serve({
 
 - `render` 处理打开和刷新，`dispatch` 处理动作。两者返回 PageNode 数组。按 sessionId 区分不同窗口和页面，close 释放临时状态。显示、文件选择和键盘交互由 GUI 自行完成。
 - `context.request` 调用公开 NativeRpcMethods。在入口内执行幂等写操作时，以第三个参数提供稳定步骤标识，省略请求中的 idempotencyKey。分别记录多次调用返回的 operationId。独立后台工作无父调用标识，使用普通客户端执行自主写入。
-- `context.hello.runMode` 表示启动条件。用 `await context.setRunMode("follow_gui")` 保存跟随 GUI 的选择。也可选 follow_core、follow_cli、follow_mcp 或 on_demand。持续服务不登记任务，也不阻止 Core 自动退出。
+- `context.hello.runMode` 表示启动条件。用 `await context.setRunMode("follow_core")` 保存跟随 Core 的选择，用 `await context.setRunMode("on_demand")` 恢复按需运行。持续服务不登记任务，也不阻止 Core 自动退出。
 - `await context.task(id)` 注册可在入口返回后继续的工作。把 operationId 返回给用户。用 `job.progress(0.5)` 报告比例，或用 `job.progress({completed: 3, total: 6, unit: "files"})` 报告计数。支持 bytes、files 和 steps。单位固定，总量可以稍后补上。关注任务的 signal，最终调用 complete 并传入 succeeded、failed 或 cancelled。
 - `context.activity.start` 返回 step、complete、fail、cancel。已有事件可用 activity.report 重发。事件编号只用于去重，不能代替任务或请求键。报告正文不放文件内容、凭据或完整参数。
 

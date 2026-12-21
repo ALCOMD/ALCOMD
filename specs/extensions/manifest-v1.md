@@ -87,7 +87,7 @@
 
 ## 原生程序与入口
 
-`backend.mode` 指定初始运行条件。可选 `on_demand`、`follow_core`、`follow_gui`、`follow_cli`、`follow_mcp`。扩展可通过 `lifecycle.setMode` 保存新条件，详见[生命周期](lifecycle-v1.md)。`backend.targets` 至少声明一个支持平台，平台与程序路径的对应关系见上例。每个程序必须位于 `bin/<平台>/` 内，依赖文件放在同一平台目录。Windows 程序名必须以 `.exe` 结尾。Core 根据本机系统和 CPU 架构选择程序，缺少目标时拒绝安装。
+`backend.mode` 指定初始运行条件。仅可选 `on_demand` 或 `follow_core`。扩展可通过 `lifecycle.setMode` 保存新条件，详见[生命周期](lifecycle-v1.md)。`backend.targets` 至少声明一个支持平台，平台与程序路径的对应关系见上例。每个程序必须位于 `bin/<平台>/` 内，依赖文件放在同一平台目录。Windows 程序名必须以 `.exe` 结尾。Core 根据本机系统和 CPU 架构选择程序，缺少目标时拒绝安装。
 
 `ui`、`cli`、`mcp` 均可独立省略。提供其中任一项都需要 `backend`。清单只能引用上例所列的固定文件，未声明的入口文件不能随包分发。每份入口目录是最多 64 KiB 的 JSON 对象，包含整数 `version` 1 和 1 到 32 条声明。每组内名称唯一，名称必须匹配 `^[a-z][a-z0-9_]{0,31}$`。
 

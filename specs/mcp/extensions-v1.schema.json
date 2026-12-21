@@ -283,10 +283,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.toolPreview": {
@@ -638,10 +635,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.toolPreview": {
@@ -1292,10 +1286,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.dataChoice": {
@@ -1775,10 +1766,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.dataChoice": {
@@ -2321,10 +2309,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.toolPreview": {
@@ -2724,10 +2709,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.toolPreview": {
@@ -3176,10 +3158,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.dataChoice": {
@@ -4038,10 +4017,7 @@
                         "enum": [
                             "resource",
                             "on_demand",
-                            "follow_core",
-                            "follow_gui",
-                            "follow_cli",
-                            "follow_mcp"
+                            "follow_core"
                         ]
                     },
                     "m6-extension-runtime.dataChoice": {

@@ -550,10 +550,7 @@
         "runMode": {
             "enum": [
                 "on_demand",
-                "follow_core",
-                "follow_gui",
-                "follow_cli",
-                "follow_mcp"
+                "follow_core"
             ]
         },
         "setMode": {

@@ -6,6 +6,8 @@
 
 **2026-12-21，M12 协议和文件默认应用。** [三项协议与五种文件](exec-plans/M12-full-product-distribution.md#协议和文件默认应用2026-12-21)可从设置页直接请求设为默认，Inno 与 MSI 提供交互入口。Windows Rust 定向测试、安装器生成检查、GUI 检查和五项浏览器回归通过。WSL 隔离 GIO 切换和 macOS 请求代码独立交叉编译通过，尚未验证原生安装、系统确认和跨平台完整桌面流程。
 
+**2026-12-21，M12 [扩展后端运行模式](exec-plans/M12-full-product-distribution.md#扩展后端运行模式)。** v1 只接受按需运行和跟随 Core。Discord 默认按需，开启活动显示后跟随 Core。Windows 临时资料目录下四项真实进程联调通过，详见[验收记录](testing/native-extension-system.md#2026-12-21-两种后端运行模式)。未发布或修改本机安装。
+
 **2026-12-21，M12 其他发行格式的启动入口。** [MSI 快捷方式与 AppImage 菜单入口](exec-plans/M12-full-product-distribution.md#msi-快捷方式与-appimage-菜单入口) 已通过 Windows 隔离打包、快捷方式读回、菜单文件逻辑和浏览器定向验证。尚未验证 MSI 实际安装、升级、修复与回滚，以及 Linux 原生构建和桌面启动。
 
 **2026-12-21，M12 Windows 快捷方式。** [Inno 快捷方式](exec-plans/M12-full-product-distribution.md#inno-快捷方式原位替换2026-12-21) 直接替换选中位置的同名普通快捷方式，实际创建失败返回非零退出码。隔离验证通过，未执行真实覆盖安装。
@@ -38,7 +40,7 @@
 
 **2026-12-13，移除 UnityPackage 解析扩展示例。** 解析功能留待本体后续实现。扩展跨入口与桌面测试使用临时生成的文本文件和测试扩展。[验证步骤](testing/native-extension-system.md)
 
-**2026-12-13，扩展生命周期与 Core 自动退出。** 客户端、统一任务和全局后台运行设置决定 Core 空闲退出。扩展进程和重试不保活 Core。Discord 默认按需，开启状态显示后可跟随 GUI 或 Core。此处更新取代下文有关常驻的早期结论。首次发布前原位修改 State1、Config1、扩展协议和 RPC v1，仅用新资料验证，不迁移旧数据库或设置。[实施计划](exec-plans/native-extension-system.md) · [Windows 验证](testing/native-extension-system.md)
+**2026-12-13，扩展生命周期与 Core 自动退出。** 客户端、统一任务和全局后台运行设置决定 Core 空闲退出。扩展进程和重试不保活 Core。Discord 默认按需，现行运行条件见本页最新记录。此处更新取代下文有关常驻的早期结论。首次发布前原位修改 State1、Config1、扩展协议和 RPC v1，仅用新资料验证，不迁移旧数据库或设置。[实施计划](exec-plans/native-extension-system.md) · [Windows 验证](testing/native-extension-system.md)
 
 **2026-12-12，扩展直接安装与更新。** GUI、CLI、MCP 与 SDK 共用单次调用的 `extensions.install` 和 `extensions.update`，无需先生成计划。可选预览保留锁定包内容的用途。已移除审批接口与存储表，属于首次发布前的破坏性变更，开发验证使用全新资料目录。见[生命周期](../specs/extensions/lifecycle-v1.md)和[实施记录](exec-plans/native-extension-system.md)。
 

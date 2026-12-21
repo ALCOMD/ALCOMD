@@ -222,9 +222,6 @@ fn write_update_review(mut out: impl Write, plan: &rpc::ExtensionPlan) -> io::Re
         rpc::ExtensionRunMode::Resource => "resource only",
         rpc::ExtensionRunMode::OnDemand => "on demand",
         rpc::ExtensionRunMode::FollowCore => "follow_core",
-        rpc::ExtensionRunMode::FollowGui => "follow_gui",
-        rpc::ExtensionRunMode::FollowCli => "follow_cli",
-        rpc::ExtensionRunMode::FollowMcp => "follow_mcp",
     };
     let source = plan.installation_source.as_ref().map(|s| s.url.as_str());
     // Quote every author-controlled string, including control characters.

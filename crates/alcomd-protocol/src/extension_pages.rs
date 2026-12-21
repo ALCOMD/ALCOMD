@@ -9,9 +9,6 @@ pub enum ExtensionRunMode {
     Resource,
     OnDemand,
     FollowCore,
-    FollowGui,
-    FollowCli,
-    FollowMcp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

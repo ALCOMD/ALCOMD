@@ -667,22 +667,10 @@ async fn maintain_extensions(applications: &Applications, restoring: bool) -> io
             .await
             .map_err(|_| io::Error::other("Backend resume failed"))?;
     }
-    let mut followers = [false; 3];
     let mut runtime_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     runtime_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         runtime_tick.tick().await;
-        let connected = applications
-            .client_registry
-            .connected_clients(alcomd_platform::PRODUCT_CLIENT_NAMES);
-        if followers != connected {
-            applications
-                .m6
-                .clients_changed()
-                .await
-                .map_err(|_| io::Error::other("Extension client lifecycle failed"))?;
-            followers = connected;
-        }
         applications
             .m6
             .maintain_runtime(current_time_ms().map_err(bind_as_io)?)

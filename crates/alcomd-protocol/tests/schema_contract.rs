@@ -710,6 +710,10 @@ fn all_rpc_v1_schemas_are_valid_json_schema_documents() {
 #[test]
 fn installed_extension_record_carries_verified_presentation() {
     let m6 = schema("m6-extension-runtime");
+    assert_eq!(
+        m6["$defs"]["runMode"]["enum"],
+        json!(["resource", "on_demand", "follow_core"])
+    );
     let record = &m6["$defs"]["extensionRecord"];
     assert!(
         record["required"]

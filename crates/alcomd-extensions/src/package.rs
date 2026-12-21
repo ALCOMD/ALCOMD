@@ -1465,6 +1465,33 @@ mod tests {
     }
 
     #[test]
+    fn backend_modes_match_manifest_and_native_protocol() {
+        let manifest: Value = serde_json::from_str(include_str!(
+            "../../../specs/extensions/manifest-v1.schema.json"
+        ))
+        .expect("manifest schema");
+        let protocol: Value = serde_json::from_str(include_str!(
+            "../../../specs/extensions/native-protocol-v1.schema.json"
+        ))
+        .expect("native schema");
+        let modes = json!(["on_demand", "follow_core"]);
+        assert_eq!(
+            manifest["properties"]["backend"]["properties"]["mode"]["enum"],
+            modes
+        );
+        assert_eq!(protocol["$defs"]["runMode"]["enum"], modes);
+        let mut data = fixture_manifest();
+        for mode in ["on_demand", "follow_core", "resource", "unknown"] {
+            data["backend"]["mode"] = json!(mode);
+            assert_eq!(
+                parse_manifest(&serde_json::to_vec(&data).expect("manifest")).is_ok(),
+                matches!(mode, "on_demand" | "follow_core"),
+                "{mode}"
+            );
+        }
+    }
+
+    #[test]
     fn manifest_validates_author_license_link_and_keywords() {
         let mut data = fixture_manifest();
         data["author"] = json!({

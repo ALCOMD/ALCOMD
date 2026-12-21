@@ -232,7 +232,7 @@ CREATE UNIQUE INDEX extension_current_directory
     ON extension_data_directories(extension_id) WHERE current=1;
 
 CREATE TABLE extensions (
-    mode_override TEXT CHECK (mode_override IN ('on_demand','follow_core','follow_gui','follow_cli','follow_mcp')),
+    mode_override TEXT CHECK (mode_override IN ('on_demand','follow_core')),
     extension_id TEXT PRIMARY KEY CHECK (length(extension_id) BETWEEN 3 AND 255),
     version_id TEXT NOT NULL CHECK (length(version_id) = 36),
     package_digest BLOB NOT NULL CHECK (length(package_digest) = 32),

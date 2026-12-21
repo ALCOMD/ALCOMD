@@ -12,7 +12,7 @@ export interface ExtensionEntry {
 
 export interface ExtensionPage { id: string; title: string; components: string[] }
 
-export type ExtensionRunMode = "resource" | "on_demand" | "follow_core" | "follow_gui" | "follow_cli" | "follow_mcp";
+export type ExtensionRunMode = "resource" | "on_demand" | "follow_core";
 
 /** Changes computed by Core against the installed package when creating an update plan.
  * Changed keys include additions, removals and edits. An absent previousSource denotes a local file. */

@@ -240,12 +240,12 @@ async fn new_clients_connect_while_a_backend_waits_to_exit() {
         })
         .await
         .expect("open");
-    // No GUI client is attached, so the backend will stop once the session closes.
+    // Exercise the on-demand idle deadline with a deliberately slow shutdown.
     let marker = fixture.path.join("waiting");
     owner
         .extension_pages_dispatch(action(&page, &marker, "slow", "wait"))
         .await
-        .expect("follow GUI");
+        .expect("arm slow shutdown");
     owner
         .extension_pages_close(ExtensionPagesCloseParams {
             extension_id: ID.into(),
@@ -254,7 +254,7 @@ async fn new_clients_connect_while_a_backend_waits_to_exit() {
         })
         .await
         .expect("release session");
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(40), async {
         while !marker.exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -598,7 +598,7 @@ async fn pages_commands_and_tools_share_one_native_instance() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires a reviewed ALCOMD_DISCORD_TEST_PACKAGE and no active editors"]
-async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
+async fn discord_follows_core_without_preventing_idle_exit() {
     const DISCORD: &str = "com.vrclearn.alcomd-discord-presence";
     let archive =
         PathBuf::from(std::env::var_os("ALCOMD_DISCORD_TEST_PACKAGE").expect("local build"));
@@ -650,7 +650,6 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
             idempotency_key: key.into(),
             values: BTreeMap::from([
                 ("show".into(), json!(mode != ExtensionRunMode::OnDemand)),
-                ("guiOnly".into(), json!(mode == ExtensionRunMode::FollowGui)),
                 ("project".into(), json!(false)),
                 ("version".into(), json!(false)),
                 ("count".into(), json!(false)),
@@ -708,7 +707,7 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
             .await
             .expect("background setting");
     }
-    save(&mut gui, ExtensionRunMode::FollowGui, "follow-gui").await;
+    save(&mut gui, ExtensionRunMode::FollowCore, "display-on").await;
     let mut cli = AlcomdClient::connect(
         config
             .clone()
@@ -719,10 +718,10 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
     assert_eq!(
         cli.extension_get(DISCORD.into())
             .await
-            .expect("read GUI mode")
+            .expect("read activity mode")
             .extension
             .run_mode,
-        ExtensionRunMode::FollowGui
+        ExtensionRunMode::FollowCore
     );
     let other = AlcomdClient::connect(gui_config.clone())
         .await
@@ -738,7 +737,15 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
         ExtensionRuntimeState::Running
     );
     drop(other);
-    wait_state(&mut cli, ExtensionRuntimeState::Stopped).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        cli.extension_get(DISCORD.into())
+            .await
+            .expect("last GUI disconnected")
+            .extension
+            .runtime_state,
+        ExtensionRuntimeState::Running
+    );
     let mut gui = AlcomdClient::connect(gui_config)
         .await
         .expect("reconnect GUI");

@@ -9,7 +9,7 @@ type Report = { accepted: boolean; executionId: string };
 type Send = (method: string, params: Fields) => Promise<unknown>;
 type Frame = { id: string; method?: string; params?: Fields; result?: unknown; error?: { code: string; message: string } };
 
-const runModes = ["on_demand", "follow_core", "follow_gui", "follow_cli", "follow_mcp"] as const;
+const runModes = ["on_demand", "follow_core"] as const;
 export type RunMode = typeof runModes[number];
 
 export interface Hello {
@@ -195,6 +195,7 @@ export async function serve(
         return {
             hello, signal,
             async setRunMode(mode) {
+                if (!runModes.includes(mode)) throw new BackendError("invalid_input");
                 const saved = await request("lifecycle.setMode", { mode }) as { mode: RunMode };
                 if (saved.mode !== mode) throw new BackendError("invalid_input");
             },

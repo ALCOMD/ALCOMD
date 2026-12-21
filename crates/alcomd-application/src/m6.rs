@@ -81,9 +81,6 @@ pub enum ExtensionDataChoice {
 pub enum ExtensionRunMode {
     OnDemand,
     FollowCore,
-    FollowGui,
-    FollowCli,
-    FollowMcp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -598,7 +595,6 @@ pub trait M6RuntimeAdapter: Clone + Send + Sync + 'static {
     fn running(&self, extension_id: &str)
     -> impl Future<Output = Option<ExtensionInstance>> + Send;
     fn poll(&self) -> impl Future<Output = Vec<(ExtensionInstance, ExtensionStopReason)>> + Send;
-    fn follows(&self, mode: ExtensionRunMode) -> bool;
     fn shutdown(
         &self,
         installation_maintenance: bool,
@@ -1276,10 +1272,7 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
             self.store
                 .mark_instance_stopped(id.clone(), m6_time_ms()?)
                 .await?;
-        } else if record
-            .effective_mode()
-            .is_some_and(|mode| self.runtime.follows(mode))
-        {
+        } else if record.effective_mode() == Some(ExtensionRunMode::FollowCore) {
             let _ = self.start_locked(owner, record).await;
         }
         self.get(access, id).await
@@ -1484,14 +1477,6 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
     pub async fn shutdown_runtime(&self, maintenance: bool) -> Result<(), M6Error> {
         self.runtime.shutdown(maintenance).await
     }
-    pub async fn clients_changed(&self) -> Result<(), M6Error> {
-        for target in self.store.follower_targets().await? {
-            if self.runtime.running(&target.extension_id).await.is_none() {
-                self.start_follower(target.owner, target.extension_id).await;
-            }
-        }
-        Ok(())
-    }
     async fn start_follower(&self, owner: PrincipalId, id: String) {
         let _guard = self
             .locks
@@ -1557,9 +1542,7 @@ impl<S: M6Store, P: M6PackageAdapter, R: M6RuntimeAdapter> M6Application<S, P, R
     }
     async fn resume_follower(&self, owner: PrincipalId, id: String) {
         if let Ok(record) = self.store.get_extension(owner.clone(), id).await
-            && record
-                .effective_mode()
-                .is_some_and(|mode| self.runtime.follows(mode))
+            && record.effective_mode() == Some(ExtensionRunMode::FollowCore)
         {
             let _ = self.start_locked(owner, record).await;
         }

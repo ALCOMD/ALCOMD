@@ -59,7 +59,6 @@ struct Process {
 }
 struct Activity {
     mode: app::ExtensionRunMode,
-    following: bool,
     last: Instant,
     sessions: HashSet<String>,
     tasks: HashSet<String>,
@@ -173,11 +172,11 @@ impl Process {
             return false;
         }
         if reason == Reason::Idle
-            && (state.following
+            && (state.mode == app::ExtensionRunMode::FollowCore
                 || !state.sessions.is_empty()
                 || !state.tasks.is_empty()
                 || state.outstanding != 0
-                || (state.mode == app::ExtensionRunMode::OnDemand && state.last.elapsed() < IDLE))
+                || state.last.elapsed() < IDLE)
         {
             return false;
         }
@@ -273,7 +272,6 @@ impl Process {
             calls: Mutex::default(),
             activity: Mutex::new(Activity {
                 mode: context.mode,
-                following: false,
                 last: Instant::now(),
                 sessions: HashSet::new(),
                 tasks: HashSet::new(),
@@ -629,11 +627,7 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
             if !p.is_ready() {
                 continue;
             }
-            let reason = {
-                let mut state = locked(&p.activity);
-                state.following = self.follows(state.mode);
-                state.reason
-            };
+            let reason = locked(&p.activity).reason;
             if p.exited() || p.failed.load(Ordering::Acquire) {
                 if !p.exited()
                     && self
@@ -667,24 +661,6 @@ impl M6RuntimeAdapter for PlatformExtensionRuntime {
             }
         }
         ended
-    }
-    fn follows(&self, mode: app::ExtensionRunMode) -> bool {
-        use app::ExtensionRunMode::*;
-        let index = match mode {
-            OnDemand => return false,
-            FollowCore => return true,
-            FollowGui => 0,
-            FollowCli => 1,
-            FollowMcp => 2,
-        };
-        self.live
-            .apps
-            .get()
-            .and_then(Weak::upgrade)
-            .is_some_and(|apps| {
-                apps.client_registry
-                    .connected_clients(alcomd_platform::PRODUCT_CLIENT_NAMES)[index]
-            })
     }
     async fn shutdown(&self, maintenance: bool) -> Result<(), Error> {
         let reason = if maintenance {
@@ -834,7 +810,6 @@ async fn callback(
                 .map_err(|_| stale())?;
             let mut state = locked(&p.activity);
             state.mode = mode;
-            state.following = apps.extension_runtime.follows(mode);
             state.last = Instant::now();
             Ok(json!({"mode":mode}))
         }

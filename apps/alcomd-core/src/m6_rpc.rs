@@ -336,9 +336,6 @@ fn wire_mode(mode: Option<app::ExtensionRunMode>) -> rpc::ExtensionRunMode {
     match mode {
         None => rpc::ExtensionRunMode::Resource,
         Some(app::ExtensionRunMode::FollowCore) => rpc::ExtensionRunMode::FollowCore,
-        Some(app::ExtensionRunMode::FollowGui) => rpc::ExtensionRunMode::FollowGui,
-        Some(app::ExtensionRunMode::FollowCli) => rpc::ExtensionRunMode::FollowCli,
-        Some(app::ExtensionRunMode::FollowMcp) => rpc::ExtensionRunMode::FollowMcp,
         Some(app::ExtensionRunMode::OnDemand) => rpc::ExtensionRunMode::OnDemand,
     }
 }

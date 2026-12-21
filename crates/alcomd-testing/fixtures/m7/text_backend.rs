@@ -236,9 +236,9 @@ fn main() -> io::Result<()> {
                     shutdown_marker = p["values"]["path"].as_str().map(std::path::PathBuf::from);
                     send(
                         &mut out,
-                        &json!({"id":"mode","method":"lifecycle.setMode","params":{"mode":"follow_gui"}}),
+                        &json!({"id":"mode","method":"lifecycle.setMode","params":{"mode":"on_demand"}}),
                     )?;
-                    assert_eq!(receive(&mut input)?["result"]["mode"], "follow_gui");
+                    assert_eq!(receive(&mut input)?["result"]["mode"], "on_demand");
                 }
                 let mut view = sessions.entry(session.to_owned()).or_default().render(p);
                 if p["action"] == "invalid" {

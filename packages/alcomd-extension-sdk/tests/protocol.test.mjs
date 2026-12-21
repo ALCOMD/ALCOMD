@@ -29,7 +29,8 @@ test("two in-flight calls preserve their own step, activity, and result IDs", { 
         async invoke(request, ctx) {
             assert.equal(ctx.hello.runMode, "on_demand");
             if (request.name === "mode") {
-                await ctx.setRunMode("follow_gui");
+                await assert.rejects(ctx.setRunMode("resource"), { code: "invalid_input" });
+                await ctx.setRunMode("follow_core");
                 return { saved: true };
             }
             const result = await ctx.request("state.check", {}, "check");
@@ -46,8 +47,8 @@ test("two in-flight calls preserve their own step, activity, and result IDs", { 
     send({ id: "mode", method: "entry.invoke", params: { callId: "mode", executionId: "mode", name: "mode" } });
     const follow = await next();
     assert.equal(follow.method, "lifecycle.setMode");
-    assert.deepEqual(follow.params, { callId: "mode", mode: "follow_gui" });
-    send({ id: follow.id, result: { mode: "follow_gui" } });
+    assert.deepEqual(follow.params, { callId: "mode", mode: "follow_core" });
+    send({ id: follow.id, result: { mode: "follow_core" } });
     assert.deepEqual(await next(), { id: "mode", result: { saved: true } });
     for (const id of ["a", "b"]) send({ id, method: "entry.invoke", params: { callId: id, executionId: id, name: id } });
     const callbacks = [await next(), await next()];
