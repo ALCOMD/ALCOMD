@@ -9,7 +9,7 @@ pub(crate) enum Action {
     Remove,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Status {
     Unsupported,

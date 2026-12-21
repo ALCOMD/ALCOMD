@@ -9,7 +9,7 @@ import { PackageRequestDialog } from "./PackageRequestDialog";
 import { ProjectInventoryDialog } from "./ProjectInventoryDialog";
 import { ProductUpdateSection } from "./ProductUpdateSection";
 import { SelectiveImportSection } from "./SelectiveImportSection";
-import { PortableCliSection } from "./PortableCliSection";
+import { PortableIntegrationSection } from "./PortableIntegrationSection";
 import { useCoreEvents, useCoreInvalidation, useViewState, useViewReadingPosition, useWorkspaceInvalidation } from "./core-events-ui";
 import type { ChangeScope, CoreEvents } from "./core-events";
 import type { SupportedLocale, Translate } from "./i18n-types";
@@ -2435,7 +2435,8 @@ export function AboutPage({ client, onSettingsApplied }: PageProps & { onSetting
             </LocalPageReadContext.Provider>
             <ProductUpdateSection />
             <SelectiveImportSection client={client} onSettingsApplied={onSettingsApplied} />
-            <PortableCliSection />
+            <PortableIntegrationSection kind="menu" />
+            <PortableIntegrationSection kind="cli" />
             <section className="notice-card"><h2>{t("Licenses")}</h2><p>{t("ALCOMD source is licensed under AGPL-3.0-only.")}</p><p><Translated message="The canonical third-party dependency notice source is {file} in the product distribution." values={{ file: <code>THIRD_PARTY_NOTICES.md</code> }} /></p></section>
         </ScrollArea>
     </section>;

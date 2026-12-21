@@ -7,7 +7,7 @@ use crate::desktop_associations::ASSOCIATIONS;
 
 #[cfg(any(target_os = "linux", test))]
 #[path = "repository_links/linux.rs"]
-mod linux;
+pub(crate) mod linux;
 
 #[derive(Default)]
 pub(crate) struct AssociationRegistration {

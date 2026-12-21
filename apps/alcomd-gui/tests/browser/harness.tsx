@@ -2119,6 +2119,9 @@ if (productUpdateFixture !== null) {
     mockWindows("main");
     const ready = { state: "ready", version: "4.0.0-alpha.1", installer: ["inno", "msi"].includes(productUpdateFixture) };
     let failedNativeLaunch = false;
+    let menuState = productUpdateFixture === "menu-repair" ? "needsRepair"
+        : productUpdateFixture === "menu-conflict" ? "conflict"
+        : productUpdateFixture.startsWith("menu") ? "disabled" : "unsupported";
     let statusUnavailable = productUpdateFixture === "status-error";
     window.addEventListener("fixture-update-reconnected", () => { statusUnavailable = false; });
     let state: { state: string; version?: string; bytes?: number; installer?: boolean } = {
@@ -2138,6 +2141,15 @@ if (productUpdateFixture !== null) {
     }
     mockIPC((command, args) => {
         if (command === "gui_portable_cli") return "unsupported";
+        if (command === "gui_portable_menu") {
+            const action = args && "action" in args ? args.action : undefined;
+            if (action === "status") return menuState;
+            if (productUpdateFixture === "menu-error") throw new Error("menu unavailable");
+            if (action !== "enable" && action !== "remove") throw new Error("unknown menu action");
+            menuState = action === "enable" ? "enabled" : "disabled";
+            return menuState;
+        }
+        if (!command.startsWith("gui_product_update_") && command !== "gui_open_store_updates") return undefined;
         const action = command === "gui_open_store_updates" ? "openStore" : command.slice("gui_product_update_".length);
         const params = typeof args === "object" && args && "params" in args ? args.params : undefined;
         window.resourceRequests.push({ method: command, params: { action, params } });

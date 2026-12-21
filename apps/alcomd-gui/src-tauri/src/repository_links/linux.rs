@@ -1,6 +1,6 @@
 use std::io;
 
-fn desktop_entry(name: &str, image: &str, mime: &str) -> io::Result<String> {
+pub(crate) fn desktop_header(name: &str, image: &str) -> io::Result<String> {
     if name.chars().any(char::is_control)
         || !image.starts_with('/')
         || image.contains('=')
@@ -17,7 +17,14 @@ fn desktop_entry(name: &str, image: &str, mime: &str) -> io::Result<String> {
         .replace('%', "%%");
     let name = name.replace('\\', r"\\");
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{image}\" %u\nNoDisplay=true\nTerminal=false\nMimeType={mime};\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{image}\""
+    ))
+}
+
+fn desktop_entry(name: &str, image: &str, mime: &str) -> io::Result<String> {
+    Ok(format!(
+        "{} %u\nNoDisplay=true\nTerminal=false\nMimeType={mime};\n",
+        desktop_header(name, image)?
     ))
 }
 

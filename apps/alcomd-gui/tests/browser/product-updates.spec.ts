@@ -8,6 +8,33 @@ async function actions(page: Page) {
         .filter((action) => action !== "status"));
 }
 
+test.describe("AppImageMenu", () => {
+    const about = "/browser-harness.html?route=%2Fabout&state=ready&product-update-fixture=";
+    for (const fixture of ["menu", "menu-repair"]) {
+        test(fixture + " can be enabled and removed", async ({ page }) => {
+            await page.goto(about + fixture);
+            const menu = page.getByRole("region", { name: "Applications menu" });
+            const add = menu.getByRole("button", { name: "Add to applications menu" });
+            await (fixture === "menu" ? add : menu.getByRole("button", { name: "Repair menu entry" })).click();
+            await expect(menu.getByRole("status")).toHaveText("This AppImage is in your applications menu.");
+            await menu.getByRole("button", { name: "Remove menu entry" }).click();
+            await expect(add).toBeVisible();
+        });
+    }
+    test("preserves external entries and reports write errors", async ({ page }) => {
+        const menu = page.getByRole("region", { name: "Applications menu" });
+        await page.goto(about + "menu-conflict");
+        await expect(menu.getByRole("status")).toContainText("preserved");
+        await expect(menu.getByRole("button")).toHaveCount(0);
+        await page.goto(about + "menu-error");
+        await menu.getByRole("button", { name: "Add to applications menu" }).click();
+        await expect(menu.getByRole("alert")).toContainText("Could not update");
+        await page.goto(about + "deb");
+        await expect(page.getByRole("region", { name: "Product updates" })).toBeVisible();
+        await expect(menu).toHaveCount(0);
+    });
+});
+
 for (const format of ["normal", "deb"]) {
     test("checks, downloads the selected version and confirms restart from About for " + format, async ({ page }) => {
         await page.goto("/browser-harness.html?route=%2Fabout&state=ready&product-update-fixture=" + format);

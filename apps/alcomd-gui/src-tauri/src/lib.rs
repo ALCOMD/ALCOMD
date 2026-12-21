@@ -10,6 +10,7 @@ mod events;
 mod onboarding;
 mod picker_location;
 mod portable_cli;
+mod portable_menu;
 mod repository_links;
 mod rpc_clients;
 mod unity_windows;
@@ -2237,6 +2238,7 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
             desktop_associations::gui_open_default_apps_settings,
             desktop_associations::gui_refresh_desktop_associations,
             portable_cli::gui_portable_cli,
+            portable_menu::gui_portable_menu,
             gui_open_store_updates,
             gui_product_update_cancel,
             gui_product_update_check,
