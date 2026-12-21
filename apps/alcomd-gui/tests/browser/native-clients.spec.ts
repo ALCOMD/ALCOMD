@@ -8,8 +8,9 @@ test("Settings shows one native row per client and keeps installed clients visib
     await expect(named.getByRole("cell", { name: "IPC", exact: true })).toBeVisible();
     await expect(named.getByRole("cell", { name: "Connected", exact: true })).toBeVisible();
     await expect(named.getByRole("cell", { name: "2", exact: true })).toBeVisible();
-    for (const clientName of ["alcomd", "alcomd"]) {
+    for (const clientName of ["alcomd", "Third-party client"]) {
         const installed = clients.getByRole("row").filter({ has: page.getByRole("cell", { name: clientName, exact: true }) });
+        await expect(installed).toHaveCount(1);
         await expect(installed.getByRole("cell", { name: "Offline", exact: true })).toBeVisible();
         await expect(installed.getByRole("cell", { name: "0", exact: true })).toBeVisible();
     }
@@ -20,7 +21,7 @@ test("Settings shows one native row per client and keeps installed clients visib
     await page.evaluate(() => { window.uninstalledClientFixture = "alcomd"; });
     await clients.getByRole("button", { name: "Refresh list", exact: true }).click();
     await expect(clients.getByRole("cell", { name: "alcomd", exact: true })).toHaveCount(0);
-    await expect(clients.getByRole("cell", { name: "alcomd", exact: true })).toBeVisible();
+    await expect(clients.getByRole("cell", { name: "Third-party client", exact: true })).toBeVisible();
 });
 
 test("Settings keeps the native client offline on the next observation", async ({ page }) => {

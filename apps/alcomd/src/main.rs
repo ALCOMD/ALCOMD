@@ -1121,7 +1121,7 @@ async fn run_cli(arguments: Arguments) -> ExitCode {
         Command::Client {
             command: NativeClientCommand::Declare { name, .. },
         } => name,
-        _ => env!("CARGO_PKG_NAME"),
+        _ => alcomd_platform::PRODUCT_CLI_NAME,
     };
     let mut config = alcomd_client::ClientConfig::for_application().with_client_name(client_name);
     if arguments.no_start_daemon {

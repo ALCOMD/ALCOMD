@@ -14,6 +14,12 @@
 
 所有者批准在首次发布前破坏性修订 v1。包清单、原生握手、模式设置、State1 约束、RPC、CLI、MCP、GUI 和两套 SDK 统一为按需运行或跟随 Core。纯资源包不创建后端。客户端连接目录不再驱动扩展启停。没有新增版本、迁移、别名或回退。Discord 在独立项目中随显示开关切换模式。详见[实施合同](native-extension-system.md)与[实包验收](../testing/native-extension-system.md#2026-12-21-两种后端运行模式)。
 
+## 官方原生客户端按程序登记
+
+已核验的安装只声明 `alcomd-gui` 和 `alcomd`。CLI 与 MCP 观测连接使用同一个产品清单名称。AI 客户端按各自报告的名称展示。公共 RPC、Schema 与权限不变，不迁移未发布版本的本机目录。
+
+Windows 定向验证通过。6 项 Rust 单元测试覆盖登记、撤回、重新登记及连接状态。1 项临时数据目录下的真实 Core 联调确认 CLI 和 STDIO 观测连接合计为一个原生程序、两条连接，同时保留 AI 会话，并检查重启后的离线展示。6 项 Chromium 用例覆盖原生与 AI 客户端。定向格式、严格 Clippy 和 GUI 检查通过。未更换本机安装或执行跨平台验收。
+
 ## MSI 快捷方式与 AppImage 菜单入口
 
 所有者同意补齐 MSI 快捷方式，确认 WiX 7 条款并授权本次隔离打包测试。使用 Windows Installer 原生快捷方式表和可选功能，默认安装桌面入口，重大升级继承功能状态。事务内由静态更新器只读检查目标，失败时中止。Windows 平台直接使用锁文件已有的微软 windows-rs 的 windows 0.61.3（MIT 或 Apache-2.0），通过 Shell Link 和 IPersistFile 读取目标和参数。仅检查文件存在无法区分残留入口，手写 COM 虚表增加维护风险。绑定增加 Windows 编译成本，后续随 Win32 SDK 核对版本，不引入脚本宿主。

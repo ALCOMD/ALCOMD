@@ -567,7 +567,12 @@ mod tests {
         catalog
             .declare_official(true)
             .await
-            .expect("seed official roles");
+            .expect("seed official programs");
+        let (seeded, _) = catalog.view();
+        assert_eq!(seeded.len(), 2);
+        for name in [official.as_str(), alcomd_platform::PRODUCT_CLI_NAME] {
+            assert!(seeded.contains_key(&(Kind::Native, name.to_owned())));
+        }
         catalog.observe(Kind::Ai, [official.as_str()], Some(Transport::Http));
         assert!(
             !catalog
@@ -592,7 +597,7 @@ mod tests {
             .declare_official(true)
             .await
             .expect("seed after reinstall");
-        assert_eq!(ClientCatalog::open(&fixture.0).view().0.len(), 4);
+        assert_eq!(ClientCatalog::open(&fixture.0).view().0.len(), 3);
         assert!(
             catalog
                 .declare_native(official, true)

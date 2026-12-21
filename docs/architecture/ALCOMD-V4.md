@@ -381,7 +381,7 @@ stdout 只输出结果，stderr 输出日志和进度。非 TTY 环境不得突�
 
 [回环传输](../../specs/mcp/http-loopback-v1.md)在每次请求上验证当前监听期的 Bearer 凭据。客户端通过受保护的同账号本机通道领取。停止监听即失效，不将凭据写入命令行、日志或配置。保留 Host、Origin、代理来源、TLS 与帧大小检查。原生 IPC 和 STDIO 沿用直接连接。
 
-Core 在内存中记录原生连接与 MCP 观测。GUI 和 CLI 只读展示当前连接、传输和可用名称。连接关闭或观察过期后从列表移除。详见[直连合同](../exec-plans/direct-connections.md)。
+Core 在内存中记录原生连接与 MCP 观测。官方原生客户端按程序登记为 `alcomd-gui` 和 `alcomd`。CLI 与 MCP 观测连接在 `alcomd` 下合计。AI 客户端单独展示。连接关闭或观察过期后移除实时连接，目录保留已登记的离线客户端。详见[直连合同](../exec-plans/direct-connections.md)。
 
 ## 17. Discord
 

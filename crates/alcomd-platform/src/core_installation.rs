@@ -21,12 +21,8 @@ pub const WINDOWS_PRODUCT_SIDECARS: &[&str] =
     &[WINDOWS_CRT_FILE, "vcruntime140_1.dll", "WebView2Loader.dll"];
 
 /// Native clients shipped by the complete product runtime, without executable suffixes.
-pub const PRODUCT_CLIENT_NAMES: [&str; 3] = [
-    env!("ALCOMD_GUI_NAME"),
-    env!("ALCOMD_CLI_NAME"),
-    PRODUCT_MCP_CLIENT_NAME,
-];
-pub const PRODUCT_MCP_CLIENT_NAME: &str = concat!(env!("ALCOMD_CLI_NAME"), " mcp");
+pub const PRODUCT_CLIENT_NAMES: [&str; 2] = [env!("ALCOMD_GUI_NAME"), PRODUCT_CLI_NAME];
+pub const PRODUCT_CLI_NAME: &str = env!("ALCOMD_CLI_NAME");
 
 /// Basename of the Core executable from the product manifest.
 #[cfg(unix)]

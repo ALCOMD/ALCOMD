@@ -1003,7 +1003,7 @@ async fn serve_connection(
                         alcomd_protocol::ClientCatalogKind::Ai, [reported.name.as_str()], None);
                     observed_connection = Some(applications.mcp_runtime.connect(
                         state.connection_id.clone(), now));
-                } else if !state.is_transport_observer() || reported.name == alcomd_platform::PRODUCT_MCP_CLIENT_NAME {
+                } else if !state.is_transport_observer() || reported.name == alcomd_platform::PRODUCT_CLI_NAME {
                     applications.client_catalog.observe(
                         alcomd_protocol::ClientCatalogKind::Native, [reported.name.as_str()],
                         Some(alcomd_protocol::ClientCatalogTransport::Ipc));

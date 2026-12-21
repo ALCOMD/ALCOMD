@@ -278,7 +278,7 @@ class DeterministicGuiClient implements GuiRpcClient {
                     status: disconnected ? "offline" : "connected", connectionCount: disconnected ? 0 : multipleNative ? 2 : 1,
                 },
                 { kind: "native", clientName: "alcomd", transports: ["ipc"], status: "offline", connectionCount: 0 },
-                { kind: "native", clientName: "alcomd", transports: ["ipc"], status: "offline", connectionCount: 0 },
+                { kind: "native", clientName: "Third-party client", transports: ["ipc"], status: "offline", connectionCount: 0 },
             );
             if (multipleNative && !disconnected) {
                 items.push({ kind: "native", transports: ["ipc"], status: "connected", connectionCount: 1 });

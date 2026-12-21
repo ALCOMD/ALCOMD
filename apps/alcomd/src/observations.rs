@@ -63,7 +63,7 @@ impl Tracker {
             Arc::downgrade(&tracker.0),
             config
                 .without_daemon_start()
-                .with_client_name(alcomd_platform::PRODUCT_MCP_CLIENT_NAME)
+                .with_client_name(alcomd_platform::PRODUCT_CLI_NAME)
                 .with_transport_observer(),
         ));
         tracker

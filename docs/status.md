@@ -8,6 +8,8 @@
 
 **2026-12-21，M12 [扩展后端运行模式](exec-plans/M12-full-product-distribution.md#扩展后端运行模式)。** v1 只接受按需运行和跟随 Core。Discord 默认按需，开启活动显示后跟随 Core。Windows 临时资料目录下四项真实进程联调通过，详见[验收记录](testing/native-extension-system.md#2026-12-21-两种后端运行模式)。未发布或修改本机安装。
 
+**2026-12-21，M12 [官方原生客户端按程序登记](exec-plans/M12-full-product-distribution.md#官方原生客户端按程序登记)。** `alcomd` 合计 CLI 与 MCP 观测连接，AI 客户端单独统计。Windows 单元测试、Core 联调、浏览器回归及定向静态检查通过。未修改本机安装。
+
 **2026-12-21，M12 其他发行格式的启动入口。** [MSI 快捷方式与 AppImage 菜单入口](exec-plans/M12-full-product-distribution.md#msi-快捷方式与-appimage-菜单入口) 已通过 Windows 隔离打包、快捷方式读回、菜单文件逻辑和浏览器定向验证。尚未验证 MSI 实际安装、升级、修复与回滚，以及 Linux 原生构建和桌面启动。
 
 **2026-12-21，M12 Windows 快捷方式。** [Inno 快捷方式](exec-plans/M12-full-product-distribution.md#inno-快捷方式原位替换2026-12-21) 直接替换选中位置的同名普通快捷方式，实际创建失败返回非零退出码。隔离验证通过，未执行真实覆盖安装。

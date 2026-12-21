@@ -105,6 +105,27 @@ async fn client_catalog_keeps_named_handshakes_and_respects_uninstall_declaratio
     let (mut read, mut write, stdio) = stdio_pair(&configuration);
     stdio_write(&mut write, initialize_only("STDIO declaration")).await;
     assert_eq!(stdio_read(&mut read).await["result"]["protocolVersion"], "2025-06-18");
+    let program = alcomd_platform::PRODUCT_CLI_NAME;
+    let mut cli = AlcomdClient::connect(configuration.client.clone().with_client_name(program))
+        .await.expect("concurrent CLI");
+    let live = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let list = cli.client_catalog_list(ClientCatalogListParams { kind: None })
+                .await.expect("live catalogue");
+            if list.items.iter().any(|entry| entry.kind == ClientCatalogKind::Ai
+                && entry.client_name.as_deref() == Some("STDIO declaration")
+                && entry.connection_count == 1) {
+                break list;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.expect("STDIO observation reached Core");
+    let connected: Vec<_> = live.items.iter().filter(|entry|
+        entry.kind == ClientCatalogKind::Native && entry.connection_count > 0).collect();
+    assert_eq!(connected.len(), 1);
+    assert_eq!(connected[0].client_name.as_deref(), Some(program));
+    assert_eq!(connected[0].connection_count, 2);
+    drop(cli);
     drop(read);
     write.shutdown().await.expect("close STDIO");
     stdio.await.expect("join STDIO").expect("stop STDIO");
