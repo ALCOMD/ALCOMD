@@ -572,7 +572,7 @@ function RouteContent({
         case "extension-detail": return <CapabilityRoute required={[capabilities.extensionsLifecycle]}><ExtensionDetailPage {...props} extensionId={route.extensionId} /></CapabilityRoute>;
         case "extension-ui": return <CapabilityRoute required={[capabilities.extensionsLifecycle, capabilities.extensionsPages]}><ExtensionPage {...props} pageId={route.pageId} extensionId={route.extensionId} locale={locale} onDirtyChange={onDirtyChange} /></CapabilityRoute>;
         case "settings": return <CapabilityRoute required={[]}><SettingsPage {...props} category={route.category} read={read} settingsWriter={settingsWriter} onApplied={onSettingsApplied} restartOnboarding={restartOnboarding} /></CapabilityRoute>;
-        case "about": return <AboutPage {...props} />;
+        case "about": return <AboutPage {...props} onSettingsApplied={onSettingsApplied} />;
         case "not-found": return <RouteState kind="error" title={t("Page not found")} detail={t("Use the primary navigation to continue.")} />;
     }
 }

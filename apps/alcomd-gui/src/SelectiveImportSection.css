@@ -1,0 +1,73 @@
+.selective-import,
+.import-review,
+.import-review > [role="status"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 12px;
+    min-width: 0;
+}
+
+.selective-import :is(h2, p, dl, dd) {
+    margin: 0;
+}
+
+.import-fields,
+.import-counts {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px 24px;
+}
+
+.import-fields > * {
+    min-width: 0;
+    width: 100%;
+}
+
+.import-folder,
+.import-counts > div {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.import-folder > span {
+    flex: 1 1 220px;
+    color: var(--on-surface-variant);
+    overflow-wrap: anywhere;
+}
+
+.import-review,
+.import-review > [role="status"],
+.import-folder {
+    justify-self: stretch;
+    min-width: 0;
+}
+
+.import-review {
+    padding: 16px;
+    scroll-margin-block: 6px;
+    background: var(--surface-container);
+    border-radius: var(--alcomd-shape-container);
+}
+
+.import-review:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.import-review[role="alert"] {
+    background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
+}
+
+.import-counts > div {
+    justify-content: space-between;
+}
+
+.import-counts dd {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}

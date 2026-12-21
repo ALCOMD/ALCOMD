@@ -198,11 +198,11 @@ mod tests {
             b"third-party command"
         );
         fs::remove_file(&path).expect("remove fixture");
-        symlink("/usr/bin/alcomd-cli", &path).expect("foreign symlink");
+        symlink("/usr/bin/alcomd", &path).expect("foreign symlink");
         assert!(!entry.remove().expect("preserve foreign link"));
         assert_eq!(
             fs::read_link(&path).expect("foreign symlink"),
-            Path::new("/usr/bin/alcomd-cli")
+            Path::new("/usr/bin/alcomd")
         );
         fs::remove_file(&path).expect("remove fixture");
 

@@ -892,7 +892,7 @@ mod tests {
 
     #[test]
     fn background_arguments_roundtrip_the_native_windows_parser() {
-        let path = OsStr::new(r"C:\Program Files\ALCOMD\alcomd.exe");
+        let path = OsStr::new(r"C:\Program Files\ALCOMD\alcomd-core.exe");
         let surrogate_path = OsString::from_wide(&[b'X' as u16, 0xd800, b'\\' as u16]);
         let arguments = [
             OsStr::new(""),

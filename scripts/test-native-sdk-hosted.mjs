@@ -49,7 +49,7 @@ const cargo = windows ? "cargo.exe" : "cargo";
 // unoptimized fixture can miss the unchanged five-second SDK readiness budget.
 const runtimeProfile = windows ? "release" : "debug";
 const bridge = join(target, runtimeProfile, `alcomd-sdk-bridge${suffix}`);
-const daemon = join(runtime, `alcomd${suffix}`);
+const daemon = join(runtime, `alcomd-core${suffix}`);
 const packageEntry = join(external, "node_modules", "@alcomd", "sdk", "dist", "node.js");
 const sourceExample = join(workspace, "sdk", "rust", "examples", "native-client");
 const rustExample = join(target, "debug", `alcomd-native-sdk-example${suffix}`);
@@ -155,7 +155,7 @@ function assertStopped() {
     if (windows) {
         // An initializing Core can hold SQLite files before publishing its pipe.
         const count = Number(success(run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
-            $core = @(Get-Process -Name alcomd -ErrorAction SilentlyContinue |
+            $core = @(Get-Process -Name alcomd-core -ErrorAction SilentlyContinue |
                 Where-Object { $_.Path -eq $env:ALCOMD_SDK_FIXTURE_CORE_PATH })
             Write-Output $core.Count
         `], { capture: true, env: { ...fixtureEnvironment, ALCOMD_SDK_FIXTURE_CORE_PATH: daemon } }), "Locate staged Core processes").trim());
@@ -334,8 +334,8 @@ try {
     await mkdir(runtime, { mode: 0o700 });
     await mkdir(external, { mode: 0o700 });
     const buildEnv = { ...environment, CARGO_TARGET_DIR: target };
-    const runtimeBuild = ["build", "--locked", "--offline", "--package", "alcomd", "--package", "alcomd-client",
-        "--bin", "alcomd", "--bin", "alcomd-sdk-bridge"];
+    const runtimeBuild = ["build", "--locked", "--offline", "--package", "alcomd-core", "--package", "alcomd-client",
+        "--bin", "alcomd-core", "--bin", "alcomd-sdk-bridge"];
     if (windows) runtimeBuild.push("--release");
     success(run(cargo, runtimeBuild, { env: buildEnv, timeout: windows ? 1_800_000 : 600_000 }), "Build native SDK and Core");
     await copyFile(join(target, runtimeProfile, basename(daemon)), daemon);

@@ -37,10 +37,11 @@ pub use core_installation::{
 };
 #[cfg(target_os = "linux")]
 pub use core_installation::{
-    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, linux_appimage_integration_directory,
-    linux_deb_core_executable, linux_installation_core, linux_installation_runtime,
-    linux_mounted_appimage_runtime, linux_portable_update_updater, registered_linux_appimage,
-    require_unprivileged_linux_installation,
+    LINUX_DEB_PACKAGE_NAME, LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
+    linux_appimage_integration_directory, linux_appimage_runtime_path, linux_deb_cache,
+    linux_deb_core_executable, linux_deb_update_runtime, linux_installation_core,
+    linux_installation_runtime, linux_mounted_appimage_runtime, linux_portable_update_updater,
+    registered_linux_appimage, require_unprivileged_linux_installation,
 };
 #[cfg(target_os = "macos")]
 pub use core_installation::{
@@ -50,15 +51,15 @@ pub use core_installation::{
 #[cfg(windows)]
 pub use core_installation::{
     WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
-    WindowsInnoInstallation, WindowsInnoUninstallWatch, WindowsInstalledProcess,
-    ensure_windows_installation_available, hold_windows_installation,
-    report_windows_pending_backends, wait_for_windows_inno_shutdown, windows_inno_uninstall_watch,
+    WindowsDesktopInstallation, WindowsInstalledProcess, WindowsMaintenanceWatch,
+    WindowsMsiShutdown, ensure_windows_installation_available, hold_windows_installation,
+    report_windows_pending_backends, wait_for_windows_maintenance, windows_desktop_installation,
     windows_installation_core, windows_installation_directory_has_files,
-    windows_installation_runtime, windows_installed_executables, windows_managed_installation,
-    windows_native_inno_installation,
+    windows_installation_runtime, windows_installed_executables, windows_installer_executable,
+    windows_maintenance_watch, windows_managed_installation,
 };
 #[cfg(target_os = "macos")]
-pub use macos_updates::start_macos_updates;
+pub use macos_updates::{check_macos_updates, start_macos_updates};
 
 pub use credential_vault::{delete_credential, read_credential, write_credential};
 pub use external_path::external_filesystem_path;
@@ -144,7 +145,7 @@ pub use windows_install_conflicts::{
     WindowsMsiInstallation, windows_check_install_conflicts, windows_inno_installation,
     windows_msi_installs, windows_require_clear_installation,
     windows_require_clear_installation_for_ui, windows_require_msi_maintenance,
-    windows_show_install_conflict,
+    windows_show_install_conflict, windows_verify_msi_shortcut,
 };
 #[cfg(windows)]
 pub use windows_unity_window::{

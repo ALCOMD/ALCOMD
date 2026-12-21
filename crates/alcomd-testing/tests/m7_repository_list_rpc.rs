@@ -28,7 +28,7 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
         ClientConfig::default().without_daemon_start(),
     );
     let (stop, shutdown) = tokio::sync::oneshot::channel();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         DataConfig::isolated(data.clone()),
         async {
@@ -656,15 +656,12 @@ async fn repository_list_rpc_reads_previews_and_creates_without_overwrite_or_hid
     stop.send(()).expect("stop");
     daemon.await.expect("join").expect("daemon result");
     let (stop, shutdown) = tokio::sync::oneshot::channel();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(data),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(data), async {
             let _ = shutdown.await;
-        },
-    )
-    .await
-    .expect("reopen fixture");
+        })
+        .await
+        .expect("reopen fixture");
     let mut client = AlcomdClient::connect(config.clone())
         .await
         .expect("reconnect");

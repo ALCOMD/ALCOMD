@@ -277,8 +277,8 @@ class DeterministicGuiClient implements GuiRpcClient {
                     kind: "native", clientName: "Connected GUI", transports: ["ipc"],
                     status: disconnected ? "offline" : "connected", connectionCount: disconnected ? 0 : multipleNative ? 2 : 1,
                 },
-                { kind: "native", clientName: "alcomd-cli", transports: ["ipc"], status: "offline", connectionCount: 0 },
-                { kind: "native", clientName: "alcomd-mcp", transports: ["ipc"], status: "offline", connectionCount: 0 },
+                { kind: "native", clientName: "alcomd", transports: ["ipc"], status: "offline", connectionCount: 0 },
+                { kind: "native", clientName: "alcomd", transports: ["ipc"], status: "offline", connectionCount: 0 },
             );
             if (multipleNative && !disconnected) {
                 items.push({ kind: "native", transports: ["ipc"], status: "connected", connectionCount: 1 });
@@ -714,6 +714,7 @@ class DeterministicGuiClient implements GuiRpcClient {
 
     async settingsGet(): ReturnType<GuiRpcClient["settingsGet"]> {
         window.settingsReads += 1;
+        if (this.importReloadFailed) throw { code: "daemon_unavailable" };
         if (query.has("settings-read-error")) throw { code: "internal_error" };
         if (this.argumentsReadFailurePending) { this.argumentsReadFailurePending = false; throw { code: "internal_error" }; }
         if (this.hubReadFailurePending) { this.hubReadFailurePending = false; throw { code: "internal_error" }; }
@@ -917,9 +918,55 @@ class DeterministicGuiClient implements GuiRpcClient {
     }
     async selectDirectory(currentPath?: string): ReturnType<GuiRpcClient["selectDirectory"]> {
         window.nativePickerRequests.push({ kind: "directory", currentPath });
+        if (query.has("import-fixture")) {
+            if (query.has("picker-error")) throw { code: "internal_error", message: "private picker detail" };
+            if (query.has("cancel-directory") && currentPath) return undefined;
+            return "\\\\?\\C:\\Fixture\\" + "Example".repeat(15) + "\\Data";
+        }
         if (query.has("resource-lifecycle")) window.resourceRequests.push({ method: "selectDirectory", params: {} });
         if (query.has("hold-file-selection")) await new Promise<void>((resolve) => window.addEventListener("test-file-selection-ready", () => resolve(), { once: true }));
         return this.value(query.has("cancel-directory") ? undefined : "C:\\Fixture\\Avatar");
+    }
+    private importAttempt = 0;
+    private importReloadFailed = false;
+    async importPreview(params: Parameters<GuiRpcClient["importPreview"]>[0]): ReturnType<GuiRpcClient["importPreview"]> {
+        window.resourceRequests.push({ method: "import.preview", params });
+        const mode = query.get("import-fixture");
+        if (mode === "unreadable") throw { code: "invalid_request", message: "private preview detail" };
+        if (query.has("hold-preview")) await new Promise<void>((resolve) => window.addEventListener("test-preview-ready", () => resolve(), { once: true }));
+        const { source, category } = params;
+        const preview = { source, planDigest: (++this.importAttempt).toString(16).padStart(64, "0") };
+        switch (category) {
+            case "projects": return { ...preview, category, projects: 3, favoriteProjects: 1, projectsWithLaunchArguments: 0, unityInstallations: 2 };
+            case "resources": return { ...preview, category, repositories: 2, localPackages: 1 };
+            case "templates": return { ...preview, category, templates: mode === "empty" ? 0 : 2, archives: 0, skippedDerived: 1 };
+            case "settings": return { ...preview, category, groups: ["locale", "paths", "integrations"] };
+            case "theme": return { ...preview, category, appearanceMode: "dark" };
+        }
+    }
+    async importApply(params: Parameters<GuiRpcClient["importApply"]>[0]): ReturnType<GuiRpcClient["importApply"]> {
+        window.resourceRequests.push({ method: "import.apply", params });
+        const mode = query.get("import-fixture");
+        if (mode === "stale" && this.importAttempt === 2) throw { code: "invalid_request", message: "private apply detail" };
+        if (mode === "missing-package") throw { code: "user_package_source_unavailable", message: "private package path" };
+        if (query.has("hold-apply")) await new Promise<void>((resolve) => window.addEventListener("test-apply-ready", () => resolve(), { once: true }));
+        const planDigest = mode === "wrong-receipt" ? "f".repeat(64) : params.planDigest;
+        const { category } = params;
+        if (category === "settings" && mode === "language") {
+            this.settings = { ...this.settings, revision: this.settings.revision + 1,
+                settings: { ...this.settings.settings, locale: "zh-CN" } };
+        }
+        if (category === "settings" && mode === "reload-error") this.importReloadFailed = true;
+        if (category === "templates") return { planDigest, merged: { templatesConfirmed: 2 } };
+        return { planDigest, merged: {
+            projectsConfirmed: category === "projects" ? 2 : 0,
+            existingProjectsUnchanged: category === "projects" ? 1 : 0,
+            unityInstallationsConfirmed: category === "projects" ? 2 : 0,
+            repositoriesConfirmed: category === "resources" ? 2 : 0,
+            localPackagesConfirmed: category === "resources" ? 1 : 0,
+            settingsChanged: category === "settings",
+            themeChanged: false,
+        } };
     }
     projectRegister(...[source, idempotencyKey]: Parameters<GuiRpcClient["projectRegister"]>): ReturnType<GuiRpcClient["projectRegister"]> {
         window.resourceRequests.push({ method: "projects.register", params: { source, idempotencyKey } });
@@ -2070,31 +2117,76 @@ const productUpdateFixture = query.get("product-update-fixture");
 if (productUpdateFixture !== null) {
     const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
     mockWindows("main");
-    const ready = { state: "ready", version: "4.0.0-alpha.1", installer: productUpdateFixture === "inno" };
+    const ready = { state: "ready", version: "4.0.0-alpha.1", installer: ["inno", "msi"].includes(productUpdateFixture) };
+    let failedNativeLaunch = false;
+    let statusUnavailable = productUpdateFixture === "status-error";
+    window.addEventListener("fixture-update-reconnected", () => { statusUnavailable = false; });
     let state: { state: string; version?: string; bytes?: number; installer?: boolean } = {
-        state: productUpdateFixture === "store" ? "microsoftStore" : "idle",
+        state: ["store", "store-error", "status-error"].includes(productUpdateFixture) ? "microsoftStore"
+            : productUpdateFixture === "msi" ? "windowsInstaller"
+            : productUpdateFixture === "deb-error" ? "installFailed" : productUpdateFixture === "deb" ? "debianPackage"
+            : ["dmg", "dmg-error"].includes(productUpdateFixture) ? "macosBundle" : "idle",
     };
+    if (productUpdateFixture === "external") {
+        window.addEventListener("fixture-update-ready", () => { state = ready; });
+    }
+    const handoff = ["handoff", "handoff-lost", "handoff-rejected"].includes(productUpdateFixture);
+    let lostHandoffRead = false;
+    if (handoff) {
+        state = ready;
+        window.addEventListener("fixture-handoff-ready", () => { state = { state: "restarting" }; });
+    }
     mockIPC((command, args) => {
         if (command === "gui_portable_cli") return "unsupported";
-        if (command !== "gui_product_update" || typeof args !== "object" || args === null || !("action" in args)) {
-            return undefined;
-        }
-        const action = args.action;
-        window.resourceRequests.push({ method: command, params: { action } });
+        const action = command === "gui_open_store_updates" ? "openStore" : command.slice("gui_product_update_".length);
+        const params = typeof args === "object" && args && "params" in args ? args.params : undefined;
+        window.resourceRequests.push({ method: command, params: { action, params } });
         switch (action) {
+            case "openStore":
+            case "open_downloads":
+                if (productUpdateFixture === "store-error" && !failedNativeLaunch) {
+                    failedNativeLaunch = true;
+                    throw { code: "daemon_unavailable" };
+                }
+                break;
+            case "status":
+                if (statusUnavailable) throw { code: "daemon_unavailable" };
+                if (lostHandoffRead) {
+                    lostHandoffRead = false;
+                    throw { code: "daemon_unavailable" };
+                }
+                if (handoff && state.state === "restarting") {
+                    window.resourceRequests.push({ method: "fixture.restartObserved", params: {} });
+                }
+                break;
             case "check":
+                if (state.state === "macosBundle") {
+                    if (productUpdateFixture === "dmg-error" && !failedNativeLaunch) {
+                        failedNativeLaunch = true;
+                        throw { code: "daemon_unavailable" };
+                    }
+                    return state;
+                }
                 state = { state: "available", version: "4.0.0-alpha.1", bytes: 20971520 };
                 return { state: "checking" };
             case "download":
                 state = productUpdateFixture === "cancel"
                     ? { state: "downloading" }
                     : ready;
+                if (productUpdateFixture === "lost-download") throw { code: "write_outcome_unknown" };
                 return { state: "downloading" };
             case "cancel":
                 state = { state: "idle" };
                 break;
             case "install":
-                if (ready.installer) {
+                if (productUpdateFixture === "handoff-rejected") throw { code: "revision_conflict" };
+                if (handoff) {
+                    state = { state: "installing" };
+                    if (productUpdateFixture === "handoff-lost") {
+                        lostHandoffRead = true;
+                        throw { code: "write_outcome_unknown" };
+                    }
+                } else if (ready.installer) {
                     state = { state: "installerOpen" };
                     window.setTimeout(() => { state = ready; }, 750);
                 } else {

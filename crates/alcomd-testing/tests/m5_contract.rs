@@ -3,7 +3,7 @@ mod state;
 
 use serde_json::{Value, json};
 
-const CLI_SCHEMA: &str = include_str!("../../../specs/cli/alcomd-cli-v1.schema.json");
+const CLI_SCHEMA: &str = include_str!("../../../specs/cli/alcomd-v1.schema.json");
 const COMMAND_CATALOG: &str = include_str!("../../../specs/cli/command-catalog-v1.json");
 const UNITY_SCHEMA: &str = include_str!("../../../specs/rpc/m5-unity.schema.json");
 

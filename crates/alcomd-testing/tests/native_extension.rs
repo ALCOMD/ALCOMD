@@ -224,15 +224,12 @@ async fn new_clients_connect_while_a_backend_waits_to_exit() {
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("valid fixture");
     let (stop, shutdown) = oneshot::channel::<()>();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(data),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(data), async {
             let _ = shutdown.await;
-        },
-    )
-    .await
-    .expect("isolated Core");
+        })
+        .await
+        .expect("isolated Core");
     let mut owner = AlcomdClient::connect(config.clone()).await.expect("owner");
     install(&mut owner, &archive, ID, 2, ExtensionRunMode::OnDemand).await;
     let page = owner
@@ -285,15 +282,12 @@ async fn pages_commands_and_tools_share_one_native_instance() {
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("valid fixture");
     let (stop, shutdown) = oneshot::channel::<()>();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(data),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(data), async {
             let _ = shutdown.await;
-        },
-    )
-    .await
-    .expect("isolated Core");
+        })
+        .await
+        .expect("isolated Core");
     let mut gui = AlcomdClient::connect(config.clone())
         .await
         .expect("isolated Core request");
@@ -613,15 +607,12 @@ async fn discord_follows_gui_or_core_without_preventing_idle_exit() {
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("isolated data");
     let (_stop, shutdown) = oneshot::channel::<()>();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(data),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(data), async {
             let _ = shutdown.await;
-        },
-    )
-    .await
-    .expect("isolated Core");
+        })
+        .await
+        .expect("isolated Core");
     let gui_config = config
         .clone()
         .with_client_name(alcomd_platform::PRODUCT_CLIENT_NAMES[0]);
@@ -818,7 +809,7 @@ async fn extension_operation_survives_disconnect_until_terminal_state() {
     let (ipc, config) = isolated_ipc(&fixture.path);
     let data = fixture.path.join("data");
     fs::create_dir(&data).expect("create data directory");
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         std::future::pending(),

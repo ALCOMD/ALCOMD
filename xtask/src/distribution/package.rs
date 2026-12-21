@@ -4,9 +4,10 @@ use std::path::Path;
 
 use alcomd_platform::{publish_path_no_replace, resolve_plain_storage_directory, sync_directory};
 use alcomd_updater::distribution::{
-    Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
-    format_digest, verify_fixture, verify_release,
+    Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, format_digest,
+    verify_fixture, verify_release,
 };
+use alcomd_updater::product_update::deb_version;
 use anyhow::{Context, ensure};
 use clap::ValueEnum;
 use ed25519_dalek::SigningKey;
@@ -194,7 +195,6 @@ pub(super) fn export(
     } else {
         match format {
             Format::Inno => {
-                export_windows_bin(layout, &runtime, product, &verified)?;
                 super::inno::export(layout, product, candidate, &verified)?;
             }
             Format::Dmg => {
@@ -257,28 +257,6 @@ pub(super) fn export(
     let purpose = if for_fixture { "fixture" } else { "release" };
     println!("Prepared {format:?} packing inputs for {purpose} runtime {manifest_digest}");
     Ok(verified.manifest_sha256)
-}
-
-fn export_windows_bin(
-    layout: &Path,
-    runtime: &Path,
-    product: &ProductConfig,
-    verified: &VerifiedRuntime,
-) -> anyhow::Result<()> {
-    let bin = layout.join("bin");
-    fs::create_dir(&bin)?;
-    let cli = format!(
-        "{}{}",
-        product.binaries.cli,
-        Target::Windows.executable_suffix()
-    );
-    for relative in [cli.as_str(), WINDOWS_CRT_FILE] {
-        let output = bin.join(relative);
-        copy_component(&runtime.join(relative), &output)?;
-        verified.verify_copy(relative, &output)?;
-    }
-    sync_directory(&bin)?;
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -389,15 +367,6 @@ fn export_product_appimage(
     )
 }
 
-fn deb_version(version: &semver::Version) -> String {
-    let base = format!("{}.{}.{}", version.major, version.minor, version.patch);
-    if version.pre.is_empty() {
-        format!("{base}-1")
-    } else {
-        format!("{base}~{}-1", version.pre)
-    }
-}
-
 fn linux_association_mime_types(tree: &Path, product: &ProductConfig) -> anyhow::Result<String> {
     use std::fmt::Write as _;
 
@@ -453,11 +422,12 @@ fn export_product_deb(
     let tree = layout.join("deb-root");
     let bin = tree.join("usr/bin");
     fs::create_dir_all(&bin)?;
-    let cli = bin.join(&product.binaries.cli);
-    copy_component(&runtime.join(&product.binaries.cli), &cli)?;
-    verified.verify_copy(&product.binaries.cli, &cli)?;
-
     let package = &product.product.technical_name;
+    let cli = &product.binaries.cli;
+    verified.verify_copy(cli, &runtime.join(cli))?;
+    let launcher = format!("#!/bin/sh\nexec /usr/lib/{package}/runtime/{cli} \"$@\"\n");
+    publish_file(&bin, cli, launcher.as_bytes())?;
+
     let desktop_id = &product.identity.linux_desktop_id;
     let display = &product.product.display_name;
     let mime_types = linux_association_mime_types(&tree, product)?;
@@ -482,7 +452,7 @@ fn export_product_deb(
     let maintainer = &product.product.publisher_name;
     let homepage = &product.product.homepage_url;
     let control = format!(
-        "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0, desktop-file-utils, shared-mime-info\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
+        "Package: {package}\nVersion: {}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: {maintainer} <noreply@vrclearn.com>\nDepends: apt, pkexec, libc6 (>= 2.34), libcairo2, libdbus-1-3, libgcc-s1, libgdk-pixbuf-2.0-0, libglib2.0-0, libgtk-3-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libwebkit2gtk-4.1-0, desktop-file-utils, shared-mime-info\nHomepage: {homepage}\nDescription: {display} project and package management\n Contains the desktop client, Core and command line interface for Unity projects.\n",
         deb_version(version)
     );
     publish_deb_control(layout, &control)
@@ -524,7 +494,15 @@ mod tests {
         )?;
         assert_eq!(fs::read_dir(tree.join("DEBIAN"))?.count(), 1);
         assert!(tree.join("DEBIAN/control").is_file());
-        assert!(tree.join("usr/bin").join(&product.binaries.cli).is_file());
+        let control = fs::read_to_string(tree.join("DEBIAN/control"))?;
+        assert!(control.contains("Depends: apt, pkexec, "));
+        assert!(control.contains(&format!("Version: {}\n", deb_version(&candidate.version))));
+        let cli = &product.binaries.cli;
+        assert_eq!(
+            fs::read_to_string(tree.join("usr/bin").join(cli))?,
+            format!("#!/bin/sh\nexec /usr/lib/{package}/runtime/{cli} \"$@\"\n")
+        );
+        verified.verify_copy(cli, &runtime.join(cli))?;
         let desktop = fs::read_to_string(
             tree.join("usr/share/applications")
                 .join(format!("{}.desktop", product.identity.linux_desktop_id)),

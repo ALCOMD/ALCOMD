@@ -635,6 +635,61 @@ fn live_events_contract_separates_ready_responses_and_closed_bounded_notificatio
 }
 
 #[test]
+fn product_update_channels_are_shared_by_rpc_and_all_five_mcp_tools() {
+    use alcomd_protocol::ProductUpdateStatus;
+    let rpc: Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/product-update-v1.schema.json"
+    ))
+    .expect("product update schema");
+    let mcp: Value = serde_json::from_str(include_str!(
+        "../../../specs/mcp/environment-v1.schema.json"
+    ))
+    .expect("MCP environment schema");
+    let status = &rpc["$defs"]["status"];
+    let names = status["oneOf"][0]["properties"]["state"]["enum"]
+        .as_array()
+        .expect("states");
+    for (state, name) in [
+        (ProductUpdateStatus::WindowsInstaller, "windowsInstaller"),
+        (ProductUpdateStatus::DebianPackage, "debianPackage"),
+        (ProductUpdateStatus::MacosBundle, "macosBundle"),
+        (ProductUpdateStatus::MicrosoftStore, "microsoftStore"),
+        (ProductUpdateStatus::Unsupported, "unsupported"),
+    ] {
+        let wire = json!({"state":name});
+        assert!(names.contains(&json!(name)));
+        assert_eq!(serde_json::to_value(&state).expect("status"), wire);
+        assert_eq!(
+            serde_json::from_value::<ProductUpdateStatus>(wire).expect("state"),
+            state
+        );
+    }
+    let tools = mcp["x-alcomd-tools"].as_array().expect("tools");
+    for name in [
+        "alcomd_get_product_update_status",
+        "alcomd_check_product_update",
+        "alcomd_download_product_update",
+        "alcomd_install_product_update",
+        "alcomd_cancel_product_update",
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .expect("update tool");
+        assert_eq!(
+            &tool["outputSchema"]["properties"]["data"], status,
+            "{name}"
+        );
+    }
+    assert!(
+        serde_json::from_value::<ProductUpdateStatus>(
+            json!({"state":"windowsInstaller", "command":"program"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn all_rpc_v1_schemas_are_valid_json_schema_documents() {
     for (name, source) in SCHEMAS {
         let schema: Value = serde_json::from_str(source).unwrap_or_else(|error| {
@@ -2475,7 +2530,7 @@ fn m1_examples_match_the_frozen_json_shape() {
             connection_role: None,
             rpc_version: RPC_VERSION,
             client: ClientInfo {
-                name: "alcomd-cli".to_owned(),
+                name: "alcomd".to_owned(),
                 version: "4.0.0-alpha.0".to_owned(),
                 instance_id: "test-instance".to_owned(),
             },
@@ -2491,7 +2546,7 @@ fn m1_examples_match_the_frozen_json_shape() {
             "params": {
                 "rpcVersion": 1,
                 "client": {
-                    "name": "alcomd-cli",
+                    "name": "alcomd",
                     "version": "4.0.0-alpha.0",
                     "instanceId": "test-instance"
                 },

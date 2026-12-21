@@ -165,13 +165,11 @@ def main() -> int:
         "Unexpected install directory",
     )
     expected_binaries = {
-        "daemon": "alcomd",
+        "daemon": "alcomd-core",
         "gui": "alcomd-gui",
-        "cli": "alcomd-cli",
-        "mcp": "alcomd-mcp",
+        "cli": "alcomd",
         "api": "alcomd-api",
         "updater": "alcomd-updater",
-        "importer": "alcomd-importer",
     }
     require(product["binaries"] == expected_binaries, "Unexpected product binary identity")
 
@@ -700,8 +698,7 @@ def main() -> int:
     )
     expected_workspace_members = {
         "apps/alcomd",
-        "apps/alcomd-cli",
-        "apps/alcomd-mcp",
+        "apps/alcomd-core",
         "apps/alcomd-api",
         "apps/alcomd-updater",
         "apps/alcomd-gui/src-tauri",
@@ -715,7 +712,7 @@ def main() -> int:
         "crates/alcomd-extensions",
         "crates/alcomd-import",
         "crates/alcomd-testing",
-        "migrations/v3/app/alcomd-importer",
+        "migrations/v3/sources",
         "xtask",
     }
     require(

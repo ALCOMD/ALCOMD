@@ -1,6 +1,3 @@
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
-
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -46,25 +43,52 @@ pub struct NativeMethod {
 /// Returns metadata only for methods advertised in the public native SDK.
 #[must_use]
 pub fn native_method(method: &str) -> Option<&'static NativeMethod> {
-    #[derive(Deserialize)]
-    struct Catalog {
-        methods: BTreeMap<String, NativeMethod>,
-    }
+    let methods = crate::embedded::METHODS;
+    let index = methods
+        .binary_search_by_key(&method, |(key, _)| *key)
+        .ok()?;
+    Some(&methods[index].1)
+}
 
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG
-        .get_or_init(|| {
-            serde_json::from_str(include_str!(
-                "../../../specs/rpc/native-sdk-v1.methods.json"
-            ))
-            .expect("checked-in native SDK method catalog")
-        })
-        .methods
-        .get(method)
+/// Checks the published error codes for a native method profile.
+#[must_use]
+pub fn native_error_allowed(profile: &str, code: &str) -> bool {
+    let profiles = crate::embedded::ERRORS;
+    profiles
+        .binary_search_by_key(&profile, |(key, _)| *key)
+        .is_ok_and(|i| profiles[i].1.contains(&code))
 }
 
 /// Identifies the public native handshake and catalog methods.
 #[must_use]
 pub fn is_public_native_method(method: &str) -> bool {
     method == crate::METHOD_SYSTEM_HELLO || native_method(method).is_some()
+}
+
+#[test]
+fn generated_catalog_matches_native_sdk() {
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../specs/rpc/native-sdk-v1.methods.json"
+    ))
+    .expect("native catalog");
+    let methods = catalog["methods"].as_object().expect("methods");
+    assert_eq!(methods.len(), crate::embedded::METHODS.len());
+    for (name, row) in methods {
+        let expected: NativeMethod = serde_json::from_value(row.clone()).expect("method");
+        let actual = native_method(name).expect("generated method");
+        assert!(actual.kind == expected.kind, "{name}");
+        assert_eq!(
+            actual.read_deadline_seconds, expected.read_deadline_seconds,
+            "{name}"
+        );
+    }
+    assert!(native_method("").is_none());
+    let profiles = catalog["errorProfiles"].as_object().expect("profiles");
+    assert_eq!(profiles.len(), crate::embedded::ERRORS.len());
+    for (name, codes) in crate::embedded::ERRORS {
+        assert_eq!(serde_json::json!(codes), profiles[*name]);
+        assert!(codes.iter().all(|code| native_error_allowed(name, code)));
+        assert!(!native_error_allowed(name, ""));
+    }
+    assert!(!native_error_allowed("", ""));
 }

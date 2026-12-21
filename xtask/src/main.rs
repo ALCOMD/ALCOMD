@@ -21,10 +21,9 @@ const REQUIRED_PATHS: &[&str] = &[
     "feature-parity.toml",
     "docs/architecture/ALCOMD-V4.md",
     "docs/exec-plans/M0-bootstrap.md",
-    "apps/alcomd",
+    "apps/alcomd-core",
     "apps/alcomd-gui",
-    "apps/alcomd-cli",
-    "apps/alcomd-mcp",
+    "apps/alcomd",
     "apps/alcomd-updater",
     "packages/alcomd-extension-sdk",
 ];
@@ -33,27 +32,23 @@ type Member = (&'static str, &'static str, &'static [&'static str]);
 
 const MEMBERS: &[Member] = &[
     (
-        "apps/alcomd",
-        "alcomd",
+        "apps/alcomd-core",
+        "alcomd-core",
         &[
             "alcomd-application",
             "alcomd-extensions",
             "alcomd-import",
             "alcomd-platform",
             "alcomd-protocol",
+            "alcomd-sources",
             "alcomd-store",
             "alcomd-updater",
             "alcomd-vpm",
         ],
     ),
     (
-        "apps/alcomd-cli",
-        "alcomd-cli",
-        &["alcomd-client", "alcomd-platform", "alcomd-protocol"],
-    ),
-    (
-        "apps/alcomd-mcp",
-        "alcomd-mcp",
+        "apps/alcomd",
+        "alcomd",
         &["alcomd-client", "alcomd-platform", "alcomd-protocol"],
     ),
     ("apps/alcomd-api", "alcomd-api", &["alcomd-client"]),
@@ -65,12 +60,7 @@ const MEMBERS: &[Member] = &[
     (
         "apps/alcomd-gui/src-tauri",
         "alcomd-gui",
-        &[
-            "alcomd-client",
-            "alcomd-platform",
-            "alcomd-protocol",
-            "alcomd-updater",
-        ],
+        &["alcomd-client", "alcomd-platform", "alcomd-protocol"],
     ),
     ("crates/alcomd-domain", "alcomd-domain", &[]),
     (
@@ -103,10 +93,9 @@ const MEMBERS: &[Member] = &[
     ("crates/alcomd-import", "alcomd-import", &[]),
     ("crates/alcomd-testing", "alcomd-testing", &[]),
     (
-        "migrations/v3/app/alcomd-importer",
-        "alcomd-importer",
+        "migrations/v3/sources",
+        "alcomd-sources",
         &[
-            "alcomd-client",
             "alcomd-domain",
             "alcomd-import",
             "alcomd-platform",
@@ -173,10 +162,8 @@ struct Binaries {
     daemon: String,
     gui: String,
     cli: String,
-    mcp: String,
     api: String,
     updater: String,
-    importer: String,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -491,20 +478,18 @@ fn check_product(product: &ProductConfig, errors: &mut Vec<String>) {
             product.identity.data_directory.as_str(),
             "ALCOMD",
         ),
-        ("daemon binary", product.binaries.daemon.as_str(), "alcomd"),
+        (
+            "daemon binary",
+            product.binaries.daemon.as_str(),
+            "alcomd-core",
+        ),
         ("GUI binary", product.binaries.gui.as_str(), "alcomd-gui"),
-        ("CLI binary", product.binaries.cli.as_str(), "alcomd-cli"),
-        ("MCP binary", product.binaries.mcp.as_str(), "alcomd-mcp"),
+        ("CLI binary", product.binaries.cli.as_str(), "alcomd"),
         ("API binary", product.binaries.api.as_str(), "alcomd-api"),
         (
             "updater binary",
             product.binaries.updater.as_str(),
             "alcomd-updater",
-        ),
-        (
-            "migration binary",
-            product.binaries.importer.as_str(),
-            "alcomd-importer",
         ),
     ];
     for (label, actual, expected) in values {
@@ -565,7 +550,7 @@ fn check_workspace(
             ));
         }
 
-        if *path == "apps/alcomd" {
+        if *path == "apps/alcomd-core" {
             let feature = manifest
                 .get("features")
                 .and_then(|features| features.get("state-initializer"))

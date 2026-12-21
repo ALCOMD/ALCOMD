@@ -7,7 +7,7 @@ Assert-RepositoryToolchain
 $lockSnapshot = Get-LockFileSnapshot
 
 cargo test --locked --workspace
-cargo build --locked --package alcomd --package alcomd-cli
+cargo build --locked --package alcomd-core --package alcomd
 .\scripts\test-m1-auto-start.ps1
 npm run check
 

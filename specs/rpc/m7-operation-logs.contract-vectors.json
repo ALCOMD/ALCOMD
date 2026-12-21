@@ -1,5 +1,5 @@
 {
-    "params": {"afterSequence": 9, "limit": 100, "filter": {"search": "access denied", "actor": "Local IPC · alcomd-cli", "outcome": "failed", "type": "write", "source": "core_execution", "extensionId": "dev.example.import", "relatedExecutionId": "22222222-2222-4222-8222-222222222222"}},
+    "params": {"afterSequence": 9, "limit": 100, "filter": {"search": "access denied", "actor": "Local IPC · alcomd", "outcome": "failed", "type": "write", "source": "core_execution", "extensionId": "dev.example.import", "relatedExecutionId": "22222222-2222-4222-8222-222222222222"}},
     "result": {
         "entries": [{
             "sequence": 10,
@@ -15,7 +15,7 @@
                 "displayName": "Asset import",
                 "localizedNames": {"zh-CN": "素材导入"}
             },
-            "actor": "Local IPC · alcomd-cli",
+            "actor": "Local IPC · alcomd",
             "occurredAtMs": 1793937603000,
             "action": "projects.register",
             "step": "inspect_project",
@@ -23,7 +23,7 @@
             "target": {"kind": "project", "path": "C:\\Isolated\\项目\\Packages\\vpm-manifest.json"},
             "details": "Failed to read the manifest\ncaused by: access denied (os error 5)"
         }],
-        "actors": ["Local IPC · alcomd-cli", "Local IPC · alcomd-gui"],
+        "actors": ["Local IPC · alcomd", "Local IPC · alcomd-gui"],
         "extensionIds": ["dev.example.import"],
         "highWatermark": 11,
         "hasMore": true,

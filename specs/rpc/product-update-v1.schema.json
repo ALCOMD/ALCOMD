@@ -1,0 +1,110 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://alcomd.vrclearn.com/schema/rpc/product-update-v1.schema.json",
+    "$defs": {
+        "downloadParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9.+-]{1,256}$"
+                }
+            },
+            "required": [
+                "version"
+            ]
+        },
+        "installParams": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9.+-]{1,256}$"
+                },
+                "confirm": {
+                    "const": true
+                }
+            },
+            "required": [
+                "version",
+                "confirm"
+            ]
+        },
+        "status": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "state": {
+                            "enum": [
+                                "unsupported",
+                                "microsoftStore",
+                                "windowsInstaller",
+                                "debianPackage",
+                                "macosBundle",
+                                "idle",
+                                "checking",
+                                "current",
+                                "failed",
+                                "installFailed",
+                                "downloading",
+                                "installing",
+                                "installerOpen",
+                                "restarting"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "state"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "state": {
+                            "const": "available"
+                        },
+                        "version": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9.+-]{1,256}$"
+                        },
+                        "bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                        }
+                    },
+                    "required": [
+                        "state",
+                        "version"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "state": {
+                            "const": "ready"
+                        },
+                        "version": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9.+-]{1,256}$"
+                        },
+                        "installer": {
+                            "type": "boolean"
+                        }
+                    },
+                    "required": [
+                        "state",
+                        "version",
+                        "installer"
+                    ]
+                }
+            ]
+        }
+    }
+}

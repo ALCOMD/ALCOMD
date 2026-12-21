@@ -28,7 +28,7 @@ async fn native_sdk_projects_packages_tasks_and_live_events_agree_on_real_core()
     let data = root.path.join("data");
     fs::create_dir(&data).expect("isolated state directory");
     let (stop, shutdown) = oneshot::channel::<()>();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         DataConfig::isolated(data),
         async {

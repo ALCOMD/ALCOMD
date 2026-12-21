@@ -39,6 +39,7 @@ rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs"
 semver.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "=0.61.3", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",

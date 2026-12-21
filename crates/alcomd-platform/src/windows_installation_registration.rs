@@ -12,35 +12,36 @@ use crate::{
     windows_current_store_runtime, windows_msi_installs, windows_require_clear_installation,
 };
 
-// Both Inno and the product coordinate using the same file byte, outside the signed bytes.
+// Keep maintenance locks outside signed bytes and below the backend PID range.
 const MANIFEST_LEASE_OFFSET: u64 = 1 << 32;
+const MSI_SHUTDOWN_OFFSET: u64 = MANIFEST_LEASE_OFFSET + 1;
 
 pub const WINDOWS_UPDATER_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_UPDATER_NAME"), ".exe");
 pub const WINDOWS_CLI_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_CLI_NAME"), ".exe");
 pub const WINDOWS_GUI_EXECUTABLE_NAME: &str = concat!(env!("ALCOMD_GUI_NAME"), ".exe");
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WindowsInnoInstallation {
-    /// The original directory spelling saved by the native installer.
-    pub registered_root: PathBuf,
-    pub all_users: bool,
-}
-
 #[derive(Clone, Debug)]
-struct NativeInstallation {
-    channel: WindowsInstallChannel,
-    all_users: bool,
-    location: PathBuf,
+pub struct WindowsDesktopInstallation {
+    pub channel: WindowsInstallChannel,
+    pub all_users: bool,
+    /// Original directory spelling from the installer registration.
+    pub location: PathBuf,
 }
 
-impl NativeInstallation {
+impl WindowsDesktopInstallation {
     fn runtime(&self) -> io::Result<PathBuf> {
-        Ok(fs::canonicalize(&self.location)?.join("runtime"))
+        fs::canonicalize(&self.location)
     }
 
-    fn shutdown_watch(&self) -> io::Result<WindowsInnoUninstallWatch> {
-        Ok(WindowsInnoUninstallWatch {
-            request: fs::canonicalize(&self.location)?.join(WINDOWS_INNO_UNINSTALL_REQUEST),
+    fn shutdown_watch(&self) -> io::Result<WindowsMaintenanceWatch> {
+        let (file, offset) = match self.channel {
+            WindowsInstallChannel::Inno => (WINDOWS_INNO_UNINSTALL_REQUEST, 0),
+            WindowsInstallChannel::Msi => (PRODUCT_PAYLOAD_MANIFEST_NAME, MSI_SHUTDOWN_OFFSET),
+            WindowsInstallChannel::Msix => return Err(super::invalid_registration()),
+        };
+        Ok(WindowsMaintenanceWatch {
+            request: self.runtime()?.join(file),
+            offset,
         })
     }
 
@@ -62,34 +63,32 @@ impl NativeInstallation {
     }
 }
 
-fn native_inventory() -> io::Result<Vec<NativeInstallation>> {
+fn native_inventory() -> io::Result<Vec<WindowsDesktopInstallation>> {
     let mut installations = Vec::new();
     for all_users in [false, true] {
         if let Some(location) = crate::windows_install_conflicts::inno_install_location(all_users)?
         {
-            installations.push(NativeInstallation {
+            installations.push(WindowsDesktopInstallation {
                 channel: WindowsInstallChannel::Inno,
                 all_users,
                 location,
             });
         }
     }
-    installations.extend(
-        windows_msi_installs()?
-            .into_iter()
-            .map(|item| NativeInstallation {
-                channel: WindowsInstallChannel::Msi,
-                all_users: item.machine,
-                location: item.install_location,
-            }),
-    );
+    installations.extend(windows_msi_installs()?.into_iter().map(|item| {
+        WindowsDesktopInstallation {
+            channel: WindowsInstallChannel::Msi,
+            all_users: item.machine,
+            location: item.install_location,
+        }
+    }));
     Ok(installations)
 }
 
 fn match_registration(
     root: &Path,
-    entries: Vec<NativeInstallation>,
-) -> io::Result<Option<NativeInstallation>> {
+    entries: Vec<WindowsDesktopInstallation>,
+) -> io::Result<Option<WindowsDesktopInstallation>> {
     let root = fs::canonicalize(root)?;
     let mut selected = None;
     for entry in entries {
@@ -107,7 +106,10 @@ fn match_registration(
     Ok(selected)
 }
 
-fn native_entry_registration(executable: &Path) -> io::Result<Option<NativeInstallation>> {
+/// Matches the running program to an Inno or MSI registration in either scope.
+pub fn windows_desktop_installation(
+    executable: &Path,
+) -> io::Result<Option<WindowsDesktopInstallation>> {
     let Some(root) = entry_root(executable) else {
         return Ok(None);
     };
@@ -115,13 +117,16 @@ fn native_entry_registration(executable: &Path) -> io::Result<Option<NativeInsta
 }
 
 fn entry_root(entry: &Path) -> Option<&Path> {
-    let directory = entry.parent()?;
-    if has_name(directory, "runtime")
-        || (has_name(directory, "bin") && has_name(entry, WINDOWS_CLI_EXECUTABLE_NAME))
-    {
-        return directory.parent();
-    }
-    None
+    [
+        CORE_EXECUTABLE_NAME,
+        WINDOWS_GUI_EXECUTABLE_NAME,
+        WINDOWS_CLI_EXECUTABLE_NAME,
+        WINDOWS_UPDATER_EXECUTABLE_NAME,
+    ]
+    .iter()
+    .any(|name| has_name(entry, name))
+    .then(|| entry.parent())
+    .flatten()
 }
 
 fn has_name(path: &Path, name: &str) -> bool {
@@ -129,16 +134,9 @@ fn has_name(path: &Path, name: &str) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case(name))
 }
 
-/// Finds the selected Inno installation by its native registration, not by a copy of its location.
-pub fn windows_native_inno_installation(
-    executable: &Path,
-) -> io::Result<Option<WindowsInnoInstallation>> {
-    Ok(native_entry_registration(executable)?
-        .filter(|entry| entry.channel == WindowsInstallChannel::Inno)
-        .map(|entry| WindowsInnoInstallation {
-            registered_root: entry.location,
-            all_users: entry.all_users,
-        }))
+/// Never search PATH or the download directory for Windows Installer.
+pub fn windows_installer_executable() -> io::Result<PathBuf> {
+    Ok(crate::windows::system_directory()?.join("msiexec.exe"))
 }
 
 /// Identifies formats that Windows Installer or Microsoft Store updates on behalf of the product.
@@ -148,7 +146,7 @@ pub fn windows_managed_installation(
     if windows_current_store_runtime(executable)?.is_some() {
         return Ok(Some((WindowsInstallChannel::Msix, None)));
     }
-    Ok(native_entry_registration(executable)?
+    Ok(windows_desktop_installation(executable)?
         .filter(|entry| entry.channel == WindowsInstallChannel::Msi)
         .map(|entry| (entry.channel, Some(entry.all_users))))
 }
@@ -157,7 +155,7 @@ pub fn windows_installation_runtime(executable: &Path) -> io::Result<PathBuf> {
     if let Some(runtime) = windows_current_store_runtime(executable)? {
         return Ok(runtime);
     }
-    native_entry_registration(executable)?
+    windows_desktop_installation(executable)?
         .ok_or_else(super::invalid_registration)?
         .runtime()
 }
@@ -168,7 +166,7 @@ pub fn windows_installation_core(executable: &Path) -> io::Result<Option<PathBuf
         crate::open_plain_file(&path)?;
         return Ok(Some(path));
     }
-    native_entry_registration(executable)?
+    windows_desktop_installation(executable)?
         .map(|entry| entry.core_executable())
         .transpose()
 }
@@ -192,7 +190,7 @@ pub(super) fn registered_native_core(config: &DataConfig) -> io::Result<Option<P
 
 /// Protects the on-disk manifest and prevents restart while native maintenance holds the marker.
 pub fn hold_windows_installation(executable: &Path) -> io::Result<Option<File>> {
-    let Some(entry) = native_entry_registration(executable)? else {
+    let Some(entry) = windows_desktop_installation(executable)? else {
         return Ok(None);
     };
     let file = open_maintenance_manifest(&entry.runtime()?.join(PRODUCT_PAYLOAD_MANIFEST_NAME))?;
@@ -214,7 +212,7 @@ pub fn report_windows_pending_backends(
     if process_ids.is_empty() {
         return Ok(None);
     }
-    let Some(entry) = native_entry_registration(executable)? else {
+    let Some(entry) = windows_desktop_installation(executable)? else {
         return Ok(None);
     };
     if !entry.shutdown_watch()?.requested()? {
@@ -233,18 +231,19 @@ fn report_pending_backends(manifest: &Path, process_ids: &[u32]) -> io::Result<F
     Ok(file)
 }
 
-pub struct WindowsInnoUninstallWatch {
+pub struct WindowsMaintenanceWatch {
     request: PathBuf,
+    offset: u64,
 }
 
-impl WindowsInnoUninstallWatch {
+impl WindowsMaintenanceWatch {
     pub fn requested(&self) -> io::Result<bool> {
         let file = match open_uninstall_request(&self.request) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
         };
-        match lock_file_byte(&file, 0, false) {
+        match lock_file_byte(&file, self.offset, false) {
             Ok(()) => Ok(false),
             Err(error)
                 if error.raw_os_error()
@@ -257,17 +256,48 @@ impl WindowsInnoUninstallWatch {
     }
 }
 
-pub fn windows_inno_uninstall_watch(
-    executable: &Path,
-) -> io::Result<Option<WindowsInnoUninstallWatch>> {
-    native_entry_registration(executable)?
+/// Ask only the registered MSI installation to drain. A read-only byte lock also
+/// works for per-machine installations without granting write access to the user.
+pub struct WindowsMsiShutdown(File);
+
+impl WindowsMsiShutdown {
+    pub fn request(root: &Path) -> io::Result<Self> {
+        let installation = match_registration(root, native_inventory()?)?
+            .filter(|entry| entry.channel == WindowsInstallChannel::Msi)
+            .ok_or_else(super::invalid_registration)?;
+        Self::signal(&installation.shutdown_watch()?)
+    }
+
+    fn signal(watch: &WindowsMaintenanceWatch) -> io::Result<Self> {
+        let file = open_maintenance_manifest(&watch.request)?;
+        lock_file_byte(&file, watch.offset, true)?;
+        Ok(Self(file))
+    }
+
+    /// All users must release their shared leases before replacement can start.
+    pub fn try_exclusive(&self) -> io::Result<bool> {
+        match lock_file_byte(&self.0, MANIFEST_LEASE_OFFSET, true) {
+            Ok(()) => Ok(true),
+            Err(error)
+                if error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION as i32) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+pub fn windows_maintenance_watch(executable: &Path) -> io::Result<Option<WindowsMaintenanceWatch>> {
+    windows_desktop_installation(executable)?
         .map(|entry| entry.shutdown_watch())
         .transpose()
 }
 
 /// Prevents a new local operation while the registered native installer is draining it.
 pub fn ensure_windows_installation_available() -> io::Result<()> {
-    if let Some(watch) = windows_inno_uninstall_watch(&std::env::current_exe()?)?
+    if let Some(watch) = windows_maintenance_watch(&std::env::current_exe()?)?
         && watch.requested()?
     {
         return Err(installation_not_ready());
@@ -275,9 +305,9 @@ pub fn ensure_windows_installation_available() -> io::Result<()> {
     Ok(())
 }
 
-pub async fn wait_for_windows_inno_shutdown() {
+pub async fn wait_for_windows_maintenance() {
     let watch =
-        std::env::current_exe().and_then(|executable| windows_inno_uninstall_watch(&executable));
+        std::env::current_exe().and_then(|executable| windows_maintenance_watch(&executable));
     let Ok(Some(watch)) = watch else {
         return std::future::pending().await;
     };
@@ -335,30 +365,24 @@ mod tests {
     use crate::core_installation::windows_installed_executables;
 
     #[test]
-    fn windows_native_layout_has_a_shared_root_for_cli_and_runtime() {
+    fn windows_native_layout_resolves_only_product_programs_in_the_registered_root() {
         let root = Path::new(r"D:\中文 安装目录\ALCOMD");
         for name in [
             CORE_EXECUTABLE_NAME,
             WINDOWS_GUI_EXECUTABLE_NAME,
             WINDOWS_UPDATER_EXECUTABLE_NAME,
+            WINDOWS_CLI_EXECUTABLE_NAME,
         ] {
-            assert_eq!(entry_root(&root.join("runtime").join(name)), Some(root));
+            assert_eq!(entry_root(&root.join(name)), Some(root));
+            assert_ne!(entry_root(&root.join("other").join(name)), Some(root));
         }
-        assert_eq!(
-            entry_root(&root.join("bin").join(WINDOWS_CLI_EXECUTABLE_NAME)),
-            Some(root)
-        );
-        assert_eq!(entry_root(&root.join("bin").join("other.exe")), None);
-        assert_eq!(
-            entry_root(&root.join("runtime/4.0.0").join(CORE_EXECUTABLE_NAME)),
-            None
-        );
+        assert_eq!(entry_root(&root.join("other.exe")), None);
     }
 
     #[test]
     fn windows_native_discovery_requires_one_owner_but_not_a_locator_file() -> io::Result<()> {
         let root = fs::canonicalize(std::env::temp_dir())?;
-        let machine = NativeInstallation {
+        let machine = WindowsDesktopInstallation {
             channel: WindowsInstallChannel::Msi,
             all_users: true,
             location: root.clone(),
@@ -447,6 +471,41 @@ mod tests {
     }
 
     #[test]
+    fn msi_shutdown_is_transient_and_waits_for_existing_leases() -> io::Result<()> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("MSI 更新 {}-{stamp}", std::process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join(PRODUCT_PAYLOAD_MANIFEST_NAME);
+        fs::write(&path, b"signed bytes")?;
+        let entry = WindowsDesktopInstallation {
+            channel: WindowsInstallChannel::Msi,
+            all_users: true,
+            location: root.clone(),
+        };
+        let watch = entry.shutdown_watch()?;
+        assert!(!watch.requested()?);
+        let active = open_maintenance_manifest(&path)?;
+        lock_file_byte(&active, MANIFEST_LEASE_OFFSET, false)?;
+        let update = WindowsMsiShutdown::signal(&watch)?;
+        assert!(watch.requested()?);
+        assert!(!update.try_exclusive()?);
+        assert!(WindowsMsiShutdown::signal(&watch).is_err());
+        let backend = report_pending_backends(&path, &[1, u32::MAX])?;
+        drop(active);
+        assert!(update.try_exclusive()?);
+        assert!(watch.requested()?);
+        drop(backend);
+        drop(update);
+        assert!(!watch.requested()?);
+        assert_eq!(fs::read(&path)?, b"signed bytes");
+        fs::remove_file(path)?;
+        fs::remove_dir(root)
+    }
+
+    #[test]
     fn windows_native_shutdown_request_ends_with_the_maintenance_handle() -> io::Result<()> {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Foundation::GENERIC_READ;
@@ -458,7 +517,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_nanos();
-        let watch = WindowsInnoUninstallWatch {
+        let watch = WindowsMaintenanceWatch {
+            offset: 0,
             request: std::env::temp_dir()
                 .join(format!("alcomd-shutdown-{}-{stamp}", std::process::id())),
         };

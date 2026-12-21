@@ -99,7 +99,7 @@ var Source: String;
 begin
   Result := False;
   WorkerDirectory := ExpandConstant('{tmp}\cleanup-worker');
-  Source := Root + '\runtime\';
+  Source := AddBackslash(Root);
   if not CreateDir(WorkerDirectory) then Exit;
   if not FileCopy(Source + '@UPDATER_FILE@', WorkerDirectory + '\@UPDATER_FILE@', True) then Exit;
 @COPY_CLEANUP_DLLS@

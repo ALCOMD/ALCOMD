@@ -5,9 +5,9 @@
 ## 本机客户端接入
 
 1. 从当前账号启动监听，使用标准错误输出中的准确地址。关闭代理、自动重定向和含请求头的调试日志。客户端仅向本次监听的回环 URL 发送凭据。
-2. 支持从环境变量读取 Bearer 的客户端，可将令牌来源设为 `ALCOMD_MCP_BEARER_TOKEN`。使用 `alcomd-mcp connect --port 52345 -- my-client` 启动受信任的客户端，将 52345 替换为实际端口。启动器从私有 IPC 取得令牌，仅注入该子进程的环境。客户端应避免向子进程继续传递令牌。不要在命令行、配置、日志或脚本中写令牌值。
+2. 支持从环境变量读取 Bearer 的客户端，可将令牌来源设为 `ALCOMD_MCP_BEARER_TOKEN`。使用 `alcomd mcp connect --port 52345 -- my-client` 启动受信任的客户端，将 52345 替换为实际端口。启动器从私有 IPC 取得令牌，仅注入该子进程的环境。客户端应避免向子进程继续传递令牌。不要在命令行、配置、日志或脚本中写令牌值。
 3. Rust 客户端可以调用 `alcomd_mcp::loopback_authorization(port).await`，将返回的敏感头值设置为 `Authorization`。其他实现可使用下述本机通道。每次请求都要带唯一的 `Authorization: Bearer <token>`。监听停止即失效，即使端口不变，重启也需重新取得。处理断线前已发送的写操作时先按原幂等键核对结果。
-4. 不支持本机取证或请求头的客户端使用 `alcomd-mcp stdio`。没有匿名回环模式。
+4. 不支持本机取证或请求头的客户端使用 `alcomd mcp stdio`。没有匿名回环模式。
 
 ## 凭据通道
 
@@ -17,8 +17,8 @@
 
 ## HTTP 处理
 
-- `alcomd-mcp serve --port <u16>`，默认0，只绑定`127.0.0.1`；stderr给实际`/mcp` URL，stdout空。仅HTTP/1.1 POST，无重定向、代理、IPv6或持久网络配置。
-- `alcomd-mcp serve-https --port <PORT> --tls-cert <CERT> --tls-key <KEY>` 使用同一请求处理流程。证书使用 DER，私钥使用 DER PKCS#8。客户端按其 TLS 信任规则校验 `localhost` 服务端证书。
+- `alcomd mcp serve --port <u16>`，默认0，只绑定`127.0.0.1`；stderr给实际`/mcp` URL，stdout空。仅HTTP/1.1 POST，无重定向、代理、IPv6或持久网络配置。
+- `alcomd mcp serve-https --port <PORT> --tls-cert <CERT> --tls-key <KEY>` 使用同一请求处理流程。证书使用 DER，私钥使用 DER PKCS#8。客户端按其 TLS 信任规则校验 `localhost` 服务端证书。
 - 包括发现、初始化、通知、工具和订阅在内的所有 MCP 请求，在读取正文、进入 SDK 或业务派发前验证凭据。缺失、重复、无效或已失效的凭据均返回 HTTP 401 和 `WWW-Authenticate: Bearer`。头值被剥离，不进入业务参数、连接观测或日志。每个业务调用使用共享的 `mcp:local` 主体，每个请求可使用独立 Core 连接。
 - Host精确匹配实际IP:port，歧义/冲突400，不允许的authority403。拒绝所有存在的Origin，无CORS；query、旧session/replay头400。其他路径404，非POST405/Allow: POST。
 - 两个协议版本均无 HTTP session。`2026-07-28` 请求使用规定的逐请求 metadata，方法、版本及名称由 SDK 核对头和正文。支持 `server/discover`、`tools/list`、`tools/call` 和 `subscriptions/listen`。

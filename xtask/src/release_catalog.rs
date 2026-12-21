@@ -132,7 +132,10 @@ pub fn run(root: &Path) -> anyhow::Result<()> {
             );
             let official = format!("{repository}/releases/download/v{}/{name}", release.version);
             let mut entry = json!({"platform": platform, "arch": arch, "format": format, "officialUrl": official});
-            if matches!(artifact.format, Format::Inno | Format::Appimage) {
+            if matches!(
+                artifact.format,
+                Format::Inno | Format::Msi | Format::Appimage | Format::Deb
+            ) {
                 let message = asset_signature_message(&name, &digest);
                 if let Some(key) = &key {
                     let encoded = artifact

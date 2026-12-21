@@ -130,7 +130,7 @@ jobs:
       - name: Test CLI auto-start integration
         run: |
           set -euo pipefail
-          cargo build --locked --package alcomd --package alcomd-cli
+          cargo build --locked --package alcomd-core --package alcomd
           ./scripts/test-m1-auto-start.sh
       - name: Test packaged native SDK consumers
         run: npm run sdk:hosted
@@ -195,7 +195,7 @@ jobs:
       - name: Test CLI auto-start integration
         run: |
           set -euo pipefail
-          cargo build --locked --package alcomd --package alcomd-cli
+          cargo build --locked --package alcomd-core --package alcomd
           ./scripts/test-m1-auto-start.sh
       - name: Test packaged native SDK consumers
         run: npm run sdk:hosted

@@ -156,7 +156,7 @@ test("the log page combines Core filters and finds actors and records beyond the
     await page.goto("/browser-harness.html?route=/logs&state=ready");
     await expect(page.getByText("No logs yet", { exact: true })).toBeVisible();
     const gui = "Local IPC · alcomd-gui";
-    const cli = "Local IPC · alcomd-cli";
+    const cli = "Local IPC · alcomd";
     const external = "Local IPC · 第三方客户端";
     const records = Array.from({ length: 103 }, (_, index) => fixtureRecord(index + 1, gui));
     records[0] = { ...fixtureRecord(1, cli), action: "projects.refreshAll", outcome: "failed", details: "Manifest missing" };

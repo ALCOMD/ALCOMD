@@ -4,6 +4,7 @@ import type { ProjectSource, ProjectTarget } from "@alcomd/sdk";
 import type { ProjectsCreateParams, ProjectsCreateResult, ProjectTemplatesExportParams, ProjectTemplatesExportResult, ProjectTemplatesListResult, ProjectTemplatesSaveParams, ProjectTemplatesSaveResult, ProjectTemplatesRemoveParams, ProjectTemplatesRemoveResult } from "@alcomd/sdk";
 import type { LogsReadParams, LogsReadResult } from "@alcomd/sdk";
 import type { NativeRpcMethods } from "@alcomd/sdk";
+import type { ImportApplyParams, ImportApplyResult, ImportPreviewParams, ImportPreviewResult } from "@alcomd/sdk";
 import type { ProjectInventoryParams, ProjectInventoryResult, ProjectRefreshAllParams, ProjectRefreshAllResult, ProjectTemplateEditParams, ProjectTemplateGetParams, ProjectTemplateGetResult } from "@alcomd/sdk";
 import type { ProjectCandidateRequest, ProjectCandidatePage, ExtensionResult, RpcError } from "@alcomd/sdk";
 import type { UnityHubOpenResult } from "@alcomd/sdk";
@@ -40,6 +41,8 @@ export interface GuiRpcClient {
     projectInventory(params: ProjectInventoryParams): Promise<ProjectInventoryResult>;
     openProjectDirectory(projectId: string): Promise<void>;
     selectDirectory(currentPath?: string): Promise<string | undefined>;
+    importPreview(params: ImportPreviewParams): Promise<ImportPreviewResult>;
+    importApply(params: ImportApplyParams): Promise<ImportApplyResult>;
     selectFile(kind: NativeFileKind, currentPath?: string, extensions?: string[]): Promise<string | undefined>;
     subscribeFileDrag?(receive: (event: FileDrag) => void): Promise<() => void>;
     selectProjectTemplateFile(mode: "open" | "save", fileName?: string, currentPath?: string): Promise<string | undefined>;
@@ -272,6 +275,14 @@ class TauriGuiRpcClient implements GuiRpcClient {
 
     selectDirectory(currentPath?: string): Promise<string | undefined> {
         return invokeTyped<string | null>("gui_select_directory", { currentPath: currentPath ?? null }).then((path) => path ?? undefined);
+    }
+
+    importPreview(params: ImportPreviewParams): Promise<ImportPreviewResult> {
+        return invokeTyped("gui_import_preview", { params });
+    }
+
+    importApply(params: ImportApplyParams): Promise<ImportApplyResult> {
+        return invokeTyped("gui_import_apply", { params });
     }
 
     selectUnityHub(currentPath: string | null): Promise<string | undefined> {

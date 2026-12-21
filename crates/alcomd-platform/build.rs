@@ -7,11 +7,11 @@ fn main() {
     let mut section = "";
     let mut directory = None;
     let mut installation = None;
+    let mut technical_name = None;
     let mut daemon = None;
     let mut bundle = None;
     let mut gui = None;
     let mut cli = None;
-    let mut mcp = None;
     let mut updater = None;
     let mut inno_app_id = None;
     let mut msi_upgrade_code = None;
@@ -27,11 +27,11 @@ fn main() {
         let field = match (section, key.trim()) {
             ("[identity]", "data_directory") => &mut directory,
             ("[identity]", "install_directory") => &mut installation,
+            ("[product]", "technical_name") => &mut technical_name,
             ("[binaries]", "daemon") => &mut daemon,
             ("[identity]", "bundle_identifier") => &mut bundle,
             ("[binaries]", "gui") => &mut gui,
             ("[binaries]", "cli") => &mut cli,
-            ("[binaries]", "mcp") => &mut mcp,
             ("[binaries]", "updater") => &mut updater,
             ("[identity]", "windows_app_id") => &mut inno_app_id,
             ("[identity]", "windows_msi_upgrade_code") => &mut msi_upgrade_code,
@@ -77,11 +77,11 @@ fn main() {
         daemon.expect("product binaries.daemon")
     );
     for (key, value) in [
+        ("TECHNICAL_NAME", technical_name),
         ("INSTALL_DIRECTORY", installation),
         ("BUNDLE_ID", bundle),
         ("GUI_NAME", gui),
         ("CLI_NAME", cli),
-        ("MCP_NAME", mcp),
         ("UPDATER_NAME", updater),
         ("WINDOWS_APP_ID", inno_app_id),
         ("MSI_UPGRADE_CODE", msi_upgrade_code),

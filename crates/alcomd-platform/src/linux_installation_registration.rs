@@ -10,11 +10,48 @@ use crate::{DataConfig, PortableImage, PortableOrigin};
 
 pub const LINUX_UPDATER_EXECUTABLE_NAME: &str = env!("ALCOMD_UPDATER_NAME");
 pub const LINUX_GUI_EXECUTABLE_NAME: &str = env!("ALCOMD_GUI_NAME");
+pub const LINUX_DEB_PACKAGE_NAME: &str = env!("ALCOMD_TECHNICAL_NAME");
+
+pub fn linux_deb_cache() -> io::Result<PathBuf> {
+    if geteuid().as_raw() != 0 {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    let cache = PathBuf::from("/var/cache");
+    crate::unix::open_system_directory_chain(&cache)?;
+    Ok(cache)
+}
+
+/// Only the system package's Core and updater may initiate a DEB handoff.
+pub fn linux_deb_update_runtime(executable: &Path) -> io::Result<Option<PathBuf>> {
+    let runtime = package_runtime();
+    if executable != runtime.join(CORE_EXECUTABLE_NAME)
+        && executable != runtime.join(LINUX_UPDATER_EXECUTABLE_NAME)
+    {
+        return Ok(None);
+    }
+    for name in [
+        CORE_EXECUTABLE_NAME,
+        LINUX_UPDATER_EXECUTABLE_NAME,
+        LINUX_GUI_EXECUTABLE_NAME,
+    ] {
+        require_system_executable(&runtime.join(name))?;
+    }
+    Ok(Some(runtime))
+}
 
 fn package_runtime() -> PathBuf {
-    Path::new("/usr/lib")
-        .join(CORE_EXECUTABLE_NAME)
+    package_runtime_under(Path::new("/"))
+}
+
+fn package_runtime_under(root: &Path) -> PathBuf {
+    root.join("usr/lib")
+        .join(LINUX_DEB_PACKAGE_NAME)
         .join("runtime")
+}
+
+/// Path of the signed runtime inside a mounted AppImage for the requested version.
+pub fn linux_appimage_runtime_path(mount: &Path, version: &str) -> PathBuf {
+    package_runtime_under(mount).join(version)
 }
 
 fn require_system_executable(path: &Path) -> io::Result<()> {
@@ -101,10 +138,7 @@ pub fn linux_mounted_appimage_runtime(executable: &Path) -> io::Result<Option<Pa
 }
 
 fn appimage_runtime_at(mount: &Path, executable: &Path) -> Option<PathBuf> {
-    let system = package_runtime();
-    let runtime = mount
-        .join(system.strip_prefix("/").ok()?)
-        .join(env!("CARGO_PKG_VERSION"));
+    let runtime = linux_appimage_runtime_path(mount, env!("CARGO_PKG_VERSION"));
     (executable.parent() == Some(runtime.as_path())).then_some(runtime)
 }
 
@@ -149,7 +183,7 @@ pub fn linux_portable_update_updater(
 ) -> io::Result<Option<PathBuf>> {
     if entry_point
         .file_name()
-        .is_none_or(|name| name != LINUX_GUI_EXECUTABLE_NAME)
+        .is_none_or(|name| name != CORE_EXECUTABLE_NAME && name != LINUX_UPDATER_EXECUTABLE_NAME)
         || linux_mounted_appimage_runtime(entry_point)?.is_none()
     {
         return Ok(None);
@@ -158,7 +192,7 @@ pub fn linux_portable_update_updater(
 }
 
 fn is_deb_entry_point(entry_point: &Path, runtime: &Path) -> bool {
-    entry_point == Path::new("/usr/bin").join(env!("ALCOMD_CLI_NAME"))
+    entry_point == runtime.join(env!("ALCOMD_CLI_NAME"))
         || entry_point == runtime.join(LINUX_GUI_EXECUTABLE_NAME)
 }
 
@@ -180,7 +214,7 @@ mod tests {
         let mount = Path::new("/tmp/.mount_中文 应用");
         let runtime = mount
             .join("usr/lib")
-            .join(CORE_EXECUTABLE_NAME)
+            .join(env!("ALCOMD_TECHNICAL_NAME"))
             .join("runtime")
             .join(env!("CARGO_PKG_VERSION"));
         assert_eq!(
@@ -194,9 +228,13 @@ mod tests {
     #[test]
     fn deb_has_a_stable_system_runtime_path() {
         let expected = Path::new("/usr/lib")
-            .join(CORE_EXECUTABLE_NAME)
+            .join(env!("ALCOMD_TECHNICAL_NAME"))
             .join("runtime");
         assert_eq!(package_runtime(), expected);
+        assert!(is_deb_entry_point(
+            &expected.join(env!("ALCOMD_CLI_NAME")),
+            &expected
+        ));
         assert!(is_deb_entry_point(
             &expected.join(LINUX_GUI_EXECUTABLE_NAME),
             &expected

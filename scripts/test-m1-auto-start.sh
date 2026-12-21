@@ -2,8 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-daemon="$(pwd)/target/debug/alcomd"
-cli="$(pwd)/target/debug/alcomd-cli"
+daemon="$(pwd)/target/debug/alcomd-core"
+cli="$(pwd)/target/debug/alcomd"
 probe_root="$(mktemp -d)"
 runtime="$probe_root/runtime"
 data="$probe_root/data"

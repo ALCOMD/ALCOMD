@@ -25,13 +25,11 @@ publisherDisplayName = "Hope Write Dream"
 packageFamilyName = "HopeWriteDream.ALCOMD_mapf4k5704tb2"
 
 [binaries]
-daemon = "alcomd"
+daemon = "alcomd-core"
 gui = "alcomd-gui"
-cli = "alcomd-cli"
-mcp = "alcomd-mcp"
+cli = "alcomd"
 api = "alcomd-api"
 updater = "alcomd-updater"
-importer = "alcomd-importer"
 
 [formats]
 repository_list_extension = "alcomdrepositories"

@@ -5,12 +5,10 @@ set -euo pipefail
 readonly GLIBC_LIMIT="2.35"
 readonly RELEASE_DIRECTORY="target/release"
 readonly EXPECTED_BINARIES=(
-    alcomd
+    alcomd-core
     alcomd-api
-    alcomd-cli
+    alcomd
     alcomd-gui
-    alcomd-mcp
-    alcomd-importer
     alcomd-sdk-bridge
     alcomd-updater
 )

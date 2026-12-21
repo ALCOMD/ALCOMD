@@ -1013,7 +1013,7 @@ fn subprocess_runs_project_delete_until_parent_kills_it() {
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let data = fixture.join("data");
-        let _daemon = alcomd_daemon::test_support::start_with_data_until(
+        let _daemon = alcomd_core::test_support::start_with_data_until(
             ipc,
             DataConfig::isolated(data),
             wait_for_shutdown(server_shutdown),
@@ -1343,14 +1343,14 @@ fn isolated_ipc(_runtime: PathBuf) -> (IpcConfig, ClientConfig) {
 
 struct TestDaemon {
     shutdown: Arc<AtomicBool>,
-    task: Option<alcomd_daemon::test_support::TestDaemon>,
+    task: Option<alcomd_core::test_support::TestDaemon>,
 }
 
 impl TestDaemon {
     async fn spawn(ipc: IpcConfig, data: DataConfig) -> Self {
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let task = alcomd_daemon::test_support::start_with_data_until(
+        let task = alcomd_core::test_support::start_with_data_until(
             ipc,
             data,
             wait_for_shutdown(server_shutdown),

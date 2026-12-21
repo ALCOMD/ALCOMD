@@ -7,7 +7,7 @@ MCP 接入版本为 `2026-07-28` 和 `2025-06-18`。两者共用同一业务工�
 
 ## 架构
 
-`alcomd-mcp` 只做协议映射：
+`alcomd mcp` 只做协议映射：
 
 ```text
 MCP request
@@ -99,6 +99,12 @@ Core 在接受任务前核对当前授权、路径身份及目的地可用性。
 
 已认证的 MCP 客户端与 GUI、CLI 使用相同的项目和备份权限。工具目录反映当前协商的 Core 能力。共享资源归 Core 的本机所有者，Plan、Operation 和幂等记录归发起请求的实际客户端。对外结果只返回稳定 ID、必要的摘要和目标名称。
 
+## 产品更新
+
+先读取更新状态。`windowsInstaller` 表示 MSI 可用 `alcomd_check_product_update` 检查，随后按同一流程下载并交给 Windows Installer。保留安装范围和目录。`debianPackage` 同样支持检查、下载和确认安装。收到 `restarting` 后断开，由用户在桌面授权 APT 升级。收到 `microsoftStore` 或 `macosBundle` 时提示用户分别通过 Microsoft Store 或官方桌面应用的 Sparkle 更新。收到这些状态或 `unsupported` 后停止轮询。工具摘要提供操作指引，结构化结果与 RPC 一致。
+
+五个工具共用 [Core 更新会话](../rpc/alcomd-rpc-v1.md#产品更新)。`alcomd_get_product_update_status` 仅需 `settings.read`。其余还需 `settings.manage`。`alcomd_check_product_update` 发起检查，`alcomd_download_product_update` 要求已展示的 `version`，`alcomd_cancel_product_update` 取消检查或下载。只有用户明确确认就绪版本后才可调用 `alcomd_install_product_update`，传入 `version` 和 `confirm: true`。轮询状态判断进展，交接成功不能报告为安装成功。
+
 ## 读取设置和 Unity 环境
 
 | 工具 | 同一 Core 入口 | 权限 |
@@ -114,10 +120,10 @@ Core 按当前调用者检查业务权限。GUI 与 CLI 通过 Core 只读展示
 
 ## 客户端接入
 
-- STDIO 使用 `alcomd-mcp stdio`。
-- 回环 HTTP 使用 `alcomd-mcp serve --port 0`，将输出的 `/mcp` 地址配置到客户端。
-- 回环 HTTPS 使用 `alcomd-mcp serve-https --port <PORT> --tls-cert <CERT> --tls-key <KEY>`，客户端通过系统信任校验证书。
-- STDIO 由当前账号直接启动。HTTP 和 HTTPS 的客户端需经同账号 IPC 取得本次监听的 Bearer，例如通过 `alcomd-mcp connect --port 52345 -- my-client` 将令牌交给受信客户端。连接无需应用登记或逐项审批。成功的实际连接与活动可由 Core 只读观测。见[回环接入步骤](http-loopback-v1.md)及[直连合同](../../docs/exec-plans/direct-connections.md)。
+- STDIO 使用 `alcomd mcp stdio`。
+- 回环 HTTP 使用 `alcomd mcp serve --port 0`，将输出的 `/mcp` 地址配置到客户端。
+- 回环 HTTPS 使用 `alcomd mcp serve-https --port <PORT> --tls-cert <CERT> --tls-key <KEY>`，客户端通过系统信任校验证书。
+- STDIO 由当前账号直接启动。HTTP 和 HTTPS 的客户端需经同账号 IPC 取得本次监听的 Bearer，例如通过 `alcomd mcp connect --port 52345 -- my-client` 将令牌交给受信客户端。连接无需应用登记或逐项审批。成功的实际连接与活动可由 Core 只读观测。见[回环接入步骤](http-loopback-v1.md)及[直连合同](../../docs/exec-plans/direct-connections.md)。
 - `2026-07-28` 使用 `server/discover` 和逐请求元数据。`2025-06-18` 使用 `initialize` 和 `notifications/initialized`，并提供 `ping`、工具列表及工具调用。STDIO 只在本进程的管道上保存选定的连接阶段。连接以 `2026-07-28` 接入时可按传输合同建立工具目录通知订阅。Codex 可按其支持的协议通过 STDIO 或回环 URL 直接接入。 [MCP 2025-06-18 生命周期](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) · [回环传输合同](http-loopback-v1.md)
 
 ## 项目已安装的包和模板编辑
@@ -151,3 +157,7 @@ GUI 与 CLI 使用原生只读连接列表。MCP 公开工具保留运行时与�
 直接调用 `alcomd_install_extension` 或 `alcomd_update_extension` 即可取得任务回执。无需预演、计划 ID 或确认参数。传入 `package_path` 或 `url` 与 `version`，并提供 `idempotency_key`。更新还须传入 `extension_id`。可选 `expected_source_fingerprint`、`expected_revision`（仅更新）和 `data_choice`。安装可传 `enable`。重试使用原输入及原键。
 
 可选的安装和更新预演返回 `plan_id`。原调用方使用 `plan_id` 和 `idempotency_key` 直接提交，取得任务回执。这两项提交无需 `confirm` 参数。启用、停用和隔离重试检查修订，卸载按原计划执行。见[管理工具目录](extensions-v1.schema.json)。
+
+## 导入账户资料
+
+`alcomd_preview_import` 接受 `source_root`、`source`、`category`。向用户展示预览后，`alcomd_apply_import` 使用相同选择，增加 `plan_digest` 与 `confirm: true`。权限由 Core 按类别检查，均对应[导入 RPC](../rpc/import-v1.schema.json)。启动本机 STDIO 使用 `alcomd mcp stdio`。

@@ -25,7 +25,7 @@ Each command connection runs one request at a time. Use separate connections for
 
 Use `clientName` for the application's display name. The first successful named connection registers the application if its installer did not register it. Core groups connections that report the same name and keeps the catalog entry when the application goes offline. Fetch the catalog with `client.request("clients.catalog.list", {})`.
 
-An installer can call `client.request("clients.catalog.declare", { installed: true })` after connecting with the application's name. Use `installed: false` during uninstall. The result reports the resulting catalog registration. After an interrupted declaration, reconnect with the same name and resubmit the intended state. Installers can also use `alcomd-cli client declare --name "My Desktop Client" --installed true` or pass `false` during uninstall. Use the same name across the installer, uninstaller and application.
+An installer can call `client.request("clients.catalog.declare", { installed: true })` after connecting with the application's name. Use `installed: false` during uninstall. The result reports the resulting catalog registration. After an interrupted declaration, reconnect with the same name and resubmit the intended state. Installers can also use `alcomd client declare --name "My Desktop Client" --installed true` or pass `false` during uninstall. Use the same name across the installer, uninstaller and application.
 
 `subscribeEvents({ cursor })` opens a separate connection and returns the Core receipt and an async iterable for its notifications. When the receipt requires a resync, load fresh authoritative state before applying notifications. Retain the cursor only after consuming its batch. To recover after a disconnect, open another subscription with that cursor. Close the subscription when the consumer no longer needs it.
 
@@ -82,3 +82,15 @@ if (event.kind === "operation.created" && event.aggregateKind === "operation"
 
 Process the typed result even if the call finishes before a notification arrives.
 See [batch semantics](../../specs/rpc/alcomd-rpc-v1.md#批量任务) for recovery and cancellation.
+
+## Manual import
+
+Use `import.preview` with `sourceRoot`, `source` and `category`. After review, pass the same selection and `planDigest` to `import.apply`. See the [request and result schemas](../../specs/rpc/import-v1.schema.json).
+
+## Product updates
+
+Read `productUpdate.status` first. `idle`, `windowsInstaller` and `debianPackage` allow a check. For DEB, disconnect on `restarting`. The desktop user authorizes APT to install the verified update. For an MSI installation, Core selects the matching signed MSI. Windows Installer preserves the original scope and folder. The `installerOpen` state means the user still controls installation.
+
+Stop polling on `microsoftStore`, `macosBundle` or `unsupported`. Direct users to Microsoft Store or the desktop app's Sparkle check on macOS. Isolated or unrecognized installations have no update flow.
+
+Call `productUpdate.check` with an empty object. Poll `productUpdate.status` and pass the available version to `productUpdate.download`. Use `productUpdate.cancel` to stop a check or download. After explicit user approval, pass the ready version and `confirm: true` to `productUpdate.install`. The result describes the shared Core session. Handoff does not guarantee installation. See the [update schema](../../specs/rpc/product-update-v1.schema.json).

@@ -31,7 +31,7 @@ async fn real_daemon_client_and_single_instance_contract() {
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let daemon =
-        alcomd_daemon::test_support::start_until(server_config, wait_for_shutdown(server_shutdown))
+        alcomd_core::test_support::start_until(server_config, wait_for_shutdown(server_shutdown))
             .await
             .expect("start owned test daemon");
 
@@ -81,7 +81,7 @@ async fn read_reconnects_to_replacement_core() {
     }
     let shutdown = Arc::new(AtomicBool::new(false));
     let first =
-        alcomd_daemon::test_support::start_until(ipc.clone(), wait_for_shutdown(shutdown.clone()))
+        alcomd_core::test_support::start_until(ipc.clone(), wait_for_shutdown(shutdown.clone()))
             .await
             .expect("first Core");
     let mut diagnostic = connect_with_retry(passive.clone()).await;
@@ -90,7 +90,7 @@ async fn read_reconnects_to_replacement_core() {
     stop_daemon(shutdown, first).await;
 
     let shutdown = Arc::new(AtomicBool::new(false));
-    let second = alcomd_daemon::test_support::start_until(ipc, wait_for_shutdown(shutdown.clone()))
+    let second = alcomd_core::test_support::start_until(ipc, wait_for_shutdown(shutdown.clone()))
         .await
         .expect("replacement Core");
     let ready = connect_with_retry(passive).await;
@@ -118,7 +118,7 @@ async fn wire_errors_are_structured_but_framing_errors_close() {
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let daemon =
-        alcomd_daemon::test_support::start_until(server_config, wait_for_shutdown(server_shutdown))
+        alcomd_core::test_support::start_until(server_config, wait_for_shutdown(server_shutdown))
             .await
             .expect("start owned test daemon");
 
@@ -158,7 +158,7 @@ async fn wait_for_shutdown(shutdown: Arc<AtomicBool>) {
     }
 }
 
-async fn stop_daemon(shutdown: Arc<AtomicBool>, daemon: alcomd_daemon::test_support::TestDaemon) {
+async fn stop_daemon(shutdown: Arc<AtomicBool>, daemon: alcomd_core::test_support::TestDaemon) {
     shutdown.store(true, Ordering::Release);
     let result = tokio::time::timeout(Duration::from_secs(2), daemon)
         .await

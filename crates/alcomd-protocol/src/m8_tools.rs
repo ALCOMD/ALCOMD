@@ -177,6 +177,20 @@ pub fn mcp_tool_schema(
     bound
 }
 
+/// Static display hints only. Core still determines which tools the caller may see.
+#[must_use]
+pub fn builtin_tool_annotations(name: &str) -> Option<serde_json::Value> {
+    let hints = crate::embedded::HINTS;
+    let index = hints.binary_search_by_key(&name, |(key, _)| *key).ok()?;
+    let [read_only, destructive, idempotent, open_world] = hints[index].1;
+    Some(serde_json::json!({
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": open_world,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

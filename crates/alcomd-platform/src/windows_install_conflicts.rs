@@ -391,6 +391,68 @@ pub fn windows_require_clear_installation_for_ui(
     preflight_installation(channel, machine, Some(language))
 }
 
+/// Read the installed link without launching it or asking Shell to resolve a moved target.
+pub fn windows_verify_msi_shortcut(link: &Path, expected: &Path) -> io::Result<()> {
+    use std::os::windows::{ffi::OsStringExt, fs::MetadataExt};
+    use windows::Win32::{
+        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize, IPersistFile, STGM_READ,
+        },
+        UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink},
+    };
+    use windows::core::{HSTRING, Interface};
+
+    let metadata = link.symlink_metadata()?;
+    if !link.is_absolute()
+        || !expected.is_absolute()
+        || !metadata.is_file()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || link.extension().is_none_or(|ext| ext != "lnk")
+        || expected
+            .file_name()
+            .is_none_or(|name| name != crate::WINDOWS_GUI_EXECUTABLE_NAME)
+        || !expected.is_file()
+    {
+        return Err(io::Error::other("invalid MSI shortcut or GUI path"));
+    }
+    let mut target = vec![0u16; 32768];
+    let mut arguments = vec![0u16; 32768];
+    // SAFETY: This thread owns the COM initialization. All interfaces are dropped
+    // before uninitializing, and both output buffers live through the Shell calls.
+    let read = unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(io::Error::other)?;
+        let result = (|| -> windows::core::Result<()> {
+            let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            shell
+                .cast::<IPersistFile>()?
+                .Load(&HSTRING::from(link.as_os_str()), STGM_READ)?;
+            shell.GetPath(&mut target, null_mut(), SLGP_RAWPATH.0 as u32)?;
+            shell.GetArguments(&mut arguments)
+        })();
+        CoUninitialize();
+        result
+    };
+    read.map_err(io::Error::other)?;
+    let end = target
+        .iter()
+        .position(|v| *v == 0)
+        .ok_or_else(|| io::Error::other("invalid shortcut target"))?;
+    let actual = PathBuf::from(std::ffi::OsString::from_wide(&target[..end]));
+    if arguments[0] != 0
+        || !msi_path_within(&actual, expected)
+        || !msi_path_within(expected, &actual)
+    {
+        return Err(io::Error::other(
+            "MSI shortcut points to another application or has arguments",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks the MSI package identity before Windows Installer enters its transaction.
 pub fn windows_require_msi_maintenance(
     machine: bool,

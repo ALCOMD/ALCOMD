@@ -86,3 +86,34 @@ export type {
     ClientCatalogListParams, ClientCatalogListResult, ClientCatalogStatus, ClientCatalogTransport,
     ClientConnectionSummary, ClientConnectionsListParams, ClientConnectionsListResult
 } from "./client-registry.js";
+
+export type ImportSource = "vcc" | "alcom" | "vrc-get" | "alcomd3-beta" | "alcomd3";
+export type ImportCategory = "projects" | "resources" | "templates" | "settings" | "theme";
+export interface ProductUpdateDownloadParams { version: string }
+export interface ProductUpdateInstallParams { version: string; confirm: true }
+export type ProductUpdateStatus =
+    | { state: "unsupported" | "idle" | "checking" | "current" | "downloading" | "failed" | "installFailed" | "installing" | "installerOpen" | "restarting" | "microsoftStore" | "windowsInstaller" | "debianPackage" | "macosBundle" }
+    | { state: "available"; version: string; bytes?: number }
+    | { state: "ready"; version: string; installer: boolean };
+
+export interface ImportPreviewParams { source: ImportSource; category: ImportCategory; sourceRoot: string }
+export interface ImportApplyParams extends ImportPreviewParams { planDigest: string }
+export type ImportPreviewResult = { source: ImportSource; planDigest: string } & (
+    | { category: "projects"; projects: number; unityInstallations: number; favoriteProjects: number; projectsWithLaunchArguments: number }
+    | { category: "resources"; repositories: number; localPackages: number }
+    | { category: "templates"; templates: number; archives: number; skippedDerived: number }
+    | { category: "settings"; groups: string[] }
+    | { category: "theme"; appearanceMode: "system" | "dark" | "light" }
+);
+export interface ImportApplyResult {
+    planDigest: string;
+    merged: { templatesConfirmed: number } | {
+        projectsConfirmed: number;
+        existingProjectsUnchanged: number;
+        unityInstallationsConfirmed: number;
+        repositoriesConfirmed: number;
+        localPackagesConfirmed: number;
+        settingsChanged: boolean;
+        themeChanged: boolean;
+    };
+}

@@ -21,7 +21,7 @@ async fn m2_state_check_round_trips_through_real_ipc_and_durable_store() {
     let server_shutdown = Arc::clone(&shutdown);
     let server_ipc = ipc.clone();
     let daemon =
-        alcomd_daemon::test_support::start_until(server_ipc, wait_for_shutdown(server_shutdown))
+        alcomd_core::test_support::start_until(server_ipc, wait_for_shutdown(server_shutdown))
             .await
             .expect("start owned test daemon");
 

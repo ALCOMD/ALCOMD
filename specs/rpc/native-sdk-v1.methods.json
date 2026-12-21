@@ -183,6 +183,12 @@
             "revision_conflict",
             "store_unavailable"
         ],
+        "productUpdate": [
+            "internal_error",
+            "permission_denied",
+            "revision_conflict",
+            "store_unavailable"
+        ],
         "projectCopy": [
             "idempotency_conflict",
             "internal_error",
@@ -836,6 +842,45 @@
                 "extension"
             ]
         },
+        "import.apply": {
+            "kind": "write",
+            "capabilities": [],
+            "rustMethod": "import_apply",
+            "errorProfiles": [
+                "externalWrite",
+                "operationGet",
+                "projectCreate",
+                "projectRegistry",
+                "repositoryRegistry",
+                "settingsUpdate",
+                "unity",
+                "userPackage"
+            ],
+            "requestType": "ImportApplyParams",
+            "requestSchema": "import-v1.schema.json#/$defs/applyParams",
+            "resultType": "ImportApplyResult",
+            "resultSchema": "import-v1.schema.json#/$defs/applyResult"
+        },
+        "import.preview": {
+            "kind": "read",
+            "capabilities": [],
+            "rustMethod": "import_preview",
+            "errorProfiles": [
+                "externalWrite",
+                "operationGet",
+                "projectCreate",
+                "projectRegistry",
+                "repositoryRegistry",
+                "settingsUpdate",
+                "unity",
+                "userPackage"
+            ],
+            "requestType": "ImportPreviewParams",
+            "requestSchema": "import-v1.schema.json#/$defs/previewParams",
+            "resultType": "ImportPreviewResult",
+            "resultSchema": "import-v1.schema.json#/$defs/previewResult",
+            "readDeadlineSeconds": 65
+        },
         "logs.read": {
             "kind": "read",
             "capabilities": [
@@ -1128,6 +1173,66 @@
             "resultSchema": "native-sdk-v1.schema.json#/$defs/UserPackageUnregisterResult",
             "errorProfiles": [
                 "userPackage"
+            ]
+        },
+        "productUpdate.cancel": {
+            "kind": "write",
+            "capabilities": [],
+            "rustMethod": "product_update_cancel",
+            "requestType": "EmptyParams",
+            "resultType": "ProductUpdateStatus",
+            "requestSchema": "native-sdk-v1.schema.json#/$defs/EmptyParams",
+            "resultSchema": "product-update-v1.schema.json#/$defs/status",
+            "errorProfiles": [
+                "productUpdate"
+            ]
+        },
+        "productUpdate.check": {
+            "kind": "write",
+            "capabilities": [],
+            "rustMethod": "product_update_check",
+            "requestType": "EmptyParams",
+            "resultType": "ProductUpdateStatus",
+            "requestSchema": "native-sdk-v1.schema.json#/$defs/EmptyParams",
+            "resultSchema": "product-update-v1.schema.json#/$defs/status",
+            "errorProfiles": [
+                "productUpdate"
+            ]
+        },
+        "productUpdate.download": {
+            "kind": "write",
+            "capabilities": [],
+            "rustMethod": "product_update_download",
+            "requestType": "ProductUpdateDownloadParams",
+            "resultType": "ProductUpdateStatus",
+            "requestSchema": "product-update-v1.schema.json#/$defs/downloadParams",
+            "resultSchema": "product-update-v1.schema.json#/$defs/status",
+            "errorProfiles": [
+                "productUpdate"
+            ]
+        },
+        "productUpdate.install": {
+            "kind": "write",
+            "capabilities": [],
+            "rustMethod": "product_update_install",
+            "requestType": "ProductUpdateInstallParams",
+            "resultType": "ProductUpdateStatus",
+            "requestSchema": "product-update-v1.schema.json#/$defs/installParams",
+            "resultSchema": "product-update-v1.schema.json#/$defs/status",
+            "errorProfiles": [
+                "productUpdate"
+            ]
+        },
+        "productUpdate.status": {
+            "kind": "read",
+            "capabilities": [],
+            "rustMethod": "product_update_status",
+            "requestType": "EmptyParams",
+            "resultType": "ProductUpdateStatus",
+            "requestSchema": "native-sdk-v1.schema.json#/$defs/EmptyParams",
+            "resultSchema": "product-update-v1.schema.json#/$defs/status",
+            "errorProfiles": [
+                "productUpdate"
             ]
         },
         "projectTemplates.edit": {

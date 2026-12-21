@@ -74,6 +74,29 @@ pub fn start_macos_updates(
     });
 }
 
+/// Requests Sparkle's interactive check, only while its installed controller is available.
+pub fn check_macos_updates() -> bool {
+    if MainThreadMarker::new().is_none() {
+        return false;
+    }
+    UPDATER.with(|cell| {
+        let Some(controller) = cell.get() else {
+            return false;
+        };
+        // SAFETY: The retained SPUStandardUpdaterController owns this SPUUpdater.
+        // Both documented selectors run on Cocoa's main thread.
+        unsafe {
+            let updater: Retained<AnyObject> = msg_send![&controller.controller, updater];
+            let available: Bool = msg_send![&updater, canCheckForUpdates];
+            if !available.as_bool() {
+                return false;
+            }
+            let _: () = msg_send![&updater, checkForUpdates];
+        }
+        true
+    })
+}
+
 fn load_controller(_main_thread: MainThreadMarker) -> Option<Controller> {
     let gui = std::env::current_exe().ok()?;
     crate::macos_installation_core(&gui).ok()??;

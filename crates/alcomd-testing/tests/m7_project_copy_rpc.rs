@@ -816,7 +816,7 @@ fn subprocess_runs_project_copy_until_parent_kills_it() {
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
         let data = fixture.join("data");
-        let _daemon = alcomd_daemon::test_support::start_with_data_until(
+        let _daemon = alcomd_core::test_support::start_with_data_until(
             ipc,
             DataConfig::isolated(data),
             wait_for_shutdown(server_shutdown),
@@ -1143,7 +1143,7 @@ fn wait_for_file(
 
 struct TestDaemonGuard {
     shutdown: Arc<AtomicBool>,
-    daemon: Option<alcomd_daemon::test_support::TestDaemon>,
+    daemon: Option<alcomd_core::test_support::TestDaemon>,
     trace: TestTrace,
     completed: bool,
 }
@@ -1151,7 +1151,7 @@ struct TestDaemonGuard {
 impl TestDaemonGuard {
     fn new(
         shutdown: Arc<AtomicBool>,
-        daemon: alcomd_daemon::test_support::TestDaemon,
+        daemon: alcomd_core::test_support::TestDaemon,
         trace: TestTrace,
     ) -> Self {
         Self {
@@ -1394,7 +1394,7 @@ async fn connect_client(config: ClientConfig, trace: TestTrace) -> AlcomdClient 
 async fn spawn_test_daemon(ipc: IpcConfig, data: DataConfig, trace: TestTrace) -> TestDaemonGuard {
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         data,
         wait_for_shutdown(server_shutdown),

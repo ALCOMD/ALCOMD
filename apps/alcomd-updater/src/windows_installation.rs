@@ -41,7 +41,6 @@ pub fn windows_install_programs(root: &Path) -> anyhow::Result<Vec<WindowsInstal
         Err(error) => return Err(error.into()),
     };
     let product: crate::Product = toml::from_str(crate::PRODUCT)?;
-    let runtime = root.join("runtime");
     let names = crate::RUNTIME_BINARY_ROLES
         .iter()
         .map(|role| {
@@ -49,14 +48,11 @@ pub fn windows_install_programs(root: &Path) -> anyhow::Result<Vec<WindowsInstal
                 .binaries
                 .get(*role)
                 .context("missing product binary")?;
-            Ok(runtime.join(format!("{base}.exe")))
+            Ok(root.join(format!("{base}.exe")))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let cli = root
-        .join("bin")
-        .join(alcomd_platform::WINDOWS_CLI_EXECUTABLE_NAME);
     let mut paths = Vec::new();
-    for path in names.into_iter().chain([cli]) {
+    for path in names {
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() && meta.file_attributes() & 0x400 == 0 => {
                 paths.push(alcomd_platform::external_filesystem_path(&path).into_owned());

@@ -12,7 +12,7 @@ use alcomd_platform::{
 };
 use anyhow::{Context, ensure};
 
-use super::{RuntimeStage, mounted_release, register_image, runtime_in_image};
+use super::{RuntimeStage, mounted_release, register_image};
 use crate::{
     Channel,
     distribution::{Target, format_digest, verify_extracted_release},
@@ -98,7 +98,7 @@ fn replace(
         &[OsStr::new("--appimage-extract")],
     )
     .context("could not extract the signed AppImage")?;
-    let runtime = runtime_in_image(
+    let runtime = alcomd_platform::linux_appimage_runtime_path(
         &stage.0.join("squashfs-root"),
         &update.version().to_string(),
     );
@@ -126,7 +126,7 @@ fn replace(
     Ok(())
 }
 
-fn lock_core(wait: bool) -> anyhow::Result<DaemonInstance> {
+pub fn lock_core(wait: bool) -> anyhow::Result<DaemonInstance> {
     let start = Instant::now();
     loop {
         match DaemonInstance::acquire(&IpcConfig::default()) {

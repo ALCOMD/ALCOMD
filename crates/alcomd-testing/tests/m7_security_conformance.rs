@@ -1,7 +1,7 @@
 use alcomd_application::{AccessContext, Permission, PrincipalId};
 
-const DAEMON_RUNTIME: &str = include_str!("../../../apps/alcomd/src/m6_runtime.rs");
-const RPC_M7: &str = include_str!("../../../apps/alcomd/src/m7_rpc.rs");
+const DAEMON_RUNTIME: &str = include_str!("../../../apps/alcomd-core/src/m6_runtime.rs");
+const RPC_M7: &str = include_str!("../../../apps/alcomd-core/src/m7_rpc.rs");
 
 #[test]
 fn entry_association_does_not_replace_business_owner_checks() {

@@ -340,7 +340,7 @@ fn task_event(event: &Event, operation_id: &str) -> bool {
     event.aggregate_kind == "operation" && event.aggregate_id == operation_id
 }
 
-async fn stop(daemon: alcomd_daemon::test_support::TestDaemon, shutdown: oneshot::Sender<()>) {
+async fn stop(daemon: alcomd_core::test_support::TestDaemon, shutdown: oneshot::Sender<()>) {
     shutdown.send(()).expect("signal owned daemon");
     tokio::time::timeout(Duration::from_secs(5), daemon)
         .await
@@ -384,9 +384,9 @@ impl Fixture {
             client,
         }
     }
-    async fn start(&self) -> (alcomd_daemon::test_support::TestDaemon, oneshot::Sender<()>) {
+    async fn start(&self) -> (alcomd_core::test_support::TestDaemon, oneshot::Sender<()>) {
         let (sender, receiver) = oneshot::channel();
-        let daemon = alcomd_daemon::test_support::start_with_data_until(
+        let daemon = alcomd_core::test_support::start_with_data_until(
             self.ipc.clone(),
             DataConfig::isolated(self.directory.join("data")),
             async {

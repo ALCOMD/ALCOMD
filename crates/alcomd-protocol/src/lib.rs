@@ -9,6 +9,12 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Internal runtime metadata generated from the repository's public contracts.
+#[doc(hidden)]
+pub mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/contracts.rs"));
+}
+
 mod client_registry;
 mod events;
 mod extension_pages;
@@ -149,6 +155,180 @@ pub const METHOD_PROJECTS_CREATE: &str = "projects.create";
 pub const METHOD_PROJECT_TEMPLATES_LIST: &str = "projectTemplates.list";
 pub const METHOD_PROJECT_TEMPLATES_SAVE: &str = "projectTemplates.save";
 pub const METHOD_PROJECT_TEMPLATES_EXPORT: &str = "projectTemplates.export";
+pub const METHOD_PRODUCT_UPDATE_CANCEL: &str = "productUpdate.cancel";
+pub const METHOD_PRODUCT_UPDATE_CHECK: &str = "productUpdate.check";
+pub const METHOD_PRODUCT_UPDATE_DOWNLOAD: &str = "productUpdate.download";
+pub const METHOD_PRODUCT_UPDATE_INSTALL: &str = "productUpdate.install";
+pub const METHOD_PRODUCT_UPDATE_STATUS: &str = "productUpdate.status";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductUpdateDownloadParams {
+    pub version: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductUpdateInstallParams {
+    pub version: String,
+    pub confirm: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProductUpdateStatus {
+    #[serde(deserialize_with = "empty_update_status")]
+    Unsupported,
+    #[serde(deserialize_with = "empty_update_status")]
+    MicrosoftStore,
+    #[serde(deserialize_with = "empty_update_status")]
+    WindowsInstaller,
+    #[serde(deserialize_with = "empty_update_status")]
+    DebianPackage,
+    #[serde(deserialize_with = "empty_update_status")]
+    MacosBundle,
+    #[serde(deserialize_with = "empty_update_status")]
+    Idle,
+    #[serde(deserialize_with = "empty_update_status")]
+    Checking,
+    #[serde(deserialize_with = "empty_update_status")]
+    Current,
+    #[serde(deserialize_with = "empty_update_status")]
+    Failed,
+    #[serde(deserialize_with = "empty_update_status")]
+    InstallFailed,
+    Available {
+        version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+    },
+    #[serde(deserialize_with = "empty_update_status")]
+    Downloading,
+    Ready {
+        version: String,
+        installer: bool,
+    },
+    #[serde(deserialize_with = "empty_update_status")]
+    Installing,
+    #[serde(deserialize_with = "empty_update_status")]
+    InstallerOpen,
+    #[serde(deserialize_with = "empty_update_status")]
+    Restarting,
+}
+
+// Internally tagged unit variants otherwise ignore fields left after the tag.
+fn empty_update_status<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    Empty::deserialize(input).map(|_| ())
+}
+
+pub const METHOD_IMPORT_PREVIEW: &str = "import.preview";
+pub const METHOD_IMPORT_APPLY: &str = "import.apply";
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImportSource {
+    Vcc,
+    Alcom,
+    VrcGet,
+    Alcomd3Beta,
+    Alcomd3,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportCategory {
+    Projects,
+    Resources,
+    Settings,
+    Theme,
+    Templates,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportPreviewParams {
+    pub source_root: String,
+    pub source: ImportSource,
+    pub category: ImportCategory,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportApplyParams {
+    pub source_root: String,
+    pub source: ImportSource,
+    pub category: ImportCategory,
+    pub plan_digest: String,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportApplyResult {
+    pub plan_digest: String,
+    pub merged: ImportMerge,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ImportMerge {
+    Records(ImportRecords),
+    Templates(ImportTemplates),
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportTemplates {
+    pub templates_confirmed: u64,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportRecords {
+    pub projects_confirmed: u64,
+    pub existing_projects_unchanged: u64,
+    pub unity_installations_confirmed: u64,
+    pub repositories_confirmed: u64,
+    pub local_packages_confirmed: u64,
+    pub settings_changed: bool,
+    pub theme_changed: bool,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "category",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ImportPreviewResult {
+    Projects {
+        source: ImportSource,
+        plan_digest: String,
+        projects: u64,
+        unity_installations: u64,
+        favorite_projects: u64,
+        projects_with_launch_arguments: u64,
+    },
+    Resources {
+        source: ImportSource,
+        plan_digest: String,
+        repositories: u64,
+        local_packages: u64,
+    },
+    Settings {
+        source: ImportSource,
+        plan_digest: String,
+        groups: Vec<String>,
+    },
+    Theme {
+        source: ImportSource,
+        plan_digest: String,
+        appearance_mode: AppearanceMode,
+    },
+    Templates {
+        source: ImportSource,
+        plan_digest: String,
+        templates: u64,
+        archives: u64,
+        skipped_derived: u64,
+    },
+}
+
 pub const METHOD_PROJECT_TEMPLATES_REMOVE: &str = "projectTemplates.remove";
 pub const METHOD_BACKUPS_CREATE: &str = "backups.create";
 pub const METHOD_BACKUPS_CREATE_DEFAULTS: &str = "backups.createDefaults";
@@ -4185,7 +4365,7 @@ mod tests {
             connection_role: None,
             rpc_version: RPC_VERSION,
             client: ClientInfo {
-                name: "alcomd-cli".to_owned(),
+                name: "alcomd".to_owned(),
                 version: "4.0.0-alpha.0".to_owned(),
                 instance_id: "test-instance".to_owned(),
             },

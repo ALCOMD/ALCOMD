@@ -5,8 +5,7 @@ use alcomd_platform::{
     WINDOWS_INNO_UNINSTALL_REQUEST, WINDOWS_PENDING_BACKEND_RANGE, WINDOWS_PRODUCT_SIDECARS,
 };
 use alcomd_updater::distribution::{
-    Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, WINDOWS_CRT_FILE,
-    format_digest,
+    Candidate, MANIFEST_NAME, SIGNATURE_NAME, Target, VerifiedRuntime, format_digest,
 };
 use anyhow::{Context, ensure};
 
@@ -86,37 +85,37 @@ pub(super) fn export(
         "invalid Inno AppId"
     );
 
+    let updater = format!("{}.exe", product.binaries.updater);
+    // WorkerReady extracts these files before installation. Keep them at the
+    // start of the solid stream in extraction order, ahead of the large EXEs.
+    let mut payload: Vec<_> = verified.files().collect();
+    payload.sort_by_key(|file| {
+        if *file == updater {
+            0
+        } else if WINDOWS_PRODUCT_SIDECARS.contains(file) {
+            1
+        } else {
+            2
+        }
+    });
     let mut files = String::new();
-    for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
+    for relative in payload.into_iter().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
         ensure!(
             relative.split('/').all(plain_segment),
             "invalid Inno runtime path"
         );
-        add_file(
-            &mut files,
-            &format!("runtime\\{}", relative.replace('/', "\\")),
-        )?;
-    }
-    let cli = format!("{}.exe", product.binaries.cli);
-    for entry in [cli.as_str(), WINDOWS_CRT_FILE] {
-        add_file(&mut files, &format!("bin\\{entry}"))?;
+        add_file(&mut files, &relative.replace('/', "\\"))?;
     }
     let mut check_programs = String::new();
     for name in super::runtime_binaries(product) {
         ensure!(plain_segment(name), "invalid Inno program name");
         writeln!(
             check_programs,
-            "  CheckProgramFile(Root, 'runtime\\{name}.exe', Result);"
+            "  CheckProgramFile(Root, '{name}.exe', Result);"
         )?;
     }
-    writeln!(
-        check_programs,
-        "  CheckProgramFile(Root, 'bin\\{cli}', Result);"
-    )?;
-
-    let updater = format!("{}.exe", product.binaries.updater);
     let gui = format!("{}.exe", product.binaries.gui);
-    let association_executable = format!(r"{{app}}\runtime\{gui}");
+    let association_executable = format!(r"{{app}}\{gui}");
     let mut associations = super::windows_associations::values(product, &association_executable);
     let own_protocol = format!(r"Software\Classes\{scheme}");
     associations.extend([
@@ -229,11 +228,12 @@ fn plain_segment(value: &str) -> bool {
 }
 
 fn add_file(list: &mut String, relative: &str) -> std::fmt::Result {
-    let (parent, _) = relative
-        .rsplit_once('\\')
-        .expect("package file has a directory");
+    let destination = match relative.rsplit_once('\\') {
+        Some((parent, _)) => format!("{{app}}\\{parent}"),
+        None => "{app}".to_owned(),
+    };
     writeln!(
         list,
-        "Source: \"{relative}\"; DestDir: \"{{app}}\\{parent}\"; Flags: ignoreversion overwritereadonly"
+        "Source: \"runtime\\{relative}\"; DestDir: \"{destination}\"; Flags: ignoreversion overwritereadonly"
     )
 }

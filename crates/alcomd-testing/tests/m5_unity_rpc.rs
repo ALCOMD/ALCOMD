@@ -32,7 +32,7 @@ async fn unity_registry_writer_gate_launch_config_and_exact_launch_round_trip_ov
     let query_ipc = ipc.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),

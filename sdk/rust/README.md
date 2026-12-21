@@ -39,3 +39,13 @@ Capabilities describe support on the negotiated RPC version. For live updates us
 `EventSubscription::connect` and resume from the last cursor the app handled. Inspect
 `ClientError::Remote` for a stable RPC code. An interrupted write may already have been accepted.
 Recover by querying its operation or explicitly reusing the same idempotency key and request parameters.
+
+## 手动导入
+
+调用 `AlcomdClient::import_preview` 获取所选目录及类别的摘要。用户确认后使用 `import_apply` 提交同一选择和摘要。见[导入合同](../../specs/rpc/import-v1.schema.json)。
+
+## 产品更新
+
+先调用 `AlcomdClient::product_update_status`。收到 `ProductUpdateStatus::Idle`、`WindowsInstaller` 或 `DebianPackage` 时，可调用 `product_update_check`，按 `Available` 给出的版本调用 `product_update_download`。检查与下载期间可调用 `product_update_cancel`。用户明确确认 `Ready` 中的版本后，才可调用 `product_update_install`。MSI 由 Windows Installer 按原范围与目录升级。`InstallerOpen` 仅表示已打开安装器。
+
+DEB 返回 `Restarting` 后断开，由桌面用户授权 APT 升级。收到 `MicrosoftStore`、`MacosBundle` 或 `Unsupported` 后停止轮询。前两种分别提示使用 Microsoft Store 或官方 GUI 的 Sparkle。见[产品更新合同](../../specs/rpc/alcomd-rpc-v1.md#产品更新)。

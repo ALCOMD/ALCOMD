@@ -141,7 +141,7 @@ impl ClientConfig {
     }
 }
 
-/// A connection to the per-user `alcomd` process.
+/// A connection to the per-user Core process.
 pub struct AlcomdClient {
     hello_result: HelloResult,
     stream: IpcStream,
@@ -982,6 +982,68 @@ impl AlcomdClient {
             .await
     }
 
+    pub async fn product_update_cancel(
+        &mut self,
+    ) -> Result<alcomd_protocol::ProductUpdateStatus, ClientError> {
+        self.call(
+            alcomd_protocol::METHOD_PRODUCT_UPDATE_CANCEL,
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn product_update_check(
+        &mut self,
+    ) -> Result<alcomd_protocol::ProductUpdateStatus, ClientError> {
+        self.call(
+            alcomd_protocol::METHOD_PRODUCT_UPDATE_CHECK,
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn product_update_download(
+        &mut self,
+        params: alcomd_protocol::ProductUpdateDownloadParams,
+    ) -> Result<alcomd_protocol::ProductUpdateStatus, ClientError> {
+        self.call(alcomd_protocol::METHOD_PRODUCT_UPDATE_DOWNLOAD, params)
+            .await
+    }
+
+    pub async fn product_update_install(
+        &mut self,
+        params: alcomd_protocol::ProductUpdateInstallParams,
+    ) -> Result<alcomd_protocol::ProductUpdateStatus, ClientError> {
+        self.call(alcomd_protocol::METHOD_PRODUCT_UPDATE_INSTALL, params)
+            .await
+    }
+
+    pub async fn product_update_status(
+        &mut self,
+    ) -> Result<alcomd_protocol::ProductUpdateStatus, ClientError> {
+        self.call(
+            alcomd_protocol::METHOD_PRODUCT_UPDATE_STATUS,
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn import_apply(
+        &mut self,
+        params: alcomd_protocol::ImportApplyParams,
+    ) -> Result<alcomd_protocol::ImportApplyResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_IMPORT_APPLY, params)
+            .await
+    }
+
+    pub async fn import_preview(
+        &mut self,
+        params: alcomd_protocol::ImportPreviewParams,
+    ) -> Result<alcomd_protocol::ImportPreviewResult, ClientError> {
+        self.call(alcomd_protocol::METHOD_IMPORT_PREVIEW, params)
+            .await
+    }
+
     pub async fn project_templates_remove(
         &mut self,
         params: alcomd_protocol::ProjectTemplatesRemoveParams,
@@ -1402,23 +1464,39 @@ impl AlcomdClient {
 
     pub(crate) async fn call<P, T>(&mut self, method: &str, params: P) -> Result<T, ClientError>
     where
-        P: Serialize,
-        T: DeserializeOwned,
+        P: Serialize + Send,
+        T: DeserializeOwned + Send,
     {
         let deadline = read_deadline(method);
         let writes = method_catalog::kind(method) == Some(MethodKind::Write);
         self.call_with_deadline(method, params, deadline, writes)
             .await
     }
-    async fn call_with_deadline<P: Serialize, T: DeserializeOwned>(
+    async fn call_with_deadline<P: Serialize + Send, T: DeserializeOwned + Send>(
         &mut self,
         method: &str,
         params: P,
         deadline: Option<Duration>,
         writes: bool,
     ) -> Result<T, ClientError> {
+        let mut codec = RpcCodec {
+            params,
+            result: None,
+        };
+        self.transact(method, &mut codec, deadline, writes).await?;
+        codec.result.ok_or(ClientError::InvalidResponse)
+    }
+
+    #[inline(never)]
+    async fn transact(
+        &mut self,
+        method: &str,
+        codec: &mut dyn WireCodec,
+        deadline: Option<Duration>,
+        writes: bool,
+    ) -> Result<(), ClientError> {
         let started = Instant::now();
-        let result = self.call_once(method, &params, deadline, writes).await;
+        let result = self.send_once(method, codec, deadline, writes).await;
         // A fully transmitted mutation loses its reply as WriteOutcomeUnknown,
         // never Transport. Never replay it, or an unclassified extension call.
         let Err(ClientError::Transport(error)) = &result else {
@@ -1443,7 +1521,7 @@ impl AlcomdClient {
             let mut fresh = Self::connect(config).await?;
             fresh.dispatched_write |= self.dispatched_write;
             *self = fresh;
-            self.call_once(method, params, None, writes).await
+            self.send_once(method, codec, None, writes).await
         };
         match remaining {
             Some(limit) => tokio::time::timeout(limit, reconnect)
@@ -1453,13 +1531,28 @@ impl AlcomdClient {
         }
     }
 
-    async fn call_once<P: Serialize, T: DeserializeOwned>(
+    async fn call_once<P: Serialize + Send, T: DeserializeOwned + Send>(
         &mut self,
         method: &str,
         params: P,
         deadline: Option<Duration>,
         writes: bool,
     ) -> Result<T, ClientError> {
+        let mut codec = RpcCodec {
+            params,
+            result: None,
+        };
+        self.send_once(method, &mut codec, deadline, writes).await?;
+        codec.result.ok_or(ClientError::InvalidResponse)
+    }
+
+    async fn send_once(
+        &mut self,
+        method: &str,
+        codec: &mut dyn WireCodec,
+        deadline: Option<Duration>,
+        writes: bool,
+    ) -> Result<(), ClientError> {
         if !self.usable {
             return Err(ClientError::InvalidResponse);
         }
@@ -1467,31 +1560,27 @@ impl AlcomdClient {
         // not be reused with an unread response or a partially consumed frame.
         self.usable = false;
         let result = match deadline {
-            Some(duration) => tokio::time::timeout(duration, self.exchange(method, params, writes))
+            Some(duration) => tokio::time::timeout(duration, self.exchange(method, codec, writes))
                 .await
                 .unwrap_or(Err(ClientError::ReadTimeout)),
-            None => self.exchange(method, params, writes).await,
+            None => self.exchange(method, codec, writes).await,
         };
         self.usable = result.is_ok() || matches!(&result, Err(ClientError::Remote(_)));
         result
     }
 
-    async fn exchange<P, T>(
+    async fn exchange(
         &mut self,
         method: &str,
-        params: P,
+        codec: &mut dyn WireCodec,
         writes: bool,
-    ) -> Result<T, ClientError>
-    where
-        P: Serialize,
-        T: DeserializeOwned,
-    {
+    ) -> Result<(), ClientError> {
         let id = self.next_request_id.to_string();
         self.next_request_id = self.next_request_id.saturating_add(1);
         let request = RequestEnvelope {
             id,
             method: method.to_owned(),
-            params: serde_json::to_value(params).map_err(|_| ClientError::InvalidResponse)?,
+            params: codec.encode()?,
         };
         let payload = serde_json::to_vec(&request).map_err(|_| ClientError::InvalidResponse)?;
         let frame = encode_frame(&payload).map_err(|_| ClientError::InvalidResponse)?;
@@ -1508,7 +1597,7 @@ impl AlcomdClient {
             if alcomd_protocol::is_public_native_method(method) {
                 validate_wire_numbers(&payload)?;
             }
-            decode_response(&payload, &request.id)
+            codec.decode(&payload, &request.id)
         }
         .await;
         // A complete write frame was sent. Without a reliable reply the caller
@@ -1522,6 +1611,25 @@ impl AlcomdClient {
     }
 }
 
+trait WireCodec: Send {
+    fn encode(&self) -> Result<serde_json::Value, ClientError>;
+    fn decode(&mut self, payload: &[u8], id: &str) -> Result<(), ClientError>;
+}
+
+struct RpcCodec<P, T> {
+    params: P,
+    result: Option<T>,
+}
+
+impl<P: Serialize + Send, T: DeserializeOwned + Send> WireCodec for RpcCodec<P, T> {
+    fn encode(&self) -> Result<serde_json::Value, ClientError> {
+        serde_json::to_value(&self.params).map_err(|_| ClientError::InvalidResponse)
+    }
+    fn decode(&mut self, payload: &[u8], id: &str) -> Result<(), ClientError> {
+        self.result = Some(decode_response(payload, id)?);
+        Ok(())
+    }
+}
 fn validate_wire_numbers(payload: &[u8]) -> Result<(), ClientError> {
     let wire = serde_json::from_slice(payload).map_err(|_| ClientError::InvalidResponse)?;
     if !alcomd_protocol::has_safe_wire_numbers(&wire) {

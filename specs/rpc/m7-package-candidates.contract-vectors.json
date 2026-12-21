@@ -2232,12 +2232,12 @@
                 },
                 {
                     "kind": "rust-test",
-                    "file": "apps/alcomd/src/m7_candidates_rpc.rs",
+                    "file": "apps/alcomd-core/src/m7_candidates_rpc.rs",
                     "symbol": "actual_response_envelope_and_json_escaping_count_toward_limit"
                 },
                 {
                     "kind": "rust-test",
-                    "file": "apps/alcomd/src/m7_candidates_rpc.rs",
+                    "file": "apps/alcomd-core/src/m7_candidates_rpc.rs",
                     "symbol": "raw_whitespace_and_escape_bytes_cannot_bypass_candidate_request_cap"
                 }
             ]

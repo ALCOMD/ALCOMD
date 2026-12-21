@@ -52,7 +52,7 @@ function InstallCliPath: Boolean;
 var Entry, Value, Receipt: String; Kind: Cardinal;
 begin
   Result := False;
-  Entry := ExpandConstant('{app}\bin');
+  Entry := ExpandConstant('{app}');
   if (Pos(';', Entry) <> 0) or (Pos('%', Entry) <> 0) or not ReadPath(Value, Kind) then Exit;
   if ContainsPathEntry(Value, Entry) then begin Result := True; Exit; end;
   if Kind = 0 then begin Receipt := 'missing|' + Entry; Kind := 2; end
@@ -68,7 +68,7 @@ end;
 procedure RemoveCliPath;
 var Entry, Value, Receipt, Token: String; Kind: Cardinal; Position: Integer;
 begin
-  Entry := ExpandConstant('{app}\bin');
+  Entry := ExpandConstant('{app}');
   if not RegQueryStringValue(HKA64, IntegrationKey, 'PathOwner', Receipt) or
     ((Receipt <> 'missing|' + Entry) and (Receipt <> 'existing|' + Entry)) then Exit;
   if not ReadPath(Value, Kind) then begin Log('Cannot read the current PATH; leaving it unchanged.'); Exit; end;

@@ -3,6 +3,25 @@
     "publicationRule": "publish-only-when-backend-capability-is-implemented",
     "groups": [
         {
+            "name": "product-update",
+            "aliases": [],
+            "commands": [
+                {"name": "status", "aliases": []},
+                {"name": "check", "aliases": []},
+                {"name": "download", "aliases": []},
+                {"name": "cancel", "aliases": []},
+                {"name": "install", "aliases": []}
+            ]
+        },
+        {
+            "name": "import",
+            "aliases": [],
+            "commands": [
+                {"name": "preview", "aliases": []},
+                {"name": "apply", "aliases": []}
+            ]
+        },
+        {
             "name": "desktop",
             "aliases": [],
             "commands": [
@@ -182,6 +201,10 @@
             "name": "mcp",
             "aliases": [],
             "commands": [
+                {"name": "stdio", "aliases": []},
+                {"name": "serve", "aliases": []},
+                {"name": "serve-https", "aliases": []},
+                {"name": "connect", "aliases": []},
                 {"name": "runtime", "aliases": []},
                 {"name": "transport", "aliases": []}
             ]

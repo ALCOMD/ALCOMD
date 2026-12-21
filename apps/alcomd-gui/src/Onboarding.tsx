@@ -125,6 +125,7 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
     const [saving, setSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
     const [actionBusy, setActionBusy] = useState(false);
+    const [importReviewed, setImportReviewed] = useState(false);
     const [installing, setInstalling] = useState(false);
     const [installError, setInstallError] = useState<string>();
     const [installOperation, setInstallOperation] = useState<string>();
@@ -318,7 +319,8 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
                                 }}>{t("Continue without VRChat Resources")}</Button>
                             </div>}
                         </div>}
-                        {step === "import" && <SelectiveImportSection onBusyChange={setActionBusy} />}
+                        {step === "import" && <SelectiveImportSection client={client} onboarding
+                            onSettingsApplied={onSettingsApplied} onBusyChange={setActionBusy} onReviewChange={setImportReviewed} />}
                         {step === "unityHub" && snapshot && <UnityHubSettingsSection client={client} snapshot={snapshot} settingsWriter={settingsWriter}
                             onBusyChange={setActionBusy} onDirtyChange={setHubDirty} />}
                         {step === "directories" && snapshot && <>
@@ -345,8 +347,9 @@ function Onboarding({ client, initialStep, onSettingsApplied, progress, save, se
                     <div className="onboarding-forward">
                         <Button type="button" variant="outlined" disabled={navigationBlocked || previousStep === undefined}
                             onClick={() => { if (previousStep !== undefined) jumpTo(previousStep); }}>{t("Previous")}</Button>
-                        <Button type="button" disabled={busy || dirty || (step === "purpose" && purpose === null)} onClick={next}>
-                            {t(finalStep ? "Finish" : "Next")}
+                        <Button type="button" variant={importReviewed ? "text" : "filled"}
+                            disabled={busy || dirty || (step === "purpose" && purpose === null)} onClick={next}>
+                            {t(finalStep ? "Finish" : importReviewed ? "Skip import" : "Next")}
                         </Button>
                     </div>
                 </div>

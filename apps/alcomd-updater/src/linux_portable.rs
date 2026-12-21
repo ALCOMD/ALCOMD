@@ -23,7 +23,7 @@ use crate::{
 
 #[path = "linux_portable_update.rs"]
 mod update;
-pub use update::apply_portable_update;
+pub use update::{apply_portable_update, lock_core};
 #[path = "linux_portable_cli.rs"]
 mod cli;
 pub use cli::{PortableCliAction, PortableCliStatus, portable_cli, start_portable_cli_if_selected};
@@ -106,14 +106,6 @@ pub(super) fn mounted_release() -> anyhow::Result<(PathBuf, PortableImage, Verif
     let verified =
         verify_installed_release(&runtime, Target::Linux, &env!("CARGO_PKG_VERSION").parse()?)?;
     Ok((runtime, image, verified))
-}
-
-pub(super) fn runtime_in_image(mount: &Path, version: &str) -> PathBuf {
-    mount
-        .join("usr/lib")
-        .join(CORE_EXECUTABLE_NAME)
-        .join("runtime")
-        .join(version)
 }
 
 fn register_image(

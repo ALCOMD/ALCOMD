@@ -4,10 +4,10 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
-$daemonPath = (Resolve-Path -LiteralPath (Join-Path $BinDirectory "alcomd.exe")).Path
-$cliPath = (Resolve-Path -LiteralPath (Join-Path $BinDirectory "alcomd-cli.exe")).Path
+$daemonPath = (Resolve-Path -LiteralPath (Join-Path $BinDirectory "alcomd-core.exe")).Path
+$cliPath = (Resolve-Path -LiteralPath (Join-Path $BinDirectory "alcomd.exe")).Path
 $existing = @(
-    Get-Process -Name "alcomd" -ErrorAction SilentlyContinue |
+    Get-Process -Name "alcomd-core" -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $daemonPath }
 )
 if ($existing.Count -ne 0) {
@@ -28,7 +28,7 @@ function Assert-TestDataDirectory {
     }
 }
 function Get-TestDaemons {
-    Get-CimInstance Win32_Process -Filter "Name='alcomd.exe'" |
+    Get-CimInstance Win32_Process -Filter "Name='alcomd-core.exe'" |
         Where-Object { $_.ExecutablePath -eq $daemonPath -and $_.CommandLine -match [regex]::Escape($dataDirectory) } |
         ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
 }

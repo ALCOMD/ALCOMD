@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(source.matches("<Application ").count(), 1);
         assert!(source.contains("<Application Id=\"Desktop\""));
         assert!(source.contains("Category=\"windows.appExecutionAlias\""));
-        assert!(source.contains("<desktop:ExecutionAlias Alias=\"alcomd-cli.exe\""));
+        assert!(source.contains("<desktop:ExecutionAlias Alias=\"alcomd.exe\""));
         Ok(())
     }
 }

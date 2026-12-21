@@ -17,6 +17,7 @@ pub use alcomd_domain::{
 use serde::{Deserialize, Serialize};
 
 mod external_write;
+pub mod product_update;
 mod project_inventory;
 pub use external_write::*;
 pub use project_inventory::*;
@@ -33,6 +34,9 @@ mod m5;
 mod m5_backup;
 mod m6;
 mod m7_candidate_bulk;
+pub use m7_candidate_bulk::{
+    CandidateBulkAction, CandidateBulkActions, CandidateBulkExclusion, CandidateBulkIntent,
+};
 mod m7_candidates;
 mod m7_candidates_types;
 mod m7_copy;
@@ -1285,6 +1289,34 @@ pub struct AccessContext {
     actor: String,
     permissions: HashSet<Permission>,
     mcp_identity: bool,
+}
+
+/// Account data requested by a manual import. Select permissions before opening the source.
+#[derive(Clone, Copy)]
+pub enum ImportScope {
+    Projects,
+    Resources,
+    Preferences,
+    Templates,
+}
+
+impl ImportScope {
+    pub fn authorize(self, access: &AccessContext, apply: bool) -> Result<(), ApplicationError> {
+        use Permission::*;
+        let (read, write): (&[Permission], &[Permission]) = match self {
+            Self::Projects => (&[ProjectsRead, UnityRead], &[ProjectsManage, UnityManage]),
+            Self::Resources => (
+                &[RepositoriesRead, PackagesRead],
+                &[RepositoriesManage, PackagesManage],
+            ),
+            Self::Preferences => (&[SettingsRead], &[SettingsManage]),
+            Self::Templates => (&[ProjectsRead], &[ProjectsManage, OperationsRead]),
+        };
+        for permission in read.iter().chain(if apply { write } else { &[] }) {
+            access.require(*permission)?;
+        }
+        Ok(())
+    }
 }
 
 impl AccessContext {
@@ -2941,11 +2973,7 @@ fn require_m3(access: &AccessContext, permission: Permission) -> Result<(), M3Er
 }
 
 fn validate_m3_limit(limit: u32) -> Result<(), M3Error> {
-    if (1..=1_000).contains(&limit) {
-        Ok(())
-    } else {
-        Err(M3Error::new(M3ErrorCode::Internal))
-    }
+    validate_limit(limit).map_err(|_| M3Error::new(M3ErrorCode::InvalidInput))
 }
 
 fn m3_time_ms() -> Result<u64, M3Error> {

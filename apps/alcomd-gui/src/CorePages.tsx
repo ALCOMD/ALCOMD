@@ -2421,7 +2421,7 @@ function OperationResultLinks({ navigate, operation }: { navigate(path: string):
     </div>;
 }
 
-export function AboutPage({ client }: PageProps) {
+export function AboutPage({ client, onSettingsApplied }: PageProps & { onSettingsApplied(value: SettingsGetResult): void }) {
     const { t } = useTranslation();
     const deadline = useContext(PageReadContext)?.deferUntil;
     const initialStatus = usePageReadPromise("about.status", () => client.systemStatus());
@@ -2433,8 +2433,8 @@ export function AboutPage({ client }: PageProps) {
             <LocalPageReadContext.Provider value={true}>
                 <ResourcePage initialRequest={initialStatus} initialDeadline={deadline} load={load} loading={<PageLoadingState title={t("Loading page…")} delayed />}>{(status) => <dl className="detail-grid"><Detail label={t("Daemon")} value={status.daemonVersion} /><Detail label="RPC" value={`v${status.rpcVersion}`} /><Detail label={t("State")} value={humanize(t, status.state)} /></dl>}</ResourcePage>
             </LocalPageReadContext.Provider>
-            <ProductUpdateSection client={client} />
-            <SelectiveImportSection />
+            <ProductUpdateSection />
+            <SelectiveImportSection client={client} onSettingsApplied={onSettingsApplied} />
             <PortableCliSection />
             <section className="notice-card"><h2>{t("Licenses")}</h2><p>{t("ALCOMD source is licensed under AGPL-3.0-only.")}</p><p><Translated message="The canonical third-party dependency notice source is {file} in the product distribution." values={{ file: <code>THIRD_PARTY_NOTICES.md</code> }} /></p></section>
         </ScrollArea>

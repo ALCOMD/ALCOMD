@@ -1,6 +1,6 @@
 # 手动来源导入
 
-普通 v4 中的 `alcomd-importer` 提供手动 `select` 预览与确认，支持 v3、ALCOM、VCC。来源目录只读，业务写入通过 Core 现有用例完成。重复对象跳过、冲突保留 v4，手动导入不卸载或清理来源，也不执行替换升级。
+普通 v4 中的 Core 导入用例提供手动预览与确认，支持 v3、ALCOM、VCC。来源目录只读，业务写入通过 Core 现有用例完成。重复对象跳过、冲突保留 v4，手动导入不卸载或清理来源，也不执行替换升级。
 
 ALCOMD3 3.5.0 的一次性交接程序负责验签和部署普通 4.0.0 安装包、转换旧资料、恢复和已批准的旧实例清理。配对 v4 的现行格式初始化器随 3.5.0 交付。迁入原 v3 仓库的断言继续验证原功能与安全边界。[获批交接合同](../../docs/exec-plans/M12-v35-handoff-contract.md)
 
@@ -14,21 +14,21 @@ ALCOMD3 3.5.0 的一次性交接程序负责验签和部署普通 4.0.0 安装�
 | ALCOMD3 2.1.0 Beta | 包含 `vrc-get/` 的 ALCOMD3 数据根 | `settings`、`theme`、`templates` |
 | ALCOMD3 3.4.0 / 3.5.0 同结构资料 | 已发布版的本账号数据根 | `projects`、`resources`、`templates` |
 
-先预览并审查所选类别的摘要，再传入该次输出的 `planDigest` 确认执行。预览只读取所选来源及类别。应用前按同一来源和类别重算摘要，匹配后连接当前系统用户已经运行的 Core。
+先预览并审查所选类别的摘要，再传入该次输出的 `planDigest` 确认执行。预览只读取所选来源及类别。应用前按同一来源和类别重算摘要，匹配后执行所选业务。
 
 ```text
-alcomd-importer select --source vcc --source-root <绝对源目录> --category projects
-alcomd-importer select --source vcc --source-root <绝对源目录> --category projects --apply-plan <planDigest>
-alcomd-importer select --source alcomd3-beta --source-root <绝对源目录> --category theme
-alcomd-importer select --source alcomd3 --source-root <绝对源目录> --category resources
-alcomd-importer select --source vrc-get --source-root <VRChatCreatorCompanion绝对目录> --category templates
+alcomd import preview --source vcc --source-root <绝对源目录> --category projects
+alcomd import apply --source vcc --source-root <绝对源目录> --category projects --plan-digest <planDigest> --yes
+alcomd import preview --source alcomd3-beta --source-root <绝对源目录> --category theme
+alcomd import preview --source alcomd3 --source-root <绝对源目录> --category resources
+alcomd import preview --source vrc-get --source-root <VRChatCreatorCompanion绝对目录> --category templates
 ```
 
 - `projects` 从 `settings.json` 和存在时的 `vcc.liteDb` 读取项目及 Unity 登记。已有项目登记保持原样。对本次新登记的项目保留受支持的收藏及显式 Unity 启动参数。登记时间与安装信息由 Core 根据验收时间和实际文件记录。
 - `resources` 登记 `settings.json` 中的无认证仓库和本地包。源仓库带认证时，此类别拒绝执行。
 - `settings` 按当前修订更新在源中识别到的语言、全屏、VCC 链接、动效、备份压缩和默认 Unity 参数。VCC 与旧 ALCOM 的 `settings.json` 还可提供预发布包显示、默认项目目录和备份目录。
 - `theme` 按当前修订更新外观模式。`settings` 和 `theme` 均保留导入字段之外的设置。
-- `templates` 从 VCC 的 `Templates/` 工程目录或旧 ALCOM、Beta 的 `vrc-get/templates/` 导入。只登记当前 Core 支持的模板，已有不同内容的同标识模板保留原样。存档模板 Apply 需要提供源目录之外的 `--staging-directory <绝对目录>`。重试复用该目录和原摘要，等任务结束后可清理转换副本。
+- `templates` 从 VCC 的 `Templates/` 工程目录或旧 ALCOM、Beta 的 `vrc-get/templates/` 导入。只登记当前 Core 支持的模板，已有不同内容的同标识模板保留原样。Core 按预览摘要在账号数据目录中暂存归档，重试复用同一目录，成功后清理已核验的文件。
 
 正式 3.4.0 的选择性导入从 `settings.json` 和已检查点的 `vcc.liteDb` 读取项目及 Unity 登记，仓库只选择不含认证头的条目，本地包按既有目录登记。模板读取 `templates/` 与 `vrc-get/templates/`。它不导入默认项目或备份目录、设置、主题、凭据、外部 MCP 配置，也不卸载来源。当前 vrc-get 的新选择性入口同样过滤认证仓库，且不导入设置或主题。自动替换升级由 3.5.0 的一次性交接程序发起。
 

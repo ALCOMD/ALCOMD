@@ -285,14 +285,14 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),
     )
     .await
     .expect("start owned test daemon");
-    let mut client = connect_with_retry(config.clone().with_client_name("alcomd-cli")).await;
+    let mut client = connect_with_retry(config.clone().with_client_name("alcomd")).await;
     let mut log_reader = connect_with_retry(config.with_client_name("alcomd-gui")).await;
 
     let registered = client
@@ -320,7 +320,7 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
         ["inspect_project", "registered"]
     );
     assert!(first_logs.entries.iter().all(
-        |entry| entry.actor == "Local IPC · alcomd-cli" && entry.action == "projects.register"
+        |entry| entry.actor == "Local IPC · alcomd" && entry.action == "projects.register"
     ));
     assert_eq!(
         first_logs.entries[0].execution_id,
@@ -376,12 +376,12 @@ async fn project_and_repository_read_slice_round_trips_without_source_writes() {
     assert_eq!(failure.entries[0].actor, "Local IPC · alcomd-gui");
     assert_eq!(
         failure.actors,
-        ["Local IPC · alcomd-cli", "Local IPC · alcomd-gui"]
+        ["Local IPC · alcomd", "Local IPC · alcomd-gui"]
     );
     let cli_logs = log_reader
         .logs_read(alcomd_protocol::LogsReadParams {
             filter: Some(alcomd_protocol::LogFilter {
-                actor: Some("Local IPC · alcomd-cli".to_owned()),
+                actor: Some("Local IPC · alcomd".to_owned()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -616,14 +616,14 @@ async fn projects_with_or_without_sdk_initialize_an_empty_vpm_manifest_over_nati
 
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(Arc::clone(&shutdown)),
     )
     .await
     .expect("start isolated Core");
-    let mut client = connect_with_retry(config.with_client_name("alcomd-cli")).await;
+    let mut client = connect_with_retry(config.with_client_name("alcomd")).await;
     let registered = client
         .project_register(ProjectRegisterParams {
             source: ProjectSource::Absolute {

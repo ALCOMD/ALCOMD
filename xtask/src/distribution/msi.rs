@@ -4,10 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use alcomd_updater::distribution::{
-    Candidate, MANIFEST_NAME, SIGNATURE_NAME, VerifiedRuntime, WINDOWS_CRT_COMPANION_FILE,
-    WINDOWS_CRT_FILE,
-};
+use alcomd_updater::distribution::{Candidate, MANIFEST_NAME, SIGNATURE_NAME, VerifiedRuntime};
 use alcomd_updater::hash_exact;
 use anyhow::{Context, ensure};
 
@@ -68,18 +65,6 @@ pub(super) fn export(
             &preflight_target,
         )?;
     }
-    let bin = layout.join("bin");
-    fs::create_dir(&bin)?;
-    let cli = format!("{}.exe", product.binaries.cli);
-    for relative in [cli.as_str(), WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE] {
-        // Synthetic manifests omit the app-local CRT; release manifests require both files.
-        if release.is_none() && verified.file_sha256(relative).is_none() {
-            continue;
-        }
-        let path = bin.join(relative);
-        copy_component(&runtime.join(relative), &path)?;
-        verified.verify_copy(relative, &path)?;
-    }
     let source = authoring(product, candidate, verified, release.is_none())?;
     publish_file(layout, AUTHORING, source.as_bytes())
 }
@@ -89,7 +74,6 @@ pub(super) fn verify_asset(
     asset: &Path,
     inspection: &Path,
     layout: &Path,
-    product: &ProductConfig,
     candidate: &Candidate,
     readback: Readback<'_>,
 ) -> anyhow::Result<()> {
@@ -130,15 +114,10 @@ pub(super) fn verify_asset(
             verified.verify_copy(relative, &extracted)?;
         }
     }
-    let cli = format!("{}.exe", product.binaries.cli);
-    for (index, relative) in [cli.as_str(), WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE]
-        .into_iter()
-        .enumerate()
-    {
-        if !readback.variant.is_fixture() || verified.file_sha256(relative).is_some() {
-            verified.verify_copy(relative, &files.join(format!("StableFile{index}")))?;
-        }
-    }
+    ensure!(
+        fs::read_dir(&files)?.collect::<Result<Vec<_>, _>>()?.len() == verified.files().count() + 2,
+        "unexpected MSI payload file count"
+    );
     verify_same_file(
         &layout.join(PREFLIGHT_BINARY),
         &contents.join("Binary/ALCOMDPreflight"),
@@ -204,25 +183,6 @@ fn authoring(
     let gui_id = binary_ids
         .get(gui.as_str())
         .context("MSI payload has no desktop executable")?;
-    let mut stable_components = String::new();
-    let cli = format!("{}.exe", product.binaries.cli);
-    for (index, relative) in [cli.as_str(), WINDOWS_CRT_FILE, WINDOWS_CRT_COMPANION_FILE]
-        .into_iter()
-        .enumerate()
-        .filter(|(_, name)| !fixture || verified.file_sha256(name).is_some())
-    {
-        writeln!(
-            stable_components,
-            r#"                <Component Id="StableComponent{index}" Guid="*" Bitness="always64">
-                    <File Id="StableFile{index}" Source="bin\{}" KeyPath="yes" />
-                </Component>"#,
-            xml(relative)
-        )?;
-        writeln!(
-            references,
-            r#"            <ComponentRef Id="StableComponent{index}" />"#
-        )?;
-    }
     let install_name = xml(&format!("{} MSI", product.identity.install_directory));
     let display = if fixture {
         format!("{} Packaging Fixture", product.product.display_name)
@@ -230,8 +190,10 @@ fn authoring(
         product.product.display_name.clone()
     };
     let display = xml(&display);
+    let aumid = xml(&product.identity.windows_aumid);
     let publisher = xml(&product.product.publisher_name);
     let version = msi_version(&candidate.version)?;
+    let display_version = xml(&candidate.version.to_string());
     let upgrade_code = xml(&product.identity.windows_msi_upgrade_code);
     let family = xml(&product.product.family_name);
     let mut association_registry = String::new();
@@ -260,7 +222,10 @@ fn authoring(
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
     <Package Name="{display}" Manufacturer="{publisher}" Version="{version}"
         UpgradeCode="{upgrade_code}" Scope="perUserOrMachine" InstallerVersion="500">
-        <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of {display} is already installed." />
+        <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" MigrateFeatures="yes" DowngradeErrorMessage="A newer version of {display} is already installed." />
+        <Property Id="ALCOMD_UPDATE" Secure="yes" />
+        <Launch Condition="NOT ALCOMD_UPDATE OR (WIX_UPGRADE_DETECTED AND ((ALCOMD_USER_MSI_ROOT AND (NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER))) OR (ALCOMD_MACHINE_MSI_ROOT AND (ALLUSERS = 1 OR (ALLUSERS = 2 AND NOT MSIINSTALLPERUSER)))))"
+            Message="The existing {display} installation could not be found in this scope. Open the installed app and check for updates again." />
         <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
         <!-- WindowsBuild can report 9600 on Windows 11. Read the OS build from the native HKLM view. -->
         <Launch Condition="Installed OR (VersionNT64 AND MsiNTProductType = 1 AND ALCOMD_OS_BUILD &gt;= 22000)"
@@ -284,25 +249,46 @@ fn authoring(
             <Directory Id="ALCOMDROOT" Name="{install_name}">
                 <Component Id="DesktopAssociations" Guid="*" Bitness="always64">
 {association_registry}                </Component>
-                <Directory Id="RuntimeContainer" Name="runtime">
-{runtime_components}                    <Directory Id="RuntimeLicenses" Name="licenses">
-{license_components}                    </Directory>
-                </Directory>
-                <Directory Id="StableBin" Name="bin">
-{stable_components}                </Directory>
+{runtime_components}                <Directory Id="RuntimeLicenses" Name="licenses">
+{license_components}                </Directory>
+                <Component Id="UserPath" Guid="*" Bitness="always64" Condition="NOT ALLUSERS">
+                    <RegistryValue Root="HKCU" Key="Software\{publisher}\{family}\Msi" Name="UserPath" Type="string" Value="[ALCOMDROOT]" KeyPath="yes" />
+                    <Environment Id="AddUserPath" Name="PATH" Action="set" Part="last" Value="[ALCOMDROOT]" System="no" />
+                </Component>
+                <Component Id="MachinePath" Guid="*" Bitness="always64" Condition="ALLUSERS = 1">
+                    <RegistryValue Root="HKLM" Key="Software\{publisher}\{family}\Msi" Name="MachinePath" Type="string" Value="[ALCOMDROOT]" KeyPath="yes" />
+                    <Environment Id="AddMachinePath" Name="PATH" Action="set" Part="last" Value="[ALCOMDROOT]" System="yes" />
+                </Component>
             </Directory>
         </StandardDirectory>
         <StandardDirectory Id="ProgramMenuFolder">
+            <Component Id="StartMenuShortcut" Guid="*" Bitness="always64">
+                <RemoveFile Id="ReplaceStartMenuLink" Name="{display}.lnk" On="install" />
+                <Shortcut Id="LaunchFromMenu" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="ALCOMDROOT">
+                    <ShortcutProperty Key="System.AppUserModel.ID" Value="{aumid}" />
+                </Shortcut>
+                <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" Type="string" Value="[ALCOMDROOT]" KeyPath="yes" />
+            </Component>
+        </StandardDirectory>
+        <StandardDirectory Id="DesktopFolder">
             <Component Id="DesktopShortcut" Guid="*" Bitness="always64">
-                <Shortcut Id="LaunchALCOMD" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="RuntimeContainer" />
+                <RemoveFile Id="ReplaceDesktopLink" Name="{display}.lnk" On="install" />
+                <Shortcut Id="LaunchFromDesktop" Name="{display}" Target="[#{gui_id}]" WorkingDirectory="ALCOMDROOT">
+                    <ShortcutProperty Key="System.AppUserModel.ID" Value="{aumid}" />
+                </Shortcut>
                 <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
-                <RegistryValue Root="HKMU" Key="Software\{publisher}\{family}\Msi" Name="InstallRoot" Type="string" Value="[ALCOMDROOT]" />
             </Component>
         </StandardDirectory>
         <Feature Id="Product" Title="{display}" Level="1" AllowAbsent="no">
             <ComponentRef Id="DesktopAssociations" />
-            <ComponentRef Id="DesktopShortcut" />
+            <ComponentRef Id="StartMenuShortcut" />
+            <ComponentRef Id="UserPath" />
+            <ComponentRef Id="MachinePath" />
 {references}        </Feature>
+        <Feature Id="DesktopIcon" Title="Desktop shortcut" Level="1" AllowAdvertise="no">
+            <ComponentRef Id="DesktopShortcut" />
+        </Feature>
+        <Property Id="ALCOMD_DESKTOP_ICON" Value="1" />
         <SetProperty Id="ARPINSTALLLOCATION" Value="[ALCOMDROOT]" After="CostFinalize" Sequence="execute" />
         <Property Id="ALCOMDROOT" Secure="yes" />
         <Property Id="ALCOMD_USER_MSI_ROOT" Secure="yes">
@@ -320,25 +306,36 @@ fn authoring(
             Condition="WIX_UPGRADE_DETECTED AND ALCOMD_MACHINE_MSI_ROOT AND NOT ALCOMD_USER_MSI_ROOT" />
 
         <Binary Id="ALCOMDPreflight" SourceFile="{PREFLIGHT_BINARY}" />
+        <CustomAction Id="VerifyMenuLink" BinaryRef="ALCOMDPreflight" Execute="deferred" Impersonate="yes" Return="check"
+            ExeCommand="verify-msi-shortcut &quot;[ProgramMenuFolder]{display}.lnk&quot; &quot;[#{gui_id}]&quot;" />
+        <CustomAction Id="VerifyDesktopLink" BinaryRef="ALCOMDPreflight" Execute="deferred" Impersonate="yes" Return="check"
+            ExeCommand="verify-msi-shortcut &quot;[DesktopFolder]{display}.lnk&quot; &quot;[#{gui_id}]&quot;" />
         <CustomAction Id="CheckUserInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --interactive" Return="check" />
         <CustomAction Id="CheckMachineInteractive" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --machine --interactive" Return="check" />
         <CustomAction Id="CheckUserExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight}" Return="check" />
         <CustomAction Id="CheckMachineExecute" BinaryRef="ALCOMDPreflight" ExeCommand="{preflight} --machine" Return="check" />
+        <CustomAction Id="PrepareMsiUpdate" BinaryRef="ALCOMDPreflight" ExeCommand="windows-install-root --action prepare-msi-update --root &quot;[ALCOMDROOT].&quot;" Return="check" />
+        <CustomAction Id="CheckUpdatePrograms" BinaryRef="ALCOMDPreflight" ExeCommand="windows-install-root --action check-programs --root &quot;[ALCOMDROOT].&quot;" Return="check" />
 
         <Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />
         <CustomAction Id="ClearLocalData" BinaryRef="ALCOMDPreflight" ExeCommand="clear-local-data &quot;[UserSID]&quot;" Return="check" />
         <InstallUISequence>
             <Show Dialog="RemoveInstalled" Before="RepairInstalled" Condition="Installed AND UILevel = 5 AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT PATCH AND NOT REINSTALL" />
-            <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND UILevel = 5" />
+            <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND NOT ALCOMD_UPDATE AND UILevel = 5" />
             <Show Dialog="RepairInstalled" Before="SelectScope"
                 Condition="Installed AND UILevel = 5 AND NOT REMOVE AND NOT REINSTALL AND NOT PATCH AND NOT ADDLOCAL AND NOT ADDSOURCE AND NOT ADVERTISE" />
-            <Show Dialog="SelectInstallDirectory" After="CostFinalize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel = 5" />
-            <Custom Action="CheckUserInteractive" After="SelectInstallDirectory" Condition="UILevel = 5 AND ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+            <Show Dialog="SelectInstallDirectory" After="MigrateFeatureStates" Condition="NOT Installed AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED AND UILevel = 5" />
+            <Show Dialog="ConfirmUpdate" After="SelectInstallDirectory" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED AND UILevel = 5" />
+            <Custom Action="CheckUserInteractive" After="ConfirmUpdate" Condition="UILevel = 5 AND ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
             <Custom Action="CheckMachineInteractive" After="CheckUserInteractive" Condition="UILevel = 5 AND ALLUSERS = 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+            <Custom Action="PrepareMsiUpdate" After="CheckMachineInteractive" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED AND UILevel = 5" />
         </InstallUISequence>
         <InstallExecuteSequence>
+            <Custom Action="VerifyMenuLink" After="CreateShortcuts" Condition="$StartMenuShortcut = 3" />
+            <Custom Action="VerifyDesktopLink" After="VerifyMenuLink" Condition="$DesktopShortcut = 3" />
             <Custom Action="CheckUserExecute" After="InstallValidate" Condition="ALLUSERS &lt;&gt; 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
             <Custom Action="CheckMachineExecute" After="CheckUserExecute" Condition="ALLUSERS = 1 AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+            <Custom Action="CheckUpdatePrograms" After="CheckMachineExecute" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED" />
             <Custom Action="ClearLocalData" After="InstallFinalize" Condition="Installed AND REMOVE ~= &quot;ALL&quot; AND ALCOMD_DELETE_LOCAL_DATA = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT WIX_UPGRADE_DETECTED AND NOT REINSTALL AND NOT PATCH" />
         </InstallExecuteSequence>
 
@@ -369,12 +366,15 @@ fn authoring(
                 <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="29"
                     Text="Choose where to install {display}. Existing unrelated files will be kept." />
                 <Control Id="Path" Type="PathEdit" X="16" Y="54" Width="259" Height="18" Property="ALCOMDROOT" />
+                <Control Id="DesktopIcon" Type="CheckBox" X="16" Y="79" Width="326" Height="18" Property="ALCOMD_DESKTOP_ICON" CheckBoxValue="1" Text="Create a desktop shortcut" />
                 <Control Id="Browse" Type="PushButton" X="285" Y="52" Width="61" Height="23" Text="Browse…">
                     <Publish Event="SpawnDialog" Value="BrowseInstallDirectory" />
                 </Control>
                 <Control Id="Install" Type="PushButton" X="214" Y="105" Width="61" Height="23" Default="yes" Text="Install">
                     <Publish Event="SetTargetPath" Value="ALCOMDROOT" Order="1" />
-                    <Publish Event="EndDialog" Value="Return" Order="2" />
+                    <Publish Event="AddLocal" Value="DesktopIcon" Order="2" Condition="ALCOMD_DESKTOP_ICON" />
+                    <Publish Event="Remove" Value="DesktopIcon" Order="3" Condition="NOT ALCOMD_DESKTOP_ICON" />
+                    <Publish Event="EndDialog" Value="Return" Order="4" />
                 </Control>
                 <Control Id="Cancel" Type="PushButton" X="285" Y="105" Width="61" Height="23" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit" />
@@ -405,6 +405,17 @@ fn authoring(
                     <Publish Event="EndDialog" Value="Return" Order="2" />
                 </Control>
                 <Control Id="Cancel" Type="PushButton" X="285" Y="120" Width="61" Height="23" Cancel="yes" Default="yes" Text="Cancel">
+                    <Publish Event="EndDialog" Value="Exit" />
+                </Control>
+            </Dialog>
+            <Dialog Id="ConfirmUpdate" Width="360" Height="148" Title="Update {display}">
+                <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="42"
+                    Text="Setup will ask {display} to close before updating to {display_version}. Your installation folder, user scope and application data will be kept." />
+                <Control Id="Location" Type="Text" X="16" Y="60" Width="328" Height="44" Text="[ALCOMDROOT]" />
+                <Control Id="Update" Type="PushButton" X="214" Y="112" Width="61" Height="23" Text="Update">
+                    <Publish Event="EndDialog" Value="Return" />
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="285" Y="112" Width="61" Height="23" Default="yes" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>

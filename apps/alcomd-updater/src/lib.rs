@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 pub mod distribution;
 pub mod product_update;
+pub mod session;
 
 #[cfg(target_os = "linux")]
 mod command;
@@ -21,8 +22,8 @@ pub(crate) use command::run_command;
 mod linux_portable;
 #[cfg(target_os = "linux")]
 pub use linux_portable::{
-    PortableCliAction, PortableCliStatus, apply_portable_update, portable_cli, start_portable,
-    start_portable_cli_if_selected,
+    PortableCliAction, PortableCliStatus, apply_portable_update, lock_core, portable_cli,
+    start_portable, start_portable_cli_if_selected,
 };
 #[cfg(windows)]
 mod windows_installation;
@@ -98,7 +99,7 @@ struct SignedFile {
     sha256: String,
 }
 
-const RUNTIME_BINARY_ROLES: &[&str] = &["daemon", "gui", "cli", "mcp", "updater", "importer"];
+const RUNTIME_BINARY_ROLES: &[&str] = &["daemon", "gui", "cli", "updater"];
 
 /// Requires the product release public key embedded by the distribution builder.
 fn release_trust() -> anyhow::Result<VerifyingKey> {

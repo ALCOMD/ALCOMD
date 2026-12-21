@@ -32,7 +32,7 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     );
 
     let (stop, stopped) = oneshot::channel();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         DataConfig::isolated(state.clone()),
         async {
@@ -329,15 +329,12 @@ async fn mcp_project_paths_are_direct_and_copy_rechecks_its_persisted_destinatio
     stop.send(()).expect("stop");
     daemon.await.expect("join").expect("shutdown");
     let (stop, stopped) = oneshot::channel();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(state),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(state), async {
             let _ = stopped.await;
-        },
-    )
-    .await
-    .expect("reopen durable plan");
+        })
+        .await
+        .expect("reopen durable plan");
     let mut reconnected = AlcomdClient::connect(actor_config.clone())
         .await
         .expect("second actor connection");

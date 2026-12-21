@@ -40,6 +40,8 @@ export const SDK_METHODS = {
     "extensions.planUninstall": "write",
     "extensions.planUpdate": "write",
     "extensions.update": "write",
+    "import.apply": "write",
+    "import.preview": "read",
     "logs.read": "read",
     "mcp.runtime.snapshot": "read",
     "mcp.transport.snapshot": "read",
@@ -61,6 +63,11 @@ export const SDK_METHODS = {
     "packages.userPackages.refresh": "write",
     "packages.userPackages.register": "write",
     "packages.userPackages.unregister": "write",
+    "productUpdate.cancel": "write",
+    "productUpdate.check": "write",
+    "productUpdate.download": "write",
+    "productUpdate.install": "write",
+    "productUpdate.status": "read",
     "projectTemplates.edit": "write",
     "projectTemplates.export": "write",
     "projectTemplates.get": "read",
@@ -267,6 +274,8 @@ export interface NativeRpcMethods {
     "extensions.planUninstall": { params: ExtensionPlanUninstallParams; result: Types.ExtensionPlanResult };
     "extensions.planUpdate": { params: Types.ExtensionPlanUpdateParams; result: Types.ExtensionPlanResult };
     "extensions.update": { params: ExtensionUpdateParams; result: Types.ExtensionOperationResult };
+    "import.apply": { params: Types.ImportApplyParams; result: Types.ImportApplyResult };
+    "import.preview": { params: Types.ImportPreviewParams; result: Types.ImportPreviewResult };
     "logs.read": { params: Types.LogsReadParams; result: Types.LogsReadResult };
     "mcp.runtime.snapshot": { params: Observers.RuntimeParams; result: Observers.RuntimeSnapshot };
     "mcp.transport.snapshot": { params: Observers.TransportQuery; result: Observers.TransportSnapshot };
@@ -288,6 +297,11 @@ export interface NativeRpcMethods {
     "packages.userPackages.refresh": { params: UserPackageMutationParams; result: Types.UserPackageWriteResult };
     "packages.userPackages.register": { params: UserPackageRegisterParams; result: Types.UserPackageWriteResult };
     "packages.userPackages.unregister": { params: UserPackageMutationParams; result: Types.UserPackageUnregisterResult };
+    "productUpdate.cancel": { params: EmptyParams; result: Types.ProductUpdateStatus };
+    "productUpdate.check": { params: EmptyParams; result: Types.ProductUpdateStatus };
+    "productUpdate.download": { params: Types.ProductUpdateDownloadParams; result: Types.ProductUpdateStatus };
+    "productUpdate.install": { params: Types.ProductUpdateInstallParams; result: Types.ProductUpdateStatus };
+    "productUpdate.status": { params: EmptyParams; result: Types.ProductUpdateStatus };
     "projectTemplates.edit": { params: Types.ProjectTemplateEditParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.export": { params: Types.ProjectTemplatesExportParams; result: Types.ProjectTemplatesSaveResult };
     "projectTemplates.get": { params: Types.ProjectTemplateGetParams; result: Types.ProjectTemplateGetResult };

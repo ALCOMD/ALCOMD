@@ -6,12 +6,10 @@ readonly REQUIRED_ARCHITECTURE="arm64"
 readonly REQUIRED_DEPLOYMENT_TARGET="11.0"
 readonly RELEASE_DIRECTORY="target/release"
 readonly EXPECTED_BINARIES=(
-    alcomd
+    alcomd-core
     alcomd-api
-    alcomd-cli
+    alcomd
     alcomd-gui
-    alcomd-mcp
-    alcomd-importer
     alcomd-sdk-bridge
     alcomd-updater
 )

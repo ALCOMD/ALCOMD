@@ -496,53 +496,15 @@ mod tests {
     #[test]
     #[ignore = "requires the hosted arm64 release executables and hdiutil"]
     fn packaged_dmg_round_trips_the_full_arm64_payload() -> anyhow::Result<()> {
-        use alcomd_updater::distribution::{
-            MANIFEST_NAME, SIGNATURE_NAME, Target, prepare_fixture,
-        };
-        use ed25519_dalek::SigningKey;
+        use crate::distribution::{hosted, native_package, package};
+        use alcomd_updater::distribution::Target;
 
-        use crate::distribution::{
-            FIXTURE_KEY, build, create_fixture, native_package, package, runtime_binaries,
-            sign_fixture,
-        };
-
-        let root = crate::workspace_root();
-        let product: ProductConfig = toml::from_str(include_str!("../../../alcomd.product.toml"))?;
-        let candidate = Candidate {
-            version: product.product.version.parse()?,
-            target: Target::MacOs,
-            source_commit: "0".repeat(40),
-        };
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
-        let fixture = temp.path().join("signed fixture");
         let layout = temp.path().join("layout");
         let asset = temp.path().join("product fixture.dmg");
-        fs::create_dir(&fixture)?;
-        create_fixture(&fixture, &product, &candidate)?;
-        fs::remove_file(fixture.join(MANIFEST_NAME))?;
-        fs::remove_file(fixture.join(SIGNATURE_NAME))?;
-        for binary in runtime_binaries(&product) {
-            fs::remove_file(fixture.join(binary))?;
-            copy_component(
-                &root.join("target/release").join(binary),
-                &fixture.join(binary),
-            )?;
-        }
-        build::check_platform_baseline(
-            &root,
+        let (product, candidate, manifest) = hosted::export(
             &layout,
-            candidate.target,
-            runtime_binaries(&product).map(|binary| fixture.join(binary)),
-        )?;
-        let bytes = prepare_fixture(&fixture, &candidate)?;
-        sign_fixture(&fixture, &bytes, &SigningKey::from_bytes(&FIXTURE_KEY))?;
-
-        let manifest = package::export(
-            &root,
-            &fixture,
-            &layout,
-            &product,
-            &candidate,
+            Target::MacOs,
             package::Format::Dmg,
             Variant::Fixture,
         )?;
@@ -559,6 +521,7 @@ mod tests {
         )?;
         let (size, digest) = native_package::measure_asset(&asset, package::Format::Dmg)?;
         assert!(size > 512);
+        hosted::report_size(size);
         println!("Verified arm64 DMG fixture ({size} bytes, SHA-256 {digest})");
         Ok(())
     }

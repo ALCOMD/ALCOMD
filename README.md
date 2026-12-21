@@ -24,9 +24,9 @@ vrc-get 的源码。
 
 ## 架构一句话
 
-`alcomd` 是唯一状态持有者和项目写入者。GUI、CLI、MCP、Local API、第三方应用和扩展都通过同一套 ALCOMD RPC 与应用用例访问核心。
+`alcomd-core` 是唯一状态持有者和项目写入者。GUI、CLI、MCP、Local API、第三方应用和扩展都通过同一套 ALCOMD RPC 与应用用例访问核心。
 
-MCP 协议由独立的 `alcomd-mcp` 提供。MCP 管理 GUI 与 Discord Rich Presence 分别作为第一方扩展实现，并且只能使用与第三方扩展相同的公开 Extension API、权限和沙箱。
+运行 `alcomd mcp stdio` 可直接连接 AI 客户端。MCP 与 CLI 共用客户端程序，分别启动独立进程。
 
 ## 开始前
 
@@ -105,6 +105,6 @@ vrc-get 不是代码上游。详细边界见 `LICENSE-DECISION.md`；第三方�
 ## 重要限制
 
 - 不包含真实签名私钥、GitHub token 或发布凭据。
-- 普通 v4 的 `alcomd-importer` 支持用户手动选择 v3、ALCOM、VCC 来源；自动替换迁移由 3.5.0 交接程序负责。
+- 普通 v4 的 Core 导入用例 支持用户手动选择 v3、ALCOM、VCC 来源；自动替换迁移由 3.5.0 交接程序负责。
 - 3.5.0 经普通 v4.0.0 安装包的应用内交接正在实施和验证，进度见 [项目状态](docs/status.md)。
 - M0 固定并校验根 `Cargo.lock`、根 `package-lock.json` 与 Discord 扩展后台 `Cargo.lock`；本地脚本和 CI 的 npm 安装都使用 `npm ci`。

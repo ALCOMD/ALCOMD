@@ -19,7 +19,7 @@ path = "fixtures/m8/mcp_backend.rs"
 
 [dev-dependencies]
 rusqlite.workspace = true
-alcomd-daemon = { package = "alcomd", path = "../../apps/alcomd", features = ["test-kill-gates"] }
+alcomd-core = { path = "../../apps/alcomd-core", features = ["test-kill-gates"] }
 alcomd-client.workspace = true
 alcomd-application.workspace = true
 alcomd-domain.workspace = true

@@ -32,9 +32,11 @@ if (values.help) {
     assert(["stable", "beta"].includes(values.channel), "Unknown publication channel");
     const platform = {
         inno: ["windows", "x86_64-pc-windows-msvc"],
+        msi: ["windows", "x86_64-pc-windows-msvc"],
+        deb: ["linux", "x86_64-unknown-linux-gnu"],
         appimage: ["linux", "x86_64-unknown-linux-gnu"],
     }[values.format];
-    assert(platform, "This probe verifies Windows EXE or Linux AppImage package signatures");
+    assert(platform, "This probe verifies Windows EXE/MSI and Linux DEB/AppImage package signatures");
     const [os, target] = platform;
     const asset = resolve(values.asset);
     const name = basename(asset);

@@ -34,7 +34,7 @@ RestartApplications=no
 ChangesEnvironment=yes
 ChangesAssociations=yes
 SetupLogging=yes
-UninstallDisplayIcon={app}\runtime\@GUI_NAME@.exe
+UninstallDisplayIcon={app}\@GUI_NAME@.exe
 OutputBaseFilename=@FAMILY_NAME@_@APP_VERSION@_windows_x86_64_setup
 
 @LANGUAGES@
@@ -46,11 +46,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 @FILES@
 
 [Icons]
-Name: "{tmp}\product-start-menu"; Filename: "{app}\runtime\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: uninsneveruninstall
-Name: "{tmp}\product-desktop"; Filename: "{app}\runtime\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Tasks: desktopicon; Flags: uninsneveruninstall
+Name: "{tmp}\product-start-menu"; Filename: "{app}\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Flags: uninsneveruninstall
+Name: "{tmp}\product-desktop"; Filename: "{app}\@GUI_NAME@.exe"; AppUserModelID: "@APP_AUMID@"; Tasks: desktopicon; Flags: uninsneveruninstall
 
 [Run]
-Filename: "{app}\runtime\@GUI_NAME@.exe"; WorkingDir: "{app}\runtime"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShortcutsReady
+Filename: "{app}\@GUI_NAME@.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,@APP_NAME@}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShortcutsReady
 
 [Code]
 const
@@ -139,9 +139,9 @@ begin
   Result := False;
   try
     if WorkerDirectory = '' then begin
-      ExtractTemporaryFiles('{app}\runtime\@UPDATER_FILE@');
-      ExtractTemporaryFiles('{app}\runtime\*.dll');
-      WorkerDirectory := ExpandConstant('{tmp}\') + '{app}\runtime';
+      ExtractTemporaryFiles('{app}\@UPDATER_FILE@');
+      ExtractTemporaryFiles('{app}\*.dll');
+      WorkerDirectory := ExpandConstant('{tmp}\') + '{app}';
     end;
     Result := PlainFileMatches(WorkerDirectory + '\@UPDATER_FILE@', '@UPDATER_DIGEST@')@ROOT_WORKER_CHECKS@;
   except
@@ -262,7 +262,7 @@ function PendingBackends(Root: String): String;
 var Path: String; Handle, Probes: Integer;
 begin
   Result := '';
-  Path := Root + '\runtime\@PAYLOAD_MANIFEST@';
+  Path := Root + '\@PAYLOAD_MANIFEST@';
   if not PlainFile(Path) then Exit;
   Handle := OpenWindowsFile(Path, $80000000, 7, 0, 3, $00200000, 0);
   if Handle = -1 then Exit;

@@ -14,6 +14,8 @@ use crate::{ProductConfig, read_toml};
 
 mod build;
 mod dmg;
+#[cfg(test)]
+mod hosted;
 mod inno;
 mod msi;
 pub(super) mod msix;
@@ -322,15 +324,13 @@ fn publish_file(staging: &Path, name: &str, bytes: &[u8]) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn runtime_binaries(product: &ProductConfig) -> [&str; 6] {
+fn runtime_binaries(product: &ProductConfig) -> [&str; 4] {
     let binaries = &product.binaries;
     [
         &binaries.daemon,
         &binaries.gui,
         &binaries.cli,
-        &binaries.mcp,
         &binaries.updater,
-        &binaries.importer,
     ]
 }
 
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_six_product_executables_are_signed_for_each_platform() -> anyhow::Result<()> {
+    fn only_the_four_product_executables_are_signed_for_each_platform() -> anyhow::Result<()> {
         let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
         let binaries = &product.binaries;
         assert_eq!(
@@ -447,9 +447,7 @@ mod tests {
                 &binaries.daemon,
                 &binaries.gui,
                 &binaries.cli,
-                &binaries.mcp,
                 &binaries.updater,
-                &binaries.importer
             ]
         );
         for target in [Target::Windows, Target::Linux, Target::MacOs] {
@@ -499,15 +497,10 @@ mod tests {
         let verified = verify_fixture(source.path(), &candidate, &signing.verifying_key())?;
         let layout = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let runtime = layout.path().join("runtime");
-        let bin = layout.path().join("bin");
         fs::create_dir(&runtime)?;
-        fs::create_dir(&bin)?;
         for relative in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
             fs::copy(source.path().join(relative), runtime.join(relative))?;
         }
-        fs::copy(runtime.join(WINDOWS_CRT_FILE), bin.join(WINDOWS_CRT_FILE))?;
-        let cli = format!("{}.exe", product.binaries.cli);
-        fs::copy(runtime.join(&cli), bin.join(&cli))?;
         inno::export(layout.path(), &product, &candidate, &verified)?;
         let script = fs::read_to_string(layout.path().join("alcomd.iss"))?;
         for setting in [
@@ -518,12 +511,28 @@ mod tests {
             assert!(script.lines().any(|line| line == setting), "{setting}");
         }
         assert!(script.contains("UsePreviousPrivileges=yes"));
+        assert!(script.contains("Compression=lzma2/ultra\n"));
+        assert!(script.contains("SolidCompression=yes"));
+        let mut sources = script
+            .lines()
+            .filter_map(|line| line.strip_prefix(r#"Source: "runtime\"#));
+        for early_file in [
+            format!("{}.exe", product.binaries.updater),
+            WINDOWS_CRT_FILE.to_owned(),
+            WINDOWS_CRT_COMPANION_FILE.to_owned(),
+        ] {
+            assert!(
+                sources
+                    .next()
+                    .is_some_and(|line| line.starts_with(&format!("{early_file}\";")))
+            );
+        }
         assert!(script.contains("FindPendingBackends(Handle, 0, $80000000, Result, Probes)"));
         assert!(script.contains(&format!(
             "Range.OffsetHigh := {};",
             alcomd_platform::WINDOWS_PENDING_BACKEND_RANGE
         )));
-        assert!(script.contains(&format!(r"Path := Root + '\runtime\{MANIFEST_NAME}'")));
+        assert!(script.contains(&format!(r"Path := Root + '\{MANIFEST_NAME}'")));
         assert!(script.contains(" + PendingBackends(Root);"));
         assert!(script.contains(
             "function BackButtonClick(CurPageID: Integer): Boolean;\nbegin\n  ReleaseShutdown;"
@@ -568,7 +577,15 @@ mod tests {
             );
         }
         for binary in runtime_binaries(&product) {
-            assert!(script.contains(&format!("CheckProgramFile(Root, 'runtime\\{binary}.exe'")));
+            assert!(script.contains(&format!("CheckProgramFile(Root, '{binary}.exe'")));
+        }
+        assert_eq!(
+            script.matches("Entry := ExpandConstant('{app}');").count(),
+            2
+        );
+        for file in verified.files().chain([MANIFEST_NAME, SIGNATURE_NAME]) {
+            let source = format!(r#"Source: "runtime\{file}"; DestDir: "{{app}}";"#);
+            assert_eq!(script.matches(&source).count(), 1, "{source}");
         }
         for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
             assert!(script.contains(&format!("URLAssociations', '{protocol}'")));
@@ -624,6 +641,17 @@ mod tests {
         ));
         assert!(source.contains("Name=\"CurrentBuildNumber\""));
         assert!(source.contains(r#"Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />"#));
+        assert!(source.contains(r#"Property Id="ALCOMD_UPDATE" Secure="yes" />"#));
+        assert!(
+            source.contains(r#"Launch Condition="NOT ALCOMD_UPDATE OR (WIX_UPGRADE_DETECTED AND"#)
+        );
+        assert!(
+            source.contains(r#"Condition="NOT Installed AND NOT ALCOMD_UPDATE AND UILevel = 5""#)
+        );
+        assert!(source.contains(r#"Dialog="ConfirmUpdate" After="SelectInstallDirectory" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED AND UILevel = 5""#));
+        assert!(source.contains(r#"Action="CheckUserInteractive" After="ConfirmUpdate""#));
+        assert!(source.contains(r#"Action="PrepareMsiUpdate" After="CheckMachineInteractive" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED AND UILevel = 5""#));
+        assert!(source.contains(r#"Action="CheckUpdatePrograms" After="CheckMachineExecute" Condition="ALCOMD_UPDATE AND WIX_UPGRADE_DETECTED""#));
         assert!(source.contains(r#"Property="ALCOMD_DELETE_LOCAL_DATA" CheckBoxValue="1""#));
         assert!(source.contains(r#"Event="NewDialog" Value="RemoveInstalled""#));
         assert!(source.contains(r#"ExeCommand="clear-local-data &quot;[UserSID]&quot;""#));
@@ -642,7 +670,7 @@ mod tests {
                 "check-msi-installation --version &quot;[ProductVersion]&quot; --product-code &quot;[ProductCode]&quot; --root &quot;[ALCOMDROOT].&quot;{flags}\""
             )));
         }
-        assert!(source.contains("Dialog=\"SelectInstallDirectory\" After=\"CostFinalize\""));
+        assert!(source.contains("Dialog=\"SelectInstallDirectory\" After=\"MigrateFeatureStates\""));
         assert!(source.contains("Event=\"SetTargetPath\" Value=\"ALCOMDROOT\""));
         assert!(source.contains("Event=\"SpawnDialog\" Value=\"BrowseInstallDirectory\""));
         assert!(source.contains("Name=\"InstallRoot\" Type=\"string\" Value=\"[ALCOMDROOT]\""));
@@ -654,7 +682,37 @@ mod tests {
         );
         assert!(!layout.join("active-runtime-v1").exists());
         assert!(!source.contains("ActiveRuntimeSelector"));
-        assert!(source.contains(&product.binaries.importer));
+        assert_eq!(
+            source.matches("<File Id=").count(),
+            variant.verify(&copied, &candidate)?.files().count() + 2
+        );
+        assert_eq!(
+            source
+                .matches(r#"Name="PATH" Action="set" Part="last" Value="[ALCOMDROOT]""#)
+                .count(),
+            2
+        );
+        assert!(source.contains(r#"WorkingDirectory="ALCOMDROOT""#));
+        assert!(source.contains(r#"Id="DesktopFolder""#));
+        assert!(source.contains(r#"Id="ProgramMenuFolder""#));
+        assert!(source.contains(r#"Property Id="ALCOMD_DESKTOP_ICON" Value="1""#));
+        assert!(source.contains(r#"Event="Remove" Value="DesktopIcon""#));
+        assert!(source.contains(r#"MigrateFeatures="yes""#));
+        assert_eq!(
+            source
+                .matches(r#"<ShortcutProperty Key="System.AppUserModel.ID""#)
+                .count(),
+            2
+        );
+        assert_eq!(
+            source
+                .matches(r#"ExeCommand="verify-msi-shortcut "#)
+                .count(),
+            2
+        );
+        assert!(!source.contains(r#"Name="runtime""#));
+        assert!(!source.contains(r#"Name="bin""#));
+        assert!(source.contains(&product.binaries.updater));
         assert!(source.contains(r#"Key="Software\RegisteredApplications""#));
         for extension in product.formats.desktop_extensions() {
             assert!(source.contains(&format!(r#"Name=".{extension}""#)));
@@ -718,7 +776,6 @@ mod tests {
             &asset,
             &stage.path().join("inspected-msi"),
             &layout,
-            &product,
             &candidate,
             msi::Readback {
                 variant: package::Variant::Msi(None),
@@ -732,7 +789,7 @@ mod tests {
 
     #[cfg(all(windows, target_arch = "x86_64"))]
     #[test]
-    #[ignore = "requires MakeAppx from Windows SDK 10.0.26100.0"]
+    #[ignore = "requires hosted release executables and Windows SDK 10.0.26100.0 MakeAppx"]
     fn windows_sdk_roundtrips_full_msix_fixture() -> anyhow::Result<()> {
         let makeappx = match std::env::var_os("ALCOMD_MAKEAPPX") {
             Some(value) => PathBuf::from(value),
@@ -744,8 +801,6 @@ mod tests {
         assert!(
             native_package::windows_packager_version(&makeappx, package::Format::Msix)?.is_some()
         );
-        let (source, candidate) = fixture(Target::Windows)?;
-        let product: ProductConfig = toml::from_str(include_str!("../../alcomd.product.toml"))?;
         let identity = msix::Identity::fixture()?;
         assert!(identity.validate(false).is_err());
         let variant = package::Variant::Msix {
@@ -755,28 +810,21 @@ mod tests {
         };
         let stage = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let layout = stage.path().join("msix-layout");
-        let manifest = package::export(
-            &crate::workspace_root(),
-            source.path(),
-            &layout,
-            &product,
-            &candidate,
-            package::Format::Msix,
-            variant,
-        )?;
+        let (product, candidate, manifest) =
+            hosted::export(&layout, Target::Windows, package::Format::Msix, variant)?;
         let package_dir = layout.join(msix::PACKAGE_DIRECTORY);
         let manifest_text = fs::read_to_string(package_dir.join("AppxManifest.xml"))?;
         assert!(manifest_text.contains("MinVersion=\"10.0.22000.0\""));
         assert!(manifest_text.contains("$(KnownFolder:LocalAppData)\\ALCOMD"));
-        assert!(manifest_text.contains("Alias=\"alcomd-cli.exe\""));
+        assert!(manifest_text.contains("Alias=\"alcomd.exe\""));
         assert_eq!(manifest_text.matches("<Application ").count(), 1);
         assert!(manifest_text.contains("<Application Id=\"Desktop\""));
-        assert!(!manifest_text.contains(&product.binaries.importer));
+        assert!(!manifest_text.contains(&product.binaries.updater));
         assert!(
             package_dir
                 .join("runtime")
                 .join(candidate.version.to_string())
-                .join(format!("{}.exe", product.binaries.importer))
+                .join(format!("{}.exe", product.binaries.updater))
                 .is_file()
         );
         let asset = stage.path().join("ALCOMD-fixture.msix");
@@ -799,6 +847,7 @@ mod tests {
         )?;
         save_windows_fixture_asset(&asset)?;
         println!("Verified Windows SDK MSIX fixture ({size} bytes, SHA-256 {digest})");
+        hosted::report_size(size);
         Ok(())
     }
 
@@ -1072,7 +1121,7 @@ mod tests {
             }
             fs::write(path, valid)?;
         }
-        let cli = root.path().join("alcomd-cli.exe");
+        let cli = root.path().join("alcomd.exe");
         fs::write(&cli, synthetic_executable(Target::Linux))?;
         assert!(prepare_release(root.path(), &candidate, Some(pins)).is_err());
         fs::remove_file(cli)?;

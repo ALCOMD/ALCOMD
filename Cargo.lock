@@ -22,21 +22,29 @@ name = "alcomd"
 version = "4.0.0-alpha.0"
 dependencies = [
  "alcomd-application",
- "alcomd-extensions",
- "alcomd-import",
+ "alcomd-client",
+ "alcomd-core",
+ "alcomd-domain",
  "alcomd-platform",
  "alcomd-protocol",
  "alcomd-store",
- "alcomd-updater",
  "alcomd-vpm",
  "anyhow",
  "clap",
- "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "tokio",
+ "tokio-rustls",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -64,23 +72,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alcomd-cli"
-version = "4.0.0-alpha.0"
-dependencies = [
- "alcomd",
- "alcomd-client",
- "alcomd-platform",
- "alcomd-protocol",
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tokio",
- "zip",
-]
-
-[[package]]
 name = "alcomd-client"
 version = "4.0.0-alpha.0"
 dependencies = [
@@ -90,6 +81,31 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
  "tokio",
+]
+
+[[package]]
+name = "alcomd-core"
+version = "4.0.0-alpha.0"
+dependencies = [
+ "alcomd-application",
+ "alcomd-extensions",
+ "alcomd-import",
+ "alcomd-platform",
+ "alcomd-protocol",
+ "alcomd-sources",
+ "alcomd-store",
+ "alcomd-updater",
+ "alcomd-vpm",
+ "anyhow",
+ "clap",
+ "getrandom 0.4.3",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -125,7 +141,6 @@ dependencies = [
  "alcomd-client",
  "alcomd-platform",
  "alcomd-protocol",
- "alcomd-updater",
  "gio",
  "objc2",
  "objc2-app-kit",
@@ -154,62 +169,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alcomd-importer"
-version = "4.0.0-alpha.0"
-dependencies = [
- "alcomd",
- "alcomd-client",
- "alcomd-domain",
- "alcomd-import",
- "alcomd-platform",
- "alcomd-protocol",
- "alcomd-vpm",
- "anyhow",
- "chrono",
- "clap",
- "flate2",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tokio",
- "toml 1.1.4+spec-1.1.0",
- "url",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "alcomd-mcp"
-version = "4.0.0-alpha.0"
-dependencies = [
- "alcomd",
- "alcomd-application",
- "alcomd-client",
- "alcomd-domain",
- "alcomd-platform",
- "alcomd-protocol",
- "alcomd-store",
- "alcomd-vpm",
- "anyhow",
- "clap",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest",
- "rmcp",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tokio",
- "tokio-rustls",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "alcomd-platform"
 version = "4.0.0-alpha.0"
 dependencies = [
@@ -226,6 +185,7 @@ dependencies = [
  "sysinfo",
  "tokio",
  "toml 1.1.4+spec-1.1.0",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
 ]
 
@@ -235,6 +195,31 @@ version = "4.0.0-alpha.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "alcomd-sources"
+version = "4.0.0-alpha.0"
+dependencies = [
+ "alcomd-client",
+ "alcomd-core",
+ "alcomd-domain",
+ "alcomd-import",
+ "alcomd-platform",
+ "alcomd-protocol",
+ "alcomd-vpm",
+ "anyhow",
+ "chrono",
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "toml 1.1.4+spec-1.1.0",
+ "url",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -256,9 +241,9 @@ dependencies = [
 name = "alcomd-testing"
 version = "4.0.0-alpha.0"
 dependencies = [
- "alcomd",
  "alcomd-application",
  "alcomd-client",
+ "alcomd-core",
  "alcomd-domain",
  "alcomd-platform",
  "alcomd-protocol",
@@ -282,12 +267,10 @@ dependencies = [
  "chrono",
  "clap",
  "ed25519-dalek",
- "reqwest",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",
- "tokio",
  "toml 1.1.4+spec-1.1.0",
  "url",
  "uuid",

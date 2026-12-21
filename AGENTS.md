@@ -15,11 +15,11 @@
 
 ## 架构与代码
 
-- `alcomd` 是唯一权威状态持有者、数据库和受管业务写入者。GUI、CLI、MCP、Local API、外部应用和扩展的受管业务统一通过 `alcomd-application` 用例。扩展可自行处理用户文件，不能把直接访问核心数据库作为集成方式。Core 只承诺受理业务的恢复。业务校验、资格与范围、调度、冲突恢复和结果由 Core 实现，GUI 只负责交互、呈现和本地视图状态。
+- `alcomd-core` 是唯一权威状态持有者、数据库和受管业务写入者。GUI、CLI、MCP、Local API、外部应用和扩展的受管业务统一通过 `alcomd-application` 用例。扩展可自行处理用户文件，不能把直接访问核心数据库作为集成方式。Core 只承诺受理业务的恢复。业务校验、资格与范围、调度、冲突恢复和结果由 Core 实现，GUI 只负责交互、呈现和本地视图状态。
 - ALCOMD 作为一个整体实施和验收。GUI、CLI、MCP、SDK 及其他受影响入口遵循同一业务合同。在等价输入、相同授权和相同初始状态下，同一操作应采用一致的默认值、校验和错误语义，并产生等效的状态变更与业务结果。各入口按自身的交互、传输和脱敏合同呈现这些结果。
 - 修改业务行为或公共合同时，沿 Core 到各入口核对影响，并在同一轮交付中同步受影响的实现、客户端、SDK、Schema、文档和回归用例。验收应覆盖相应的用户入口和共享用例，确认各端与现行合同一致。
-- `alcomd-mcp` 独立于 GUI 和扩展。原生客户端经同账号本机 IPC 直连 Core，AI 客户端经 STDIO 或回环 HTTP／HTTPS 直连 MCP。原生 IPC 与 STDIO 无需凭据，回环请求必须使用同账号本机通道取得的本次监听凭据。Core 维护只读的活跃连接，GUI 在「客户端」页展示，CLI 提供查询。Discord 是第一方扩展，遵循与第三方相同的公开 API、包格式、独立进程及页面合同。
-- 正常运行时代码与安装产物排除旧解析器。v3、VCC 与旧 ALCOM 的配置迁移解析器只留在 `migrations/v3/`。用户可显式选择导入 VCC TXT 仓库清单，仓库清单导出统一使用 `.alcomdrepositories`。
+- `alcomd mcp` 独立于 GUI 和扩展。原生客户端经同账号本机 IPC 直连 Core，AI 客户端经 STDIO 或回环 HTTP／HTTPS 直连 MCP。原生 IPC 与 STDIO 无需凭据，回环请求必须使用同账号本机通道取得的本次监听凭据。Core 维护只读的活跃连接，GUI 在「客户端」页展示，CLI 提供查询。Discord 是第一方扩展，遵循与第三方相同的公开 API、包格式、独立进程及页面合同。
+- Core 仅在显式导入时读取所选来源。v3、VCC 与旧 ALCOM 的配置解析器只留在 `migrations/v3/`。用户可显式选择导入 VCC TXT 仓库清单，仓库清单导出统一使用 `.alcomdrepositories`。
 - 从 `alcomd.product.toml` 派生产品身份。永久技术身份是 `ALCOMD`、`alcomd`、`com.vrclearn.alcomd`、`VRCLearn`、`vrclearn.ALCOMD`。生产代码不得引入 `com.cqmhv.*`、`CQMHV`、`CQMHV.ALCOMD*`、`alcomd3-mcp` 或 `ALCOMD3.exe`。迁移输入与历史证据保留真实旧值。
 - Rust 与 TypeScript 用 4 空格缩进。优先强类型和显式错误，公共 DTO 与领域对象分离，不硬编码平台路径、产品名或旧标识。`alcomd-domain` 不依赖 Tauri、SQLite、HTTP、MCP 或 OS API。`unsafe` 须说明。
 - 获批的日志入口可记录排障所需的绝对路径和技术细节，禁止记录 secret。RPC、业务事件及普通 GUI 错误保持有界稳定合同。

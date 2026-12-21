@@ -141,7 +141,7 @@ async fn candidate_rpc_registered_snapshots_zero_effects_paging_and_plan_authori
     let shutdown = Arc::new(AtomicBool::new(false));
     let stop = shutdown.clone();
     let daemon_data = data.clone();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(daemon_data),
         async move {

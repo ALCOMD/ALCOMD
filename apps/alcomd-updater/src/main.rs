@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod deb_update;
+mod update_worker;
 use std::path::PathBuf;
 
 use alcomd_updater::{
@@ -5,7 +8,7 @@ use alcomd_updater::{
     distribution::Target,
     product_update::{
         DownloadPreference, MAX_UPDATE_RESPONSE_BYTES, UpdateFormat, UpdateRequest, UpdateStream,
-        download_update, product_update_origin, select_update,
+        select_update,
     },
     read_limited,
 };
@@ -22,6 +25,11 @@ struct Arguments {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    ServeInstallation,
+    #[cfg(windows)]
+    #[command(hide = true)]
+    VerifyMsiShortcut { link: PathBuf, gui: PathBuf },
     #[cfg(windows)]
     #[command(hide = true)]
     ClearUninstalledData {
@@ -42,21 +50,6 @@ enum Command {
         format: UpdateFormat,
         #[arg(long)]
         installed_version: semver::Version,
-    },
-    /// Download a verified v4 update into a trusted existing directory.
-    DownloadProductUpdate {
-        #[arg(long, value_enum)]
-        channel: Channel,
-        #[arg(long, value_enum)]
-        target: Target,
-        #[arg(long, value_enum)]
-        format: UpdateFormat,
-        #[arg(long)]
-        installed_version: semver::Version,
-        #[arg(long)]
-        download_directory: PathBuf,
-        #[arg(long, value_enum, default_value = "official-only")]
-        preference: DownloadPreference,
     },
     #[cfg(windows)]
     #[command(hide = true)]
@@ -94,6 +87,12 @@ enum Command {
     },
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
+    FinishDeb { version: String, digest: String },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    InstallDeb { version: String },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
     StartPortable {
         #[arg(last = true)]
         arguments: Vec<std::ffi::OsString>,
@@ -119,6 +118,7 @@ enum Command {
 enum WindowsInstallRootAction {
     InspectContents,
     CheckPrograms,
+    PrepareMsiUpdate,
 }
 
 #[cfg(target_os = "linux")]
@@ -142,19 +142,69 @@ impl UpdateArguments {
     }
 }
 
+#[cfg(windows)]
+fn prepare_msi_update(root: &std::path::Path) -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+    let shutdown = alcomd_platform::WindowsMsiShutdown::request(root)?;
+    let mut start = Instant::now();
+    loop {
+        let running = alcomd_updater::windows_install_programs(root)?;
+        if running.is_empty() && shutdown.try_exclusive()? {
+            return Ok(());
+        }
+        if start.elapsed() >= Duration::from_secs(10) {
+            let mut message = String::from(
+                "Waiting for the installed application to close. Save any work and close its clients, including those in other user sessions.",
+            );
+            for process in running.iter().take(12) {
+                if let Some(name) = process.executable.file_name() {
+                    message.push_str(&format!(
+                        "\n{} (PID {})",
+                        name.to_string_lossy(),
+                        process.process_id
+                    ));
+                }
+            }
+            message.push_str("\n\nKeep waiting for the update?");
+            anyhow::ensure!(
+                alcomd_platform::confirm_windows_installation(&message),
+                "update cancelled"
+            );
+            start = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+#[cfg(windows)]
+fn managed_command_allowed(
+    command: &Command,
+    channel: alcomd_platform::WindowsInstallChannel,
+) -> bool {
+    matches!(command, Command::VerifyProductUpdate { .. })
+        || (channel == alcomd_platform::WindowsInstallChannel::Msi
+            && matches!(command, Command::ServeInstallation))
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     alcomd_updater::start_portable_cli_if_selected()?;
     let Arguments { command } = Arguments::parse();
     #[cfg(windows)]
-    anyhow::ensure!(
-        matches!(
-            command,
-            Command::VerifyProductUpdate { .. } | Command::DownloadProductUpdate { .. }
-        ) || alcomd_platform::windows_managed_installation(&std::env::current_exe()?)?.is_none(),
-        "the installed Windows package manager owns installation maintenance"
-    );
+    if let Some((channel, _)) =
+        alcomd_platform::windows_managed_installation(&std::env::current_exe()?)?
+    {
+        anyhow::ensure!(
+            managed_command_allowed(&command, channel),
+            "the installed Windows package manager owns installation maintenance"
+        );
+    }
     match command {
+        Command::ServeInstallation => update_worker::serve(),
+        #[cfg(windows)]
+        Command::VerifyMsiShortcut { link, gui } => {
+            Ok(alcomd_platform::windows_verify_msi_shortcut(&link, &gui)?)
+        }
         #[cfg(windows)]
         Command::ClearUninstalledData { desktop } => {
             if desktop {
@@ -195,57 +245,10 @@ fn main() -> anyhow::Result<()> {
             println!("Verified product update {}", offer.version());
             Ok(())
         }
-        Command::DownloadProductUpdate {
-            channel,
-            target,
-            format,
-            installed_version,
-            download_directory,
-            preference,
-        } => {
-            #[cfg(windows)]
-            alcomd_platform::ensure_windows_installation_available()?;
-            let origin = product_update_origin()?;
-            let request = UpdateRequest {
-                stream: UpdateStream {
-                    channel,
-                    target,
-                    format,
-                },
-                installed_version: &installed_version,
-                preference,
-            };
-            let download_directory = std::path::absolute(download_directory)?;
-            let network = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
-            let download = download_update(&origin, &request, &download_directory);
-            #[cfg(windows)]
-            let staged = network.block_on(async {
-                tokio::select! {
-                    biased;
-                    () = alcomd_platform::wait_for_windows_inno_shutdown() => {
-                        anyhow::bail!("ALCOMD installation maintenance is in progress")
-                    },
-                    result = download => result,
-                }
-            })?;
-            #[cfg(not(windows))]
-            let staged = network.block_on(download)?;
-            // Wait for any already-admitted atomic publish to finish before releasing the image.
-            drop(network);
-            if let Some(staged) = staged {
-                println!("Staged product update {}", staged.offer.version());
-                println!("Asset {}", staged.path.display());
-                println!("Release catalog {}", staged.catalog_path.display());
-            } else {
-                println!("No product update available");
-            }
-            Ok(())
-        }
         #[cfg(windows)]
         Command::WindowsInstallRoot { action, root } => {
             match action {
+                WindowsInstallRootAction::PrepareMsiUpdate => prepare_msi_update(&root)?,
                 WindowsInstallRootAction::InspectContents => {
                     if alcomd_platform::windows_installation_directory_has_files(&root)? {
                         std::process::exit(6);
@@ -307,6 +310,10 @@ fn main() -> anyhow::Result<()> {
             interactive,
         )?),
         #[cfg(target_os = "linux")]
+        Command::FinishDeb { version, digest } => deb_update::finish(&version, &digest),
+        #[cfg(target_os = "linux")]
+        Command::InstallDeb { version } => deb_update::install(&version),
+        #[cfg(target_os = "linux")]
         Command::StartPortable { arguments } => alcomd_updater::start_portable(&arguments),
         #[cfg(target_os = "linux")]
         Command::PortableCli { action } => {
@@ -321,5 +328,40 @@ fn main() -> anyhow::Result<()> {
             let [catalog, asset] = update.absolute_paths()?;
             alcomd_updater::apply_portable_update(&catalog, &asset, update.channel, desktop)
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn msi_allows_only_the_core_handoff_and_verification_for_managed_packages() {
+    use alcomd_platform::WindowsInstallChannel::{Msi, Msix};
+    let handoff = Arguments::try_parse_from(["updater", "serve-installation"])
+        .expect("worker")
+        .command;
+    assert!(managed_command_allowed(&handoff, Msi));
+    assert!(!managed_command_allowed(&handoff, Msix));
+    for channel in [Msi, Msix] {
+        assert!(!managed_command_allowed(
+            &Command::ClearUninstalledData { desktop: false },
+            channel
+        ));
+        assert!(!managed_command_allowed(
+            &Command::WindowsInstallRoot {
+                action: WindowsInstallRootAction::CheckPrograms,
+                root: PathBuf::new(),
+            },
+            channel
+        ));
+        assert!(managed_command_allowed(
+            &Command::VerifyProductUpdate {
+                catalog: PathBuf::new(),
+                asset: PathBuf::new(),
+                channel: Channel::Stable,
+                target: Target::Windows,
+                format: UpdateFormat::Msi,
+                installed_version: semver::Version::new(4, 0, 0),
+            },
+            channel
+        ));
     }
 }

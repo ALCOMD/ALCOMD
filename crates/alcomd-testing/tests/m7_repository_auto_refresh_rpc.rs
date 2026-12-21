@@ -95,15 +95,12 @@ async fn reads_hint_background_refresh_without_waiting_and_existing_events_publi
         ClientConfig::default().without_daemon_start(),
     );
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
-        ipc,
-        DataConfig::isolated(data),
-        async {
+    let daemon =
+        alcomd_core::test_support::start_with_data_until(ipc, DataConfig::isolated(data), async {
             let _ = stopped.await;
-        },
-    )
-    .await
-    .expect("owned daemon");
+        })
+        .await
+        .expect("owned daemon");
     let mut client = AlcomdClient::connect(client_config).await.expect("client");
     client
         .repository_get("not-an-id".to_owned())

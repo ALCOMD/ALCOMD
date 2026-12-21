@@ -10,10 +10,8 @@ mod events;
 mod onboarding;
 mod picker_location;
 mod portable_cli;
-mod product_updates;
 mod repository_links;
 mod rpc_clients;
-mod selective_import;
 mod unity_windows;
 mod window_startup;
 mod window_state;
@@ -229,7 +227,7 @@ async fn gui_operation_cancel(
 
 #[cfg(target_os = "macos")]
 fn apply_macos_update_source(app: &tauri::AppHandle, source: alcomd_protocol::UpdateSource) {
-    let Ok(origin) = alcomd_updater::product_update::product_update_origin() else {
+    let Ok(origin) = tauri::Url::parse(env!("ALCOMD_PRODUCT_HOME")) else {
         return;
     };
     let channel = if env!("CARGO_PKG_VERSION").contains('-') {
@@ -1580,6 +1578,182 @@ async fn gui_project_templates_export(
 }
 
 #[tauri::command]
+fn gui_open_store_updates(window: tauri::WebviewWindow) -> Result<(), RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    #[cfg(windows)]
+    if alcomd_platform::windows_in_store_package().unwrap_or(false) {
+        return open::that("ms-windows-store://downloadsandupdates")
+            .map_err(|_| daemon_unavailable());
+    }
+    Err(RpcError::permission_denied())
+}
+
+#[tauri::command]
+async fn gui_product_update_cancel(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.product_update_cancel().await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_product_update_check(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.product_update_check().await,
+        None => return Err(daemon_unavailable()),
+    };
+    let status = finish_call(&mut client, result)?;
+    drop(client);
+    #[cfg(target_os = "macos")]
+    if status == alcomd_protocol::ProductUpdateStatus::MacosBundle {
+        let (sent, mut checked) = tauri::async_runtime::channel(1);
+        window
+            .run_on_main_thread(move || {
+                let _ = sent.try_send(alcomd_platform::check_macos_updates());
+            })
+            .map_err(|_| daemon_unavailable())?;
+        if checked.recv().await != Some(true) {
+            return Err(daemon_unavailable());
+        }
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn gui_product_update_download(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ProductUpdateDownloadParams,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.product_update_download(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_product_update_install(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ProductUpdateInstallParams,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.product_update_install(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_product_update_open_downloads(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    use alcomd_protocol::ProductUpdateStatus;
+    let status = read_product_update_status(&window, &state).await?;
+    if !matches!(status, ProductUpdateStatus::MacosBundle) {
+        return Err(RpcError::permission_denied());
+    }
+    open::that(env!("ALCOMD_PRODUCT_HOME")).map_err(|_| daemon_unavailable())?;
+    Ok(status)
+}
+
+async fn read_product_update_status(
+    window: &tauri::WebviewWindow,
+    state: &GuiClientState,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.product_update_status().await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_product_update_status(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+) -> Result<alcomd_protocol::ProductUpdateStatus, RpcError> {
+    let status = read_product_update_status(&window, &state).await?;
+    #[cfg(target_os = "linux")]
+    if status == alcomd_protocol::ProductUpdateStatus::Restarting {
+        window.app_handle().exit(0);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn gui_import_preview(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ImportPreviewParams,
+) -> Result<alcomd_protocol::ImportPreviewResult, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.import_preview(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
+async fn gui_import_apply(
+    window: tauri::WebviewWindow,
+    state: State<'_, GuiClientState>,
+    params: alcomd_protocol::ImportApplyParams,
+) -> Result<alcomd_protocol::ImportApplyResult, RpcError> {
+    if window.label() != "main" {
+        return Err(RpcError::permission_denied());
+    }
+    let mut client = state.work.lock().await;
+    connect_if_needed(&mut client).await?;
+    let result = match client.as_mut() {
+        Some(client) => client.import_apply(params).await,
+        None => return Err(daemon_unavailable()),
+    };
+    finish_call(&mut client, result)
+}
+
+#[tauri::command]
 async fn gui_project_templates_remove(
     state: State<'_, GuiClientState>,
     params: alcomd_protocol::ProjectTemplatesRemoveParams,
@@ -1979,7 +2153,7 @@ fn daemon_unavailable() -> RpcError {
 
 /// Starts the official ALCOMD GUI shell.
 ///
-/// Business logic must remain in `alcomd`; this process is only a client and UI host.
+/// Business logic must remain in `alcomd-core`; this process is only a client and UI host.
 pub fn run() {
     #[cfg(windows)]
     {
@@ -2026,7 +2200,7 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
             {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    alcomd_platform::wait_for_windows_inno_shutdown().await;
+                    alcomd_platform::wait_for_windows_maintenance().await;
                     app.exit(0);
                 });
             }
@@ -2035,7 +2209,6 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
         .manage(repository_links::AssociationRegistration::default())
         .manage(GuiClientState::default())
         .manage(events::EventsClient::default())
-        .manage(product_updates::DesktopUpdates::default())
         .manage(unity_windows::UnityWindows::default())
         .on_page_load(|view, payload| {
             events::on_page_load(view, payload);
@@ -2064,8 +2237,15 @@ fn run_window(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri
             desktop_associations::gui_open_default_apps_settings,
             desktop_associations::gui_refresh_desktop_associations,
             portable_cli::gui_portable_cli,
-            product_updates::gui_product_update,
-            selective_import::gui_selective_import,
+            gui_open_store_updates,
+            gui_product_update_cancel,
+            gui_product_update_check,
+            gui_product_update_download,
+            gui_product_update_install,
+            gui_product_update_open_downloads,
+            gui_product_update_status,
+            gui_import_preview,
+            gui_import_apply,
             window_state::gui_window_state_configure,
             gui_system_status,
             gui_state_check,

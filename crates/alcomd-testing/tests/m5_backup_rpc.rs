@@ -41,7 +41,7 @@ async fn mcp_restores_a_zip_outside_the_configured_directory_and_rechecks_access
     create_project(&projects.join("Existing project"));
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(Arc::clone(&shutdown)),
@@ -210,7 +210,7 @@ async fn restore_rejects_an_unrelated_zip_with_a_nested_project() {
     fs::create_dir(&data).expect("data");
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(Arc::clone(&shutdown)),
@@ -390,7 +390,7 @@ async fn backup_restore_post_publish_external_change_requires_manual_recovery() 
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let data = fixture.path().join("data");
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),
@@ -451,7 +451,7 @@ fn subprocess_runs_backup_restore_until_parent_kills_it() {
         let (ipc, config) = isolated_ipc(runtime_root);
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let _daemon = alcomd_daemon::test_support::start_with_data_until(
+        let _daemon = alcomd_core::test_support::start_with_data_until(
             ipc,
             DataConfig::isolated(data),
             wait_for_shutdown(server_shutdown),
@@ -556,7 +556,7 @@ async fn run_restore_kill_restart_case(checkpoint: &str) {
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let data = fixture.path().join("data");
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),
@@ -699,7 +699,7 @@ fn subprocess_runs_backup_until_parent_kills_it() {
         let (ipc, config) = isolated_ipc(runtime_root);
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
-        let _daemon = alcomd_daemon::test_support::start_with_data_until(
+        let _daemon = alcomd_core::test_support::start_with_data_until(
             ipc,
             DataConfig::isolated(data),
             wait_for_shutdown(server_shutdown),
@@ -769,7 +769,7 @@ async fn run_kill_restart_case(checkpoint: &str) {
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),

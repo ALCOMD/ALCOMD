@@ -49,7 +49,7 @@ async fn confirmed_manual_unity_override_round_trips_through_rpc_and_apply() {
     fs::write(&repository, index.to_string()).expect("repository");
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data.clone()),
         wait_for_shutdown(Arc::clone(&shutdown)),
@@ -213,7 +213,7 @@ async fn install_and_remove_round_trip_through_rpc_without_network() {
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data.clone()),
         wait_for_shutdown(server_shutdown),
@@ -534,7 +534,7 @@ async fn observe_bulk_progress(extra_bytes: usize) {
     fs::write(&repository, document.to_string()).expect("local repository");
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(shutdown.clone()),
@@ -725,7 +725,7 @@ async fn user_package_plan_uses_owned_cache_after_source_mutation_and_registry_r
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(server_shutdown),
@@ -847,7 +847,7 @@ async fn user_package_plan_does_not_fall_back_to_mutable_source_when_cache_is_mi
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let daemon_data = data.clone();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(daemon_data),
         wait_for_shutdown(server_shutdown),
@@ -986,7 +986,7 @@ fn subprocess_runs_package_apply_until_killed() {
         let (ipc, config) = isolated_ipc(runtime_root);
         let shutdown = Arc::new(AtomicBool::new(false));
         let daemon_shutdown = Arc::clone(&shutdown);
-        let _daemon = alcomd_daemon::test_support::start_with_data_until(
+        let _daemon = alcomd_core::test_support::start_with_data_until(
             ipc,
             DataConfig::isolated(data.clone()),
             wait_for_shutdown(daemon_shutdown),
@@ -1230,7 +1230,7 @@ async fn run_kill_restart_case(checkpoint: KillCheckpoint) {
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = Arc::clone(&shutdown);
     let daemon_data = data.clone();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(daemon_data),
         wait_for_shutdown(server_shutdown),

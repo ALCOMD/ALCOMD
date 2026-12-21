@@ -192,7 +192,6 @@ pub(super) fn assemble(
             &asset,
             &scratch.path().join("inspected-msi"),
             &layout,
-            product,
             candidate,
             msi::Readback {
                 variant: inputs.variant,

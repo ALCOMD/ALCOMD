@@ -26,7 +26,7 @@ pub const PRODUCT_CLIENT_NAMES: [&str; 3] = [
     env!("ALCOMD_CLI_NAME"),
     PRODUCT_MCP_CLIENT_NAME,
 ];
-pub const PRODUCT_MCP_CLIENT_NAME: &str = env!("ALCOMD_MCP_NAME");
+pub const PRODUCT_MCP_CLIENT_NAME: &str = concat!(env!("ALCOMD_CLI_NAME"), " mcp");
 
 /// Basename of the Core executable from the product manifest.
 #[cfg(unix)]
@@ -87,11 +87,12 @@ pub use processes::{WindowsInstalledProcess, windows_installed_executables};
 #[cfg(windows)]
 pub use registration::{
     WINDOWS_CLI_EXECUTABLE_NAME, WINDOWS_GUI_EXECUTABLE_NAME, WINDOWS_UPDATER_EXECUTABLE_NAME,
-    WindowsInnoInstallation, WindowsInnoUninstallWatch, ensure_windows_installation_available,
-    hold_windows_installation, report_windows_pending_backends, wait_for_windows_inno_shutdown,
-    windows_inno_uninstall_watch, windows_installation_core,
-    windows_installation_directory_has_files, windows_installation_runtime,
-    windows_managed_installation, windows_native_inno_installation,
+    WindowsDesktopInstallation, WindowsMaintenanceWatch, WindowsMsiShutdown,
+    ensure_windows_installation_available, hold_windows_installation,
+    report_windows_pending_backends, wait_for_windows_maintenance, windows_desktop_installation,
+    windows_installation_core, windows_installation_directory_has_files,
+    windows_installation_runtime, windows_installer_executable, windows_maintenance_watch,
+    windows_managed_installation,
 };
 
 #[cfg(target_os = "linux")]
@@ -99,10 +100,11 @@ pub use registration::{
 mod linux_registration;
 #[cfg(target_os = "linux")]
 pub use linux_registration::{
-    LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME, linux_appimage_integration_directory,
-    linux_deb_core_executable, linux_installation_core, linux_installation_runtime,
-    linux_mounted_appimage_runtime, linux_portable_update_updater, registered_linux_appimage,
-    require_unprivileged_linux_installation,
+    LINUX_DEB_PACKAGE_NAME, LINUX_GUI_EXECUTABLE_NAME, LINUX_UPDATER_EXECUTABLE_NAME,
+    linux_appimage_integration_directory, linux_appimage_runtime_path, linux_deb_cache,
+    linux_deb_core_executable, linux_deb_update_runtime, linux_installation_core,
+    linux_installation_runtime, linux_mounted_appimage_runtime, linux_portable_update_updater,
+    registered_linux_appimage, require_unprivileged_linux_installation,
 };
 
 #[cfg(target_os = "macos")]

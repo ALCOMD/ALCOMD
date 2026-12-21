@@ -26,7 +26,7 @@ async fn native_connection_list_reports_live_unnamed_and_same_name_peers() {
     fs::create_dir(&runtime).expect("runtime");
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(fixture.path().join("data")),
         wait_for_shutdown(shutdown.clone()),
@@ -107,7 +107,7 @@ async fn live_native_connections_are_not_retained_across_core_restart() {
     let data = DataConfig::isolated(fixture.path().join("data"));
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         data.clone(),
         wait_for_shutdown(shutdown.clone()),
@@ -127,7 +127,7 @@ async fn live_native_connections_are_not_retained_across_core_restart() {
     shutdown.store(true, Ordering::Relaxed);
     daemon.await.expect("join first Core").expect("shutdown");
     shutdown.store(false, Ordering::Relaxed);
-    let restarted = alcomd_daemon::test_support::start_with_data_until(
+    let restarted = alcomd_core::test_support::start_with_data_until(
         ipc,
         data,
         wait_for_shutdown(shutdown.clone()),
@@ -165,7 +165,7 @@ async fn official_settings_round_trip_preserves_business_errors_without_removed_
     let shutdown = Arc::new(AtomicBool::new(false));
     let daemon_shutdown = Arc::clone(&shutdown);
     let daemon_data = data.clone();
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc,
         DataConfig::isolated(daemon_data),
         wait_for_shutdown(daemon_shutdown),
@@ -786,7 +786,7 @@ update_source = "preferMirror"
     let database_path = data.join("state.db");
     let database_before = fs::read(&database_path).expect("database before refusing settings");
     assert!(
-        alcomd_daemon::test_support::start_with_data_until(
+        alcomd_core::test_support::start_with_data_until(
             raw_ipc.clone(),
             DataConfig::isolated(data.clone()),
             std::future::pending(),
@@ -808,7 +808,7 @@ update_source = "preferMirror"
 
     fs::write(&settings_path, &settings_file).expect("restore current fixture settings");
     let restarted_shutdown = Arc::new(AtomicBool::new(false));
-    let restarted = alcomd_daemon::test_support::start_with_data_until(
+    let restarted = alcomd_core::test_support::start_with_data_until(
         raw_ipc,
         DataConfig::isolated(data),
         wait_for_shutdown(Arc::clone(&restarted_shutdown)),
@@ -874,7 +874,7 @@ async fn fullscreen_settings_survive_daemon_restart_and_narrow_changes_preserve_
     fs::create_dir(&data).expect("data");
     let (ipc, config) = isolated_ipc(runtime);
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         DataConfig::isolated(data.clone()),
         wait_for_shutdown(Arc::clone(&shutdown)),
@@ -925,7 +925,7 @@ async fn fullscreen_settings_survive_daemon_restart_and_narrow_changes_preserve_
     shutdown.store(true, Ordering::Relaxed);
     daemon.await.expect("join daemon").expect("shutdown");
     let shutdown = Arc::new(AtomicBool::new(false));
-    let daemon = alcomd_daemon::test_support::start_with_data_until(
+    let daemon = alcomd_core::test_support::start_with_data_until(
         ipc.clone(),
         DataConfig::isolated(data),
         wait_for_shutdown(Arc::clone(&shutdown)),

@@ -1,9 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "apps/alcomd-core",
     "apps/alcomd",
-    "apps/alcomd-cli",
-    "apps/alcomd-mcp",
     "apps/alcomd-api",
     "apps/alcomd-updater",
     "apps/alcomd-gui/src-tauri",
@@ -17,13 +16,12 @@ members = [
     "crates/alcomd-extensions",
     "crates/alcomd-import",
     "crates/alcomd-testing",
-    "migrations/v3/app/alcomd-importer",
+    "migrations/v3/sources",
     "xtask",
 ]
 default-members = [
+    "apps/alcomd-core",
     "apps/alcomd",
-    "apps/alcomd-cli",
-    "apps/alcomd-mcp",
     "apps/alcomd-api",
     "apps/alcomd-updater",
     "crates/alcomd-domain",

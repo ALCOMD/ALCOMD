@@ -1,0 +1,496 @@
+use super::*;
+use rmcp::model::SubscriptionFilter;
+
+async fn start_http_subscription_check(
+    core: &CoreConfiguration,
+) -> (
+    alcomd_core::test_support::TestDaemon,
+    AlcomdClient,
+    HttpFixture,
+) {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/m8-subscription-limits")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(root.join("data")).expect("owned disposable data");
+    let root = root.canonicalize().expect("normalized isolation");
+    let daemon = alcomd_core::test_support::start_with_data_until(
+        core.ipc.clone(),
+        DataConfig::isolated(root.join("data")),
+        std::future::pending(),
+    )
+    .await
+    .expect("exclusive isolated Core");
+    let owner = AlcomdClient::connect(core.client.clone())
+        .await
+        .expect("test owner");
+    (daemon, owner, HttpFixture::start(core).await)
+}
+
+real_core_test! {
+#[ignore = "uses the real ten-minute subscription lifetime and an isolated Core endpoint"]
+async fn http_subscription_reaches_stream_limit() {
+    use rmcp::service::SubscriptionEnd;
+    use tokio::time::Instant;
+
+    let core = CoreConfiguration::new();
+    let (daemon, owner, http) = start_http_subscription_check(&core).await;
+    let client = sdk(Some(&http.url), &core).await;
+    let filter = SubscriptionFilter::builder().tools_list_changed().build();
+    let started = Instant::now();
+    let mut stream = client.listen(filter.clone()).await.expect("real SDK ack");
+    let acknowledged = Instant::now();
+    assert_eq!(stream.acknowledged().tools_list_changed, Some(true));
+    assert!(
+        tokio::time::timeout_at(started + Duration::from_secs(595), stream.next())
+            .await
+            .is_err(),
+        "unchanged authorized catalogue stays open near the ten-minute limit"
+    );
+    let mut trace = vec![];
+    assert!(
+        data(
+            call(&client, &mut trace, "list_projects", json!({}))
+                .await
+                .expect("ordinary call near stream deadline")
+        )
+        .is_object()
+    );
+    let end = tokio::time::timeout_at(started + Duration::from_secs(610), stream.next())
+        .await
+        .expect("bounded absolute stream lifetime")
+        .expect("no protocol error at the age limit");
+    assert!(end.is_none(), "no false catalogue notification");
+    assert!(
+        matches!(stream.end(), Some(SubscriptionEnd::Graceful(_))),
+        "age limit must emit the terminal result, got {:?}",
+        stream.end()
+    );
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_secs(598));
+    assert!(
+        acknowledged.elapsed() <= Duration::from_secs(601),
+        "the terminal result must arrive within the hard age limit and timer precision"
+    );
+    assert!(
+        data(
+            call(&client, &mut trace, "list_projects", json!({}))
+                .await
+                .expect("the same client still completes a real call")
+        )
+        .is_object()
+    );
+    let mut reopened = client
+        .listen(filter)
+        .await
+        .expect("the same client opens a new stream");
+    reopened.cancel().await.expect("explicit cancellation");
+    eprintln!(
+        "Subscription ended gracefully after {} ms with the same client",
+        elapsed.as_millis()
+    );
+    stop(client).await;
+    http.finish().await;
+    drop(owner);
+    daemon.abort();
+    let _ = daemon.await;
+}
+}
+
+async fn raw_subscription_check_request(
+    client: &reqwest::Client,
+    url: &str,
+    method: &str,
+    mut params: Value,
+) -> Result<reqwest::Response, reqwest::Error> {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}
+    });
+    let mut request = client
+        .post(url)
+        .header("Accept", "application/json,text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", method)
+        .json(&json!({"jsonrpc":"2.0","id":7,"method":method,"params":params}));
+    if method == "tools/call" {
+        request = request.header("Mcp-Name", "alcomd_list_projects");
+    }
+    request.send().await
+}
+
+async fn wait_subscription_counts(
+    owner: &mut AlcomdClient,
+    streams: Option<u32>,
+    sockets: Option<u32>,
+) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snapshot = owner
+                .mcp_transport_snapshot(Default::default())
+                .await
+                .expect("real transport observation");
+            if streams.is_none_or(|count| {
+                snapshot
+                    .subscription_streams
+                    .as_ref()
+                    .map_or(count == 0, |page| page.total_tracked == count)
+            }) && sockets.is_none_or(|count| {
+                snapshot
+                    .connections
+                    .as_ref()
+                    .map_or(count == 0, |page| page.total_tracked == count)
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("reported stream and connection counts converge");
+}
+
+real_core_test! {
+#[ignore = "holds real local HTTP resources and uses an isolated Core endpoint"]
+async fn http_subscription_capacity_and_paused_reader_isolate_business() {
+    let core = CoreConfiguration::new();
+    let (daemon, mut owner, http) = start_http_subscription_check(&core).await;
+    let client = loopback_client(&http.url)
+        .await
+        .pool_max_idle_per_host(0)
+        .connect_timeout(Duration::from_secs(3))
+        .build()
+        .expect("local unpooled HTTP client");
+    let listen = || {
+        raw_subscription_check_request(
+            &client,
+            &http.url,
+            "subscriptions/listen",
+            json!({"notifications":{"toolsListChanged":true}}),
+        )
+    };
+    let tool = || {
+        raw_subscription_check_request(
+            &client,
+            &http.url,
+            "tools/call",
+            json!({"name":"alcomd_list_projects","arguments":{}}),
+        )
+    };
+    let mut paused = Vec::new();
+    for _ in 0..4 {
+        let response = listen().await.expect("accepted stream");
+        assert_eq!(response.status(), 200);
+        paused.push(response);
+    }
+    wait_subscription_counts(&mut owner, Some(4), None).await;
+    assert_eq!(listen().await.expect("shared stream limit").status(), 429);
+    // The application has not polled any body on these four connections.
+    // Cross one real SSE heartbeat interval while retaining all four slots.
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    wait_subscription_counts(&mut owner, Some(4), None).await;
+    assert_read_tool_success(tool().await.expect("another client can still call")).await;
+    drop(paused.pop());
+    wait_subscription_counts(&mut owner, Some(3), None).await;
+    let restored = listen().await.expect("slot reusable");
+    assert_eq!(restored.status(), 200);
+    drop(restored);
+    drop(paused);
+    wait_subscription_counts(&mut owner, Some(0), Some(0)).await;
+
+    let authority = http
+        .url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp");
+    let mut sockets = Vec::new();
+    for _ in 0..32 {
+        sockets.push(
+            tokio::net::TcpStream::connect(authority)
+                .await
+                .expect("owned TCP connection"),
+        );
+    }
+    wait_subscription_counts(&mut owner, Some(0), Some(32)).await;
+    assert!(
+        tool().await.is_err(),
+        "33rd TCP connection must not receive a response"
+    );
+    drop(sockets.pop());
+    wait_subscription_counts(&mut owner, Some(0), Some(31)).await;
+    assert_read_tool_success(tool().await.expect("one available TCP slot")).await;
+    drop(sockets);
+    eprintln!(
+        "Verified four unread streams, 4 and 32 connection limits and ordinary tool recovery"
+    );
+    http.finish().await;
+    drop(owner);
+    daemon.abort();
+    let _ = daemon.await;
+}
+}
+
+async fn assert_read_tool_success(response: reqwest::Response) {
+    assert_eq!(response.status(), 200);
+    let body = response.text().await.expect("ordinary finite tool result");
+    let result: Value = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|message| message["id"] == 7)
+        .expect("real JSON-RPC result");
+    assert_ne!(result["result"]["isError"], true);
+    assert!(result["result"]["structuredContent"]["data"].is_object());
+}
+
+real_core_test! {
+async fn frozen_sdk_stdio_subscriptions_and_real_transport_observation() {
+    flow(false).await;
+}
+}
+real_core_test! {
+async fn frozen_sdk_http_subscriptions_and_real_transport_observation() {
+    flow(true).await;
+}
+}
+
+async fn flow(http: bool) {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/m8-subscription-tests")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).expect("owned fixture");
+    let root = root.canonicalize().expect("normalized isolated root");
+    let data_root = root.join("data");
+    std::fs::create_dir(&data_root).expect("fresh data");
+    let core = CoreConfiguration::new();
+    let config = core.client.clone();
+    let daemon = alcomd_core::test_support::start_with_data_until(
+        core.ipc.clone(),
+        DataConfig::isolated(data_root.clone()),
+        std::future::pending(),
+    )
+    .await
+    .expect("exclusive disposable Core");
+    let mut owner = AlcomdClient::connect(config.clone())
+        .await
+        .expect("test owner");
+    let initial = owner
+        .mcp_transport_snapshot(Default::default())
+        .await
+        .expect("unavailable projection");
+    assert_eq!(initial.status, McpTransportAvailability::Unavailable);
+    assert!(initial.coverage_incomplete);
+    let mut local = AlcomdClient::connect(config.clone().with_mcp_local())
+        .await
+        .expect("shared local MCP connection");
+    assert!(
+        local
+            .mcp_transport_snapshot(Default::default())
+            .await
+            .is_ok()
+    );
+    let mut observer = AlcomdClient::connect(config.clone().with_transport_observer())
+        .await
+        .expect("restricted reporter hello");
+    assert!(!observer.supports_capability(CAPABILITY_PROJECTS_READ_V1));
+    assert!(observer.supports_capability(CAPABILITY_MCP_TRANSPORT_REPORT_V1));
+    assert!(
+        matches!(observer.system_status().await,Err(alcomd_client::ClientError::Remote(e)) if e.code=="permission_denied")
+    );
+    assert!(
+        observer
+            .mcp_transport_snapshot(Default::default())
+            .await
+            .is_err()
+    );
+    let c = uuid::Uuid::new_v4().to_string();
+    let r1 = uuid::Uuid::new_v4().to_string();
+    let r2 = uuid::Uuid::new_v4().to_string();
+    let report = McpTransportReport {
+        sequence: 1,
+        transport: McpTransportKind::Http,
+        coverage_incomplete: false,
+        connections: vec![McpTransportConnectionInput {
+            local_ref: c.clone(),
+            stage: McpTransportConnectionStage::Active,
+            client_name: Some("Reported label".into()),
+        }],
+        requests: [r1, r2]
+            .into_iter()
+            .map(|local_ref| McpTransportRequestInput {
+                local_ref,
+                connection_ref: c.clone(),
+                method: McpTransportMethod::CallTool,
+                stage: McpTransportRequestStage::Executing,
+            })
+            .collect(),
+        subscription_streams: vec![],
+    };
+    assert!(owner.mcp_transport_report(report.clone()).await.is_err());
+    let accepted = observer
+        .mcp_transport_report(report.clone())
+        .await
+        .expect("full report");
+    assert!(!accepted.observer_id.is_empty());
+    assert!(!accepted.coverage_incomplete);
+    assert!(
+        matches!(observer.mcp_transport_report(report).await,Err(alcomd_client::ClientError::Remote(e)) if e.code=="revision_conflict")
+    );
+    let snapshot = owner
+        .mcp_transport_snapshot(Default::default())
+        .await
+        .expect("read-only projection");
+    let requests = &snapshot.requests.as_ref().expect("request group").items;
+    assert_eq!(requests.len(), 2);
+    let connections = &snapshot
+        .connections
+        .as_ref()
+        .expect("connection group")
+        .items;
+    assert_eq!(connections.len(), 1);
+    assert_eq!(
+        connections[0].client_name.as_deref(),
+        Some("Reported label")
+    );
+    assert!(
+        !serde_json::to_string(&snapshot)
+            .expect("projection")
+            .contains(&c)
+    );
+    drop(observer);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if owner
+                .mcp_transport_snapshot(Default::default())
+                .await
+                .expect("disconnect")
+                .observers
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("forget on exact reporter close");
+
+    let http_fixture = if http {
+        Some(HttpFixture::start(&core).await)
+    } else {
+        None
+    };
+    let url = http_fixture.as_ref().map(|h| h.url.as_str());
+    let sa = sdk(url, &core).await;
+    let sb = sdk(url, &core).await;
+    let initial = local
+        .mcp_tools_catalog(Default::default())
+        .await
+        .expect("published real catalog");
+    let mut tools = initial.tools;
+    let mut cursor = initial.next_cursor;
+    while cursor.is_some() {
+        let page = local
+            .mcp_tools_catalog(alcomd_protocol::McpToolsCatalogParams {
+                cursor,
+                ..Default::default()
+            })
+            .await
+            .expect("next catalog page");
+        assert_eq!(page.catalog_fingerprint, initial.catalog_fingerprint);
+        tools.extend(page.tools);
+        cursor = page.next_cursor;
+    }
+    assert!(tools.iter().any(|tool| tool.name == "alcomd_get_project"));
+    assert_eq!(initial.catalog_fingerprint.len(), 64);
+    assert!(
+        sa.listen(SubscriptionFilter::builder().prompts_list_changed().build())
+            .await
+            .is_err()
+    );
+    let requested = SubscriptionFilter::builder()
+        .tools_list_changed()
+        .prompts_list_changed()
+        .build();
+    let mut sub = sa
+        .listen(requested)
+        .await
+        .expect("SDK validates ack first and correct subscriptionId");
+    assert_eq!(sub.acknowledged().tools_list_changed, Some(true));
+    assert_ne!(sub.acknowledged().prompts_list_changed, Some(true));
+    let mut sub_b = sb
+        .listen(SubscriptionFilter::builder().tools_list_changed().build())
+        .await
+        .expect("independent B stream");
+    tokio::time::timeout(Duration::from_secs(7), async {
+        loop {
+            let snapshot = owner
+                .mcp_transport_snapshot(Default::default())
+                .await
+                .expect("real adapter observation");
+            let streams = snapshot.subscription_streams.expect("stream read group");
+            if streams.items.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("real STDIO/HTTP transport observations");
+    // A long HTTP idle stream must survive the former ten-second total-body limit.
+    let idle = if http {
+        Duration::from_secs(11)
+    } else {
+        Duration::from_millis(1200)
+    };
+    assert!(
+        tokio::time::timeout(idle, sub.next()).await.is_err(),
+        "unchanged catalogue must stay open without spurious invalidation"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1200), sub_b.next())
+            .await
+            .is_err(),
+        "the other client's catalogue is also unchanged"
+    );
+    let current = local
+        .mcp_tools_catalog(Default::default())
+        .await
+        .expect("current catalogue");
+    assert_eq!(current.catalog_fingerprint, initial.catalog_fingerprint);
+    sub_b
+        .cancel()
+        .await
+        .expect("only B protocol subscription cancelled");
+    let rejected = sb
+        .listen(SubscriptionFilter::builder().tools_list_changed().build())
+        .await
+        .expect("new B stream after cancel");
+    drop(rejected);
+    sub.cancel().await.expect("explicit stream cancellation");
+    stop(sa).await;
+    stop(sb).await;
+    if let Some(http) = http_fixture {
+        http.finish().await;
+    }
+    drop(local);
+    drop(owner);
+    daemon.abort();
+    let _ = daemon.await;
+    let db = rusqlite::Connection::open_with_flags(
+        data_root.join("state.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("read-only evidence");
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+            .expect("current database schema"),
+        alcomd_store::CURRENT_DATA_SCHEMA
+    );
+    let persisted: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name LIKE 'mcp_transport%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("no persistent observation tables");
+    assert_eq!(persisted, 0);
+}

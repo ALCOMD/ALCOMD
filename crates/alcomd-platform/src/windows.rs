@@ -36,7 +36,7 @@ pub use installation_ui::{
 pub use file_identity::{WindowsFileIdentity, file_identity, file_link_count};
 pub(crate) use file_identity::{file_identity_from_file, is_volume_root};
 pub(crate) use file_publish::{delete_open_file, lock_file_byte, publish_path_no_replace};
-pub(crate) use known_folder::ComInitializationGuard;
+pub(crate) use known_folder::{ComInitializationGuard, system_directory};
 pub(crate) use local_ipc::verify_publisher as verify_program_publisher;
 pub use security::{
     CoreProcess, bind_extension_process, clear_desktop_user_data, spawn_core_process,

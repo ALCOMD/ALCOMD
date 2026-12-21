@@ -150,7 +150,7 @@ A-034 的数据库开发兼容策略本身不授权 RPC、Extension API 或权�
     "params": {
         "rpcVersion": 1,
         "client": {
-            "name": "alcomd-cli",
+            "name": "alcomd",
             "version": "4.0.0-alpha.0",
             "instanceId": "e0d74a54-0fd9-4b7d-91eb-a408658f0253"
         },
@@ -1271,3 +1271,32 @@ wire retains its existing integer types.
 `clients.catalog.list` 使用 `clients.catalog.v1`，供本机所有者查询 Core 记录的客户端目录。可选 `kind` 取 `native` 或 `ai`，缺省时返回两类。每类按声明的显示名称归并，返回传输方式、当前状态和连接数。缺少安装声明时，Core 从首次成功的具名握手补登记。已登记的离线客户端保持在目录中，未命名的活动连接可暂时归并展示。结果最多 4096 条，显示名称最长 128 个 UTF-8 字节。部分结果使用 `coverageIncomplete` 标明。
 
 同一能力提供 `clients.catalog.declare`。本机软件和安装器在原生连接中用 `system.hello` 声明名称，再传入 `installed: true` 或 `installed: false` 报告自身的安装或卸载。重复声明目标状态时语义相同，`registered` 返回声明后目录中的登记状态。卸载声明移除该客户端的展示记录，后续新连接可以再次登记。目录只用于展示，连接仍沿用现有本机 IPC 规则。[目录 Schema](client-catalog-v1.schema.json)
+
+## 账户资料导入
+
+`import.preview` 读取绝对目录 `sourceRoot` 中 `source` 指定来源的 `category` 类别。返回分类摘要和 `planDigest`，不返回源数据或凭据。`import.apply` 还要求同一次预览的 64 位小写十六进制 `planDigest`。Core 先校验分类权限，再重新读取所选内容、目录身份并复核摘要。非法选择或摘要不符返回 `invalid_request`，不执行合并。成功返回 `planDigest` 和 `merged`。各步骤沿用原权限、错误和幂等行为，失败不撤销已成功步骤，重试时先重新预览。见 [Schema](import-v1.schema.json) 和 [来源类别](../../migrations/v3/README.md)。
+
+## 产品更新
+
+[更新合同](product-update-v1.schema.json)对 GUI、CLI、MCP 和 SDK 一致。所有请求要求 `settings.read`，除查询外还要求 `settings.manage`。Core 只接受当前安装的已验证更新，客户端不能传入路径、更新源、命令行或资产。
+
+| 方法 | 参数 | 行为 |
+|---|---|---|
+| `productUpdate.status` | `{}` | 查询共享状态，不启动检查 |
+| `productUpdate.check` | `{}` | 启动检查，等待 `available` 或 `current` |
+| `productUpdate.download` | `{version}` | 仅下载已检查的版本，等待 `ready` |
+| `productUpdate.cancel` | `{}` | 取消检查或下载，返回 `idle` |
+| `productUpdate.install` | `{version, confirm: true}` | 仅交接确认过的就绪版本，等待 `installerOpen` 或 `restarting` |
+
+动作返回当下状态，受理不代表安装成功。通过 `productUpdate.status` 轮询。请求结构错误或未确认返回 `invalid_request`，版本或阶段冲突返回 `revision_conflict`。后台失败进入 `failed`，AppImage 或 DEB 上次交接失败可见 `installFailed`。检查和下载在发起端断开后继续。可用和就绪状态在 Core 内存中保留 15 分钟，Core 重启或到期后重新检查。
+
+| 初始 `state` | 更新途径 |
+| --- | --- |
+| `idle` | Inno EXE 或 AppImage 可发起 `check`。 |
+| `windowsInstaller` | MSI 可发起 `check`。Core 只选当前安装格式，下载并验证完整 MSI。确认版本后由 Windows Installer 在原范围和原目录升级。 |
+| `microsoftStore` | 交给 Microsoft Store 更新。 |
+| `debianPackage` | 可发起 `check`。Core 下载并验签同渠道 DEB。确认后退出，由系统请求管理员授权，再复验并交给 APT 升级。 |
+| `macosBundle` | 官方 GUI 可在 Core 受理检查后打开 Sparkle。也可从新版 DMG 整包替换应用。 |
+| `unsupported` | 隔离数据目录、开发环境或未识别的安装。 |
+
+`microsoftStore`、`macosBundle` 和 `unsupported` 不会启动 Core 下载或安装任务，收到后停止轮询。客户端不得将它们解释为已是最新版本。EXE 与 MSI 的 `ready.installer` 为 `true`，`installerOpen` 表示已交给安装程序。安装程序退出且原会话仍在时，可对同一就绪版本重新确认。AppImage 和 DEB 的 `ready.installer` 为 `false`，确认后客户端应配合退出。所有入口均不得仅凭交接结果报告安装成功。
