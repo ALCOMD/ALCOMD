@@ -26,7 +26,13 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
         ToolAuthentication::LocalMcp,
         with_log_caller(store.clone(), &access, async {
             store
-                .register_user_package(caller.clone(), source.clone(), key.clone(), 3)
+                .register_user_package(
+                    caller.clone(),
+                    source_path.clone(),
+                    source.clone(),
+                    key.clone(),
+                    3,
+                )
                 .await
                 .expect("MCP stores a shared package")
         }),
@@ -108,7 +114,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert_eq!(
         store
-            .replay_user_package_register(caller.clone(), source_path, key.clone())
+            .replay_user_package_register(caller.clone(), source_path.clone(), key.clone())
             .await
             .expect_err("early enrollment replay")
             .code(),
@@ -124,7 +130,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     );
     assert_eq!(
         store
-            .register_user_package(caller.clone(), source.clone(), key, 7)
+            .register_user_package(caller.clone(), source_path.clone(), source.clone(), key, 7)
             .await
             .expect_err("final enroll replay")
             .code(),
@@ -149,7 +155,7 @@ async fn shared_catalog_keeps_mcp_receipts_and_requires_the_workflow_context() {
     let new_key = IdempotencyKey::parse("missing-context").expect("key");
     assert_eq!(
         store
-            .register_user_package(caller.clone(), source, new_key, 7)
+            .register_user_package(caller.clone(), source_path, source, new_key, 7)
             .await
             .expect_err("new enrollment")
             .code(),
@@ -231,6 +237,69 @@ fn snapshot(version: &str, content: &[u8]) -> UserPackageSnapshot {
 }
 
 #[tokio::test]
+async fn enrollment_receipt_matches_the_request_even_when_the_resolved_path_differs() {
+    let root = temporary_root("enrollment-receipt");
+    std::fs::create_dir_all(&root).expect("root");
+    let store = StateStoreHandle::open(root.join("state.db")).expect("store");
+    let owner = PrincipalId::local_owner();
+    let key = IdempotencyKey::parse("enroll").expect("key");
+    let submitted = "C:/fixture/local/".to_owned();
+    let source = snapshot("1.0.0", b"one");
+    let resolved = source.source_root_path.clone();
+    let first = store
+        .register_user_package(
+            owner.clone(),
+            submitted.clone(),
+            source.clone(),
+            key.clone(),
+            10,
+        )
+        .await
+        .expect("enroll");
+    assert!(!first.replayed);
+    assert_eq!(first.user_package.source_root_path, resolved);
+    let early = store
+        .replay_user_package_register(owner.clone(), submitted.clone(), key.clone())
+        .await
+        .expect("replay lookup")
+        .expect("receipt before inspecting the directory");
+    assert!(early.replayed);
+    // Receipts omit private filesystem and manifest data. Compare the full
+    // public result, and verify that the catalog kept the complete record.
+    assert_eq!(
+        serde_json::to_value(&early.user_package).expect("replayed result"),
+        serde_json::to_value(&first.user_package).expect("initial result")
+    );
+    let concurrent = store
+        .register_user_package(owner.clone(), submitted, source.clone(), key.clone(), 11)
+        .await
+        .expect("replay inside the write transaction");
+    assert_eq!(concurrent, early);
+    for conflict in [
+        store
+            .replay_user_package_register(owner.clone(), resolved.clone(), key.clone())
+            .await
+            .expect_err("a different request cannot take over this key"),
+        store
+            .register_user_package(owner, resolved, source, key, 12)
+            .await
+            .expect_err("transaction must also reject the changed request"),
+    ] {
+        assert_eq!(conflict.code(), UserPackageErrorCode::IdempotencyConflict);
+    }
+    let stored = store
+        .get_user_package(
+            PrincipalId::local_owner(),
+            first.user_package.user_package_id,
+        )
+        .await
+        .expect("catalog record");
+    assert_eq!(stored, first.user_package);
+    drop(store);
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[tokio::test]
 async fn enrollment_refresh_noop_change_and_remove_are_durable() {
     let root = temporary_root("lifecycle");
     std::fs::create_dir_all(&root).expect("root");
@@ -239,6 +308,7 @@ async fn enrollment_refresh_noop_change_and_remove_are_durable() {
     let enrolled = store
         .register_user_package(
             owner.clone(),
+            "C:/fixture/local".to_owned(),
             snapshot("1.0.0", b"one"),
             IdempotencyKey::parse("enroll").expect("key"),
             10,
@@ -381,6 +451,7 @@ async fn duplicate_identity_or_package_id_is_rejected() {
     store
         .register_user_package(
             owner.clone(),
+            "C:/fixture/local".to_owned(),
             snapshot("1.0.0", b"one"),
             IdempotencyKey::parse("first").expect("key"),
             10,
@@ -390,6 +461,7 @@ async fn duplicate_identity_or_package_id_is_rejected() {
     let duplicate = store
         .register_user_package(
             owner,
+            "C:/fixture/local".to_owned(),
             snapshot("2.0.0", b"two"),
             IdempotencyKey::parse("second").expect("key"),
             20,

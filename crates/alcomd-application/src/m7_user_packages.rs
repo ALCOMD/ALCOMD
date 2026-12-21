@@ -230,6 +230,7 @@ pub trait UserPackageStore: Clone + Send + Sync + 'static {
     fn register_user_package(
         &self,
         caller: PrincipalId,
+        source_path: String,
         snapshot: UserPackageSnapshot,
         key: IdempotencyKey,
         now_ms: u64,
@@ -326,12 +327,18 @@ where
             "packages.userPackages.register",
             "inspect_package",
             Some(crate::log_path("package", source_path.clone())),
-            self.adapter.snapshot(source_path),
+            self.adapter.snapshot(source_path.clone()),
             |error| error.path().map(str::to_owned),
         )
         .await?;
         self.store
-            .register_user_package(access.principal().clone(), snapshot, key, now_ms()?)
+            .register_user_package(
+                access.principal().clone(),
+                source_path,
+                snapshot,
+                key,
+                now_ms()?,
+            )
             .await
     }
 

@@ -1787,7 +1787,13 @@ async fn enroll_local(f: &Fixture, manifest: Value) {
         .await
         .expect("owned VPM regression fixture succeeds");
     f.store
-        .register_user_package(PrincipalId::local_owner(), snapshot, key("enroll-local"), 1)
+        .register_user_package(
+            PrincipalId::local_owner(),
+            source.to_string_lossy().into_owned(),
+            snapshot,
+            key("enroll-local"),
+            1,
+        )
         .await
         .expect("owned VPM regression fixture succeeds");
 }

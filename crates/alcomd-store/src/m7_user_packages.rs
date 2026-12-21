@@ -180,11 +180,14 @@ fn load(
 pub(super) fn enroll(
     connection: &mut Connection,
     caller: &PrincipalId,
+    source_path: &str,
     snapshot: UserPackageSnapshot,
     key: &IdempotencyKey,
     now_ms: u64,
 ) -> Result<UserPackageWriteResult, UserPackageError> {
-    let fingerprint = enroll_fingerprint(&snapshot.source_root_path)?;
+    // Replay matches the original request, even if the directory is gone. Only the
+    // catalog uses the resolved root and filesystem identity from the snapshot.
+    let fingerprint = enroll_fingerprint(source_path)?;
     let transaction = begin(connection)?;
     require(&transaction, caller, Permission::PackagesManage)?;
     let owner = workflow_resource_owner(caller);

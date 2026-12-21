@@ -1114,12 +1114,15 @@ impl UserPackageStore for StateStoreHandle {
     async fn register_user_package(
         &self,
         caller: PrincipalId,
+        source_path: String,
         snapshot: UserPackageSnapshot,
         key: IdempotencyKey,
         now_ms: u64,
     ) -> Result<UserPackageWriteResult, UserPackageError> {
         self.request_worker(
-            move |connection| m7_user_packages::enroll(connection, &caller, snapshot, &key, now_ms),
+            move |connection| {
+                m7_user_packages::enroll(connection, &caller, &source_path, snapshot, &key, now_ms)
+            },
             || UserPackageError::new(UserPackageErrorCode::StoreUnavailable),
         )
         .await
