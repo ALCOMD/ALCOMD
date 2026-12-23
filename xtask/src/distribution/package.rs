@@ -512,6 +512,7 @@ mod tests {
             product.binaries.gui
         )));
         assert!(!desktop.contains(&candidate.version.to_string()));
+        check_linux_associations(&tree, &desktop, &product)?;
         Ok(())
     }
 
@@ -539,6 +540,15 @@ mod tests {
         let app = layout.path().join("AppDir");
         let desktop_id = &product.identity.linux_desktop_id;
         let desktop = fs::read_to_string(app.join(format!("{desktop_id}.desktop")))?;
+        check_linux_associations(&app, &desktop, &product)
+    }
+
+    fn check_linux_associations(
+        app: &Path,
+        desktop: &str,
+        product: &ProductConfig,
+    ) -> anyhow::Result<()> {
+        let desktop_id = &product.identity.linux_desktop_id;
         let mime =
             fs::read_to_string(app.join(format!("usr/share/mime/packages/{desktop_id}.xml")))?;
         for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {

@@ -118,46 +118,23 @@ pub(super) fn export(
     let gui = format!("{}.exe", product.binaries.gui);
     let association_executable = format!(r"{{app}}\{gui}");
     let associations = super::windows_associations::values(product, &association_executable);
-    let own_protocol = format!(r"Software\Classes\{scheme}");
-    let shared_scheme = [
-        super::windows_associations::Value {
-            key: own_protocol.clone(),
-            name: String::new(),
-            data: format!("URL:{} protocol", product.product.display_name),
-        },
-        super::windows_associations::Value {
-            key: own_protocol.clone(),
-            name: "URL Protocol".into(),
-            data: String::new(),
-        },
-        super::windows_associations::Value {
-            key: format!(r"{own_protocol}\shell\open\command"),
-            name: String::new(),
-            data: format!("\"{association_executable}\" \"%1\""),
-        },
-    ];
     let mut association_calls = String::new();
-    let append = |association_calls: &mut String, value: super::windows_associations::Value| {
+    for value in associations {
         writeln!(
             association_calls,
             "  ApplyAssociation(Remove, '{}', '{}', ExpandConstant('{}'));",
             value.key.replace('\'', "''"),
             value.name.replace('\'', "''"),
             value.data.replace('\'', "''"),
-        )
-    };
-    for value in associations {
-        append(&mut association_calls, value)?;
+        )?;
     }
-    // The bare scheme key is shared. Seeding it never gates the application-specific candidates.
-    writeln!(
-        association_calls,
-        "  if Remove or not RegKeyExists(HKA64, '{own_protocol}') then begin"
-    )?;
-    for value in shared_scheme {
-        append(&mut association_calls, value)?;
+    for name in super::windows_associations::protocols(product) {
+        writeln!(
+            association_calls,
+            r"  ApplyProtocol(Remove, 'Software\Classes\{name}', 'URL:{} protocol', ExpandConstant('{association_executable}'));",
+            product.identity.bundle_identifier,
+        )?;
     }
-    writeln!(association_calls, "  end;")?;
     let updater_digest = verified
         .file_sha256(&updater)
         .context("Updater missing from verified Inno runtime")?;
@@ -199,7 +176,6 @@ pub(super) fn export(
         )
         .replace("@ROOT_WORKER_CHECKS@", &root_worker_checks)
         .replace("@APP_ID@", app_id)
-        .replace("@BUNDLE_ID@", &product.identity.bundle_identifier)
         .replace("@APP_NAME@", &product.product.display_name)
         .replace("@APP_AUMID@", &product.identity.windows_aumid)
         .replace("@APP_PUBLISHER@", &product.product.publisher_name)

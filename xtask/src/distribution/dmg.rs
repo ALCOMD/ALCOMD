@@ -469,13 +469,18 @@ mod tests {
             plist["CFBundleDocumentTypes"][0]["LSHandlerRank"],
             "Alternate"
         );
-        assert_eq!(
-            plist["CFBundleDocumentTypes"]
-                .as_array()
-                .context("missing document types")?
-                .len(),
-            5
-        );
+        let documents = plist["CFBundleDocumentTypes"]
+            .as_array()
+            .context("missing document types")?;
+        assert_eq!(documents.len(), 5);
+        for extension in product.formats.desktop_extensions() {
+            assert!(
+                documents
+                    .iter()
+                    .any(|entry| entry["CFBundleTypeExtensions"] == json!([extension])),
+                "missing document extension {extension}"
+            );
+        }
         assert_eq!(
             plist["UTImportedTypeDeclarations"][0]["UTTypeIdentifier"],
             "public.data"

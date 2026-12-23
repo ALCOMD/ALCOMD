@@ -63,6 +63,19 @@ begin
   TestValue := '';
 end;
 $shortcuts
+$(Get-InnoFragment $integration 'function SameInstallationCommand' 'procedure ApplyProtocol')
+procedure CheckProtocolCommands;
+var Gui: String;
+begin
+  Gui := 'C:\Example Folder\gui.exe';
+  if not SameInstallationCommand('"C:\Example Folder\sub\gui.exe" "%1"', Gui) or
+     not SameInstallationCommand('"' + Gui + '" "%1"', Gui) or
+     SameInstallationCommand('"C:\Example Folder Other\gui.exe" "%1"', Gui) or
+     SameInstallationCommand('"C:\Example Folder\..\other\gui.exe" "%1"', Gui) or
+     SameInstallationCommand('"C:\Example Folder\gui.exe" link "%1"', Gui) or
+     SameInstallationCommand('"C:\Example Folder\other.exe" "%1"', Gui) then
+    RaiseException('Wrong shared protocol command ownership');
+end;
 procedure CheckShortcuts;
 var Root, Candidate, First, Second, Outside, Digest, UserDigest: String;
   Locked: TFileStream;
@@ -158,7 +171,10 @@ function InitializeSetup(): Boolean;
 var Choice: String;
 begin
   Choice := ExpandConstant('{param:choice|keep}');
-  if Choice = 'silent' then CheckShortcuts;
+  if Choice = 'silent' then begin
+    CheckProtocolCommands;
+    CheckShortcuts;
+  end;
   SelectUninstallData(Choice = 'silent');
   Result := (Prompted <> (Choice = 'silent')) and (RemoveLocalData = (Choice = 'clear'));
 end;

@@ -85,6 +85,45 @@ function Assert-MsiCondition([string]$Label, [string]$Expression, [bool]$Expecte
     if ($result -ne [int]$Expected) { throw "$Label returned $result for $Expression" }
 }
 
+# Evaluate the actual shared protocol component conditions, never AppSearch or installation.
+$view = $database.OpenView('SELECT `Component`,`Condition` FROM `Component`')
+$view.Execute()
+$protocols = @{}
+while ($row = $view.Fetch()) {
+    if ($row.StringData(1) -match '^Protocol([0-9]+)$') {
+        $protocols[$Matches[1]] = $row.StringData(2)
+    }
+}
+$view.Close()
+if ($protocols.Count -ne 3) { throw 'Expected three independent protocol declarations' }
+$root = '"C:\Example Folder\'
+$tail = $session.Property('GuiTail')
+$session.Property('GuiRoot') = $root
+foreach ($index in $protocols.Keys) {
+    $condition = $protocols[$index]
+    foreach ($scope in 'U', 'M') {
+        $session.Property('ALLUSERS') = if ($scope -eq 'M') { '1' } else { '' }
+        $command = "P$index$scope"
+        Assert-MsiCondition 'Missing protocol' $condition $true
+        $session.Property($command) = $root + 'sub' + $tail
+        Assert-MsiCondition 'Repair application command' $condition $true
+        $session.Property($command) = $root + '..\other' + $tail
+        Assert-MsiCondition 'Outside install tree' $condition $false
+        $session.Property($command) = '"D:\Other' + $tail
+        Assert-MsiCondition 'Keep foreign command' $condition $false
+        $session.Property($command) = ''
+        $session.Property($command + 'D') = 'delegate'
+        Assert-MsiCondition 'Keep delegated command' $condition $false
+        $session.Property($command + 'D') = ''
+    }
+    $session.Property('ALLUSERS') = ''
+    $session.Property("P${index}M") = '"D:\Other' + $tail
+    Assert-MsiCondition 'Do not shadow machine handler' $condition $false
+    $session.Property("P${index}M") = ''
+}
+$session.Property('GuiRoot') = ''
+Write-Output 'MSI protocol registration conditions passed for both scopes.'
+
 foreach ($scope in 'User', 'Machine') {
     $user = $scope -eq 'User'
     $session.Property('ALLUSERS') = if ($user) { '2' } else { '1' }
