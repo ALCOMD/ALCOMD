@@ -814,7 +814,7 @@ md-linear-progress {
 .settings-unity-installations > .settings-section-heading { flex-wrap: wrap; }
 .settings-section-content { display: flex; flex-direction: column; gap: 8px; }
 .settings-association-list { margin: 0; }
-.settings-association-list dd { margin: 0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.settings-association-list dd { margin: 0; }
 .settings-association-list dd small { display: block; color: var(--md-sys-color-on-surface-variant); }
 .settings-section .desktop-list thead { background: var(--md-sys-color-surface-container-low); }
 .settings-section .desktop-list tr { --desktop-list-row-background: var(--md-sys-color-surface-container-high); }

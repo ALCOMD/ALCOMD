@@ -22,12 +22,14 @@ export interface DesktopAssociation {
     handler: AssociationHandler;
     registered: boolean | null;
     manageable: boolean;
+    defaultOnly: boolean;
 }
 
 export interface DesktopAssociations {
     protocols: DesktopAssociation[];
     files: DesktopAssociation[];
     canOpenDefaultApps: boolean;
+    requestDefaultOnEnable: boolean;
 }
 
 export function readDesktopAssociations(): Promise<DesktopAssociations> {

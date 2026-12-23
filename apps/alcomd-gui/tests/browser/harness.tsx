@@ -2044,7 +2044,9 @@ const settingsClient = query.has("h5-settings") ? withH5SettingsClient(utilities
 window.fixtureCore = withBrowserCoreEvents(settingsClient);
 if (query.has("vcc-settings-fixture")) {
     const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
-    const readOnly = query.get("vcc-settings-fixture") === "read-only";
+    const defaultOnly = query.get("vcc-settings-fixture") === "macos";
+    const requestDefaultOnEnable = query.get("vcc-settings-fixture") === "linux";
+    const readOnly = defaultOnly || query.get("vcc-settings-fixture") === "read-only";
     const registered = new Map<string, boolean>([["alcomd", true], ["template", true]]);
     const protocols = [
         ["alcomd", "alcomd://", "alcomd", "handleAlcomdLinks"],
@@ -2060,9 +2062,12 @@ if (query.has("vcc-settings-fixture")) {
     ] as const;
     mockWindows("main");
     const row = ([id, value, handler]: (typeof protocols | typeof files)[number]) => ({
-        id, value, handler, registered: registered.get(id) ?? false, manageable: !readOnly,
+        id, value, handler, registered: registered.get(id) ?? false, manageable: !readOnly, defaultOnly,
     });
-    const snapshot = () => ({ protocols: protocols.map(row), files: files.map(row), canOpenDefaultApps: true });
+    const snapshot = () => ({
+        protocols: protocols.map(row), files: files.map(row),
+        canOpenDefaultApps: !defaultOnly && !requestDefaultOnEnable, requestDefaultOnEnable,
+    });
     mockIPC(async (command, args) => {
         if (command === "gui_desktop_associations") return snapshot();
         if (command === "gui_open_default_apps_settings") {
