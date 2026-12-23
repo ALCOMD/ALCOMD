@@ -14,7 +14,7 @@ Config1 是 v4 首次发布的设置基线。Core 首次初始化时创建现行
 
 `integrations` 包含三个协议和五种文件的独立偏好。协议设置为 `handleAlcomdLinks`、`handleVccLinks`、`handleAlcomLinks`。文件设置为 `handleRepositoryLists`、`handleTemplates`、`handleExtensionPackages`、`handleAlcomRepositoryLists`、`handleAlcomTemplates`。默认均开启，七个新增布尔值可省略以表示默认值。局部更新只改变所提交的字段，空对象、`null` 和非布尔值均拒绝。
 
-Core 保存偏好，桌面适配器应用当前平台可管理的关联。刷新复核系统登记并按已保存偏好修正当前用户的登记。用户在设置中开启关联或点击「设为默认」时，桌面适配器直接登记所选项并请求设为默认应用。原默认应用仅用于展示，不作为操作条件。系统要求确认时引导用户确认，结果以系统读回为准。启动、刷新和读取偏好不发起默认应用请求。由软件包或安装范围控制的登记由系统管理，仍可请求设为默认。
+Core 保存偏好，桌面适配器应用当前平台可管理的关联。刷新复核系统登记并按已保存偏好修正当前用户的登记。Windows 勾选时只登记所选项，取消时只移除自有登记。非打包的 Windows 应用核实 RegisteredApplications、Capabilities 和 ProgID，同时核实协议名下的 URL Protocol 与打开命令或委托，或文件扩展名下的 OpenWithProgids。只有用户点击「打开系统默认应用设置」时才打开系统设置。Linux 勾选时登记所选项并请求设为默认应用。原默认应用仅用于展示，不作为操作条件。系统要求确认时引导用户确认，结果以系统读回为准。启动、刷新和读取偏好不发起默认应用请求。由软件包或安装范围控制的登记由系统管理。macOS 复选框显示系统默认状态，勾选时请求设为默认。
 
 `packages.hiddenRepositoryPackages` 为设置快照的必填字段，默认 `[]`。
 

@@ -13,10 +13,11 @@ use windows_sys::Win32::{
         ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE, S_OK,
     },
     System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_CREATE_KEY_DISPOSITION, REG_NONE,
-        REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW,
-        RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE,
+        REG_CREATE_KEY_DISPOSITION, REG_NONE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_NONE, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+        RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW,
+        RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW, RegSetValueExW,
     },
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
@@ -109,10 +110,142 @@ pub fn user_desktop_association_registered(
 ) -> io::Result<bool> {
     let (key, prog_id) = owned_association(name, identifier)?;
     let (capabilities, value_name) = association_value(name, protocol, identifier);
-    if !matches_named_value(&capabilities, &value_name, &prog_id)? {
+    let app = format!(r"Software\{identifier}\Capabilities");
+    if !matches_named_value(r"Software\RegisteredApplications", identifier, &app)?
+        || !matches_named_value(&capabilities, &value_name, &prog_id)?
+        || !class_matches(&key, protocol, identifier, exe)?
+    {
         return Ok(false);
     }
-    class_matches(&key, protocol, identifier, exe)
+    let Some(metadata) = open_read_only(HKEY_CURRENT_USER, &app, 0)? else {
+        return Ok(false);
+    };
+    for field in ["ApplicationName", "ApplicationDescription"] {
+        if metadata.value(field)?.is_none_or(|s| s.trim().is_empty()) {
+            return Ok(false);
+        }
+    }
+    if protocol {
+        Ok(
+            empty_marker(HKEY_CURRENT_USER, &key, "URL Protocol", false)?
+                && empty_marker(HKEY_CLASSES_ROOT, name, "URL Protocol", false)?
+                && shared_protocol_state(name, exe)? == ProtocolState::Ready,
+        )
+    } else {
+        empty_marker(
+            HKEY_CURRENT_USER,
+            &format!(r"Software\Classes\.{name}\OpenWithProgids"),
+            &prog_id,
+            true,
+        )
+    }
+}
+
+// Windows accepts both empty REG_SZ and zero-byte REG_NONE for OpenWithProgids.
+fn empty_marker(root: HKEY, key: &str, name: &str, allow_none: bool) -> io::Result<bool> {
+    let flags = RRF_RT_REG_SZ | if allow_none { RRF_RT_REG_NONE } else { 0 };
+    let mut kind = 0;
+    let mut data = 0u16;
+    let mut bytes = size_of_val(&data) as u32;
+    // SAFETY: Registry strings are terminated and the output is bounded to one UTF-16 unit.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            flags,
+            &mut kind,
+            std::ptr::from_mut(&mut data).cast(),
+            &mut bytes,
+        )
+    };
+    match status {
+        ERROR_SUCCESS => {
+            Ok((kind == REG_SZ && data == 0) || (allow_none && kind == REG_NONE && bytes == 0))
+        }
+        ERROR_MORE_DATA | ERROR_UNSUPPORTED_TYPE => Ok(false),
+        status if missing(status) => Ok(false),
+        status => Err(io::Error::from_raw_os_error(status as i32)),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum ProtocolState {
+    Missing,
+    Stale,
+    Ready,
+}
+
+// Only recognize the exact invocation of our GUI inside this installation.
+// Never probe a path supplied by a registry command.
+fn stale_gui_command(command: &str, exe: &Path) -> bool {
+    let Some(path) = command
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix("\" \"%1\""))
+    else {
+        return false;
+    };
+    let Some(parent) = exe.parent().and_then(Path::to_str) else {
+        return false;
+    };
+    let Some(prefix) = path.get(..parent.len()) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case(parent) || path.contains('"') {
+        return false;
+    }
+    let Some(relative) = path[parent.len()..].strip_prefix('\\') else {
+        return false;
+    };
+    let relative = Path::new(relative);
+    let Some(file) = exe.file_name() else {
+        return false;
+    };
+    relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && relative
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(file))
+        && !path.eq_ignore_ascii_case(exe.to_str().unwrap_or_default())
+}
+
+fn shared_protocol_state(name: &str, exe: &Path) -> io::Result<ProtocolState> {
+    let command = format!(r"{name}\shell\open\command");
+    let Some(key) = open_read_only(HKEY_CLASSES_ROOT, &command, 0)? else {
+        return Ok(ProtocolState::Missing);
+    };
+    // An opaque command or delegate belongs to another application.
+    if key.has_value("DelegateExecute")? {
+        return Ok(ProtocolState::Ready);
+    }
+    match key.value("")? {
+        Some(value) if value.is_empty() => Ok(ProtocolState::Missing),
+        Some(value) if stale_gui_command(&value, exe) => Ok(ProtocolState::Stale),
+        Some(_) => Ok(ProtocolState::Ready),
+        None if key.has_value("")? => Ok(ProtocolState::Ready),
+        None => Ok(ProtocolState::Missing),
+    }
+}
+
+fn register_protocol(name: &str, identifier: &str, exe: &Path) -> io::Result<()> {
+    let key = format!(r"Software\Classes\{name}");
+    let state = shared_protocol_state(name, exe)?;
+    if state != ProtocolState::Ready {
+        let path = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        write_user_value(&key, "", Some(&format!("URL:{identifier} protocol")))?;
+        write_user_value(
+            &format!(r"{key}\shell\open\command"),
+            "",
+            Some(&format!("\"{path}\" \"%1\"")),
+        )?;
+    }
+    if state != ProtocolState::Ready
+        || !empty_marker(HKEY_CLASSES_ROOT, name, "URL Protocol", false)?
+    {
+        write_user_value(&key, "URL Protocol", Some(""))?;
+    }
+    Ok(())
 }
 
 fn class_matches(key: &str, protocol: bool, identifier: &str, exe: &Path) -> io::Result<bool> {
@@ -143,7 +276,6 @@ pub fn set_user_desktop_association(
     let (association, value_name) = association_value(name, protocol, identifier);
     let open_with = format!(r"Software\Classes\.{name}\OpenWithProgids");
     if enabled {
-        // Only the product-scoped ProgID is published. Windows owns the default choice.
         let exe = exe.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         if exe.contains('"') {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -162,7 +294,9 @@ pub fn set_user_desktop_association(
             "",
             Some(&format!("\"{exe}\" \"%1\"")),
         )?;
-        if !protocol {
+        if protocol {
+            register_protocol(name, identifier, Path::new(exe))?;
+        } else {
             write_user_value(&open_with, &prog_id, None)?;
         }
         write_user_value(&capabilities, "ApplicationName", Some(display_name))?;
@@ -173,32 +307,18 @@ pub fn set_user_desktop_association(
             identifier,
             Some(&capabilities),
         )?;
-    } else if class_matches(&key, protocol, identifier, exe)? {
-        if matches_named_value(&association, &value_name, &prog_id)? {
-            // SAFETY: The association and value name are NUL-terminated strings.
-            let status = unsafe {
-                RegDeleteKeyValueW(
-                    HKEY_CURRENT_USER,
-                    wide(&association).as_ptr(),
-                    wide(&value_name).as_ptr(),
-                )
-            };
-            if !missing(status) {
-                registry_status(status)?;
-            }
+    } else {
+        if protocol {
+            unregister_owned_url_handler(name, identifier, exe)?;
         }
-        if !protocol {
-            // SAFETY: Both arguments are live, NUL-terminated registry strings.
-            let status = unsafe {
-                RegDeleteKeyValueW(
-                    HKEY_CURRENT_USER,
-                    wide(&open_with).as_ptr(),
-                    wide(&prog_id).as_ptr(),
-                )
-            };
-            if !missing(status) {
-                registry_status(status)?;
-            }
+        if !class_matches(&key, protocol, identifier, exe)? {
+            return Ok(());
+        }
+        if matches_named_value(&association, &value_name, &prog_id)? {
+            delete_value(&association, &value_name)?;
+        }
+        if !protocol && empty_marker(HKEY_CURRENT_USER, &open_with, &prog_id, true)? {
+            delete_value(&open_with, &prog_id)?;
         }
         // SAFETY: This verified current-user class is identified by a NUL-terminated string.
         let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
@@ -295,14 +415,70 @@ pub fn unregister_owned_url_handler(scheme: &str, identifier: &str, exe: &Path) 
     {
         return Ok(());
     }
-    let key = wide(&key);
-    // SAFETY: The validated scheme identifies one NUL-terminated current-user class subkey.
-    let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
-    if status == ERROR_SUCCESS || missing(status) {
+    let command = format!(r"{key}\shell\open\command");
+    if let Some(entry) = open_read_only(HKEY_CURRENT_USER, &command, 0)?
+        && entry.has_value("DelegateExecute")?
+    {
+        return Ok(());
+    }
+    // A protocol is a shared namespace. Leave additional verbs and values intact.
+    delete_value(&command, "")?;
+    if empty_marker(HKEY_CURRENT_USER, &key, "URL Protocol", false)? {
+        delete_value(&key, "URL Protocol")?;
+    }
+    delete_value(&key, "")?;
+    for path in [
+        command,
+        format!(r"{key}\shell\open"),
+        format!(r"{key}\shell"),
+        key,
+    ] {
+        delete_empty_key(&path)?;
+    }
+    Ok(())
+}
+
+fn delete_value(key: &str, name: &str) -> io::Result<()> {
+    // SAFETY: Both key and value name are live NUL-terminated strings.
+    let status =
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr()) };
+    if missing(status) {
         Ok(())
     } else {
-        Err(io::Error::from_raw_os_error(status as i32))
+        registry_status(status)
     }
+}
+
+fn delete_empty_key(path: &str) -> io::Result<()> {
+    let Some(key) = open_read_only(HKEY_CURRENT_USER, path, 0)? else {
+        return Ok(());
+    };
+    let (mut children, mut values) = (0, 0);
+    // SAFETY: Only the two counters are requested, both have writable storage.
+    registry_status(unsafe {
+        RegQueryInfoKeyW(
+            key.0,
+            null_mut(),
+            null_mut(),
+            null(),
+            &mut children,
+            null_mut(),
+            null_mut(),
+            &mut values,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
+    })?;
+    if children == 0 && values == 0 {
+        // SAFETY: The path names the checked key; this API never deletes subtrees.
+        let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(path).as_ptr()) };
+        if !missing(status) {
+            registry_status(status)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct ReadOnlyRegistryKey(HKEY);
@@ -331,6 +507,25 @@ pub(crate) fn open_read_only(
 }
 
 impl ReadOnlyRegistryKey {
+    fn has_value(&self, name: &str) -> io::Result<bool> {
+        // SAFETY: The handle is live, the name terminated, and no data is requested.
+        let status = unsafe {
+            RegQueryValueExW(
+                self.0,
+                wide(name).as_ptr(),
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if missing(status) {
+            return Ok(false);
+        }
+        registry_status(status)?;
+        Ok(true)
+    }
+
     pub(crate) fn child(&self, name: &str, view: u32) -> io::Result<Option<Self>> {
         open_read_only(self.0, name, view)
     }
@@ -404,6 +599,158 @@ mod tests {
             .args(args)
             .output()
             .expect("Windows registry tool")
+    }
+
+    #[test]
+    fn stale_command_requires_our_exact_invocation_in_the_install_tree() {
+        let exe = Path::new(r"C:\Apps\Product\gui.exe");
+        assert!(stale_gui_command(
+            r#""c:\apps\product\sub\gui.exe" "%1""#,
+            exe
+        ));
+        for command in [
+            r#""C:\Apps\Product\gui.exe" "%1""#,
+            r#""C:\Apps\Product2\gui.exe" "%1""#,
+            r#""C:\Apps\Product\..\other\gui.exe" "%1""#,
+            r#""C:\Apps\Product\sub\other.exe" "%1""#,
+            r#""C:\Apps\Product\sub\gui.exe" link "%1""#,
+            r#""\\server\share\gui.exe" "%1""#,
+        ] {
+            assert!(!stale_gui_command(command, exe), "{command}");
+        }
+    }
+
+    #[test]
+    #[ignore = "uses an isolated child process and disposable HKCU test subtree"]
+    fn desktop_associations_isolated_registry() -> io::Result<()> {
+        use windows_sys::Win32::System::Registry::{KEY_ALL_ACCESS, RegOverridePredefKey};
+        // Override predefined handles only in a child running this single test.
+        const CHILD: &str = "ALCOMD_TEST_REGISTRY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let result = Command::new(std::env::current_exe()?)
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "windows_url_handler::tests::desktop_associations_isolated_registry",
+                ])
+                .env(CHILD, "1")
+                .status()?;
+            assert!(result.success());
+            return Ok(());
+        }
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let path = format!(r"Software\AssociationFixture{id:x}");
+        struct Fixture(String);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                // SAFETY: Restore both predefined handles before deleting our unique subtree.
+                unsafe {
+                    RegOverridePredefKey(HKEY_CLASSES_ROOT, null_mut());
+                    if RegOverridePredefKey(HKEY_CURRENT_USER, null_mut()) == ERROR_SUCCESS {
+                        RegDeleteTreeW(HKEY_CURRENT_USER, wide(&self.0).as_ptr());
+                    }
+                }
+            }
+        }
+        fn create(path: &str) -> io::Result<ReadOnlyRegistryKey> {
+            let mut key = null_mut();
+            let mut disposition = 0;
+            // SAFETY: Fresh fixture subkey with terminated name and valid output pointers.
+            registry_status(unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    wide(path).as_ptr(),
+                    0,
+                    null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_ALL_ACCESS,
+                    null(),
+                    &mut key,
+                    &mut disposition,
+                )
+            })?;
+            let key = ReadOnlyRegistryKey(key);
+            assert_eq!(
+                disposition,
+                windows_sys::Win32::System::Registry::REG_CREATED_NEW_KEY
+            );
+            Ok(key)
+        }
+        let root = create(&path)?;
+        let _fixture = Fixture(path.clone());
+        let classes = create(&format!(r"{path}\Software\Classes"))?;
+        // SAFETY: Both disposable keys live through the test. Abort before any
+        // association write if either process-local override fails.
+        unsafe {
+            registry_status(RegOverridePredefKey(HKEY_CURRENT_USER, root.0))?;
+            registry_status(RegOverridePredefKey(HKEY_CLASSES_ROOT, classes.0))?;
+        }
+        let exe = Path::new(r"C:\Example\gui.exe");
+        let identifier = "org.example.associationtest";
+        let set = |name, protocol, enabled| {
+            set_user_desktop_association(name, protocol, identifier, "Example", exe, enabled)
+        };
+        let registered =
+            |name, protocol| user_desktop_association_registered(name, protocol, identifier, exe);
+        for (name, protocol) in [
+            ("alcomd", true),
+            ("vcc", true),
+            ("alcom", true),
+            ("alcomdrepositories", false),
+            ("alcomdtemplate", false),
+            ("alcomdextension", false),
+            ("alcomrepositories", false),
+            ("alcomtemplate", false),
+        ] {
+            assert!(!registered(name, protocol)?);
+            set(name, protocol, true)?;
+            assert!(registered(name, protocol)?, "{name}");
+            let (class, prog_id) = owned_association(name, identifier)?;
+            if protocol {
+                let scheme = format!(r"Software\Classes\{name}");
+                let command = format!(r"{scheme}\shell\open\command");
+                delete_value(&scheme, "URL Protocol")?;
+                assert!(!registered(name, true)?);
+                set(name, true, true)?;
+                assert!(registered(name, true)?);
+                delete_value(&class, "URL Protocol")?;
+                assert!(!registered(name, true)?);
+                set(name, true, true)?;
+                write_user_value(&command, "", Some(r#""C:\Example\sub\gui.exe" "%1""#))?;
+                assert!(!registered(name, true)?);
+                set(name, true, true)?;
+                assert!(matches_default(&command, r#""C:\Example\gui.exe" "%1""#)?);
+                if name == "vcc" {
+                    let other = r#""D:\Other.exe" link "%1""#;
+                    write_user_value(&command, "", Some(other))?;
+                    set(name, true, true)?;
+                    assert!(registered(name, true)?);
+                    set(name, true, false)?;
+                    assert!(matches_default(&command, other)?);
+                } else {
+                    set(name, true, false)?;
+                    assert!(open_read_only(HKEY_CURRENT_USER, &scheme, 0)?.is_none());
+                }
+            } else {
+                let open_with = format!(r"Software\Classes\.{name}\OpenWithProgids");
+                delete_value(&open_with, &prog_id)?;
+                assert!(!registered(name, false)?);
+                write_user_value(&open_with, &prog_id, Some(""))?;
+                assert!(registered(name, false)?);
+                write_user_value(&open_with, "Other.App", Some(""))?;
+                delete_value(r"Software\RegisteredApplications", identifier)?;
+                assert!(!registered(name, false)?);
+                set(name, false, true)?;
+                assert!(registered(name, false)?);
+                set(name, false, false)?;
+                assert!(matches_named_value(&open_with, "Other.App", "")?);
+            }
+            assert!(!registered(name, protocol)?);
+        }
+        Ok(())
     }
 
     #[test]
