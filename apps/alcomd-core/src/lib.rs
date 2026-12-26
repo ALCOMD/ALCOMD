@@ -88,7 +88,8 @@ fn preflight_data_layout(database: &Path) -> io::Result<()> {
                     .map_err(path_error)?;
                 continue;
             }
-            if entry.path() == registration {
+            // ClientCatalog validates display metadata independently of the database.
+            if entry.path() == registration || entry.file_name() == client_catalog::FILE_NAME {
                 alcomd_platform::open_plain_file(&entry.path()).map_err(path_error)?;
                 continue;
             }

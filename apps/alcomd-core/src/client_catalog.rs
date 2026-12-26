@@ -13,7 +13,7 @@ use alcomd_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-const FILE_NAME: &str = "client-catalog-v1.json";
+pub(super) const FILE_NAME: &str = "client-catalog-v1.json";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 type Clients = BTreeMap<(Kind, String), BTreeSet<Transport>>;
@@ -542,6 +542,9 @@ mod tests {
         catalog.observe(Kind::Ai, ["客户端"], Some(Transport::Https));
         catalog.flush().await.expect("persist catalog");
 
+        let database = fixture.0.join("state.db");
+        crate::preflight_data_layout(&database).expect("retained catalog permits initialization");
+        assert!(!database.exists());
         let (rows, incomplete) = ClientCatalog::open(&fixture.0).view();
         assert!(!incomplete);
         assert_eq!(rows.len(), 2);
@@ -611,6 +614,8 @@ mod tests {
         let fixture = Fixture::new();
         let path = fixture.0.join(FILE_NAME);
         fs::write(&path, "invalid").expect("bad fixture file");
+        crate::preflight_data_layout(&fixture.0.join("state.db"))
+            .expect("catalog content is checked independently");
         let catalog = ClientCatalog::open(&fixture.0);
         catalog.observe(Kind::Native, ["tool"], Some(Transport::Ipc));
         let (rows, incomplete) = catalog.view();

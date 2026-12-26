@@ -305,6 +305,17 @@ mod tests {
         check(CoreStartupFailure::DataLayout);
         assert_eq!(std::fs::read(&unknown)?, b"private");
         std::fs::remove_file(unknown)?;
+        let catalog = root.join(crate::client_catalog::FILE_NAME);
+        std::fs::create_dir(&catalog)?;
+        check(CoreStartupFailure::DataPath);
+        std::fs::remove_dir(&catalog)?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&marker, &catalog)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&marker, &catalog)?;
+        check(CoreStartupFailure::DataPath);
+        std::fs::remove_file(&catalog)?;
+        assert_eq!(std::fs::read(&marker)?, b"not a trusted executable");
         std::fs::remove_file(&marker)?;
         std::fs::create_dir(&marker)?;
         check(CoreStartupFailure::DataPath);
