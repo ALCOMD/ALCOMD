@@ -199,6 +199,51 @@ begin
   end;
 end;
 
+function SameInstallationCommand(Current, Gui: String): Boolean;
+var Path, Root: String;
+begin
+  Result := False;
+  if (Length(Current) < 7) or (Current[1] <> '"') or
+     (Copy(Current, Length(Current) - 5, 6) <> '" "%1"') then Exit;
+  Path := Copy(Current, 2, Length(Current) - 7);
+  Root := ExtractFilePath(Gui);
+  Result := (CompareText(Copy(Path, 1, Length(Root)), Root) = 0) and
+    (CompareText(ExtractFileName(Path), ExtractFileName(Gui)) = 0) and
+    (Pos('"', Path) = 0) and (Pos('\..\', Path) = 0) and (Pos('/', Path) = 0);
+end;
+
+procedure ApplyProtocol(Remove: Boolean; Key, Description, Gui: String);
+var CommandKey, Command, Current, Owner: String;
+begin
+  CommandKey := Key + '\shell\open\command';
+  Command := '"' + Gui + '" "%1"';
+  if Remove then begin
+    if RegValueExists(HKA64, CommandKey, 'DelegateExecute') or
+       not RegQueryStringValue(HKA64, Key, '', Owner) or (Owner <> Description) or
+       not RegQueryStringValue(HKA64, CommandKey, '', Current) or (Current <> Command) then Exit;
+    ApplyAssociation(True, CommandKey, '', Command);
+    RegDeleteKeyIfEmpty(HKA64, Key + '\shell\open');
+    RegDeleteKeyIfEmpty(HKA64, Key + '\shell');
+    ApplyAssociation(True, Key, 'URL Protocol', '');
+    ApplyAssociation(True, Key, '', Description);
+    Exit;
+  end;
+  // Do not shadow a machine-wide handler with a new per-user command.
+  if not IsAdminInstallMode and not RegKeyExists(HKCU64, CommandKey) and
+     RegKeyExists(HKLM64, CommandKey) then Exit;
+  if RegValueExists(HKA64, CommandKey, 'DelegateExecute') or
+     (RegValueExists(HKA64, CommandKey, '') and
+      (not RegQueryStringValue(HKA64, CommandKey, '', Current) or
+       ((Current <> '') and not SameInstallationCommand(Current, Gui)))) then begin
+    if not RegValueExists(HKA64, Key, 'URL Protocol') then
+      ApplyAssociation(False, Key, 'URL Protocol', '');
+    Exit;
+  end;
+  ApplyAssociation(False, Key, '', Description);
+  ApplyAssociation(False, Key, 'URL Protocol', '');
+  ApplyAssociation(False, CommandKey, '', Command);
+end;
+
 procedure ReconcileAssociations(Remove: Boolean);
 begin
 @ASSOCIATION_CALLS@

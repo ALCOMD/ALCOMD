@@ -80,6 +80,7 @@ struct Association {
     handler: Handler,
     registered: Option<bool>,
     manageable: bool,
+    default_only: bool,
 }
 
 #[derive(Serialize)]
@@ -88,6 +89,7 @@ pub(crate) struct DesktopAssociations {
     protocols: Vec<Association>,
     files: Vec<Association>,
     can_open_default_apps: bool,
+    request_default_on_enable: bool,
 }
 
 #[derive(Serialize)]
@@ -118,6 +120,7 @@ fn snapshot(app: &AppHandle) -> DesktopAssociations {
                 local
             },
             manageable,
+            default_only: cfg!(target_os = "macos") && !registration_suppressed(),
         };
         if spec.protocol {
             protocols.push(association);
@@ -129,6 +132,7 @@ fn snapshot(app: &AppHandle) -> DesktopAssociations {
         protocols,
         files,
         can_open_default_apps: cfg!(windows),
+        request_default_on_enable: cfg!(target_os = "linux"),
     }
 }
 
@@ -164,6 +168,7 @@ pub(crate) async fn gui_refresh_desktop_associations(
     .map_err(|_| "desktop_associations_unavailable")
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn requested_associations(ids: &[String]) -> std::io::Result<Vec<AssociationSpec>> {
     if ids.is_empty() || ids.len() > ASSOCIATIONS.len() {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -178,24 +183,23 @@ fn requested_associations(ids: &[String]) -> std::io::Result<Vec<AssociationSpec
     Ok(selected)
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn request_defaults(_: &AppHandle, _: &[String]) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn request_defaults(app: &AppHandle, ids: &[String]) -> std::io::Result<()> {
     if registration_suppressed() {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     let selected = requested_associations(ids)?;
-    #[cfg(windows)]
-    if alcomd_platform::windows_in_store_package()? {
-        return open_default_apps(app);
-    }
     for spec in selected {
         #[cfg(target_os = "macos")]
         platform::request_default(spec.name, spec.protocol)?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         crate::repository_links::register_default_candidate(app, &spec)?;
     }
-    // Windows presents the application's entire list in a single confirmation page.
-    #[cfg(windows)]
-    open_default_apps(app)?;
     #[cfg(target_os = "macos")]
     let _ = app;
     Ok(())

@@ -88,7 +88,7 @@ test("association rows have checkboxes and a VCC toggle applies the accepted pre
     await expect(vcc.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => window.resourceRequests.filter(({ method }) =>
         method === "gui_refresh_desktop_associations").map(({ params }) => params))).toEqual([
-        { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] }, { defaultIds: ["vcc"] },
+        { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] },
     ]);
     expect(await page.evaluate(() => window.settingsRequests.map(({ update }) => update))).toEqual([
         { integrations: { handleTemplates: false } },
@@ -97,19 +97,62 @@ test("association rows have checkboxes and a VCC toggle applies the accepted pre
     ]);
 });
 
-test("default requests target only the selected association regardless of the current handler", async ({ page }) => {
+test("Windows association changes only register until the user opens system settings", async ({ page }) => {
     await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=1");
     await selectSettingsSection(page, "associations");
     const rows = page.locator(".settings-association-list .settings-row");
+    await expect(rows.getByRole("button")).toHaveCount(0);
+    for (const [step, index] of [1, 4].entries()) {
+        const row = rows.nth(index);
+        const checkbox = row.getByRole("checkbox");
+        await checkbox.uncheck();
+        await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+            method === "gui_refresh_desktop_associations").length)).toBe(step * 2 + 1);
+        await expect(row.getByText("ALCOMD is not registered", { exact: true })).toBeVisible();
+        await checkbox.check();
+        await expect(row.getByText("ALCOMD is registered", { exact: true })).toBeVisible();
+    }
+    const opened = () => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+        method === "gui_open_default_apps_settings").length);
+    expect(await opened()).toBe(0);
+    expect(await page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+        method === "gui_refresh_desktop_associations").map(({ params }) => params))).toEqual([
+        { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] }, { defaultIds: [] },
+    ]);
+    await page.getByRole("button", { name: "Open default apps settings" }).click();
+    await expect.poll(opened).toBe(1);
+});
+
+test("Linux association requests target only the selected item regardless of the current handler", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=linux");
+    await selectSettingsSection(page, "associations");
+    const rows = page.locator(".settings-association-list .settings-row");
     const ids = ["alcomd", "vcc", "alcom", "repositoryList", "template", "extension", "alcomRepositoryList", "alcomTemplate"];
+    await expect(rows.getByRole("button")).toHaveCount(0);
     for (const [index, id] of ids.entries()) {
-        const button = rows.nth(index).getByRole("button", { name: "Set as default" });
-        await button.click();
+        const checkbox = rows.nth(index).getByRole("checkbox");
+        await checkbox.uncheck();
+        await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+            method === "gui_refresh_desktop_associations").length)).toBe(index * 2 + 1);
+        await checkbox.check();
         await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
             method === "gui_refresh_desktop_associations").at(-1)?.params)).toEqual({ defaultIds: [id] });
-        await expect(button).toBeEnabled();
+        await expect(checkbox).toBeEnabled();
     }
     await expect(rows.nth(1)).toContainText("Another app is the default");
+    expect(await page.evaluate(() => window.settingsWrites.length)).toBe(16);
+});
+
+test("macOS association checkboxes request defaults without changing bundle registration", async ({ page }) => {
+    await page.goto("/browser-harness.html?route=/settings&vcc-settings-fixture=macos");
+    await selectSettingsSection(page, "associations");
+    const rows = page.locator(".settings-association-list .settings-row");
+    await expect(rows.getByRole("button")).toHaveCount(0);
+    await expect(rows.first().getByRole("checkbox")).toBeChecked();
+    await expect(rows.first().getByRole("checkbox")).toBeDisabled();
+    await rows.nth(1).getByRole("checkbox").click();
+    await expect.poll(() => page.evaluate(() => window.resourceRequests.filter(({ method }) =>
+        method === "gui_refresh_desktop_associations").at(-1)?.params)).toEqual({ defaultIds: ["vcc"] });
     expect(await page.evaluate(() => window.settingsWrites.length)).toBe(0);
 });
 

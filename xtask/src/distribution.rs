@@ -512,23 +512,16 @@ mod tests {
         }
         assert!(script.contains("UsePreviousPrivileges=yes"));
         assert!(!script.contains("not RegValueExists(HKA64, Key, Name)"));
-        assert!(
-            script
-                .contains("shellexec postinstall unchecked nowait skipifsilent runasoriginaluser")
-        );
-        for scope in ["User", "Machine"] {
-            assert!(script.contains(&format!(
-                "ms-settings:defaultapps?registeredApp{scope}={}",
-                product.identity.bundle_identifier
-            )));
-        }
+        assert!(!script.contains("ms-settings:defaultapps"));
         assert!(!script.contains("UserChoice"));
-        let (candidates, shared) = script
-            .split_once("if Remove or not RegKeyExists(HKA64, 'Software\\Classes\\")
-            .expect("only the bare scheme is shared");
-        assert!(candidates.contains("URLAssociations"));
-        assert!(candidates.contains("FileAssociations"));
-        assert!(shared.starts_with(&product.identity.uri_scheme));
+        assert_eq!(
+            script
+                .matches("ApplyProtocol(Remove, 'Software\\Classes\\")
+                .count(),
+            3
+        );
+        assert!(script.contains("SameInstallationCommand(Current, Gui)"));
+        assert!(script.contains("RegValueExists(HKA64, CommandKey, 'DelegateExecute')"));
         assert!(script.contains("Compression=lzma2/ultra\n"));
         assert!(script.contains("SolidCompression=yes"));
         let mut sources = script
@@ -607,9 +600,20 @@ mod tests {
         }
         for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
             assert!(script.contains(&format!("URLAssociations', '{protocol}'")));
+            assert!(script.contains(&format!(
+                r"ApplyProtocol(Remove, 'Software\Classes\{protocol}',"
+            )));
+            assert!(script.contains(&format!(
+                r"Software\Classes\{}.{protocol}', 'URL Protocol'",
+                product.identity.bundle_identifier
+            )));
         }
         for extension in product.formats.desktop_extensions() {
             assert!(script.contains(&format!("FileAssociations', '.{extension}'")));
+            assert!(script.contains(&format!(
+                r"Software\Classes\.{extension}\OpenWithProgids', '{}.{extension}'",
+                product.identity.bundle_identifier
+            )));
         }
         if let Some(iscc) = std::env::var_os("ALCOMD_TEST_ISCC") {
             let output = std::process::Command::new(iscc)
@@ -716,14 +720,7 @@ mod tests {
         assert!(source.contains(r#"Id="DesktopFolder""#));
         assert!(source.contains(r#"Id="ProgramMenuFolder""#));
         assert!(source.contains(r#"Property Id="ALCOMD_DESKTOP_ICON" Value="1""#));
-        assert!(source.contains(r#"Action="DefaultAppsUser" After="ExecuteAction""#));
-        assert_eq!(source.matches("ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED").count(), 2);
-        for scope in ["User", "Machine"] {
-            assert!(source.contains(&format!(
-                "ms-settings:defaultapps?registeredApp{scope}={}",
-                product.identity.bundle_identifier
-            )));
-        }
+        assert!(!source.contains("ms-settings:defaultapps"));
         assert!(!source.contains("UserChoice"));
         assert!(source.contains(r#"Event="Remove" Value="DesktopIcon""#));
         assert!(source.contains(r#"MigrateFeatures="yes""#));
@@ -745,9 +742,21 @@ mod tests {
         assert!(source.contains(r#"Key="Software\RegisteredApplications""#));
         for extension in product.formats.desktop_extensions() {
             assert!(source.contains(&format!(r#"Name=".{extension}""#)));
+            assert!(source.contains(&format!(
+                r#"Key="Software\Classes\.{extension}\OpenWithProgids" Name="{}.{extension}""#,
+                product.identity.bundle_identifier
+            )));
         }
         for protocol in [product.identity.uri_scheme.as_str(), "vcc", "alcom"] {
             assert!(source.contains(&format!(r#"Name="{protocol}""#)));
+            assert!(source.contains(&format!(
+                r#"Key="Software\Classes\{protocol}" Name="URL Protocol""#
+            )));
+            assert!(source.contains(&format!(r#"Key="Software\Classes\{protocol}\shell\open\command" Type="string" Value="&quot;[#"#)));
+            assert!(source.contains(&format!(
+                r#"Key="Software\Classes\{}.{protocol}" Name="URL Protocol""#,
+                product.identity.bundle_identifier
+            )));
         }
         assert!(!source.contains("AppDataFolder"));
         Ok(())

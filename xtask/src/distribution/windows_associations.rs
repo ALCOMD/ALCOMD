@@ -6,6 +6,10 @@ pub(super) struct Value {
     pub data: String,
 }
 
+pub(super) fn protocols(product: &ProductConfig) -> [&str; 3] {
+    [&product.identity.uri_scheme, "vcc", "alcom"]
+}
+
 /// Register application-owned candidates. Windows chooses the user's default separately.
 pub(super) fn values(product: &ProductConfig, executable: &str) -> Vec<Value> {
     let id = &product.identity.bundle_identifier;
@@ -31,10 +35,7 @@ pub(super) fn values(product: &ProductConfig, executable: &str) -> Vec<Value> {
         display.clone(),
     );
     for (kind, names) in [
-        (
-            "URLAssociations",
-            &[product.identity.uri_scheme.as_str(), "vcc", "alcom"][..],
-        ),
+        ("URLAssociations", &protocols(product)[..]),
         (
             "FileAssociations",
             &product.formats.desktop_extensions()[..],

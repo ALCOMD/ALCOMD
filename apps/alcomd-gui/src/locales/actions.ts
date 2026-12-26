@@ -153,7 +153,6 @@ export const actionMessages: TranslationTable = {
     "Default app could not be verified": { "zh-CN": "无法核实默认应用", "ja-JP": "既定のアプリを確認できませんでした" },
     "ALCOMD is registered": { "zh-CN": "ALCOMD 已注册", "ja-JP": "ALCOMD は登録済み" },
     "ALCOMD is not registered": { "zh-CN": "ALCOMD 未注册", "ja-JP": "ALCOMD は未登録" },
-    "Set as default": { "zh-CN": "设为默认", "ja-JP": "既定に設定" },
     "Could not request the default app change.": { "zh-CN": "无法请求更改默认应用。", "ja-JP": "既定のアプリの変更を要求できませんでした。" },
     "Could not update desktop associations.": { "zh-CN": "无法更新系统关联。", "ja-JP": "デスクトップの関連付けを更新できませんでした。" },
     "Managed outside ALCOMD": { "zh-CN": "在 ALCOMD 外部管理", "ja-JP": "ALCOMD の外部で管理" },

@@ -190,7 +190,6 @@ fn authoring(
         product.product.display_name.clone()
     };
     let display = xml(&display);
-    let app_id = xml(&product.identity.bundle_identifier);
     let aumid = xml(&product.identity.windows_aumid);
     let publisher = xml(&product.product.publisher_name);
     let version = msi_version(&candidate.version)?;
@@ -213,6 +212,55 @@ fn authoring(
             "                    <RegistryValue Root=\"HKMU\" Key=\"{}\"{name} Value=\"{}\" Type=\"string\"{key_path} />",
             xml(&value.key),
             xml(&value.data)
+        )?;
+    }
+    // AppSearch reads the shared command, never UserChoice. Scope a separate
+    // component to each scheme so a third-party handler cannot block our ProgIDs.
+    let mut protocol_searches = String::new();
+    let mut protocol_components = String::new();
+    for (index, scheme) in super::windows_associations::protocols(product)
+        .into_iter()
+        .enumerate()
+    {
+        let key = xml(&format!(r"Software\Classes\{scheme}"));
+        let mut conditions = Vec::new();
+        for (scope, hive) in [("U", "HKCU"), ("M", "HKLM")] {
+            let command = format!("P{index}{scope}");
+            let delegate = format!("{command}D");
+            writeln!(
+                protocol_searches,
+                r#"        <Property Id="{command}" Secure="yes">
+            <RegistrySearch Id="Find{command}" Root="{hive}" Bitness="always64" Type="raw" Key="{key}\shell\open\command" />
+        </Property>
+        <Property Id="{delegate}" Secure="yes">
+            <RegistrySearch Id="Find{delegate}" Root="{hive}" Bitness="always64" Type="raw" Key="{key}\shell\open\command" Name="DelegateExecute" />
+        </Property>"#
+            )?;
+            let condition = format!(
+                r#"NOT {delegate} AND (NOT {command} OR (GuiRoot AND {command} ~<< GuiRoot AND {command} ~>> GuiTail AND NOT ({command} >< "\..\")))"#
+            );
+            conditions.push(if hive == "HKCU" {
+                format!("(ALLUSERS = 1 OR ({condition}))")
+            } else {
+                format!("({condition})")
+            });
+        }
+        let condition = xml(&conditions.join(" AND "));
+        let description = xml(&format!(
+            "URL:{} protocol",
+            product.identity.bundle_identifier
+        ));
+        writeln!(
+            protocol_components,
+            r#"                <Component Id="Protocol{index}" Guid="*" Bitness="always64" Condition="{condition}">
+                    <RegistryValue Root="HKMU" Key="{key}" Type="string" Value="{description}" />
+                    <RegistryValue Root="HKMU" Key="{key}" Name="URL Protocol" Type="string" Value="" />
+                    <RegistryValue Root="HKMU" Key="{key}\shell\open\command" Type="string" Value="&quot;[#{gui_id}]&quot; &quot;%1&quot;" KeyPath="yes" />
+                </Component>"#
+        )?;
+        writeln!(
+            references,
+            r#"            <ComponentRef Id="Protocol{index}" />"#
         )?;
     }
     // CostFinalize supplies a trailing separator. A dot keeps that separator
@@ -246,11 +294,13 @@ fn authoring(
                 Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}" Name="pv" />
         </Property>
 
-        <StandardDirectory Id="ProgramFiles64Folder">
+        <Property Id="GuiTail" Value="\{gui}&quot; &quot;%1&quot;" />
+        <SetProperty Id="GuiRoot" Value="&quot;[ALCOMDROOT]" Before="CostFinalize" Condition="ALCOMDROOT AND (Installed OR WIX_UPGRADE_DETECTED)" />
+{protocol_searches}        <StandardDirectory Id="ProgramFiles64Folder">
             <Directory Id="ALCOMDROOT" Name="{install_name}">
                 <Component Id="DesktopAssociations" Guid="*" Bitness="always64">
 {association_registry}                </Component>
-{runtime_components}                <Directory Id="RuntimeLicenses" Name="licenses">
+{protocol_components}{runtime_components}                <Directory Id="RuntimeLicenses" Name="licenses">
 {license_components}                </Directory>
                 <Component Id="UserPath" Guid="*" Bitness="always64" Condition="NOT ALLUSERS">
                     <RegistryValue Root="HKCU" Key="Software\{publisher}\{family}\Msi" Name="UserPath" Type="string" Value="[ALCOMDROOT]" KeyPath="yes" />
@@ -320,12 +370,7 @@ fn authoring(
 
         <Property Id="ALCOMD_DELETE_LOCAL_DATA" Secure="yes" />
         <CustomAction Id="ClearLocalData" BinaryRef="ALCOMDPreflight" ExeCommand="clear-local-data &quot;[UserSID]&quot;" Return="check" />
-        <StandardDirectory Id="WindowsFolder" />
-        <CustomAction Id="DefaultAppsUser" Directory="WindowsFolder" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; ms-settings:defaultapps?registeredAppUser={app_id}" Return="asyncNoWait" />
-        <CustomAction Id="DefaultAppsMachine" Directory="WindowsFolder" ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; ms-settings:defaultapps?registeredAppMachine={app_id}" Return="asyncNoWait" />
         <InstallUISequence>
-            <Custom Action="DefaultAppsUser" After="ExecuteAction" Condition="ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
-            <Custom Action="DefaultAppsMachine" After="DefaultAppsUser" Condition="ChooseDefaults AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ALCOMD_UPDATE AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
             <Show Dialog="RemoveInstalled" Before="RepairInstalled" Condition="Installed AND UILevel = 5 AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT PATCH AND NOT REINSTALL" />
             <Show Dialog="SelectScope" Before="SetExistingUserMsiRoot" Condition="NOT Installed AND NOT ALCOMD_UPDATE AND UILevel = 5" />
             <Show Dialog="RepairInstalled" Before="SelectScope"
@@ -368,22 +413,21 @@ fn authoring(
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>
-            <Dialog Id="SelectInstallDirectory" Width="360" Height="161" Title="{display} Setup">
+            <Dialog Id="SelectInstallDirectory" Width="360" Height="141" Title="{display} Setup">
                 <Control Id="Instruction" Type="Text" X="16" Y="16" Width="328" Height="29"
                     Text="Choose where to install {display}. Existing unrelated files will be kept." />
                 <Control Id="Path" Type="PathEdit" X="16" Y="54" Width="259" Height="18" Property="ALCOMDROOT" />
-                <Control Id="ChooseDefaults" Type="CheckBox" X="16" Y="98" Width="326" Height="18" Property="ChooseDefaults" CheckBoxValue="1" Text="Choose default links and file types after installation" />
                 <Control Id="DesktopIcon" Type="CheckBox" X="16" Y="79" Width="326" Height="18" Property="ALCOMD_DESKTOP_ICON" CheckBoxValue="1" Text="Create a desktop shortcut" />
                 <Control Id="Browse" Type="PushButton" X="285" Y="52" Width="61" Height="23" Text="Browse…">
                     <Publish Event="SpawnDialog" Value="BrowseInstallDirectory" />
                 </Control>
-                <Control Id="Install" Type="PushButton" X="214" Y="125" Width="61" Height="23" Default="yes" Text="Install">
+                <Control Id="Install" Type="PushButton" X="214" Y="105" Width="61" Height="23" Default="yes" Text="Install">
                     <Publish Event="SetTargetPath" Value="ALCOMDROOT" Order="1" />
                     <Publish Event="AddLocal" Value="DesktopIcon" Order="2" Condition="ALCOMD_DESKTOP_ICON" />
                     <Publish Event="Remove" Value="DesktopIcon" Order="3" Condition="NOT ALCOMD_DESKTOP_ICON" />
                     <Publish Event="EndDialog" Value="Return" Order="4" />
                 </Control>
-                <Control Id="Cancel" Type="PushButton" X="285" Y="125" Width="61" Height="23" Cancel="yes" Text="Cancel">
+                <Control Id="Cancel" Type="PushButton" X="285" Y="105" Width="61" Height="23" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit" />
                 </Control>
             </Dialog>

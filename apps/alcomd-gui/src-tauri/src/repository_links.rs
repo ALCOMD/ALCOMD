@@ -113,11 +113,11 @@ pub(crate) fn apply_registration(app: &AppHandle, force: bool) -> Result<(), &'s
 pub(crate) enum Registration {
     Remove,
     Register,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     MakeDefault,
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub(crate) fn register_default_candidate(
     app: &AppHandle,
     spec: &crate::desktop_associations::AssociationSpec,
